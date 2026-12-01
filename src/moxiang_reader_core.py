@@ -1,0 +1,811 @@
+# -*- coding: utf-8 -*-
+"""墨香电子书阅读器 - 内容解析与 RTF 排版核心
+
+独立模块，只复用 moxiang_core 已验证的解析/识别方案：
+- PDF 文字层：extract_pdf_text_layer（逐页、版面分栏排序，不漏字）
+- PDF 扫描版：load_ocr_engine(PP-OCRv6) + layout_order_lines + detect_image_regions
+- EPUB / HTML / Calibre 系列：ebooklib + BeautifulSoup，按原位置保留插图
+
+输出统一的 RTF 文本，交给 RichEdit 原生控件显示：
+- 文字：RTF 段落，首行缩进，正确阅读顺序
+- 图片：RTF \\pict 内联（\\pngblip / \\jpegblip），按原位置顺序插入
+RichEdit 是 Windows 原生控件，MSAA/UIA 无障碍树由系统自动生成，
+任何读屏（NVDA/争渡/讲述人/阳光/JAWS）均可朗读、光标可移动、文本可选中。
+"""
+import os
+import sys
+import io
+import re
+import time
+import struct
+import base64
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import moxiang_core as core
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+# ---------------------------------------------------------------------------
+# RTF 工具
+# ---------------------------------------------------------------------------
+def rtf_escape(text):
+    """把普通文本转义为 RTF 正文内容。"""
+    out = []
+    for ch in str(text):
+        o = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "{":
+            out.append("\\{")
+        elif ch == "}":
+            out.append("\\}")
+        elif ch == "\n":
+            out.append("\\par ")
+        elif ch == "\t":
+            out.append("\\tab ")
+        elif o < 32:
+            continue
+        elif o < 128:
+            out.append(ch)
+        elif o <= 0xFFFF:
+            out.append("\\u%d?" % (o if o < 0x8000 else o - 0x10000))
+        else:
+            # 超出 BMP，按 UTF-16 代理对输出
+            v = o - 0x10000
+            hi = 0xD800 + (v >> 10)
+            lo = 0xDC00 + (v & 0x3FF)
+            out.append("\\u%d?\\u%d?" % (hi - 0x10000, lo - 0x10000))
+    return "".join(out)
+
+
+def bytes_to_hex(data):
+    """图片字节 -> RTF \\pict 的十六进制内容。"""
+    try:
+        return "".join("%02x" % b for b in bytes(data))
+    except Exception:
+        return ""
+
+
+# 兼容旧名
+png_to_pngblip = bytes_to_hex
+
+
+def _image_size(data):
+    """读取图片宽高（Pillow，回退 PNG 头）；失败返回默认值。"""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(bytes(data)))
+        return int(im.size[0]), int(im.size[1])
+    except Exception:
+        pass
+    try:
+        b = bytes(data)
+        if b[:8] == PNG_MAGIC and len(b) >= 24:
+            w, h = struct.unpack(">II", b[16:24])
+            return int(w), int(h)
+    except Exception:
+        pass
+    return 480, 320
+
+
+def _norm_image(data, max_side=700, max_bytes=120 * 1024):
+    """任意图片字节 -> (可用字节, RTF 图片标签)。
+
+    尽量原样保留 PNG/JPEG（避免体积膨胀），超大或超大尺寸时缩放/重编码。
+    返回 None 表示该图片无法嵌入，应跳过。
+    """
+    if not data:
+        return None
+    b = bytes(data)
+    if b[:8] == PNG_MAGIC:
+        tag = "pngblip"
+    elif b[:2] == b"\xff\xd8":
+        tag = "jpegblip"
+    else:
+        tag = "jpegblip"  # GIF/WebP 等需转码
+
+    im = None
+    w = h = 0
+    need_recode = len(b) > max_bytes
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(b))
+        w, h = im.size
+        if max(w, h) > max_side:
+            need_recode = True
+    except Exception:
+        im = None
+
+    if need_recode:
+        if im is None:
+            return None
+        try:
+            im.load()
+            if max(w, h) > max_side:
+                r = max_side / float(max(w, h))
+                im = im.resize((max(1, int(w * r)), max(1, int(h * r))), Image.LANCZOS)
+            out = io.BytesIO()
+            if tag == "pngblip":
+                im.save(out, "PNG", optimize=True)
+            else:
+                im.convert("RGB").save(out, "JPEG", quality=78)
+            return out.getvalue(), tag
+        except Exception:
+            return None
+
+    # 原样使用：必须是 RichEdit 认识的 PNG 或 JPEG
+    if b[:8] != PNG_MAGIC and b[:2] != b"\xff\xd8":
+        return None
+    return b, tag
+
+
+def _pict(hexdata, width_px, height_px, tag="pngblip"):
+    """生成一个内联图片的 RTF 片段。
+
+    RTF 规范：\\picw/\\pich 是位图的原始像素尺寸，
+    \\picwgoal/\\pichgoal 是期望显示尺寸（单位 twips，1px = 15 twips）。
+    早期版本把四个值都写成 twips，\\picw 被放大 15 倍，RichEdit
+    无法正确建立图片对象，导致图片虽然占位却不显示。
+    """
+    if not hexdata:
+        return ""
+    wpx = max(1, int(width_px or 480))
+    hpx = max(1, int(height_px or 320))
+    wgoal, hgoal = wpx * 15, hpx * 15
+    return ("{\\pict\\%s\\picw%d\\pich%d\\picwgoal%d\\pichgoal%d %s}"
+            % (tag, wpx, hpx, wgoal, hgoal, hexdata))
+
+
+class RtfBuilder:
+    """累积正文段落与内联图片，产出完整 RTF 文档。"""
+
+    def __init__(self, title="", font_size=24, on_text=None):
+        self.parts = []
+        self.font_size = font_size  # 半点，24 = 12pt
+        self.title = title or ""
+        self._blank_run = 0  # 连续空行计数，用于压缩多余空段落
+        # on_text(纯文本片段)：供阅读器在解析过程中「边识别边读」增量显示。
+        # 回调在后台解析线程触发，实现方需自行做线程同步。
+        self.on_text = on_text
+
+    def _emit(self, s):
+        if self.on_text and s:
+            try:
+                self.on_text(s)
+            except Exception:
+                pass
+
+    def heading(self, text):
+        self._emit(str(text) + "\n")
+        self.parts.append(
+            "{\\pard\\qc\\b\\fs%d\\sa240 %s\\par}" % (self.font_size + 6, rtf_escape(text)))
+
+    def page_break(self):
+        self._emit("\n")
+        self.parts.append("{\\pard\\pagebreak\\par}")
+
+    def text(self, text):
+        if not text:
+            return
+        # 按行拆分，每行一个首行缩进段落；连续空行只保留一个，
+        # 避免读屏用户要按很多次方向键才到正文。
+        for line in str(text).split("\n"):
+            if line.strip() == "":
+                if self._blank_run >= 1:
+                    continue
+                self._blank_run += 1
+                self._emit("\n")
+                self.parts.append("{\\pard\\fi0\\sa60 \\par}")
+            else:
+                self._blank_run = 0
+                self._emit(line + "\n")
+                self.parts.append(
+                    "{\\pard\\fi%d\\sa80\\fs%d %s\\par}"
+                    % (self.font_size * 2, self.font_size, rtf_escape(line)))
+
+    def image(self, img_bytes, width_px=None, height_px=None, alt=""):
+        norm = _norm_image(img_bytes)
+        if not norm:
+            return
+        data, tag = norm
+        hexdata = bytes_to_hex(data)
+        if not hexdata:
+            return
+        if width_px is None or height_px is None:
+            w, h = _image_size(data)
+            width_px = width_px or w
+            height_px = height_px or h
+        # 限制最大显示宽度，避免超宽图片撑破版面
+        max_w = 600
+        if width_px > max_w:
+            ratio = max_w / float(width_px)
+            height_px = int(height_px * ratio)
+            width_px = max_w
+        self._emit("[插图]\n")
+        self.parts.append(
+            "{\\pard\\qc\\sa160 %s\\par}" % _pict(hexdata, width_px, height_px, tag))
+
+    def build(self):
+        header = (
+            "{\\rtf1\\ansi\\ansicpg936\\deff0"
+            "{\\fonttbl{\\f0\\fnil\\fcharset134 Microsoft YaHei;}"
+            "{\\f1\\fnil\\fcharset0 Microsoft YaHei;}}"
+            "\\f0\\fs%d\\viewkind4\\uc1\\pard\\li0\\ri0\\sl240\\slmult1 "
+        ) % self.font_size
+        return header + "".join(self.parts) + "}"
+
+
+# ---------------------------------------------------------------------------
+# HTML / EPUB：按原位置保留插图的解析
+# ---------------------------------------------------------------------------
+_MARK = "\ue000"  # 私有区占位符，正文中几乎不可能出现
+_BLOCK_TAGS = ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
+               "li", "tr", "section", "blockquote", "pre", "td"]
+MAX_IMAGES = 400  # 防止超大图册把 RTF 撑爆
+
+
+def _split_html(html_str, lookup, img_counter=None):
+    """HTML 片段 -> [("text", 文本), ("img", 图片字节)]，保持原位置顺序。
+
+    lookup(src) -> 图片原始字节或 None。用占位符切分保证图文顺序与原文一致。
+    """
+    try:
+        from bs4 import BeautifulSoup, NavigableString
+    except ImportError:
+        return [("text", html_str)]
+    soup = BeautifulSoup(html_str, "html.parser")
+    for t in soup(["script", "style", "head"]):
+        t.decompose()
+    markers = {}
+    for idx, img in enumerate(soup.find_all("img")):
+        src = (img.get("src") or "").split("?")[0]
+        data = lookup(src) if lookup else None
+        if data is None:
+            img.decompose()
+            continue
+        if img_counter is not None and img_counter[0] >= MAX_IMAGES:
+            img.decompose()
+            continue
+        markers[idx] = data
+        if img_counter is not None:
+            img_counter[0] += 1
+        img.replace_with(NavigableString("%s%d%s" % (_MARK, idx, _MARK)))
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for tag in soup.find_all(_BLOCK_TAGS):
+        try:
+            tag.append("\n")
+        except Exception:
+            pass
+    text = soup.get_text("")
+    pat = re.compile("(%s\\d+%s)" % (_MARK, _MARK))
+    out = []
+    for part in pat.split(text):
+        if not part:
+            continue
+        m = re.fullmatch("%s(\\d+)%s" % (_MARK, _MARK), part)
+        if m:
+            data = markers.get(int(m.group(1)))
+            if data:
+                out.append(("img", data))
+        else:
+            out.append(("text", part))
+    return out
+
+
+def _render_parts(builder, parts, meta):
+    for kind, val in parts:
+        if kind == "text":
+            builder.text(val)
+            meta["chars"] += len(val)
+        else:
+            before = meta["images"]
+            builder.image(val)
+            if meta["images"] == before:
+                # image() 内部可能跳过（格式不支持），这里不重复计数
+                pass
+
+
+def _render_html(builder, html_str, lookup, meta, img_counter=None):
+    parts = _split_html(html_str, lookup, img_counter)
+    # 计数由 builder.image 无法直接反馈，这里按成功嵌入数统计
+    for kind, val in parts:
+        if kind == "text":
+            builder.text(val)
+            meta["chars"] += len(val)
+        else:
+            n_before = len(builder.parts)
+            builder.image(val)
+            if len(builder.parts) > n_before:
+                meta["images"] += 1
+
+
+def _load_epub(path, builder, meta):
+    """EPUB：按 spine 阅读顺序渲染文字 + 原位置插图（原子写入，失败不污染 builder）。"""
+    try:
+        import ebooklib
+        from ebooklib import epub as _epub
+    except ImportError:
+        return False, "缺少 ebooklib"
+    try:
+        book = _epub.read_epub(str(path))
+        img_map = {}
+        for item in book.get_items():
+            try:
+                if item.get_type() == ebooklib.ITEM_IMAGE:
+                    data = item.get_content()
+                    name = item.get_name() or ""
+                    for k in (name, name.lstrip("./"), os.path.basename(name)):
+                        if k:
+                            img_map[k] = data
+            except Exception:
+                continue
+
+        def lookup(src):
+            s = (src or "").lstrip("./")
+            return (img_map.get(src) or img_map.get(s)
+                    or img_map.get(os.path.basename(s)))
+
+        docs = []
+        try:
+            for entry in (book.spine or []):
+                idref = entry[0] if isinstance(entry, (tuple, list)) else entry
+                it = book.get_item_with_id(idref)
+                if it is not None:
+                    docs.append(it)
+        except Exception:
+            docs = []
+        if not docs:
+            docs = [i for i in book.get_items()
+                    if i.get_type() == ebooklib.ITEM_DOCUMENT]
+
+        counter = [0]
+        parsed = []
+        for it in docs:
+            try:
+                parsed.extend(_split_html(it.get_content(), lookup, counter))
+            except Exception:
+                continue
+        if not parsed or not any(k == "text" and str(v).strip() for k, v in parsed):
+            return False, "EPUB 中没有可读取的正文"
+
+        for kind, val in parsed:
+            if kind == "text":
+                builder.text(val)
+                meta["chars"] += len(val)
+            else:
+                n_before = len(builder.parts)
+                builder.image(val)
+                if len(builder.parts) > n_before:
+                    meta["images"] += 1
+        return True, None
+    except Exception as e:
+        return False, "EPUB 解析失败：%s" % e
+
+
+# ---------------------------------------------------------------------------
+# 内容解析：返回 (rtf 文本, 元信息 dict) 或 (None, 错误说明)
+# ---------------------------------------------------------------------------
+def load_document(path, progress=None, font_size=24, on_text=None,
+                  repair_garbled=True, ocr_page_limit=0, should_stop=None):
+    """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
+    后台线程调用，实现方需自行做线程同步；最终仍返回完整 RTF（含插图）。
+
+    repair_garbled：自动检测损坏的老式中文 PDF 文字层并改用 OCR 重新识别。
+    ocr_page_limit：单次最多 OCR 的页数，0 = 不限（整本）。
+    should_stop：可选回调，返回 True 时提前结束识别并保留已产出内容。
+    """
+    path = str(path)
+    ext = os.path.splitext(path)[1].lower()
+    b = RtfBuilder(title=Path(path).stem, font_size=font_size, on_text=on_text)
+    meta = {"path": path, "ext": ext, "pages": 0, "chars": 0,
+            "images": 0, "mode": "", "warnings": []}
+
+    def say(msg, ratio=None):
+        if progress:
+            try:
+                progress(msg, ratio)
+            except Exception:
+                pass
+
+    try:
+        if ext == ".pdf":
+            ok = _load_pdf(path, b, meta, say, font_size,
+                           repair_garbled=repair_garbled,
+                           ocr_page_limit=ocr_page_limit,
+                           should_stop=should_stop)
+            if not ok:
+                return None, meta.get("error", "PDF 解析失败")
+        elif ext == ".txt":
+            text, err = core.read_txt(path)
+            if text is None:
+                return None, err or "TXT 读取失败"
+            b.heading(Path(path).name)
+            b.text(text)
+            meta["mode"] = "text"
+            meta["chars"] = len(text)
+        elif ext == ".epub":
+            b.heading(Path(path).name)
+            ok, err = _load_epub(path, b, meta)
+            if not ok:
+                # 回退：至少保证文字能读
+                b2 = RtfBuilder(title=Path(path).stem, font_size=font_size)
+                b2.heading(Path(path).name)
+                text, terr = core.read_epub_text(path)
+                if text is None:
+                    return None, terr or err or "EPUB 读取失败"
+                b2.text(text)
+                b = b2
+                meta["chars"] = len(text)
+                meta["images"] = 0
+                meta["mode"] = "epub-text"
+                meta["warnings"].append(err or "插图不可用")
+            else:
+                meta["mode"] = "epub"
+        elif ext in (".html", ".htm", ".xhtml"):
+            data, err = core.read_html(path)
+            b.heading(Path(path).name)
+            if isinstance(data, dict):
+                imgs = dict(data.get("images") or [])
+
+                def _lk(src, d=imgs):
+                    return d.get(src) or d.get(os.path.basename(str(src)))
+
+                counter = [0]
+                for _title, frag in (data.get("chapters") or []):
+                    _render_html(b, frag, _lk, meta, counter)
+                meta["mode"] = "html"
+                if meta["chars"] == 0:
+                    return None, err or "HTML 中没有可提取的正文"
+            elif isinstance(data, str):
+                b.text(data)
+                meta["chars"] = len(data)
+                meta["mode"] = "html"
+            else:
+                return None, err or "HTML 读取失败"
+        else:
+            # Calibre 系列：先转 EPUB 再按图文解析
+            ok = _load_via_calibre(path, b, meta, say, font_size)
+            if not ok:
+                return None, meta.get("error", "该格式读取失败")
+
+        rtf = b.build()
+        return rtf, meta
+    except Exception as e:
+        return None, "%s\n%s" % (e, traceback.format_exc(limit=3))
+
+
+def _feed_elements(builder, elements, images, meta, recs=None):
+    """把 [("text",..),("img",key/(key,png)/(x0,y0,x1,y1,key)),...] 按顺序灌入 RTF。
+
+    recs：可选列表，传入时同步收集「可序列化的页面内容记录」
+    （["t", 文本] / ["i", base64图片, 宽, 高]），供 OCR 识别缓存落盘。
+    """
+    for el in elements:
+        # layout_order_lines 在未传 images 时，return_elements=True 仍返回纯字符串
+        if isinstance(el, str):
+            builder.text(el)
+            meta["chars"] += len(el)
+            if recs is not None:
+                recs.append(["t", str(el)])
+            continue
+        if not isinstance(el, (tuple, list)) or len(el) < 2:
+            continue
+        kind, val = el[0], el[1]
+        if kind == "text":
+            builder.text(val)
+            meta["chars"] += len(str(val))
+            if recs is not None:
+                recs.append(["t", str(val)])
+        elif kind == "img":
+            png = None
+            width = height = None
+            if isinstance(val, tuple) and len(val) == 2 and isinstance(val[1], (bytes, bytearray)):
+                png = val[1]
+            elif isinstance(val, (bytes, bytearray)):
+                png = val
+            elif isinstance(val, str):
+                png = images.get(val)
+            elif isinstance(val, tuple) and len(val) >= 5:
+                # (x0, y0, x1, y1, key) —— 来自 layout_order_lines 的 images
+                key = val[4]
+                png = images.get(key)
+                try:
+                    width = int(val[2] - val[0])
+                    height = int(val[3] - val[1])
+                except Exception:
+                    pass
+            if png:
+                n_before = len(builder.parts)
+                builder.image(png, width, height)
+                if len(builder.parts) > n_before:
+                    meta["images"] += 1
+                    if recs is not None:
+                        try:
+                            recs.append(["i", base64.b64encode(bytes(png)).decode("ascii"),
+                                         width, height])
+                        except Exception:
+                            pass
+
+
+def _replay_page(b, recs, meta):
+    """把缓存保存的一页内容记录重放进 RTF 构建器（按当前字号重新排版）。
+
+    builder.text / builder.image 内部会照常触发 on_text 增量回调，
+    因此重放缓存页时「边识别边读」预览同样立即生效。
+    """
+    for r in recs:
+        try:
+            if r[0] == "t":
+                b.text(r[1])
+                meta["chars"] += len(str(r[1]))
+            elif r[0] == "i":
+                png = base64.b64decode(r[1])
+                n_before = len(b.parts)
+                b.image(png, r[2] or None, r[3] or None)
+                if len(b.parts) > n_before:
+                    meta["images"] += 1
+        except Exception:
+            continue
+
+
+# 老式中文 PDF（Adobe PageMaker 6.5C + Acrobat PDFWriter 5.0 等，常见于
+# 1990 年代期刊合订本）的典型缺陷：汉字字形被塞进 /exclam、/quotedbl 等
+# 拉丁字形槽位，字体只有 /Differences 没有 ToUnicode CMap。于是 get_text()
+# 抽出的是一串 !"#$%&'() 之类的符号 —— 文字层的 Unicode 映射已永久丢失，
+# PDF 内部没有任何信息可以还原，只能按页面图像重新 OCR 识别。
+# 这类文件的页面图像本身是清晰的，PP-OCRv6 识别质量接近原文。
+_PDF_GARBLED_PAT = re.compile(r"""[!"#$%&'()*+,\-./]{6,}""")
+
+
+def pdf_text_is_garbled(text):
+    """判断 PDF 单页文字层是否为损坏的自定义编码（中文乱码）。
+
+    判据互不依赖，任一命中即认为该页文字层不可信：
+    1) 连续 6 个以上从 ! 开始排布的符号 —— PDFWriter 子集编码的特异特征，
+       正常中英文正文几乎不可能出现；
+    2) 符号占比异常高；
+    3) 几乎没有汉字却满是 ASCII（纯拉丁子集乱码页）。
+    对正常中文 PDF（汉字为主、少量标点）实测零误伤。
+    """
+    if not text:
+        return False
+    dense = text.replace(" ", "").replace("\n", "").replace("\r", "")
+    if _PDF_GARBLED_PAT.search(dense):
+        return True
+    t = re.sub(r"\s+", "", text)
+    n = len(t)
+    if n < 30:
+        return False
+    han = sum(1 for c in t if 0x4E00 <= ord(c) <= 0x9FFF)
+    alnum = sum(1 for c in t if c.isascii() and c.isalnum())
+    sus = sum(1 for c in t if (0x21 <= ord(c) <= 0x2F or 0x3A <= ord(c) <= 0x40
+                               or 0x5B <= ord(c) <= 0x60 or 0x7B <= ord(c) <= 0x7E))
+    return (sus / float(n) > 0.12) or (han / float(n) < 0.05 and alnum / float(n) > 0.4)
+
+
+def _load_pdf(path, b, meta, say, font_size,
+              repair_garbled=True, ocr_page_limit=0, should_stop=None):
+    try:
+        import fitz
+    except Exception as e:
+        meta["error"] = "缺少 PyMuPDF：%s" % e
+        return False
+    doc = fitz.open(path)
+    pages = len(doc)
+    meta["pages"] = pages
+
+    # 逐页判断：有足够文字层的页直接提取（不漏字），扫描页走 OCR。
+    # 关键修复：不能用 pdf_has_text_layer 抽样前几页就整体判定，
+    # 否则"混合 PDF"（部分页有文字层、部分是图片）会整本漏掉图片页文字。
+    TEXT_THRESHOLD = 50  # 单页文字层字符数阈值
+    page_kind = []       # 每页: "text" 或 "ocr"
+    ocr_pages = 0
+    garbled_pages = 0
+    for i in range(pages):
+        raw = doc[i].get_text().strip()
+        bad = bool(repair_garbled and pdf_text_is_garbled(raw))
+        if bad:
+            garbled_pages += 1
+        kind = "text" if (len(raw) >= TEXT_THRESHOLD and not bad) else "ocr"
+        page_kind.append(kind)
+        if kind == "ocr":
+            ocr_pages += 1
+
+    if ocr_pages == 0:
+        meta["mode"] = "text-layer"
+    elif ocr_pages == pages:
+        meta["mode"] = "ocr"
+    else:
+        meta["mode"] = "mixed（%d 文字页 + %d 识别页）" % (pages - ocr_pages, ocr_pages)
+    if garbled_pages:
+        meta["mode"] += "｜已修复 %d 页乱码文字层" % garbled_pages
+        meta["warnings"].append(
+            "检测到 %d 页损坏的中文文字层（老式 PDF 自定义字体编码，无 Unicode 映射），"
+            "已自动改用 OCR 从页面图像重新识别。" % garbled_pages)
+
+    b.heading(Path(path).name)
+    b.text("共 %d 页｜%s" % (pages, meta["mode"]))
+    if garbled_pages and pages > 300:
+        b.text("提示：本书文字层损坏，正在后台逐页重新识别。"
+               "前面的内容会随识别进度立即出现在正文，可直接开始阅读；"
+               "识别进度自动保存，中途退出后下次打开将自动从断点续读；"
+               "如需中断，请按 Alt 打开「视图」菜单选择「停止后台识别」。")
+
+    # ---- OCR 识别缓存（断点续读）----
+    # 只有含扫描页/乱码页的书才启用；纯文字层 PDF 提取是毫秒级，无需缓存。
+    # 缓存按「路径+大小+修改时间」哈希定位，文件被替换或修改后自动失效。
+    rdata = None
+    cache_dir = None
+    cache_done = 0        # 缓存连续覆盖到的页号边界（0..cache_done-1 的识别页均已缓存）
+    cache_restored = 0    # 本次实际从缓存恢复的页数
+    if ocr_pages:
+        import moxiang_reader_data as rdata
+        cache_dir, cache_idx = rdata.ocr_cache_load_index(path, pages, repair_garbled)
+        if cache_idx is not None:
+            cache_done = int(cache_idx.get("done", 0))
+            # 只信任连续前缀：碰到缺失的识别页文件即截断（有效部分保留）
+            for i in range(min(cache_done, pages)):
+                if page_kind[i] == "ocr" and not rdata.ocr_cache_page_path(cache_dir, i).exists():
+                    cache_done = i
+                    break
+        if cache_done > 0:
+            meta["mode"] += "｜断点续读：已缓存前 %d 页" % cache_done
+        else:
+            # 无可用缓存（首次打开或缓存失效）：清掉残留，本次重新积累
+            rdata.ocr_cache_drop(path)
+            cache_done = 0
+
+    # 只有存在扫描页时才加载 OCR 引擎
+    engine = version = None
+    if ocr_pages:
+        loaded = core.load_ocr_engine()
+        engine, version = (loaded if isinstance(loaded, tuple) else (loaded, None))
+        if engine is None:
+            doc.close()
+            meta["error"] = "本书含 %d 个扫描页，但本地 OCR 引擎不可用" % ocr_pages
+            return False
+        if version:
+            meta["mode"] += "｜OCR: " + str(version)
+
+    try:
+        import numpy as np
+        ocr_done = 0          # 本次新识别的页数（受 ocr_page_limit 限制，不含缓存恢复）
+        saved_done = cache_done   # 已落盘的连续进度边界
+        stopped = False
+        limited = False
+        for i in range(pages):
+            # 大部头乱码书整本识别可能耗时很久，允许用户随时中断；
+            # 已识别内容（含增量预览）与已识别页的缓存全部保留，下次打开续读。
+            if should_stop and should_stop():
+                stopped = True
+                b.text("（已停止后台识别。已识别的内容与进度已保存，"
+                       "下次打开本书将从断点自动续读。）")
+                break
+            if page_kind[i] == "text":
+                t = core.extract_pdf_text_layer(doc, doc[i])
+                b.text(t)
+                meta["chars"] += len(t)
+                say("提取文字层 第 %d/%d 页" % (i + 1, pages), (i + 1) / float(pages))
+            else:
+                # 优先使用缓存：该页此前已识别过（关窗口 / Ctrl+Q 保留的进度）
+                if i < cache_done and rdata is not None:
+                    recs = rdata.ocr_cache_load_page(cache_dir, i)
+                    if recs is not None:
+                        _replay_page(b, recs, meta)
+                        cache_restored += 1
+                        say("读取缓存 第 %d/%d 页" % (i + 1, pages),
+                            (i + 1) / float(pages))
+                        if i < pages - 1:
+                            b.page_break()
+                        continue
+                if ocr_page_limit and ocr_done >= ocr_page_limit:
+                    limited = True
+                    b.text("（已按设置识别 %d 页。全书共 %d 页；已识别部分已缓存，"
+                           "下次打开将自动续读；如需识别整本，"
+                           "请在「设置 → 阅读」把识别页数上限改为 0 后重新打开。）"
+                           % (ocr_done, pages))
+                    break
+                pix = doc[i].get_pixmap(dpi=200)
+                img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+                if pix.n == 4:
+                    img = img[:, :, :3]
+                result = core.run_ocr(engine, img)
+                lines = core._ocr_result_to_lines(result)
+                boxes = core.detect_image_regions(img)
+                imgs = {}
+                deco = []
+                recs = []   # 同步收集本页内容记录（文字+插图），供缓存落盘
+                for j, box in enumerate(boxes):
+                    key = "p%d_%d" % (i, j)
+                    png = core.crop_image_region(img, box)
+                    if png:
+                        imgs[key] = png
+                        deco.append(box + (key,))
+                els = core.layout_order_lines(
+                    lines, width=pix.width, images=deco, return_elements=True)
+                _feed_elements(b, els, imgs, meta, recs=recs)
+                ocr_done += 1
+                # 每页识别完成立即落盘：中途退出（关窗口 / Ctrl+Q）也不丢进度
+                if rdata is not None:
+                    try:
+                        rdata.ocr_cache_save_page(cache_dir, i, recs)
+                        saved_done = i + 1
+                        rdata.ocr_cache_save_index(
+                            cache_dir, path, pages, repair_garbled, saved_done,
+                            meta["mode"], meta["chars"], meta["images"])
+                    except Exception:
+                        pass
+                say("%s 第 %d/%d 页（%s）" %
+                    ("重新识别乱码页" if garbled_pages else "识别",
+                     i + 1, pages, version or "OCR"),
+                    (i + 1) / float(pages))
+            if i < pages - 1:
+                b.page_break()
+        # 收尾写一次进度：完整跑完即全书；中断/受限则保留已落盘边界
+        if rdata is not None:
+            final_done = pages if (not stopped and not limited) else saved_done
+            try:
+                rdata.ocr_cache_save_index(
+                    cache_dir, path, pages, repair_garbled, final_done,
+                    meta["mode"], meta["chars"], meta["images"])
+            except Exception:
+                pass
+            if cache_restored and ocr_done == 0 and not stopped and not limited:
+                meta["mode"] += "（全部来自识别缓存）"
+        doc.close()
+        say("读取完成，共 %d 页" % pages, 1.0)
+        return True
+    except Exception as e:
+        doc.close()
+        meta["error"] = "读取失败：%s" % e
+        return False
+
+
+def _load_via_calibre(path, b, meta, say, font_size):
+    """MOBI/AZW3/CHM/DOC/DOCX/RTF/MHT 等：转 EPUB 再按图文解析。"""
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="moxiang_reader_")
+    epub_path = os.path.join(tmp, "converted.epub")
+    say("转换中：%s" % Path(path).name, 0.05)
+    out, err = core.calibre_to_epub(path, epub_path, progress=None)
+    b.heading(Path(path).name)
+    if not out or not os.path.exists(str(out)):
+        # DOC/DOCX/RTF/MHT 可用 Word COM 兜底
+        html_path = os.path.join(tmp, "converted.html")
+        hout, herr = core.word_to_html(path, html_path, progress=None)
+        if hout and os.path.exists(str(hout)):
+            hdata, hterr = core.read_html(hout)
+            if isinstance(hdata, dict):
+                imgs = dict(hdata.get("images") or [])
+
+                def _lk(src, d=imgs):
+                    return d.get(src) or d.get(os.path.basename(str(src)))
+
+                counter = [0]
+                for _t, frag in (hdata.get("chapters") or []):
+                    _render_html(b, frag, _lk, meta, counter)
+                meta["mode"] = "word-html"
+                if meta["chars"] > 0:
+                    return True
+        meta["error"] = err or herr or "转换失败"
+        return False
+
+    # 转出的 EPUB 已保留插图与原位置，用图文解析路径
+    ok, e2 = _load_epub(out, b, meta)
+    if ok:
+        meta["mode"] = "calibre-epub"
+        return True
+    # 回退纯文本
+    text, terr = core.read_epub_text(out)
+    if text is None:
+        meta["error"] = terr or e2 or "EPUB 读取失败"
+        return False
+    b.text(text)
+    meta["chars"] = len(text)
+    meta["mode"] = "calibre-epub-text"
+    meta["warnings"].append(e2 or "插图不可用")
+    return True

@@ -1,0 +1,567 @@
+# -*- coding: utf-8 -*-
+"""墨香电子书转换工坊 - 任务队列引擎。
+
+职责：任务模型、按完整路径去重、目标文件冲突判定、加密 PDF 入队检测、
+队列状态持久化、单任务并发的串行执行器、暂停/继续/停止/取消、失败项重试。
+
+本模块不依赖任何图形界面代码，可独立做功能验证。所有状态与输出文件
+均写入 D 盘既有工作区，不写入其它位置。
+"""
+from __future__ import annotations
+
+import os
+import re
+import json
+import time
+import threading
+import traceback
+from pathlib import Path
+from dataclasses import dataclass, field, asdict
+from typing import Callable, Optional
+
+import moxiang_core as core
+
+# ---------------------------------------------------------------------------
+# 路径：所有输出与状态文件一律写入 D 盘既有工作区
+# ---------------------------------------------------------------------------
+WORKSPACE = Path(r"D:\墨香电子书转换工坊工作区")
+if not WORKSPACE.is_dir():
+    WORKSPACE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "墨香电子书转换工坊"
+DATA_DIR = WORKSPACE / "output" / "应用数据"
+QUEUE_FILE = DATA_DIR / "queue_state.json"
+SETTINGS_FILE = DATA_DIR / "settings.json"
+DEFAULT_OUT_DIR = WORKSPACE / "output" / "转换输出"
+
+STATUS_TEXT = {
+    "pending": "待处理",
+    "running": "正在处理",
+    "done": "已完成",
+    "failed": "失败",
+    "skipped": "已跳过",
+    "cancelled": "已取消",
+    "encrypted": "需要密码",
+}
+FORMAT_TEXT = {"txt": "TXT", "epub": "EPUB", "pdf": "PDF"}
+KIND_TEXT = {"convert": "转换", "merge": "TXT 合并"}
+
+DEFAULT_SETTINGS = {
+    "out_dir": str(DEFAULT_OUT_DIR),
+    "format": "txt",
+    "speech": True,
+    "font_scale": 1.0,
+    "recursive": True,
+}
+
+
+def _atomic_json(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_settings():
+    s = dict(DEFAULT_SETTINGS)
+    try:
+        if SETTINGS_FILE.is_file():
+            s.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+    except Exception:
+        pass
+    return s
+
+
+def save_settings(s):
+    try:
+        _atomic_json(SETTINGS_FILE, s)
+    except Exception:
+        pass
+
+
+def probe_encrypted_pdf(path) -> bool:
+    """入队时检测 PDF 是否需要密码。检测失败按未加密处理，不阻塞入队。"""
+    if str(path).lower().endswith(".pdf"):
+        try:
+            import fitz
+            doc = fitz.open(str(path))
+            need = bool(doc.needs_pass)
+            doc.close()
+            return need
+        except Exception:
+            return False
+    return False
+
+
+def safe_stem(name: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]', "_", name)
+
+
+# ---------------------------------------------------------------------------
+# 任务模型
+# ---------------------------------------------------------------------------
+@dataclass
+class Task:
+    tid: int
+    source: str
+    fmt: str = "txt"
+    kind: str = "convert"
+    status: str = "pending"
+    output: str = ""
+    error: str = ""
+    needs_pass: bool = False
+    out_name: str = ""
+    title: str = ""
+    added_at: float = field(default_factory=time.time)
+    finished_at: float = 0.0
+
+    def to_dict(self):
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(d):
+        valid = set(Task.__dataclass_fields__)
+        return Task(**{k: v for k, v in d.items() if k in valid})
+
+    def label(self, index: int) -> str:
+        name = Path(self.source).name if self.kind == "convert" else (self.title or Path(self.source).name)
+        return "%03d  %s  ｜ %s ｜ %s" % (
+            index, name, FORMAT_TEXT.get(self.fmt, self.fmt.upper()),
+            STATUS_TEXT.get(self.status, self.status))
+
+
+# ---------------------------------------------------------------------------
+# 队列管理
+# ---------------------------------------------------------------------------
+class QueueManager:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.tasks: list[Task] = []
+        self.batch_mode = "转换文件"
+        self._seq = 0
+        self.settings = load_settings()
+        self._restore()
+
+    # ---------- 持久化 ----------
+    def _restore(self):
+        try:
+            if QUEUE_FILE.is_file():
+                d = json.loads(QUEUE_FILE.read_text(encoding="utf-8"))
+                self.tasks = [Task.from_dict(x) for x in d.get("tasks", [])]
+                mode = d.get("batch_mode", "转换文件")
+                # 旧版把单文件/批量分成两个模式；现在统一为「转换文件」。
+                self.batch_mode = ("转换文件" if mode in ("单文件转换", "批量转换")
+                                   else mode)
+                self._seq = int(d.get("seq", 0))
+                # 上次退出时正在处理的任务恢复为待处理，保证未完成任务清单不丢
+                for t in self.tasks:
+                    if t.status == "running":
+                        t.status = "pending"
+        except Exception:
+            self.tasks = []
+        if not self.tasks:
+            self._seq = 0
+
+    def save(self):
+        with self.lock:
+            data = {"tasks": [t.to_dict() for t in self.tasks],
+                    "batch_mode": self.batch_mode, "seq": self._seq}
+        try:
+            _atomic_json(QUEUE_FILE, data)
+        except Exception:
+            pass
+
+    def set_batch_mode(self, mode: str):
+        with self.lock:
+            self.batch_mode = mode
+            self.tasks = []
+            self._seq = 0
+        self.save()
+
+    # ---------- 添加 ----------
+    @staticmethod
+    def _expand(paths, recursive: bool = True):
+        """把文件夹展开为支持格式的电子书文件；文件原样保留。"""
+        out = []
+        for p in paths:
+            p = Path(str(p))
+            if p.is_dir():
+                out.extend(core.discover_books(p, recursive=recursive))
+            elif p.is_file():
+                out.append(p)
+        return out
+
+    def add_paths(self, paths, fmt: Optional[str] = None,
+                  kind: str = "convert", title: str = "",
+                  recursive: bool = True) -> dict:
+        """追加到队列末尾，按完整路径去重。返回统计供界面提示。"""
+        fmt = fmt or self.settings.get("format", "txt")
+        # TXT 合并以「文件夹」为任务单位：合并函数本身接收目录并递归读取，
+        # 不能先用 _expand 把目录展开成单本书，否则每条任务只剩一个 TXT。
+        files = (self._expand(paths, recursive=recursive) if kind == "convert"
+                 else [Path(str(p)) if Path(str(p)).is_dir() else Path(str(p)).parent
+                       for p in paths])
+        added, dup, unsupported, encrypted = [], 0, 0, []
+        with self.lock:
+            existing = {os.path.normcase(os.path.abspath(t.source)) for t in self.tasks}
+            for p in files:
+                key = os.path.normcase(os.path.abspath(str(p)))
+                if key in existing:
+                    dup += 1
+                    continue
+                if kind == "convert" and p.suffix.lower() not in core.INPUT_EXTS:
+                    unsupported += 1
+                    continue
+                existing.add(key)
+                self._seq += 1
+                need = probe_encrypted_pdf(p) if kind == "convert" else False
+                t = Task(tid=self._seq, source=str(p), fmt=fmt, kind=kind,
+                         status="encrypted" if need else "pending",
+                         needs_pass=need,
+                         title=title or (p.name if kind == "merge" else ""))
+                # 同一队列中同名不同格式的文件，预先区分输出名，避免互相覆盖
+                if kind == "convert":
+                    taken = {safe_stem(x.out_name or Path(x.source).stem) + "." + x.fmt
+                             for x in self.tasks if x.kind == "convert"}
+                    if safe_stem(p.stem) + "." + fmt in taken:
+                        t.out_name = p.stem + "_" + p.suffix.lstrip(".").lower()
+                self.tasks.append(t)
+                added.append(t)
+                if need:
+                    encrypted.append(t)
+        self.save()
+        return {"added": added, "duplicate": dup,
+                "unsupported": unsupported, "encrypted": encrypted}
+
+    # ---------- 查询与修改 ----------
+    def snapshot(self):
+        with self.lock:
+            return list(self.tasks)
+
+    def get(self, index: int) -> Optional[Task]:
+        with self.lock:
+            return self.tasks[index] if 0 <= index < len(self.tasks) else None
+
+    def count(self):
+        with self.lock:
+            return len(self.tasks)
+
+    def stats(self):
+        with self.lock:
+            d = {k: 0 for k in STATUS_TEXT}
+            for t in self.tasks:
+                d[t.status] = d.get(t.status, 0) + 1
+        return d
+
+    def set_format(self, indices, fmt: str):
+        """仅修改指定任务的格式，不改变新建任务使用的默认格式。"""
+        with self.lock:
+            for i in indices:
+                if 0 <= i < len(self.tasks):
+                    self.tasks[i].fmt = fmt
+        self.save()
+
+    def set_all_format(self, fmt: str):
+        """仅修改整条队列的格式，不改变新建任务使用的默认格式。"""
+        with self.lock:
+            for t in self.tasks:
+                t.fmt = fmt
+        self.save()
+
+    def remove(self, indices):
+        with self.lock:
+            for i in sorted(set(indices), reverse=True):
+                if 0 <= i < len(self.tasks) and self.tasks[i].status != "running":
+                    self.tasks.pop(i)
+        self.save()
+
+    def clear(self):
+        with self.lock:
+            self.tasks = []
+            self._seq = 0
+        self.save()
+
+    def set_out_dir(self, path):
+        self.settings["out_dir"] = str(path)
+        save_settings(self.settings)
+
+    def out_dir(self) -> Path:
+        p = Path(self.settings.get("out_dir") or DEFAULT_OUT_DIR)
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        return p
+
+    # ---------- 输出目标 ----------
+    def targets_for(self, t: Task):
+        """返回该任务预计写入的输出文件列表（用于冲突判定）。"""
+        out = self.out_dir()
+        if t.kind == "merge":
+            base = safe_stem(t.title or Path(t.source).name)
+            return [out / (base + "_合并.txt"), out / (base + "_合并.epub")]
+        base = safe_stem(t.out_name or Path(t.source).stem)
+        return [out / (base + "." + t.fmt)]
+
+    def conflict_targets(self, t: Task):
+        return [p for p in self.targets_for(t) if p.exists()]
+
+    def make_rename(self, t: Task):
+        """生成不冲突的输出名，写入 out_name / title。"""
+        out = self.out_dir()
+        if t.kind == "merge":
+            base = t.title or Path(t.source).name
+            n = 1
+            while (out / (safe_stem(base + "_%d" % n) + "_合并.txt")).exists():
+                n += 1
+            t.title = base + "_%d" % n
+        else:
+            base = t.out_name or Path(t.source).stem
+            n = 1
+            while (out / (safe_stem(base + "_%d" % n) + "." + t.fmt)).exists():
+                n += 1
+            t.out_name = base + "_%d" % n
+
+
+# ---------------------------------------------------------------------------
+# 串行执行器
+# ---------------------------------------------------------------------------
+class QueueExecutor:
+    """同一时刻只执行一条任务；执行期间追加的任务排列在末尾并继续被调度。"""
+
+    def __init__(self, manager: QueueManager, emit: Callable,
+                 request_conflict: Callable, perf_provider: Optional[Callable] = None):
+        self.m = manager
+        self.emit = emit                      # emit(kind, **payload) → 主线程队列
+        self.request_conflict = request_conflict
+        self.perf_provider = perf_provider
+        self.lock = threading.RLock()
+        self.thread: Optional[threading.Thread] = None
+        self.running = False
+        self.pause_ctrl: Optional[core.PauseController] = None
+        self._stop_all = threading.Event()
+        self.conflict_policy: Optional[str] = None
+        self.cursor = 0
+        self.retry_tids: Optional[set] = None
+        self.success = 0
+        self.failed = 0
+        self._processed = 0
+
+    # ---------- 生命周期 ----------
+    def start(self, retry_only: bool = False) -> bool:
+        with self.lock:
+            if self.running:
+                return False
+            self.running = True
+            self._stop_all.clear()
+            self.conflict_policy = None
+            self.success = self.failed = self._processed = 0
+            # 重试时只跑本次标记的失败任务；执行中新追加的任务不参与。
+            self.retry_tids = None
+            if retry_only:
+                failed = [t for t in self.m.tasks if t.status == "failed"]
+                self.retry_tids = {t.tid for t in failed}
+                for t in failed:
+                    t.status = "pending"
+                    t.error = ""
+                ready = [i for i, t in enumerate(self.m.tasks)
+                         if t.tid in self.retry_tids]
+                self.cursor = min(ready) if ready else 0
+            else:
+                ready = [i for i, t in enumerate(self.m.tasks)
+                         if t.status in ("pending", "encrypted")]
+                self.cursor = min(ready) if ready else 0
+            self.m.save()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        return True
+
+    def pause(self):
+        pc = self.pause_ctrl
+        if pc and not pc.paused:
+            pc.pause()
+
+    def resume(self):
+        pc = self.pause_ctrl
+        if pc and pc.paused:
+            pc.resume()
+
+    @property
+    def paused(self):
+        pc = self.pause_ctrl
+        return bool(pc and pc.paused)
+
+    def stop(self):
+        """停止当前任务，并取消全部尚未开始的任务（含需要密码的任务）。"""
+        self._stop_all.set()
+        pc = self.pause_ctrl
+        if pc:
+            pc.request_stop()
+        with self.m.lock:
+            for t in self.m.tasks:
+                if t.status in ("pending", "encrypted"):
+                    t.status = "cancelled"
+        self.m.save()
+
+    def cancel_pending(self):
+        """仅取消尚未开始的任务，当前任务继续执行。"""
+        with self.m.lock:
+            for t in self.m.tasks:
+                if t.status in ("pending", "encrypted"):
+                    t.status = "cancelled"
+        self.m.save()
+
+    def shutdown(self):
+        """关闭程序：中断当前任务，但保留未开始任务供下次恢复。"""
+        self._stop_all.set()
+        pc = self.pause_ctrl
+        if pc:
+            pc.request_stop()
+        self.m.save()
+
+    # ---------- 调度 ----------
+    def _next(self):
+        with self.m.lock:
+            tasks = self.m.tasks
+            i = self.cursor
+            while i < len(tasks):
+                # 「需要密码」也进入调度，执行时标记为失败并提示，不阻塞后续任务
+                if tasks[i].status in ("pending", "encrypted"):
+                    if (self.retry_tids is not None
+                            and tasks[i].tid not in self.retry_tids):
+                        i += 1
+                        continue
+                    self.cursor = i + 1
+                    return i, tasks[i]
+                i += 1
+            self.cursor = i
+            return -1, None
+
+    def _run(self):
+        try:
+            while not self._stop_all.is_set():
+                idx, t = self._next()
+                if t is None:
+                    break
+                self._execute(idx, t)
+        except Exception:
+            self.emit("log", text="[错误] 队列执行异常：" + traceback.format_exc())
+        finally:
+            with self.lock:
+                self.running = False
+                self.pause_ctrl = None
+            self.m.save()
+            self.emit("queue_done", success=self.success, failed=self.failed,
+                      out_dir=str(self.m.out_dir()), stopped=self._stop_all.is_set())
+
+    # ---------- 单条执行 ----------
+    def _execute(self, idx: int, t: Task):
+        # 加密 PDF：不解密、不阻塞队列
+        if t.needs_pass or t.status == "encrypted":
+            t.status = "failed"
+            t.error = "文件已加密，需要密码"
+            t.finished_at = time.time()
+            self.failed += 1
+            self.m.save()
+            self.emit("task_done", index=idx, task=t, next_task=None)
+            return
+
+        decision = self._resolve_conflict(t)
+        if decision == "skip":
+            t.status = "skipped"
+            t.output = ""
+            t.finished_at = time.time()
+            self.m.save()
+            self.emit("task_done", index=idx, task=t, next_task=None)
+            return
+        if decision == "rename":
+            self.m.make_rename(t)
+            self.m.save()
+
+        t.status = "running"
+        t.error = ""
+        self.m.save()
+        self.emit("task_begin", index=idx, task=t)
+
+        pc = core.PauseController()
+        self.pause_ctrl = pc
+        out_dir = str(self.m.out_dir())
+        try:
+            workers, threads = (self.perf_provider() if self.perf_provider
+                                else (None, None))
+        except Exception:
+            workers, threads = None, None
+        recursive = bool(self.m.settings.get("recursive", True))
+        try:
+            if t.kind == "merge":
+                res = core.merge_txts(t.source, out_dir, title=t.title or None,
+                                      progress=self._progress, pause_ctrl=pc,
+                                      recursive=recursive)
+                output = res.txt_output or res.epub_output
+                if not output:
+                    raise RuntimeError("; ".join(res.warnings or []) or "未生成输出文件")
+            else:
+                res = core.convert(t.source, out_dir, t.fmt, True,
+                                   progress=self._progress,
+                                   pause_ctrl=pc,
+                                   out_name=t.out_name or None,
+                                   keep_images=(t.fmt == "epub"),
+                                   workers=workers, threads=threads)
+                output = res.output
+                if not output:
+                    raise RuntimeError("; ".join(res.warnings or []) or "未生成输出文件")
+            t.status = "done"
+            t.output = output
+            t.finished_at = time.time()
+            self.success += 1
+        except core.TaskStopped:
+            t.status = "cancelled"
+            t.output = ""
+            t.error = "任务已停止"
+        except Exception as e:
+            t.status = "failed"
+            t.output = ""
+            t.error = str(e)
+            self.failed += 1
+            self.emit("log", text="[失败] %s：%s" % (Path(t.source).name, e))
+        finally:
+            self.pause_ctrl = None
+            t.finished_at = time.time()
+            self.m.save()
+
+        next_index, next_task = self._peek_next()
+        self.emit("task_done", index=idx, task=t,
+                  next_index=next_index, next_task=next_task)
+
+    def _peek_next(self):
+        with self.m.lock:
+            i = self.cursor
+            while i < len(self.m.tasks):
+                t = self.m.tasks[i]
+                if t.status in ("pending", "encrypted"):
+                    if (self.retry_tids is not None
+                            and t.tid not in self.retry_tids):
+                        i += 1
+                        continue
+                    return i, t
+                i += 1
+        return -1, None
+
+    def _progress(self, msg, ratio, stats=None):
+        self.emit("progress", msg=msg, ratio=ratio, stats=stats)
+
+    # ---------- 冲突 ----------
+    def _resolve_conflict(self, t: Task) -> str:
+        conflicts = self.m.conflict_targets(t)
+        if not conflicts:
+            return "overwrite"
+        if self.conflict_policy:
+            return self.conflict_policy
+        ev = threading.Event()
+        box = {"decision": "skip", "apply_all": True}
+        self.emit("conflict", task=t, targets=conflicts, event=ev, box=box)
+        # 由主线程弹出一次提示；超时按跳过处理，避免队列永久阻塞
+        if not ev.wait(300):
+            return "skip"
+        decision = box.get("decision", "skip")
+        if box.get("apply_all"):
+            self.conflict_policy = decision
+        return decision

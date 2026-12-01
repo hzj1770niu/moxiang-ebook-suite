@@ -1,0 +1,85 @@
+﻿墨香电子书转换工坊  用户许可协议
+
+一、关于本软件
+本软件（墨香电子书转换工坊）是一款电子书格式转换与识别工具，由「站在树上的牛」
+个人制作，免费公开供个人学习与使用。作者为使自己已拥有的电子书在手机、电子书
+阅读器、听书机等各类便携设备上获得更好的兼容环境并实现 OCR 文字识别而开发本工具；
+它输出 TXT 纯文本、保留插图的 EPUB 电子书与 PDF 文档，供带走使用，并不用于在
+电脑上直接阅读。若要在电脑上直接阅读自己现有的各种电子书，请使用另一款独立的
+「电子书阅读器」（其用途、功能与开源清单见随软件分发的
+《电子书阅读器_功能介绍与开源声明.txt》，两者的介绍不可混用）。
+本软件不得用于任何商业用途，包括但不限于商业销售、企业批量部署、
+有偿提供服务或以本软件及其衍生作品谋取利益。
+
+二、本软件采用的开源项目
+本软件基于以下开源项目构建，特此致谢。各项目版权与许可归其原作者所有；
+下列许可证信息依据随程序分发的各组件元数据（dist-info / METADATA）核对。
+
+【运行环境】
+  Python 3.13.1                     —— PSF License Agreement
+  pywin32 / pypiwin32               —— PSF License
+  comtypes                          —— MIT
+
+【PDF 解析、文字层提取与版面分析】
+  PyMuPDF (fitz) 2.2                —— GNU AGPL 3.0（或 Artifex 商业许可）
+  pymupdf4llm / pymupdf_layout 2.2  —— GNU AGPL 3.0
+  ReportLab 5.1.2                   —— BSD 许可
+
+【OCR 识别与推理引擎】
+  RapidOCR 3.10.0                   —— Apache 2.0
+  rapidocr_onnxruntime 1.2.3        —— Apache 2.0
+  PP-OCRv6 识别与检测模型（PaddleOCR 项目）—— Apache 2.0
+  ONNX Runtime 1.32.0               —— MIT
+  OpenCV (opencv-python) 5.1.0.95   —— Apache 2.0
+  NumPy 2.5.5                       —— BSD 3-Clause 等
+  Shapely 2.2.0                     —— BSD 3-Clause
+  pyclipper 1.4.0                   —— MIT
+  NetworkX 3.7                      —— BSD 3-Clause
+  PyYAML 6.0.4                      —— MIT
+  OmegaConf 2.4.0                   —— BSD 3-Clause
+  FlatBuffers 25.12.19              —— Apache 2.0
+  Protocol Buffers 7.36.2           —— BSD 3-Clause
+  colorlog 6.12.0                   —— MIT
+  tqdm 4.70.1                       —— MPL 2.0 / MIT
+
+【EPUB 生成与电子书格式转换】
+  EbookLib 0.21                     —— GNU AGPL 3.0 或更高版本
+  Calibre（内置转换组件）          —— GNU GPL 3.0
+
+【编码识别、HTML 与文档解析】
+  charset_normalizer 3.5.3          —— MIT
+  Beautiful Soup 4 4.15.0           —— MIT
+  soupsieve 4.1.3                   —— MIT
+  lxml 6.2.0                        —— BSD 3-Clause
+  Pillow 13.0.0                     —— HPND / MIT-CMU
+
+【语音播报与读屏无障碍】
+  pyttsx3 2.99                      —— MPL 2.0
+  NVDA Controller Client            —— GNU LGPL 3.0（NVAccess）
+
+【其他依赖】
+  psutil 7.2.2                      —— BSD 3-Clause
+  requests 2.34.2                   —— Apache 2.0
+  certifi 2026.11.20                —— MPL 2.0
+  idna 3.20                         —— BSD 3-Clause
+  urllib3 2.8.0                     —— MIT
+  packaging 26.4                    —— Apache 2.0 / BSD 2-Clause
+  tabulate 0.10.0                   —— MIT
+  six 1.17.0                        —— MIT
+  typing_extensions 4.16.0          —— PSF 2.0
+
+上述开源组件的完整许可证文本随对应组件一同分发，可在本软件安装目录下的
+Python313\Lib\site-packages 与 rapidocr_v6 目录中各组件的 *.dist-info 目录内查阅。
+
+三、使用声明
+1. 本软件按「现状」提供，不做任何明示或暗示的担保，包括但不限于对适销性、
+   特定用途适用性及不侵权的担保。
+2. 使用者因使用本软件产生的任何数据损失、转换结果偏差或其他后果，由使用者自行承担。
+3. 允许个人免费使用、复制和传播本软件，但须保留本许可协议及上述开源声明，
+   且不得用于商业用途。
+4. 本软件依赖的第三方开源组件各自遵循其原始许可证，使用者应同时遵守相应条款。
+   其中 PyMuPDF、pymupdf4llm、pymupdf_layout 与 EbookLib 采用 AGPL 3.0，
+   Calibre 采用 GPL 3.0；相应地，修改或分发这些组件时应遵守其许可条款。
+
+四、接受条款
+安装即表示您已阅读、理解并同意以上全部条款。若您不同意，请勿安装本软件。
