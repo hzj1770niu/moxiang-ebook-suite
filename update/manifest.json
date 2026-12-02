@@ -10,12 +10,15 @@
         "version": "1.1.8",
         "date": "2026-12-02",
         "file": "电子书阅读器_安装包_v1.1.8.exe",
-        "url": "",
-        "size": 0,
-        "sha256": "",
-        "pending": true,
-        "pending_note": "该版本安装包尚未上传，暂不提供在线下载。",
-        "mirrors": []
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe",
+        "size": 464346909,
+        "sha256": "30ff3ba5f95886f52c85d296a115eab48098d7df6d83e816d6db4766451c7a66",
+        "pending": false,
+        "mirrors": [
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe",
+          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe"
+        ]
       },
       "releases": [
         {
