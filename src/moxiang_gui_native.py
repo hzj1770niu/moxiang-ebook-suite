@@ -870,12 +870,13 @@ class NativeApp:
                 notify_a11y(hwnd, EVENT_OBJECT_STATECHANGE)
                 return 0
             if msg == win32con.WM_DESTROY:
+                # 保存队列等清理异常也不能挡住 WM_QUIT，否则进程残留后台
                 try:
                     u32.KillTimer(hwnd, 1)
                     u32.KillTimer(hwnd, 2)
+                    self._on_close()
                 except Exception:
-                    pass
-                self._on_close()
+                    self._crash_log(traceback.format_exc())
                 win32gui.PostQuitMessage(0)
                 return 0
         except Exception:
@@ -1729,18 +1730,29 @@ def main():
         r = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
         if r in (0, -1):
             break
+        # Alt+F4 是系统级关闭快捷键，必须在菜单模式判断之前处理：菜单模式
+        # 的嵌套消息循环会吞掉 F4。显式投递 WM_CLOSE 走与「文件 → 退出」
+        # 相同的清理路径（保存队列、取消未开始任务、释放资源）。
+        if (msg.message == win32con.WM_SYSKEYDOWN
+                and msg.wParam == win32con.VK_F4
+                and (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+            win32gui.PostMessage(app.hwnd, win32con.WM_CLOSE, 0, 0)
+            continue
         # 菜单模式：跳过对话框管理器，由系统菜单处理方向键、回车与 Esc。
         # 除窗口过程记录的标志外，再按系统线程状态判定，避免标志残留或漏收。
         if app._menu_active or in_menu_mode(app.hwnd):
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
             continue
-        # Alt 或 F10 激活标准菜单栏：由 Windows 处理助记符、方向键、Esc
+        # Alt / F10 交给系统默认窗口过程：DefWindowProc 自行激活标准菜单栏
+        # 并维护 Alt 键状态，Alt+F4 才能由系统生成 SC_CLOSE 正常退出。
+        # 跳过 IsDialogMessageW（会消费该消息），不再手动注入 SC_KEYMENU。
         if ((msg.message == win32con.WM_SYSKEYDOWN
              and msg.wParam == win32con.VK_MENU)
                 or (msg.message == win32con.WM_KEYDOWN
                     and msg.wParam == win32con.VK_F10)):
-            win32gui.PostMessage(app.hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0)
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
             continue
         if (msg.message == win32con.WM_KEYDOWN
                 and msg.wParam == win32con.VK_F1):

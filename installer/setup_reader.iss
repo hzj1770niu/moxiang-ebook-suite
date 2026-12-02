@@ -3,7 +3,7 @@
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.1.3"
+#define MyAppVersion "1.1.8"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 
@@ -50,14 +50,55 @@ Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_�
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_软件简介_录音稿.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
 
-[Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_reader.py"""; WorkingDir: "{app}\src"; Comment: "电子书阅读器"; IconFilename: "{app}\src\ebook_reader.ico"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_reader.py"""; WorkingDir: "{app}\src"; Comment: "电子书阅读器"; IconFilename: "{app}\src\ebook_reader.ico"; Tasks: desktopicon
+
+
+[UninstallDelete]
+Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"
+Type: files; Name: "{group}\{#MyAppName}.lnk"
+; 历史版本曾使用「墨香电子书阅读器」作为快捷方式名，一并清理避免残留双图标
+Type: files; Name: "{autodesktop}\墨香电子书阅读器.lnk"
+Type: files; Name: "{group}\墨香电子书阅读器.lnk"
+Type: dirifempty; Name: "{group}"
 
 [Run]
 Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_reader.py"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
 
 [Code]
+procedure CreateShortcutSafe(LnkPath, Target, Params, WorkDir, IconPath: String);
+var
+  WshShell: Variant;
+  lnk: Variant;
+begin
+  if FileExists(LnkPath) then Exit;
+  try
+    WshShell := CreateOleObject('WScript.Shell');
+    lnk := WshShell.CreateShortcut(LnkPath);
+    lnk.TargetPath := Target;
+    lnk.Arguments := Params;
+    lnk.WorkingDirectory := WorkDir;
+    if IconPath <> '' then lnk.IconLocation := IconPath;
+    lnk.Save;
+  except
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Target, Params, WorkDir, IconPath: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Target := ExpandConstant('{app}\Python313\pythonw.exe');
+  Params := '"' + ExpandConstant('{app}\src\moxiang_reader.py') + '"';
+  WorkDir := ExpandConstant('{app}\src');
+  IconPath := ExpandConstant('{app}\src\ebook_reader.ico');
+  CreateShortcutSafe(ExpandConstant('{group}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+  if WizardIsTaskSelected('desktopicon') then
+    CreateShortcutSafe(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+  { 图标名统一为「电子书阅读器」：清除历史遗留的「墨香电子书阅读器」快捷方式 }
+  DeleteFile(ExpandConstant('{autodesktop}\墨香电子书阅读器.lnk'));
+  DeleteFile(ExpandConstant('{group}\墨香电子书阅读器.lnk'));
+end;
+
 const
   SND_ASYNC     = $0001;
   SND_NODEFAULT = $0002;

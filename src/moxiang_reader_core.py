@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""墨香电子书阅读器 - 内容解析与 RTF 排版核心
+"""电子书阅读器 - 内容解析与 RTF 排版核心
 
 独立模块，只复用 moxiang_core 已验证的解析/识别方案：
 - PDF 文字层：extract_pdf_text_layer（逐页、版面分栏排序，不漏字）

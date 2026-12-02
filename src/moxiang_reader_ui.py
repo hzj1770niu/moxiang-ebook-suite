@@ -21,6 +21,9 @@ u32 = ctypes.windll.user32
 u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
                              wintypes.WPARAM, wintypes.LPARAM]
 u32.SendMessageW.restype = ctypes.c_ssize_t
+# 64 位下 HWND 是指针宽度，不声明会被截断成 32 位导致 SetFocus 静默失败
+u32.SetFocus.argtypes = [wintypes.HWND]
+u32.SetFocus.restype = wintypes.HWND
 
 # 列表连选/全选/删除后主动通知读屏，否则用户只能听到状态栏的条数，
 # 不知道具体选中了哪些条目。

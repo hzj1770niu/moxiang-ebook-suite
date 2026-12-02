@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -421,6 +421,24 @@ def crop_image_region(img, box, max_px=1400):
 # ---------------------------------------------------------------------------
 # 版面分析：消除串栏/串版，按真实阅读顺序输出
 # ---------------------------------------------------------------------------
+def _looks_like_false_columns(lines, starts, w, full_width_ratio=0.62):
+    """判断 x0 聚类出的多个「栏起点」是否其实来自通栏行或同行碎片。
+
+    真实分栏时，栏内正文行的右边缘不会越过下一栏起点；若存在「非通栏」
+    的行左边缘在起点左侧、右边缘却越过起点，说明这些起点只是同一行内的
+    不同缩进/碎片，按它们分栏会把一行拆到两栏里（串栏）。通栏标题、
+    跨栏图片本就允许跨越所有起点，不计入。
+    """
+    band = w * 0.02
+    for ln in lines:
+        if ln[2] - ln[0] > w * full_width_ratio:
+            continue
+        for s in starts[1:]:
+            if ln[0] < s - band and ln[2] > s + band:
+                return True
+    return False
+
+
 def _find_column_gaps(lines, width, min_gap_ratio=0.02, valley_ratio=0.42):
     """
     用 X 轴覆盖投影找栏间隙，返回间隙区间列表 [(x0,x1), ...]。
@@ -467,7 +485,7 @@ def _find_column_gaps(lines, width, min_gap_ratio=0.02, valley_ratio=0.42):
         if not filtered or s - filtered[-1] > w * 0.10:
             filtered.append(s)
     starts = filtered
-    if len(starts) >= 2:
+    if len(starts) >= 2 and not _looks_like_false_columns(lines, starts, w):
         # 栏间隙 = 相邻起点中点附近的边界
         band = w * 0.012
         for i in range(len(starts) - 1):
@@ -542,6 +560,53 @@ def _find_column_gaps(lines, width, min_gap_ratio=0.02, valley_ratio=0.42):
                 if max(occ[l:r]) >= peak * 0.45 and occ[gi] <= peak * valley_ratio:
                     final.append(g)   # 窄但真实的分界线
     return final
+
+
+def _join_fragments(parts):
+    """拼接同一视觉行的 OCR 碎片。
+
+    相邻两片若都是 ASCII 字母/数字收尾与开头，补一个空格，避免 OCR 把
+    "Hello" + "world" 直接粘成 "Helloworld"；中文之间、中英之间保持原样，
+    不插入多余空格。
+    """
+    out = ""
+    for raw in parts:
+        t = (raw or "").strip()
+        if not t:
+            continue
+        if out:
+            a, b = out[-1], t[0]
+            if (a.isascii() and b.isascii() and not a.isspace() and
+                    not b.isspace() and (a.isalnum() or b.isalnum())):
+                out += " "
+        out += t
+    return out
+
+
+def _merge_visual_lines(lines, y_tol, max_x_gap):
+    """单栏/无分栏时，把同一视觉行中 X 上相邻的 OCR 碎片拼成一行。
+
+    只合并 X 上紧邻的碎片（间距 <= max_x_gap），避免把「误判为单栏」的
+    左右栏同一 Y 的两段文字拼到一行造成串栏。排序仍按 (Y, X)。
+    """
+    col = sorted(lines, key=lambda l: (l[1], l[0]))
+    out, buf, last_y = [], [], None
+
+    def flush():
+        if buf:
+            buf.sort(key=lambda l: l[0])
+            out.append(_join_fragments([b[4] for b in buf]))
+
+    for ln in col:
+        cy = (ln[1] + ln[3]) / 2
+        if (last_y is not None and abs(cy - last_y) <= y_tol and buf and
+                ln[0] - buf[-1][2] <= max_x_gap):
+            buf.append(ln)
+        else:
+            flush()
+            buf, last_y = [ln], cy
+    flush()
+    return out
 
 
 def _line_center(ln):
@@ -631,7 +696,9 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
         t = text.strip()
         is_top = y0 < h * 0.02
         is_bottom = y0 > h * 0.965
-        tiny = (y1 - y0) < h * 0.012
+        # 用「行高中位数」而非整页高度判定极窄行：扫描页页高很大时，
+        # h*0.012 会远大于真实页眉/页码的行高，导致它们完全漏过滤。
+        tiny = (y1 - y0) < med_h * 0.72
         ui_hit = any(u in t for u in ui_words) and len(t) <= 12
         if (is_top or is_bottom) and tiny and (ui_hit or len(t) <= 6):
             continue
@@ -652,7 +719,7 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     if sep_gaps:
         gaps = sep_gaps
     if not gaps:
-        return [ln[4] for ln in sorted(body, key=lambda l: (round(l[1] / y_tol), l[0]))]
+        return _merge_visual_lines(body, y_tol, max(12.0, med_h * 1.35))
 
     bounds = []
     cur = 0
@@ -664,7 +731,7 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     if w - cur > w * 0.05:
         bounds.append((cur, w))
     if len(bounds) < 2:
-        return [ln[4] for ln in sorted(body, key=lambda l: (round(l[1] / y_tol), l[0]))]
+        return _merge_visual_lines(body, y_tol, max(12.0, med_h * 1.35))
 
     # --- 3. 分配行到栏 ---
     columns = [[] for _ in bounds]
@@ -695,18 +762,22 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     def sort_column(col):
         col = sorted(col, key=lambda l: (l[1], l[0]))
         out, buf, last_y = [], [], None
+        x_gap = max(12.0, med_h * 1.35)
         for ln in col:
             cy = (ln[1] + ln[3]) / 2
-            if last_y is not None and abs(cy - last_y) <= y_tol:
+            # 同一视觉行还要求 X 上紧邻，避免把并排的多个信息块
+            # （如页脚几个办事处的电话）硬拼成一长串。
+            near = bool(buf) and ln[0] - buf[-1][2] <= x_gap
+            if last_y is not None and abs(cy - last_y) <= y_tol and near:
                 buf.append(ln)
             else:
                 if buf:
                     buf.sort(key=lambda l: l[0])
-                    out.append({"y": last_y, "text": "".join(b[4] for b in buf)})
+                    out.append({"y": last_y, "text": _join_fragments([b[4] for b in buf])})
                 buf, last_y = [ln], cy
         if buf:
             buf.sort(key=lambda l: l[0])
-            out.append({"y": last_y, "text": "".join(b[4] for b in buf)})
+            out.append({"y": last_y, "text": _join_fragments([b[4] for b in buf])})
         return out
 
     col_items = [sort_column(c) for c in columns]

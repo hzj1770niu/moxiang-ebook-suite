@@ -1,15 +1,15 @@
 {
   "schema": 1,
-  "updated": "2026-12-01",
+  "updated": "2026-12-02",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.1.3",
-        "date": "2026-12-01",
-        "file": "电子书阅读器_安装包_v1.1.3.exe",
+        "version": "1.1.8",
+        "date": "2026-12-02",
+        "file": "电子书阅读器_安装包_v1.1.8.exe",
         "url": "",
         "size": 0,
         "sha256": "",
@@ -18,6 +18,16 @@
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.1.8",
+          "date": "2026-12-02",
+          "notes": [
+            "修复主界面按 Alt+F4 无法退出：消息循环原先吞掉 Alt 键按下消息并手动注入 SC_KEYMENU，系统漏记 Alt 状态、F4 被菜单模式吞掉。现改为 Alt / F10 交给系统默认窗口过程处理，并显式捕获 Alt+F4 投递 WM_CLOSE，走与「文件 → 退出」相同的清理路径。",
+            "加固退出清理：WM_DESTROY 中任一清理步骤异常也不再挡住 WM_QUIT，避免窗口已关闭但进程残留在后台。",
+            "统一图标名称：桌面与开始菜单快捷方式统一为「电子书阅读器」，安装时自动清除历史遗留的「墨香电子书阅读器」图标，不再出现两个名字。",
+            "转换工坊主界面同步修复 Alt+F4 并加固退出清理。"
+          ]
+        },
         {
           "version": "1.1.3",
           "date": "2026-12-01",
@@ -50,9 +60,9 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.3",
-        "date": "2026-12-01",
-        "file": "墨香电子书转换工坊_安装包_v2.0.3.exe",
+        "version": "2.0.4",
+        "date": "2026-12-02",
+        "file": "墨香电子书转换工坊_安装包_v2.0.4.exe",
         "url": "",
         "size": 0,
         "sha256": "",
@@ -61,6 +71,14 @@
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "2.0.4",
+          "date": "2026-12-02",
+          "notes": [
+            "修复主界面按 Alt+F4 无法退出（与电子书阅读器同一消息循环缺陷）：Alt / F10 改由系统默认窗口过程处理，并显式捕获 Alt+F4 投递 WM_CLOSE。",
+            "加固退出清理：WM_DESTROY 清理步骤异常不再挡住 WM_QUIT，避免进程残留后台。"
+          ]
+        },
         {
           "version": "2.0.3",
           "date": "2026-12-01",

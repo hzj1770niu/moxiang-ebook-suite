@@ -2,7 +2,7 @@
 ; 生成真正的 Windows 安装向导（许可协议 / 选择路径 / 快捷方式 / 控制面板卸载）
 
 #define MyAppName "墨香电子书转换工坊"
-#define MyAppVersion "2.0.3"
+#define MyAppVersion "2.0.4"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "墨香电子书转换工坊"
 
@@ -50,14 +50,49 @@ Source: "D:\墨香电子书转换工坊工作区\installer\许可协议.txt"; De
 Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
 
-[Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_gui_native.py"""; WorkingDir: "{app}\src"; Comment: "墨香电子书转换工坊"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_gui_native.py"""; WorkingDir: "{app}\src"; Comment: "墨香电子书转换工坊"; Tasks: desktopicon
+
+
+[UninstallDelete]
+Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"
+Type: files; Name: "{group}\{#MyAppName}.lnk"
+Type: dirifempty; Name: "{group}"
 
 [Run]
 Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_gui_native.py"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
 
 [Code]
+procedure CreateShortcutSafe(LnkPath, Target, Params, WorkDir, IconPath: String);
+var
+  WshShell: Variant;
+  lnk: Variant;
+begin
+  if FileExists(LnkPath) then Exit;
+  try
+    WshShell := CreateOleObject('WScript.Shell');
+    lnk := WshShell.CreateShortcut(LnkPath);
+    lnk.TargetPath := Target;
+    lnk.Arguments := Params;
+    lnk.WorkingDirectory := WorkDir;
+    if IconPath <> '' then lnk.IconLocation := IconPath;
+    lnk.Save;
+  except
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Target, Params, WorkDir, IconPath: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Target := ExpandConstant('{app}\Python313\pythonw.exe');
+  Params := '"' + ExpandConstant('{app}\src\moxiang_gui_native.py') + '"';
+  WorkDir := ExpandConstant('{app}\src');
+  IconPath := '';
+  CreateShortcutSafe(ExpandConstant('{group}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+  if WizardIsTaskSelected('desktopicon') then
+    CreateShortcutSafe(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+end;
+
 const
   SND_ASYNC     = $0001;
   SND_NODEFAULT = $0002;

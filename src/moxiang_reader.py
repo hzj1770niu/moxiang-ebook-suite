@@ -121,12 +121,72 @@ _user32 = ctypes.windll.user32
 _user32.SendMessageW.restype = ctypes.c_ssize_t
 _user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
                                  wintypes.WPARAM, wintypes.LPARAM]
+# SetFocus 的 HWND 在 64 位下是指针宽度；不声明 argtypes 时 ctypes 默认按
+# C int（32 位）传参，句柄会被截断，焦点设置静默失败。
+_user32.SetFocus.argtypes = [wintypes.HWND]
+_user32.SetFocus.restype = wintypes.HWND
+# GetFocus 用来复核 SetFocus 是否真的生效（窗口未激活时会失败）
+_user32.GetFocus.argtypes = []
+_user32.GetFocus.restype = wintypes.HWND
 
 def rich_set_sel(hwnd, start, end):
     """EM_SETSEL 需要两个独立参数，用 ctypes SendMessageW 传参。"""
     return _user32.SendMessageW(hwnd, EM_SETSEL,
                                 ctypes.c_ssize_t(start).value,
                                 ctypes.c_ssize_t(end).value)
+
+
+# 文档加载完成后请求把焦点交给正文区（自定义消息）
+# WM_APP+1 已用于语音库列表刷新，这里用 +2
+WM_APP_FOCUS_BODY = win32con.WM_APP + 2
+
+# 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
+EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
+EM_SETSCROLLPOS = getattr(win32con, "EM_SETSCROLLPOS", win32con.WM_USER + 222)
+EM_REPLACESEL = getattr(win32con, "EM_REPLACESEL", 0x00C2)
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+def rich_get_sel(hwnd):
+    """EM_GETSEL 输出参数形式，支持超过 64K 的长文档。"""
+    start = ctypes.c_long(0)
+    end = ctypes.c_long(0)
+    _user32.SendMessageW(hwnd, win32con.EM_GETSEL,
+                         ctypes.addressof(start), ctypes.addressof(end))
+    return start.value, end.value
+
+
+def rich_append_text(hwnd, s):
+    """在 RichEdit 末尾追加文本，完整保留用户当前选区与滚动位置。
+
+    扫描版 PDF「边识别边读」时若用 SetWindowText 整体替换正文，最迟每
+    800ms 就会把插入点、滚动位置重置到开头，读屏用户按 PageDown / 下光标
+    看起来完全没反应。改为只追加新增片段即可根治，也避免读屏重读全文。
+    """
+    if not s:
+        return
+    try:
+        start, end = rich_get_sel(hwnd)
+    except Exception:
+        start, end = 0, 0
+    pt = POINT()
+    try:
+        _user32.SendMessageW(hwnd, EM_GETSCROLLPOS, 0, ctypes.addressof(pt))
+    except Exception:
+        pass
+    n = _user32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0)
+    rich_set_sel(hwnd, n, n)
+    buf = ctypes.create_unicode_buffer(s)
+    _user32.SendMessageW(hwnd, EM_REPLACESEL, 0, ctypes.addressof(buf))
+    try:
+        rich_set_sel(hwnd, start, end)
+        _user32.SendMessageW(hwnd, EM_SETSCROLLPOS, 0, ctypes.addressof(pt))
+    except Exception:
+        pass
+
 CP_UTF8 = 65001
 
 class SETTEXTEX(ctypes.Structure):
@@ -186,6 +246,7 @@ MID_VIEW_FONTDOWN  = 5011
 MID_VIEW_TOP       = 5012
 MID_VIEW_BOTTOM    = 5013
 MID_VIEW_FIND      = 5014
+MID_VIEW_FINDNEXT  = 5015   # 查找下一个（工具栏按钮的 Alt 菜单入口）
 MID_VIEW_STOP      = 5016   # 停止后台 OCR（大部头乱码书）
 MID_BM_ADD         = 5020
 MID_BM_MANAGE      = 5021
@@ -252,9 +313,15 @@ def set_text(hwnd, text):
 
 
 def get_text(hwnd):
-    n = win32gui.SendMessage(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0)
-    buf = ctypes.create_unicode_buffer(n + 1)
-    win32gui.SendMessage(hwnd, win32con.WM_GETTEXT, n + 1, buf)
+    """WM_GETTEXT 写入宽字符缓冲区：必须把缓冲区地址作为整数 lParam 传入。
+
+    win32gui.SendMessage 对 ctypes 宽字符数组是隐式转换，某些环境下会
+    只写一半或取到乱码；显式 SendMessageW + c_void_p.value 更可靠。
+    """
+    n = _user32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0)
+    buf = ctypes.create_unicode_buffer(n + 2)
+    _user32.SendMessageW(hwnd, win32con.WM_GETTEXT, n + 2,
+                         ctypes.cast(buf, ctypes.c_void_p).value)
     return buf.value
 
 
@@ -269,7 +336,9 @@ class SpeechClient:
 
     @classmethod
     def rate_to_sapi(cls, rate):
-        return max(-10, min(10, round((rate - cls.RATE_DEFAULT) / 5 * 2)))
+        # 5..50 共 10 档线性映射到 SAPI -10..10，保证每按一次都有可听差异。
+        # 旧映射在 45 / 50 两档都饱和到 10，用户会以为「语速不生效」。
+        return max(-10, min(10, round((rate - cls.RATE_DEFAULT) / 3)))
 
     def __init__(self):
         self.proc = None
@@ -280,6 +349,8 @@ class SpeechClient:
         self._lock = threading.RLock()
         self._reader = None
         self._events = []
+        self._speak_seq = 0          # 每次朗读的唯一序号，用于匹配 done 事件
+        self._on_done = {}           # seq -> 朗读结束回调（切换库后重读正文）
 
     def _script(self):
         return str(Path(__file__).resolve().parent / "moxiang_reader_speech.py")
@@ -293,11 +364,18 @@ class SpeechClient:
                 python = str(Path(sys.executable).parent / "python.exe")
             else:
                 python = sys.executable or "python"
+            # 管道全部走二进制 + 纯 ASCII JSON，不依赖任何 locale 编码：
+            # 安装版由 pythonw.exe 双击启动时系统默认是 GBK，若用 text=True
+            # 的文本管道，中文正文会被按 GBK 解码成乱码。
+            # 另外显式注入 UTF-8 环境，给子进程内的语音库名称等留一层保险。
+            child_env = dict(os.environ)
+            child_env["PYTHONUTF8"] = "1"
+            child_env["PYTHONIOENCODING"] = "utf-8"
             self.proc = subprocess.Popen(
                 [python, self._script()],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                text=True, encoding="utf-8", bufsize=1,
+                bufsize=0, env=child_env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             # 后台线程持续读取事件行，避免主线程读管道阻塞
             self._events = []
@@ -318,23 +396,58 @@ class SpeechClient:
         if p is None:
             return
         try:
-            for line in p.stdout:
-                line = line.strip()
+            for raw in p.stdout:
+                # 逐行独立解码：单行坏数据不能让整个事件读取线程退出。
+                try:
+                    line = raw.decode("utf-8", errors="replace").strip()
+                except Exception:
+                    continue
                 if not line:
                     continue
                 try:
-                    self._events.append(json.loads(line))
+                    ev = json.loads(line)
                 except Exception:
-                    pass
+                    continue
+                self._events.append(ev)
+                if ev.get("event") == "done":
+                    self._handle_done(ev)
+                # 事件列表只保留最近 100 条，避免长时间朗读后无限增长；
+                # voices 事件必须保留，refresh_voices 靠它取语音库列表。
+                if len(self._events) > 100:
+                    keep_voices = [e for e in self._events
+                                   if e.get("event") == "voices"]
+                    recent = [e for e in self._events
+                              if e.get("event") != "voices"][-80:]
+                    self._events[:] = (keep_voices[-1:] if keep_voices
+                                       else []) + recent
         except Exception:
             pass
+
+    def _handle_done(self, ev):
+        """朗读自然结束：复位 speaking 并执行该次朗读的收尾回调。
+
+        只响应「最新一次朗读」的 done，避免旧任务结束把新任务状态清掉。
+        """
+        seq = ev.get("seq")
+        with self._lock:
+            if seq is not None and seq != self._speak_seq:
+                return
+            self.speaking = False
+            cb = self._on_done.pop(self._speak_seq, None)
+        if cb:
+            try:
+                cb()
+            except Exception:
+                pass
 
     def _send(self, obj):
         with self._lock:
             if not self._start():
                 return False
             try:
-                self.proc.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")
+                # 纯 ASCII 字节（中文 \uXXXX 转义）：不依赖任何 locale 编码
+                payload = json.dumps(obj, ensure_ascii=True) + "\n"
+                self.proc.stdin.write(payload.encode("ascii"))
                 self.proc.stdin.flush()
                 return True
             except Exception:
@@ -360,7 +473,7 @@ class SpeechClient:
             self.voice_id = ids[0]
         return self.voices
 
-    def speak(self, text, on_start=None):
+    def speak(self, text, on_start=None, on_done=None):
         if not text or not text.strip():
             return False
         voice = next((v for v in self.voices if v.get("id") == self.voice_id),
@@ -368,17 +481,46 @@ class SpeechClient:
         if voice is None and self.voices:
             voice = self.voices[0]
             self.voice_id = voice.get("id", "")
+        with self._lock:
+            self._speak_seq += 1
+            seq = self._speak_seq
+            # 新朗读取代旧朗读：旧任务的收尾回调一律作废，
+            # 避免连续切换语音库时多个回调叠加、重复重读正文。
+            self._on_done.clear()
+            if on_done is not None:
+                self._on_done[seq] = on_done
         ok = self._send({"cmd": "speak", "text": text, "voice": voice or {},
-                         "rate": self.rate_to_sapi(self.rate)})
+                         "rate": self.rate_to_sapi(self.rate), "seq": seq})
         if ok:
             self.speaking = True
             if on_start:
                 on_start()
+        else:
+            with self._lock:
+                self._on_done.pop(seq, None)
         return ok
+
+    def retune(self):
+        """切换语音库/语速后，让朗读子进程就地用新参数从当前位置续读。
+
+        不重发正文、不新建朗读任务、不改 speaking / 序号，因此不会打断
+        朗读状态，也没有「提示音 → 等结束 → 重读全文」的串行延迟。
+        """
+        voice = next((v for v in self.voices if v.get("id") == self.voice_id),
+                     None)
+        if voice is None and self.voices:
+            voice = self.voices[0]
+            self.voice_id = voice.get("id", "")
+        return self._send({"cmd": "retune", "voice": voice or {},
+                           "rate": self.rate_to_sapi(self.rate)})
 
     def stop(self):
         ok = self._send({"cmd": "stop"})
         self.speaking = False
+        with self._lock:
+            self._on_done.clear()
+            # 让可能仍在路上的 done 事件失效，避免「停止」后又自动重读正文
+            self._speak_seq += 1
         return ok
 
     def shutdown(self):
@@ -414,6 +556,10 @@ class ReaderApp:
         self.loading = False
         self._cancel_loading = False   # 「视图 → 停止后台识别」标志
         self._focus_cid = 0
+        # 文档加载完成后「焦点应交给正文区」的待办。程序启动时不抢前台，
+        # 窗口未激活时 SetFocus 只设本线程局部焦点，用户切过去会被 Windows
+        # 重新分配给工具栏第一个按钮；等 WM_ACTIVATE 后再交付才能真正生效。
+        self._focus_body_pending = False
         self._menuh = 0
         self.hmenu = None
         self._recent_paths = []
@@ -423,6 +569,10 @@ class ReaderApp:
         self.speech = SpeechClient()
         self.speech.rate = int(self.settings.get("speech_rate", 20))
         self.speech.voice_id = str(self.settings.get("speech_voice", ""))
+        # 是否正在朗读正文（而非短提示）。切换语音库/语速时，只有朗读正文
+        # 才需要就地热切换；新版用一条 retune 指令完成，不再有定时器、
+        # 提示音、重读全文，因此无需防抖与合并状态。
+        self._speech_is_body = False
         self.hotkeys = dict(self.settings.get("speech_hotkeys", {}))
         self._hotkey_ids = {}
         self.f_base = make_font(13)
@@ -468,6 +618,11 @@ class ReaderApp:
             # RPC_E_CANTCALLOUT_ININPUTSYNCCALL (0x8001010d) 使进程崩溃。
             # 用户点击窗口即可获得前台，且启动时不抢焦点对读屏更友好。
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
+            # 正文区是唯一的 Tab 停靠控件，窗口一激活 Windows 就会把焦点
+            # 交给它；这里再投递一次兜底，覆盖「冷启动窗口尚未成为前台」
+            # 的情况，确保打开即位于可阅读的正文区，无需按 Tab 切换。
+            self._focus_body_pending = True
+            win32gui.PostMessage(self.hwnd, WM_APP_FOCUS_BODY, 0, 0)
         except Exception:
             pass
 
@@ -488,14 +643,23 @@ class ReaderApp:
 
     def _build_controls(self):
         I = ID
-        # 顶部工具栏
-        self._ctl("Button", "打开(O)", 16, 12, 100, 32, I["open"], win32con.BS_PUSHBUTTON, font=self.f_big)
-        self._ctl("Button", "增大字号", 124, 12, 80, 32, I["fontup"], win32con.BS_PUSHBUTTON)
-        self._ctl("Button", "减小字号", 212, 12, 80, 32, I["fontdown"], win32con.BS_PUSHBUTTON)
+        # 顶部工具栏。这些按钮一律不设 WS_TABSTOP：工具栏功能全部收进
+        # 标准菜单栏（Alt + 助记符 / 方向键 / 回车）与快捷键，正文区成为
+        # 唯一的 Tab 停靠控件。窗口一激活，Windows 就把键盘焦点交给正文区，
+        # 读屏「从当前位置开始朗读」无需再按 Tab 切换，也不会被工具栏抢走。
+        # 鼠标点击、Ctrl+F 聚焦查找框（直接 SetFocus）均不受影响。
+        self._ctl("Button", "打开(O)", 16, 12, 100, 32, I["open"], win32con.BS_PUSHBUTTON,
+                  font=self.f_big, tabstop=False)
+        self._ctl("Button", "增大字号", 124, 12, 80, 32, I["fontup"],
+                  win32con.BS_PUSHBUTTON, tabstop=False)
+        self._ctl("Button", "减小字号", 212, 12, 80, 32, I["fontdown"],
+                  win32con.BS_PUSHBUTTON, tabstop=False)
         self._ctl("Static", "查找：", 310, 18, 50, 24, 900, win32con.SS_LEFT, font=self.f_small)
         self._ctl("Edit", "", 362, 14, 300, 28, I["findedit"],
-                  win32con.ES_AUTOHSCROLL, win32con.WS_EX_CLIENTEDGE, font=self.f_small)
-        self._ctl("Button", "查找下一个", 670, 12, 110, 32, I["findbtn"], win32con.BS_PUSHBUTTON)
+                  win32con.ES_AUTOHSCROLL, win32con.WS_EX_CLIENTEDGE, font=self.f_small,
+                  tabstop=False)
+        self._ctl("Button", "查找下一个", 670, 12, 110, 32, I["findbtn"],
+                  win32con.BS_PUSHBUTTON, tabstop=False)
         self._ctl("Static", "Alt 菜单栏｜Ctrl+F 查找",
                   790, 18, 196, 24, 901, win32con.SS_LEFT, font=self.f_small, tabstop=False)
 
@@ -609,6 +773,7 @@ class ReaderApp:
         item(vm, MID_VIEW_BOTTOM, "跳到结尾(&E)\tCtrl+End")
         sep(vm)
         item(vm, MID_VIEW_FIND, "查找(&F)...\tCtrl+F")
+        item(vm, MID_VIEW_FINDNEXT, "查找下一个(&N)\tF3")
         sep(vm)
         # 「书签列表」与「书签 → 管理书签」原本是两个入口调用同一个
         # 对话框，属于重复入口；只保留书签菜单中的唯一入口。
@@ -735,9 +900,24 @@ class ReaderApp:
     def wnd_proc(self, hwnd, msg, wparam, lparam):
         try:
             if msg == win32con.WM_APP + 1:
-                # 语音库列表异步加载完成，刷新朗读菜单
+                # 语音库列表异步加载完成 / 切换快捷键后，刷新朗读菜单。
+                # 连续按键只排队一次，避免每次都同步重建整套菜单拖慢热键。
+                self._menu_refresh_queued = False
                 self._build_menu()
                 return 0
+            if msg == WM_APP_FOCUS_BODY:
+                # 窗口激活后延迟到消息队列里再交付焦点：此时 Windows 已完成
+                # 默认焦点分配，SetFocus 到正文区不会再被覆盖。
+                self._deliver_body_focus()
+                return 0
+            if msg == win32con.WM_ACTIVATE:
+                # wParam 低字不为 WA_INACTIVE(0) 表示窗口被激活。启动时不抢
+                # 前台，冷启动那次 SetFocus 可能失败；用户真正切过来时无条件
+                # 再投递一次焦点交付，此刻系统已完成默认焦点分配，最可靠。
+                # 不依赖 _focus_body_pending：它可能在冷启动那次已被清零。
+                if (wparam & 0xFFFF) != 0:
+                    win32gui.PostMessage(hwnd, WM_APP_FOCUS_BODY, 0, 0)
+                return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
             if msg == WM_HOTKEY:
                 action = self._hotkey_ids.get(wparam)
                 cid = _SPEECH_CIDS.get(action)
@@ -761,13 +941,19 @@ class ReaderApp:
             # WM_SYSKEYDOWN / F10 的菜单激活与助记符完全交给系统默认处理
             # （DefWindowProc + 菜单栏），这里不再拦截 Alt+字母。
             if msg == win32con.WM_DESTROY:
-                self._save_current_position()
-                ctypes.windll.user32.KillTimer(hwnd, 1)
-                self._unregister_speech_hotkeys()
+                # 清理步骤任一异常都不能挡住退出：否则窗口已销毁、WM_QUIT
+                # 却没投递，进程会残留在后台，表现为「Alt+F4 关不掉」。
                 try:
-                    self.speech.shutdown()
+                    self._save_current_position()
+                    self._cancel_switch_timer()
+                    ctypes.windll.user32.KillTimer(hwnd, 1)
+                    self._unregister_speech_hotkeys()
+                    try:
+                        self.speech.shutdown()
+                    except Exception:
+                        pass
                 except Exception:
-                    pass
+                    _log_exception("wnd_proc_destroy")
                 win32gui.PostQuitMessage(0)
                 return 0
         except Exception:
@@ -928,6 +1114,8 @@ class ReaderApp:
         # 该行为可在「设置 → 阅读」里关闭。
         self._stream_on = (str(path).lower().endswith(".pdf")
                            and bool(self.settings.get("stream_preview", True)))
+        # 记录本书是否走过增量预览：整体 RTF 替换时要据此保留用户翻到的位置
+        self._stream_used = self._stream_on
         self._stream_lock = threading.Lock()
         self._stream_buf = []
         self._stream_text = ""
@@ -994,23 +1182,81 @@ class ReaderApp:
             self._pending_ratio = None
             self._progress(r)
         p = getattr(self, "_pending", None)
-        # 边识别边读：增量显示后台已解析出的纯文本（节流，避免频繁重排）
+        # 边识别边读：只把「新增片段」追加到 RichEdit 末尾。
+        # 旧实现用 SetWindowText 整体替换，最迟每 800ms 把插入点和滚动位置
+        # 重置到开头，导致扫描版 PDF 加载期间 PageDown / ↓ 看起来毫无反应；
+        # 且无新增文本时也会反复重设，读屏会不断重读全文。
         if getattr(self, "_stream_on", False) and p is None:
             with self._stream_lock:
                 if self._stream_buf:
                     self._stream_text += "".join(self._stream_buf)
                     self._stream_buf = []
-            txt = self._stream_text
-            if txt and (len(txt) - self._stream_shown >= 400 or
-                        win32api.GetTickCount() - self._stream_tick >= 800):
-                win32gui.SetWindowText(self.hwnds[ID["rich"]], txt)
-                self._stream_shown = len(txt)
+            new_len = len(self._stream_text) - self._stream_shown
+            if new_len > 0 and (new_len >= 400 or
+                                win32api.GetTickCount() - self._stream_tick >= 800):
+                rich_append_text(self.hwnds[ID["rich"]],
+                                 self._stream_text[self._stream_shown:])
+                self._stream_shown = len(self._stream_text)
                 self._stream_tick = win32api.GetTickCount()
-                self._status("正在边识别边读：已读出 %d 字…" % len(txt))
+                self._status("正在边识别边读：已读出 %d 字…" % self._stream_shown)
         if p is not None:
             self._pending = None
             self._stream_on = False
             self._apply_document(p[0], p[1])
+
+    # ---------------- 打开文档后焦点交正文 ----------------
+    def _is_window_active(self):
+        """本窗口是否为前台窗口（焦点只有在前台窗口内才真正生效）。"""
+        try:
+            u32 = ctypes.windll.user32
+            u32.GetForegroundWindow.restype = wintypes.HWND
+            return u32.GetForegroundWindow() == self.hwnd
+        except Exception:
+            return False
+
+    def _request_body_focus(self):
+        """文档加载完成后登记待办：焦点应在正文区。
+
+        启动时不抢前台，窗口可能尚未激活；此时直接 SetFocus 只是线程内局部
+        焦点，用户切过去会被 Windows 重新分配给工具栏按钮。所以前台时立即
+        投递交付消息，非前台时留到 WM_ACTIVATE（窗口首次激活）再交付。
+        """
+        if not self.settings.get("focus_body", True):
+            self._focus_body_pending = False
+            return
+        self._focus_body_pending = True
+        # 无条件投递：文档载入完成的时刻窗口可能尚未激活，无条件 SetFocus
+        # 会设好线程内焦点，等用户切过来时自然落在正文区。
+        try:
+            win32gui.PostMessage(self.hwnd, WM_APP_FOCUS_BODY, 0, 0)
+        except Exception:
+            pass
+
+    def _deliver_body_focus(self):
+        """把键盘焦点真正交给正文区，并通知读屏软件。
+
+        窗口未激活时 SetFocus 可能失败；这里用 GetFocus 复核，只有确实
+        生效才清零 _focus_body_pending，否则保留待办，等 WM_ACTIVATE
+        （用户真正切过来）再投递一次。正文区是唯一 WS_TABSTOP 控件，
+        激活后系统默认焦点也会落在它上面，不会被工具栏按钮覆盖。
+        """
+        if not self.settings.get("focus_body", True):
+            return
+        rich = self.hwnds.get(ID["rich"])
+        if not rich:
+            return
+        try:
+            cur = _user32.GetFocus()
+            if cur == rich:
+                self._focus_body_pending = False
+                return
+            _user32.SetFocus(rich)
+            if _user32.GetFocus() == rich:
+                notify_a11y(rich, EVENT_OBJECT_FOCUS)
+                self._focus_body_pending = False
+            # 仍未生效（窗口未激活）时保留 pending，等激活后再试
+        except Exception:
+            pass
 
     def _apply_document(self, rtf, meta):
         self.loading = False
@@ -1025,10 +1271,30 @@ class ReaderApp:
             win32gui.SendMessage(rich, EM_SETREADONLY, 1, 0)
             self._status("读取失败：" + str(err))
             self._progress(0)
+            self._focus_body_pending = False   # 打开失败不抢焦点
             return
         self._last_rtf = rtf          # 字号调整时无需重新解析源文件
+        # 增量预览期间用户可能已用 PageDown / ↓ 翻到正文中段，整体替换前记下，
+        # 否则识别一完成就会把读屏位置拉回开头。
+        stream_pos = None
+        if getattr(self, "_stream_used", False):
+            try:
+                stream_pos = rich_get_sel(rich)[0]
+            except Exception:
+                pass
         stream_in_rtf(rich, rtf)
-        rich_set_sel(rich, 0, 0)
+        # 插入点优先级：书签跳转 > 增量预览时用户翻到的位置 > 上次阅读位置 > 开头
+        pos = getattr(self, "_jump_to", None)
+        if pos is None and stream_pos:
+            pos = stream_pos
+        if pos is None and self.settings.get("restore_position", True):
+            pos = data.get_position(self.current_path)
+        if pos:
+            n = self._text_len()
+            pos = max(0, min(int(pos), n))
+            rich_set_sel(rich, pos, pos)
+        else:
+            rich_set_sel(rich, 0, 0)
         win32gui.SendMessage(rich, EM_SCROLLCARET, 0, 0)
         mode = meta.get("mode", "")
         pages = meta.get("pages", 0)
@@ -1046,21 +1312,12 @@ class ReaderApp:
         self._status(desc)
         self._progress(1.0)
         notify_a11y(rich, EVENT_OBJECT_NAMECHANGE)
-        # 恢复上次阅读位置 / 书签跳转位置
-        pos = getattr(self, "_jump_to", None)
-        if pos is None and self.settings.get("restore_position", True):
-            pos = data.get_position(self.current_path)
-        if pos:
-            rich_set_sel(rich, pos, pos)
-            win32gui.SendMessage(rich, EM_SCROLLCARET, 0, 0)
         self._jump_to = None
-        # 打开完成后把焦点交给正文区（可在设置里关闭）：读屏用户打开即可朗读
-        if self.settings.get("focus_body", True):
-            try:
-                _user32.SetFocus(rich)
-                notify_a11y(rich, EVENT_OBJECT_FOCUS)
-            except Exception:
-                pass
+        # 打开完成后把焦点交给正文区（可在设置里关闭）：读屏用户打开即可
+        # 用下光标 / 读屏「从当前位置朗读」，无需先按 Tab 切过工具栏。
+        # 焦点交付走 _request_body_focus：窗口未激活时留待 WM_ACTIVATE，
+        # 避免被 Windows 的默认焦点分配覆盖（详见该函数注释）。
+        self._request_body_focus()
         # EN_SETFOCUS 可能异步到达；仅在内容确实不同的情况下兜底写回，
         # 避免同一段打开信息被读屏重复朗读两遍。
         if get_text(self.hwnds[ID["status"]]).strip() != desc.strip():
@@ -1149,6 +1406,8 @@ class ReaderApp:
             win32gui.SetFocus(self.hwnds[I["findedit"]])
             notify_a11y(self.hwnds[I["findedit"]], EVENT_OBJECT_FOCUS)
             self._status(FIND_HINT)
+        elif cid == MID_VIEW_FINDNEXT:
+            self.find_next()
         elif cid == MID_BM_MANAGE:
             self.show_bookmarks()
         elif cid == MID_VIEW_STOP:
@@ -1207,37 +1466,75 @@ class ReaderApp:
 
     # ---------------- 朗读 ----------------
     def _speech_text(self):
-        """从正文区取纯文本（朗读全文）。"""
+        """从正文区取纯文本（朗读全文），复用可靠的 WM_GETTEXT 实现。"""
         try:
-            n = win32gui.SendMessage(self.hwnds[ID["rich"]],
-                                     win32con.WM_GETTEXTLENGTH, 0, 0)
-            buf = ctypes.create_unicode_buffer(n + 1)
-            win32gui.SendMessage(self.hwnds[ID["rich"]],
-                                 win32con.WM_GETTEXT, n + 1, buf)
-            return buf.value
+            return get_text(self.hwnds[ID["rich"]])
         except Exception:
             return ""
 
     def _announce_speech(self, text):
         self._status(text)
 
+    def _speech_body(self):
+        """取当前要朗读的正文（与「开始朗读」保持一致的长度上限）。"""
+        return self._speech_text()[:6000]
+
+    def _cancel_switch_timer(self):
+        """保留接口：新版切换不再使用定时器与提示音，无待取消任务。"""
+        return
+
+    def _queue_menu_refresh(self):
+        """把菜单刷新排入消息队列，连续切换只重建一次。"""
+        if getattr(self, "_menu_refresh_queued", False):
+            return
+        try:
+            win32gui.PostMessage(self.hwnd, win32con.WM_APP + 1, 0, 0)
+            self._menu_refresh_queued = True
+        except Exception:
+            pass
+
+    def _speech_switch_now(self, announce):
+        """切换语音库/语速的统一入口。
+
+        正在朗读正文时：只发一条 retune 指令，子进程立刻用新参数从刚读到
+        的位置继续朗读——不念提示、不等 done、不设定时器、不重发全文，
+        因此不会把正文标题再念一遍，也不会有两次朗读串行的延迟。
+        没有在朗读时：仍用新语音库念一句短提示，让用户确认切换结果。
+        """
+        was_body = self.speech.speaking and self._speech_is_body
+        if was_body:
+            self.speech.retune()
+            self._announce_speech(announce)
+        else:
+            self._announce_speech(announce)
+            self.speech.speak(announce.rstrip("。"))
+            self._speech_is_body = False
+        self._queue_menu_refresh()
+
     def toggle_speech(self):
+        # 自愈：朗读服务若已退出但 done 事件丢失，speaking 会卡在 True，
+        # 按朗读键会永远只执行「停止」。按子进程实际存活状态校正一次。
+        if self.speech.speaking and (self.speech.proc is None or
+                                     self.speech.proc.poll() is not None):
+            self.speech.speaking = False
+            self._speech_is_body = False
+        self._cancel_switch_timer()
         if self.speech.speaking:
             self.speech.stop()
+            self._speech_is_body = False
             self._announce_speech("朗读已停止。")
             self._build_menu()
             return
-        text = self._speech_text()
+        text = self._speech_body()
         if not text.strip():
             self._announce_speech("正文为空，没有可朗读的内容。")
             return
-        # 截断超长文本，避免一次合成过大（分段朗读由子进程负责）
-        text = text[:6000]
         # 先让客户端选定实际语音库（首次运行自动指向第一个），再取名称
         ok = self.speech.speak(text)
         name = next((v.get("name") for v in self.speech.voices
                      if v.get("id") == self.speech.voice_id), "默认语音")
         if ok:
+            self._speech_is_body = True
             self._announce_speech("开始朗读，语音库：%s，语速 %d。"
                                   % (name, self.speech.rate))
         else:
@@ -1250,18 +1547,38 @@ class ReaderApp:
         self.speech.rate = r
         self.settings["speech_rate"] = r
         data.save_settings(self.settings)
-        if self.speech.speaking:
-            # 语速变更即时生效：用新语速重新朗读正文，不再静默停止
-            text = self._speech_text()[:6000]
-            if text.strip():
-                self.speech.speak(text)
-                self._announce_speech("语速 %d，已按新语速重新朗读。" % r)
-            else:
-                self.speech.stop()
-                self._announce_speech("语速 %d。" % r)
+        # 正在朗读时只做参数热切换，立即从当前位置按新语速继续，
+        # 不念提示、不重读标题；未朗读时才念一句短提示作确认。
+        self._speech_switch_now("语速 %d。" % r)
+
+    def _switch_voice(self, v):
+        """切换语音库：正在朗读时立即用新库从当前位置续读，不重读标题。"""
+        self.speech.voice_id = v.get("id", "")
+        self.settings["speech_voice"] = self.speech.voice_id
+        data.save_settings(self.settings)
+        name = v.get("name", "") or "语音库"
+        # 完整库名（如 "Microsoft Zira Desktop - English (United States)"）
+        # 念一遍要 1~2 秒；状态栏写全名供读屏读取，短提示用可区分的短名。
+        short = name.replace("Microsoft ", "").strip()
+        for sep in (" Desktop", " - ", " ("):
+            i = short.find(sep)
+            if i > 0:
+                short = short[:i]
+                break
+        short = ({"Huihui": "慧慧", "Yaoyao": "瑶瑶",
+                  "Kangkang": "康康"}.get(short, short[:12])
+                 or "语音库")
+        if "Desktop" in name:
+            short += "桌面"
+        # 状态栏也用短名：完整长名（含 Desktop / 语言 / 地区）读屏念一遍
+        # 要两三秒，连按切换时会不断抢话；完整名称仍在朗读菜单列表中可读。
+        self._announce_speech("语音库：%s。" % short)
+        if self.speech.speaking and self._speech_is_body:
+            self.speech.retune()
         else:
-            self._announce_speech("语速 %d。" % r)
-        self._build_menu()
+            self.speech.speak("语音库：%s" % short)
+            self._speech_is_body = False
+        self._queue_menu_refresh()
 
     def speech_voice(self, delta):
         voices = self.speech.voices_by_id()
@@ -1271,26 +1588,12 @@ class ReaderApp:
         idx = next((i for i, v in enumerate(voices)
                     if v.get("id") == self.speech.voice_id), 0)
         idx = (idx + delta) % len(voices)
-        v = voices[idx]
-        self.speech.voice_id = v.get("id", "")
-        self.settings["speech_voice"] = self.speech.voice_id
-        data.save_settings(self.settings)
-        self._announce_speech("语音库：%s。" % v.get("name", ""))
-        # 用新语音库朗读它的名称（即时反馈切换结果）
-        probe = v.get("name", "语音库")
-        self.speech.speak(probe)
-        self._build_menu()
+        self._switch_voice(voices[idx])
 
     def speech_voice_pick(self, index):
         voices = self.speech.voices_by_id()
         if 0 <= index < len(voices):
-            v = voices[index]
-            self.speech.voice_id = v.get("id", "")
-            self.settings["speech_voice"] = self.speech.voice_id
-            data.save_settings(self.settings)
-            self._announce_speech("语音库：%s。" % v.get("name", ""))
-            self.speech.speak(v.get("name", "语音库"))
-            self._build_menu()
+            self._switch_voice(voices[index])
 
     def check_for_updates(self):
         """帮助 → 检查更新：打开在线更新对话框。"""
@@ -1546,28 +1849,24 @@ def _warmup_modules():
             pass
 
 
-# Tab 顺序：与工具栏从左到右、最后正文区的阅读顺序一致
-TAB_ORDER = ("open", "fontup", "fontdown", "findedit", "findbtn", "rich")
+# Tab 顺序：正文区是唯一的 Tab 停靠控件。工具栏按钮/查找框的功能全部
+# 由标准菜单栏（Alt + 助记符）、快捷键与鼠标提供，因此不再进入 Tab 链。
+# 这样窗口一激活焦点就落在正文区，读屏从当前位置朗读无需先按 Tab。
+TAB_ORDER = ("rich",)
 
 
 def _cycle_tab(app, backward=False):
-    """原生 Tab / Shift+Tab 焦点轮转。
+    """Tab / Shift+Tab：焦点始终保持在正文区。
 
     RichEdit 在 WM_GETDLGCODE 里声明 DLGC_WANTTAB，会把 Tab 吃掉当制表符，
-    导致 IsDialogMessageW 无法把焦点移出正文区。这里在消息循环层直接接管，
-    保证读屏用户只用键盘就能走到每个按钮和输入框。
+    导致 IsDialogMessageW 无法把焦点移出正文区。这里在消息循环层直接接管：
+    无论当前焦点在哪（含被 Ctrl+F 临时移到查找框），按 Tab 都回到正文区。
+    工具栏功能请按 Alt 打开标准菜单栏，用助记符或方向键选择。
     """
     try:
-        # app.hwnds 以整数控件 ID 为键，TAB_ORDER 存的是名称
-        hwnds = [app.hwnds[ID[k]] for k in TAB_ORDER]
-        cur = win32gui.GetFocus()
-        try:
-            i = hwnds.index(cur)
-        except ValueError:
-            i = -1
-        nxt = hwnds[(i + (-1 if backward else 1)) % len(hwnds)]
-        win32gui.SetFocus(nxt)
-        notify_a11y(nxt, EVENT_OBJECT_FOCUS)
+        rich = app.hwnds[ID["rich"]]
+        win32gui.SetFocus(rich)
+        notify_a11y(rich, EVENT_OBJECT_FOCUS)
     except Exception:
         _log_exception("cycle_tab")
 
@@ -1709,18 +2008,36 @@ def main():
         r = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
         if r in (0, -1):  # WM_QUIT 或错误
             return
-        # Alt 或 F10 激活标准菜单栏：发 SC_KEYMENU 让系统进入菜单模式，
-        # 助记符、方向键导航、Esc 退出、读屏朗读全部由 Windows 负责。
+        # Alt+F4 是系统级关闭快捷键，必须先于菜单激活处理：菜单模式会启动
+        # 嵌套消息循环并吞掉后续按键。这里显式投递 WM_CLOSE，走与
+        # 「文件 → 退出」相同的清理路径（保存位置、停止朗读、释放热键）。
+        if (msg.message == win32con.WM_SYSKEYDOWN
+                and msg.wParam == win32con.VK_F4
+                and (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+            win32gui.PostMessage(app.hwnd, win32con.WM_CLOSE, 0, 0)
+            continue
+        # Alt / F10 交给系统默认窗口过程：DefWindowProc 会自行激活标准菜单栏
+        # 并维护 Alt 键状态，Alt+F4 才能由系统生成 SC_CLOSE 正常退出。
+        # 这里跳过 IsDialogMessageW（它会消费该消息），也不再手动注入
+        # SC_KEYMENU —— 吞掉原始 Alt 消息会让系统漏记 Alt 按下，导致 Alt+F4 失效。
         if ((msg.message == win32con.WM_SYSKEYDOWN
              and msg.wParam == win32con.VK_MENU)
                 or (msg.message == win32con.WM_KEYDOWN
                     and msg.wParam == win32con.VK_F10)):
-            win32gui.PostMessage(app.hwnd, win32con.WM_SYSCOMMAND, SC_KEYMENU, 0)
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
             continue
         # F1 帮助文档
         if (msg.message == win32con.WM_KEYDOWN
                 and msg.wParam == win32con.VK_F1):
             win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_HELP_DOC, 0)
+            continue
+        # F3 查找下一个：工具栏「查找下一个」按钮已退出 Tab 顺序，
+        # 其菜单入口（视图 → 查找下一个）与 F3 提供纯键盘访问。
+        if (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_F3):
+            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                                 MID_VIEW_FINDNEXT, 0)
             continue
         # Ctrl 组合键：键盘消息发给子控件，必须在消息分派前拦截
         if _handle_hotkey(app, msg):
