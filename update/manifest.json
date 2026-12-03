@@ -7,16 +7,25 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.2.2",
+        "version": "1.2.3",
         "date": "2026-12-03",
-        "file": "电子书阅读器_安装包_v1.2.2.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.2/ebook-reader-setup-v1.2.2-x64.exe",
-        "size": 464360946,
-        "sha256": "1e2d410994a03026fccb0e554f5eac7268dea5c2640fda2517b3fad94bb0f4fb",
+        "file": "电子书阅读器_安装包_v1.2.3.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.3/ebook-reader-setup-v1.2.3-x64.exe",
+        "size": 464361251,
+        "sha256": "6e99f4d75c7b9184a70bac8347f9389d761750de8b94435640c5ba894e740b4d",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.2.3",
+          "date": "2026-12-03",
+          "notes": [
+            "修复在线更新可能停在旧版本：jsDelivr gcore 节点对 @main 缓存长达 7 天且忽略查询参数，已将刷新更快的 fastly/testingcf 节点前置。",
+            "沿用 v1.2.2 的「导出为」全格式与资源管理器打开/转换文件关联。",
+            "安装包、发布直链与更新清单已同步到新版本。"
+          ]
+        },
         {
           "version": "1.2.2",
           "date": "2026-12-03",
@@ -137,16 +146,25 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.9",
+        "version": "2.0.10",
         "date": "2026-12-03",
-        "file": "墨香电子书转换工坊_安装包_v2.0.9.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.9/ebook-converter-setup-v2.0.9-x64.exe",
-        "size": 458576586,
-        "sha256": "2fa10fcdc124614a405b9cff85026c1e4df1b5c8ca9874996504d7f5c0333356",
+        "file": "墨香电子书转换工坊_安装包_v2.0.10.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.10/ebook-converter-setup-v2.0.10-x64.exe",
+        "size": 458576825,
+        "sha256": "5ddc96a7466b64be9c6b1aa7397c0d68f2222e94767c684c6c912c67e1568311",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "2.0.10",
+          "date": "2026-12-03",
+          "notes": [
+            "修复在线更新可能停在旧版本：jsDelivr gcore 节点对 @main 缓存长达 7 天且忽略查询参数，已将刷新更快的 fastly/testingcf 节点前置。",
+            "沿用 v2.0.9 的全部 12 种格式输出与无障碍版面方案。",
+            "安装包、发布直链与更新清单已同步到新版本。"
+          ]
+        },
         {
           "version": "2.0.9",
           "date": "2026-12-03",
