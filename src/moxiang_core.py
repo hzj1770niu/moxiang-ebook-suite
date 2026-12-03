@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.4"
+APP_VERSION = "2.0.5"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -658,6 +658,224 @@ def _split_line_at_gaps(ln, bounds, gaps):
     return out if len(out) >= 2 else [ln]
 
 
+def _is_vertical_layout(lines):
+    """判断本页是否为竖排版式（繁体中文书籍 / 中文古籍）。
+
+    依据「中文字符」加权的文本框形状：竖排列框是「细高」的（h > w），
+    横排行框是「扁宽」的（w 明显大于 h）。竖排页上常有页眉、页码、
+    英文图注等横排元素，但它们不含中文——只统计 CJK 字符可完全
+    排除这类干扰。判定：横向中文占比 < 35%（且中文不少于 8 字）。
+    近方形框（单字、标点）按竖向统计——竖排页的单字列、页码都是
+    近方形；横排页里近方形中文框极少，不影响判定。
+    """
+    def cjk(s):
+        return sum(1 for c in str(s) if 0x2E80 <= ord(c) <= 0x9FFF
+                   or 0x3000 <= ord(c) <= 0x303F or 0xFF00 <= ord(c) <= 0xFFEF)
+
+    if not lines:
+        return False
+    v_chars = h_chars = 0
+    for ln in lines:
+        try:
+            x0, y0, x1, y1 = float(ln[0]), float(ln[1]), float(ln[2]), float(ln[3])
+            text = ln[4]
+        except Exception:
+            continue
+        n = cjk(text)
+        if n <= 0:
+            continue
+        w = x1 - x0
+        h = y1 - y0
+        if w > h * 1.6:
+            h_chars += n
+        else:
+            v_chars += n
+    total = v_chars + h_chars
+    return total >= 8 and h_chars / float(total) < 0.35
+
+
+def layout_order_vertical(lines, width=None, images=None, return_elements=False):
+    """竖排页版面排序：列从右到左，列内从上到下。
+
+    竖排书（繁体中文、古籍）的阅读方向与传统横排相反：
+      - 整页由若干竖列组成，第一列在最右侧，依次向左；
+      - 每列内文字自上而下连续阅读。
+    OCR 的每个竖排检测框天然对应一列中的一段（框内文字已是
+    自上而下的正确顺序），因此只需：
+      1. 按 x 坐标把框聚成竖列；
+      2. 列内按 y 排序，y 紧邻的竖排段拼接为连续文本，间隔大则分段；
+      3. 列按 x 从右到左输出。
+    少量横排元素（页眉、英文图注、页码）按 x 位置归入最近列、
+    在列内按 y 独立成行——朗读时它出现在与其版面位置对应的段落附近。
+    images: 插图区域 [(x0,y0,x1,y1[,key]), ...]，同样归列、按 y 插入。
+    返回格式与 layout_order_lines 完全一致。
+    """
+    if not lines:
+        return []
+    all_x = [ln[2] for ln in lines] + [ln[0] for ln in lines]
+    all_y = [ln[3] for ln in lines] + [ln[1] for ln in lines]
+    w = width or (max(all_x) - min(all_x) + 1)
+    h = max(all_y) - min(all_y) + 1
+
+    # 页眉/页脚窄行过滤（与横排分支同标准，避免页码混入正文流）
+    body = []
+    for ln in lines:
+        x0, y0, x1, y1, text = ln
+        t = text.strip()
+        tiny = (y1 - y0) < h * 0.012
+        if ((y0 < h * 0.02 or y0 > h * 0.965) and tiny and len(t) <= 6):
+            continue
+        body.append(ln)
+    if not body:
+        body = lines
+
+    # 竖排字宽（列宽）中位数：列内拼接与列间判定的基准
+    vw = sorted(float(ln[2]) - float(ln[0]) for ln in body
+                if float(ln[3]) - float(ln[1]) > (float(ln[2]) - float(ln[0])))
+    med_vw = vw[len(vw) // 2] if vw else w * 0.02
+
+    # --- 1. 聚列 ---
+    # 正文竖列 = 「细高且不宽」的框：x 对齐良好、y 必然错开，先单独聚列。
+    # 大框（竖排标题、整页图）若作为列代表会「吞并」它横跨的所有列，
+    # 因此大元素与横排元素不参与列代表，事后按 x 重叠归入最近的列。
+    # 通栏大元素（覆盖近半页）按 y 前置/后置，与横排分支的通栏图同规则。
+    def _box(e):
+        b = e[4][:4]   # e = (x0, cx, cy, kind, item)
+        return (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+
+    elems = []  # (x0, cx, cy, kind, item)
+    for ln in body:
+        b = (float(ln[0]), float(ln[1]), float(ln[2]), float(ln[3]))
+        elems.append((b[0], (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, "text", ln))
+    if images:
+        for box in images:
+            b = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+            elems.append((b[0], (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, "img", box))
+    elems.sort(key=lambda e: e[0])
+
+    def _is_column_item(b):
+        bw, bh = b[2] - b[0], b[3] - b[1]
+        return bh > bw and bw <= med_vw * 2.5
+
+    def _same_col(ca, cb):
+        ax0, ay0, ax1, ay1 = ca
+        bx0, by0, bx1, by1 = cb
+        ov = min(ax1, bx1) - max(ax0, bx0)
+        min_w = min(ax1 - ax0, bx1 - bx0)
+        if min_w <= 0:
+            return False
+        y_ov = min(ay1, by1) - max(ay0, by0)
+        min_h = min(ay1 - ay0, by1 - by0)
+        if min_h > 0 and y_ov > 0.6 * min_h:
+            return ov > 0.8 * min_w      # 同一水平位置：近乎完全重叠才算同列
+        return ov > 0.25 * min_w         # 上下错开：宽松重叠即可
+
+    body_top = min((b[1] for e in elems for b in [_box(e)]), default=0)
+    body_bottom = max((b[3] for e in elems for b in [_box(e)]), default=h)
+    body_range = max(1.0, body_bottom - body_top)
+
+    top_items, bottom_items = [], []   # 通栏大元素：页顶 / 页底前置后置
+    col_elems = []                     # 参与聚列的竖排窄框
+    others = []                        # 大框与横排元素：事后归列
+    for e in elems:
+        b = _box(e)
+        bw = b[2] - b[0]
+        big = bw > w * 0.45 or (b[3] - b[1]) > h * 0.55
+        if big:
+            by = (b[1] + b[3]) / 2.0
+            if by <= body_top + body_range * 0.15:
+                top_items.append(e)
+            elif by >= body_bottom - body_range * 0.15:
+                bottom_items.append(e)
+            else:
+                others.append(e)       # 中部大元素仍归列（按 y 插入列流）
+        elif _is_column_item(b):
+            col_elems.append(e)
+        else:
+            others.append(e)
+
+    cols = []  # 每列 {"rep": 最近窄框的 x 区间, "items": [...]}
+    for e in col_elems:
+        b = _box(e)
+        placed = None
+        for c in reversed(cols[-4:]):   # 只回看最近几列（已按 x0 排序）
+            if _same_col(c["rep"], b):
+                placed = c
+                break
+        if placed:
+            placed["items"].append(e)
+            placed["rep"] = b           # 列位置跟踪：窄框间 x 一致，漂移可忽略
+        else:
+            cols.append({"rep": b, "items": [e]})
+
+    # 横排元素 / 大元素：归入 x 重叠最大的列；与任何列都不重叠则独立成列
+    for e in others:
+        b = _box(e)
+        best, best_ov = None, 0.0
+        for c in cols:
+            ov = min(c["rep"][2], b[2]) - max(c["rep"][0], b[0])
+            if ov > best_ov:
+                best, best_ov = c, ov
+        if best is not None:
+            best["items"].append(e)
+        else:
+            cols.append({"rep": b, "items": [e]})
+
+    # --- 2. 列内按 y 排序；竖排段 y 紧邻则拼接，间隔大则分段 ---
+    # 同列内两个竖排段 y 间隔小于 1.8 倍字宽（字高≈字宽）视为同段连续；
+    # 拼接要求前后两个框都是竖排细高框，横排元素（图注/页眉）独立成行。
+    join_gap = med_vw * 1.8
+
+    def _is_vertical_box(it):
+        return (float(it[3]) - float(it[1])) > (float(it[2]) - float(it[0]))
+
+    def _flush():
+        nonlocal buf
+        if buf:
+            joined = "".join(b[4] for b in buf)
+            if joined.strip():
+                result.append(joined if not return_elements else ("text", joined))
+        buf = []
+
+    result = []
+    top_items.sort(key=lambda e: e[2])
+    for e in top_items:
+        if e[3] == "text":
+            if e[4][4].strip():
+                result.append(e[4][4] if not return_elements else ("text", e[4][4]))
+        elif return_elements:
+            result.append(("img", e[4]))
+    for c in sorted(cols, key=lambda c: -c["rep"][0]):  # 右列在前
+        members = sorted(c["items"], key=lambda e: (e[2], e[1]))
+        buf = []       # 当前拼接中的连续文本段
+        buf_y1 = None
+        for x0, cx, cy, kind, item in members:
+            if kind != "text":
+                _flush()               # 图片：先吐出已积累文本
+                if return_elements:
+                    result.append(("img", item))
+                continue
+            ix0, iy0, ix1, iy1 = (float(item[0]), float(item[1]),
+                                  float(item[2]), float(item[3]))
+            y_gap = (iy0 - buf_y1) if buf_y1 is not None else 1e9
+            if (buf and y_gap <= join_gap and _is_vertical_box(item)
+                    and _is_vertical_box(buf[-1])):
+                buf.append(item)       # 竖排连续段：直接续接
+                buf_y1 = iy1
+                continue
+            _flush()
+            buf, buf_y1 = [item], iy1
+        _flush()
+    bottom_items.sort(key=lambda e: e[2])
+    for e in bottom_items:
+        if e[3] == "text":
+            if e[4][4].strip():
+                result.append(e[4][4] if not return_elements else ("text", e[4][4]))
+        elif return_elements:
+            result.append(("img", e[4]))
+    return result
+
+
 def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ratio=0.62,
                        images=None, return_elements=False):
     """
@@ -678,6 +896,12 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
         return []
     if len(lines) <= 3:
         return [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
+
+    # 竖排版式（繁体中文书籍 / 古籍）：列从右到左、列内自上而下，
+    # 横排算法会把竖列拼成乱序，必须走专门的竖排排序。
+    if _is_vertical_layout(lines):
+        return layout_order_vertical(
+            lines, width=width, images=images, return_elements=return_elements)
 
     all_x = [ln[2] for ln in lines] + [ln[0] for ln in lines]
     all_y = [ln[3] for ln in lines] + [ln[1] for ln in lines]

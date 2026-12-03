@@ -1,26 +1,34 @@
 {
   "schema": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.1.8",
-        "date": "2026-12-02",
-        "file": "电子书阅读器_安装包_v1.1.8.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe",
-        "size": 464346909,
-        "sha256": "30ff3ba5f95886f52c85d296a115eab48098d7df6d83e816d6db4766451c7a66",
+        "version": "1.1.9",
+        "date": "2026-12-03",
+        "file": "电子书阅读器_安装包_v1.1.9.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.9/ebook-reader-setup-v1.1.9-x64.exe",
+        "size": 464349629,
+        "sha256": "f35a435b6c773598a9c9c5e84491cc421ad36ac86c8037dcff25628e3f835f79",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe",
-          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.8/ebook-reader-setup-v1.1.8-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.9/ebook-reader-setup-v1.1.9-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.9/ebook-reader-setup-v1.1.9-x64.exe",
+          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.1.9/ebook-reader-setup-v1.1.9-x64.exe"
         ]
       },
       "releases": [
+        {
+          "version": "1.1.9",
+          "date": "2026-12-03",
+          "notes": [
+            "修复繁体竖排扫描书识别后文字顺序错乱的问题（台湾/香港中文书、古籍常见版式）：自动检测竖排版式，按「列从右到左、列内自上而下」的正确顺序阅读与朗读，插图位置同步保留；横排书籍完全不受影响。",
+            "识别本身不受影响——竖排繁体文字的识别正确率原本就很高，缺陷只在阅读顺序的拼接算法。"
+          ]
+        },
         {
           "version": "1.1.8",
           "date": "2026-12-02",
@@ -107,17 +115,27 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.4",
-        "date": "2026-12-02",
-        "file": "墨香电子书转换工坊_安装包_v2.0.4.exe",
-        "url": "",
-        "size": 0,
-        "sha256": "",
-        "pending": true,
-        "pending_note": "该版本安装包尚未上传，暂不提供在线下载。",
-        "mirrors": []
+        "version": "2.0.5",
+        "date": "2026-12-03",
+        "file": "墨香电子书转换工坊_安装包_v2.0.5.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.5/ebook-converter-setup-v2.0.5-x64.exe",
+        "size": 458566250,
+        "sha256": "7d3f7ce324251d892a8070ccce616529c3da15cdc6135beaa66853845e86618c",
+        "pending": false,
+        "mirrors": [
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.5/ebook-converter-setup-v2.0.5-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.5/ebook-converter-setup-v2.0.5-x64.exe",
+          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.5/ebook-converter-setup-v2.0.5-x64.exe"
+        ]
       },
       "releases": [
+        {
+          "version": "2.0.5",
+          "date": "2026-12-03",
+          "notes": [
+            "修复繁体竖排扫描 PDF 转换为 TXT / EPUB 时文字顺序错乱的问题（与《电子书阅读器》同一版面分析缺陷）：自动识别竖排版式，按「列从右到左、列内自上而下」的正确顺序输出，横排书籍不受影响。"
+          ]
+        },
         {
           "version": "2.0.4",
           "date": "2026-12-02",
