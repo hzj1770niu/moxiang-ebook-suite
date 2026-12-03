@@ -323,6 +323,23 @@ FILE_FILTER = (
 TXT_FILTER = "TXT 文本 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0\0"
 
 
+def filter_ptr(filt):
+    """把过滤器串（标签\\0通配符\\0…\\0\\0）变成稳定的宽字符指针。
+
+    OPENFILENAMEW.lpstrFilter 是 LPCWSTR：直接赋 Python 字符串，ctypes 会把它
+    当成以**第一个 NUL** 结尾的 C 字符串，后面的通配符全部丢掉，Win32 拿到的是
+    一个只有标签、没有模式的无效过滤器——表现就是「保存类型」下拉根本不出现
+    （用户看不到任何格式可选）。必须用 create_unicode_buffer 保留整块内存，
+    再 cast 成指针传进去。返回值同时持有缓冲区，调用处赋给局部变量即可。
+    """
+    buf = ctypes.create_unicode_buffer(filt, len(filt) + 2)
+    _FILTER_REFS.append(buf)     # 保活：缓冲区被回收就成了野指针
+    return ctypes.cast(buf, ctypes.c_wchar_p)
+
+
+_FILTER_REFS = []
+
+
 class OPENFILENAMEW(ctypes.Structure):
     """原生打开/另存对话框共用结构，字段必须严格匹配 comdlg32。"""
     _fields_ = [
@@ -1183,7 +1200,7 @@ class ReaderApp:
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
         ofn.hwndOwner = self.hwnd
-        ofn.lpstrFilter = FILE_FILTER.replace("|", "\0") + "\0"
+        ofn.lpstrFilter = filter_ptr(FILE_FILTER.replace("|", "\0") + "\0\0")
         ofn.nFilterIndex = 1
         ofn.lpstrFile = ctypes.cast(buf, ctypes.c_void_p)
         ofn.nMaxFile = 4096
@@ -1225,7 +1242,7 @@ class ReaderApp:
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
         ofn.hwndOwner = self.hwnd
-        ofn.lpstrFilter = self._save_filter()
+        ofn.lpstrFilter = filter_ptr(self._save_filter())
         ofn.nFilterIndex = keys.index(default_fmt) + 1
         ofn.lpstrFile = ctypes.cast(buf, ctypes.c_void_p)
         ofn.nMaxFile = 4096
@@ -1302,11 +1319,11 @@ class ReaderApp:
         self._export = exp
         self._status("正在导出为 %s：%s" % (label, Path(path).name))
         self._progress(0.02 if is_txt else 0.05)
-        if self.loading:
-            # 识别未完成时先记住目标；收尾后自动导出全书。
+        if self.loading and have == 0:
+            # 识别刚起步、还没有任何文字：记住目标，收尾后自动导出全书。
             self._status("正在识别，完成后自动导出为 %s。" % label)
             return
-        if have == 0 and self.current_path:
+        if not self.loading and have == 0 and self.current_path:
             # 扫描版还没识别出文字：先按正常识别流程跑完，再按识别排版写出；
             # 否则只会导出一份空文件。
             self._status("正在识别本书内容，识别完成后自动导出为 %s。" % label)
@@ -1314,45 +1331,90 @@ class ReaderApp:
             self._export = exp          # open_document 内部会清空导出状态
             return
         if is_txt:
+            # TXT：无论是否仍在识别，立刻把已识别的内容写出，后续页续写。
             threading.Thread(target=self._export_work, args=(exp, parts, have),
                              daemon=True).start()
+        elif self.loading and have > 0:
+            # 扫描版还在识别：先把已有的识别结果按所选格式写出一份，
+            # 用户马上就能打开看；识别收尾后再整本重写补齐（见 _export_load_done）。
+            self._status("正在识别；先按已识别的 %d 字导出，完成后自动补齐。"
+                         % have)
+            self._start_other_export(exp, partial=True)
         else:
             self._start_other_export(exp)
 
-    def _start_other_export(self, exp):
-        """非 TXT 格式：以当前已识别全文为源，后台写出，不阻塞读屏。"""
+    def _start_other_export(self, exp, partial=False):
+        """非 TXT 格式：以当前已识别全文为源，后台写出，不阻塞读屏。
+
+        partial=True 表示识别尚未结束：先写一份当前内容，收尾后重写全书。
+        """
+        # 上一次写出可能还没结束（识别收尾重写紧接阶段导出）：串行化，
+        # 避免两个线程同时写同一个文件导致内容错乱。
+        prev = exp.get("_write_done")
+        if prev is not None and not prev.is_set():
+            prev.wait(60)
+        done_ev = threading.Event()
+        exp["_write_done"] = done_ev
         with self._text_lock:
             text = "".join(self._doc_text_parts)
+        # 阅读器把插图内联在 RTF 里（\pict）。导出其它格式时若只用纯文本，
+        # 图片会全部丢失；这里按原出现位置还原成元素流，交给 core 写带图版本。
+        els = None
+        try:
+            rtf = getattr(self, "_last_rtf", None)
+            if rtf:
+                cand = core.rtf_to_elements(rtf)
+                if any(k == "img" for k, _ in cand):
+                    els = cand
+                    exp["images"] = sum(1 for k, _ in cand if k == "img")
+        except Exception:
+            els = None
         exp["started"] = True
+        exp["partial"] = bool(partial)
         label = core.OUTPUT_LABEL.get(exp["fmt"], exp["fmt"].upper())
 
         def work():
             try:
                 doc = exp.get("doc")
                 if exp["fmt"] == "pdf_layout":
-                    # 原版式导出：PDF 源直接交付原件（版式与文字层原样保留）
-                    ret, err = core.export_pdf_layout(text, doc, exp["path"])
+                    # 原版式导出：页面上一个字都不重排；扫描页补不可见文字层，
+                    # 否则复制出来的 PDF 版式原样、读屏却读不出任何字。
+                    if str(doc or "").lower().endswith(".pdf"):
+                        ret, err, n = core.ensure_pdf_text_layer(doc, exp["path"])
+                        exp["ocr_pages"] = n
+                    else:
+                        ret, err = core.export_pdf_layout(text, doc, exp["path"])
                 else:
                     ret, err = core.export_text_to(
                         text, exp["path"], fmt=exp["fmt"],
-                        title=(Path(doc).stem if doc else None))
+                        title=(Path(doc).stem if doc else None),
+                        elements=els)
                 exp["error"] = err
                 if ret:
                     exp["written"] = len(text)
             except Exception as e:
                 exp["error"] = str(e)
                 _log_exception("export_as_work")
+            if partial and not exp.get("error"):
+                # 只是阶段成果：不落 done，等识别结束再整本重写。
+                self._pending_status = (
+                    "已按已识别内容导出 %d 字，仍在识别，完成后自动补齐。"
+                    % exp["written"])
+                done_ev.set()
+                return
             exp["done"] = True
             note = ""
             if (not exp.get("error") and exp.get("fmt") == "pdf_layout"
                     and str(exp.get("doc") or "").lower().endswith(".pdf")):
-                note = ("（已原样复制原件；若原文件是扫描件、朗读不到文字，"
-                        "请用转换工坊的「PDF 原版式·可朗读」生成文字层）")
+                n = int(exp.get("ocr_pages") or 0)
+                note = ("（原版式，页面未重排；%d 个扫描页已补文字层，可朗读）" % n
+                        if n else "（原版式，页面未重排，文字层原样保留）")
             if exp.get("error"):
                 self._export_done = (exp, "导出失败：%s" % exp["error"], 0.0)
             else:
                 self._export_done = (
                     exp, "导出完成：%s，共 %d 字。%s" % (exp["path"], exp["written"], note), 1.0)
+            done_ev.set()
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1403,7 +1465,8 @@ class ReaderApp:
             return
         if exp.get("fmt") and exp.get("fmt") != "txt":
             exp["load_done"] = True
-            if not exp.get("started"):
+            # partial：识别过程中先写出的那份只是阶段成果，这里整本重写补齐。
+            if not exp.get("started") or exp.get("partial"):
                 self._start_other_export(exp)
             return
         exp["load_done"] = True

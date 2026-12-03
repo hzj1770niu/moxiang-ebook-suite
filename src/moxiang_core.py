@@ -2396,6 +2396,56 @@ p { text-indent: 2em; margin: 0.4em 0; }
     return out_path, None
 
 
+def rtf_to_elements(rtf, max_images=300):
+    """RTF -> [("text", 文本), ("img", (key, 图片字节)), ...]，保持原位置。
+
+    阅读器把正文与插图都放在 RTF 里（\\pict 内联），但导出其它格式时只用
+    纯文本，插图就全丢了。这里按段落顺序还原：RtfBuilder 每个元素都是
+    {\\pard…\\par} 一段，段内有 \\pict 就是插图，否则取段落文字。逐段处理
+    可以完全避开字体表等文件头，不会混进乱字符。
+    """
+    s = str(rtf or "")
+    if not s:
+        return []
+    out = []
+    n_img = 0
+    pos = 0
+    while True:
+        k = s.find("{\\pard", pos)
+        if k < 0:
+            break
+        end = s.find("\\par}", k)
+        if end < 0:
+            break
+        seg = s[k + 1:end]
+        pos = end + 5
+        if "\\pict" in seg:
+            m = re.search(r"\\pict\\(\w+)[^{}]*? ([0-9a-fA-F]{16,})", seg)
+            if not m or n_img >= max_images:
+                continue
+            try:
+                data = bytes.fromhex(m.group(2))
+            except Exception:
+                continue
+            if not data:
+                continue
+            key = "rtf%d" % n_img
+            n_img += 1
+            out.append(("img", (key, data)))
+            continue
+        # 段内文字：先解 \uNNNN? 与 \'XX，再清掉其余控制字
+        t = re.sub(r"\\u(-?\d+)\?",
+                   lambda x: chr(int(x.group(1)) & 0xFFFF), seg)
+        t = re.sub(r"\\'([0-9a-fA-F]{2})",
+                   lambda x: chr(int(x.group(1), 16)), t)
+        t = re.sub(r"\\[a-zA-Z]+-?\d* ?", "", t)
+        t = t.replace("\\\\", "\\").replace("\\{", "{").replace("\\}", "}")
+        t = t.replace("{", "").replace("}", "").strip("\n")
+        if t.strip():
+            out.append(("text", t))
+    return out
+
+
 def write_epub_elements(elements, images, out_path, title="转换结果"):
     """生成带"原位置插图"的 EPUB，兼容苹果图书。
 
@@ -2723,29 +2773,129 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
     return str(out_path), None
 
 
+def pdf_scanned_pages(src_pdf, min_chars=8):
+    """返回源 PDF 中「没有文字层」的页号列表（扫描页）。
+
+    一页取不到文字（或只有零星几个字符）就按扫描页处理——这类页复制原件
+    虽然版式原样，但读屏一个字也读不到，必须在导出时补隐藏文字层。
+    """
+    try:
+        import fitz
+    except ImportError:
+        return []
+    try:
+        doc = fitz.open(str(src_pdf))
+    except Exception:
+        return []
+    out = []
+    try:
+        for i in range(len(doc)):
+            try:
+                if len(doc[i].get_text().strip()) < int(min_chars):
+                    out.append(i)
+            except Exception:
+                out.append(i)
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+    return out
+
+
+def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
+    """把源 PDF 变成「版式原样 + 可朗读」的 PDF。
+
+    有文字层的页一页不动（矢量文字、分栏、表格、插图都留在原位）；
+    扫描页现场识别，按阅读顺序写 render mode 3 的隐藏文字。整本都有
+    文字层时直接复制原件，体积与字节完全不变。
+    返回 (输出路径, 错误信息, 补写页数)。
+    """
+    src = str(src_pdf)
+    if not src.lower().endswith(".pdf") or not os.path.exists(src):
+        return None, "源文件不是 PDF", 0
+    need = pdf_scanned_pages(src)
+    if not need:
+        import shutil
+        try:
+            shutil.copyfile(src, str(out_path))
+            return str(out_path), None, 0
+        except Exception as e:
+            return None, "复制原 PDF 失败：%s" % e, 0
+    loaded = load_ocr_engine()
+    engine = loaded[0] if isinstance(loaded, tuple) else loaded
+    if engine is None:
+        return None, "本书含 %d 个扫描页，但本地 OCR 引擎不可用" % len(need), 0
+    import numpy as np
+    import fitz
+    page_items = {}
+    try:
+        doc = fitz.open(src)
+    except Exception as e:
+        return None, "无法打开源 PDF：%s" % e
+    try:
+        for n, i in enumerate(need):
+            try:
+                pix = doc[i].get_pixmap(dpi=dpi)
+                img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
+                    pix.height, pix.width, pix.n)
+                if pix.n == 4:
+                    img = img[:, :, :3]
+                lines = _ocr_result_to_lines(run_ocr(engine, img))
+                if not lines:
+                    continue
+                scale = pix.width / float(doc[i].rect.width or 1)
+                tables = detect_page_tables(doc[i], scale=scale, img=img)
+                boxes = detect_image_regions(img)
+                deco = [b + ("p%d_%d" % (i, j),) for j, b in enumerate(boxes)]
+                els = layout_order_lines(lines, width=pix.width, images=deco,
+                                         tables=tables, return_elements=True)
+                ordered = [e[1] for e in els if e[0] == "text"]
+                page_items[i] = _text_layer_items(lines, ordered)
+            except Exception:
+                continue
+            if progress:
+                progress("补写文字层 第 %d/%d 页" % (n + 1, len(need)),
+                         min(0.95, (n + 1) / float(len(need))))
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+    if not page_items:
+        import shutil
+        try:
+            shutil.copyfile(src, str(out_path))
+            return str(out_path), None, 0
+        except Exception as e:
+            return None, "复制原 PDF 失败：%s" % e, 0
+    ret, err = write_pdf_layout(src, out_path, page_items, dpi=dpi, progress=progress)
+    return ret, err, len(page_items)
+
+
 def export_pdf_layout(text, src_path, out_path, progress=None):
     """阅读器「导出为 → PDF 原版式·可朗读」入口。
 
-    源文件是 PDF 时直接复制原件（原版式与原文字层原样保留，体积不变）；
-    其余格式没有原版式可保，退回与纯文本顺序一致的图文重排 PDF。
+    源文件是 PDF 时保留原版式：有文字层的页原样，扫描页补隐藏文字层
+    （否则读屏读不到字）；其余格式没有原版式可保，退回与纯文本顺序一致
+    的图文重排 PDF。
     """
     src_path = str(src_path or "")
     if src_path.lower().endswith(".pdf") and os.path.exists(src_path):
-        import shutil
-        try:
-            shutil.copyfile(src_path, str(out_path))
-            return str(out_path), None
-        except Exception as e:
-            return None, "复制原 PDF 失败：%s" % e
+        ret, err, _n = ensure_pdf_text_layer(src_path, out_path, progress=progress)
+        return ret, err
     elements = [("text", t) for t in str(text or "").split("\n\n") if t.strip()]
     return write_pdf_elements(elements, {}, out_path, Path(out_path).stem, progress)
 
 
-def export_text_to(text, out_path, fmt=None, title=None, progress=None):
+def export_text_to(text, out_path, fmt=None, title=None, progress=None,
+                   elements=None):
     """把纯文本导出为任一受支持格式，供电子书阅读器「导出为」复用。
 
     TXT/EPUB/PDF 由本程序直接写出；其余格式先写临时 EPUB，再用内置
     Calibre 转换，临时文件在返回前删除。返回 (输出路径, 错误信息)。
+    elements: 可选 [("text", 文本), ("img", (key, png_bytes)), ...]，给出时
+    按原阅读位置插入插图（阅读器从 RTF 里还原），否则只用 text。
     """
     out_path = Path(out_path)
     if fmt is None:
@@ -2757,6 +2907,27 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None):
         out_path.parent.mkdir(parents=True, exist_ok=True)
     except Exception as e:
         return None, "无法创建导出目录：%s" % e
+    has_img = bool(elements) and any(k == "img" for k, _ in elements)
+
+    def _via_calibre(builder):
+        tmp = out_path.with_name("." + out_path.stem + ".moxiang_tmp.epub")
+        ret, err = builder(tmp)
+        if err:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+            return None, err
+        try:
+            return calibre_convert(str(tmp), str(out_path), progress)
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+
     if fmt == "txt":
         # 统一返回 (路径, 错误信息)：write_txt 只回路径，调用方按元组解包会崩。
         try:
@@ -2765,29 +2936,25 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None):
         except Exception as e:
             return None, str(e)
     if fmt == "pdf":
+        if has_img:
+            return write_pdf_elements(elements, {}, out_path,
+                                      title or out_path.stem, progress)
         return write_pdf(text, out_path)
     if fmt == "pdf_layout":
         # 无源文件上下文（纯文本导出）：没有原版式可保，输出可朗读的重排 PDF
+        if has_img:
+            return write_pdf_elements(elements, {}, out_path,
+                                      title or out_path.stem, progress)
         return export_pdf_layout(text, None, out_path, progress)
     if fmt == "epub":
+        if has_img:
+            return write_epub_elements(elements, {}, out_path,
+                                       title or out_path.stem)
         return write_epub(text, out_path, title or out_path.stem)
-    tmp = out_path.with_name("." + out_path.stem + ".moxiang_tmp.epub")
-    ret, err = write_epub(text, tmp, title or out_path.stem)
-    if err:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except Exception:
-            pass
-        return None, err
-    try:
-        return calibre_convert(str(tmp), str(out_path), progress)
-    finally:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except Exception:
-            pass
+    if has_img:
+        return _via_calibre(lambda p: write_epub_elements(
+            elements, {}, p, title or out_path.stem))
+    return _via_calibre(lambda p: write_epub(text, p, title or out_path.stem))
 
 
 # ---------------------------------------------------------------------------

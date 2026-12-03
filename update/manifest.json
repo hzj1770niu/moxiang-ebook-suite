@@ -7,16 +7,26 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.2.9",
+        "version": "1.3.0",
         "date": "2026-12-03",
-        "file": "电子书阅读器_安装包_v1.2.9.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.9/ebook-reader-setup-v1.2.9-x64.exe",
-        "size": 464385876,
-        "sha256": "241dd43a49ece131bf3a048265a752a1d230d304417bfb92b0fe12daed2a1f87",
+        "file": "电子书阅读器_安装包_v1.3.0.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.0/ebook-reader-setup-v1.3.0-x64.exe",
+        "size": 464388340,
+        "sha256": "808749cd78cb5144001aec326eaa27297c70ddc083f9573db46d42087950a021",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.3.0",
+          "date": "2026-12-03",
+          "notes": [
+            "「导出为」改为标准另存为对话框：保存类型下拉 13 种格式，Tab 可到下拉、光标选格式、再 Tab 到保存；左侧导航与地址栏可切文件夹，扩展名随所选类型自动更正。",
+            "导出插图不再丢失：阅读器内联在 RTF 里的插图按原出现位置还原，EPUB / PDF / MOBI 等格式导出后图片仍在原文位置。",
+            "PDF 原版式导出对扫描件真正可朗读：有文字层的页一页不动，扫描页现场识别后补不可见文字层，画面像素零变化（实测平均像素差 0.0000），读屏能逐行读出。",
+            "扫描版识别未完成时导出也立即开始：TXT 边识别边续写；其它格式先按已识别内容写一份，识别收尾后自动整本重写补齐。"
+          ]
+        },
         {
           "version": "1.2.9",
           "date": "2026-12-03",
