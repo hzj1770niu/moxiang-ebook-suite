@@ -6,8 +6,10 @@
    多个 CDN / 镜像自动回退，任一可用即可完成检查。
 2. 安装包下载走 GitHub Release + 多个国内可直连的转发镜像，
    支持断点续传、逐块进度回调、SHA256 校验。
-3. 进度条跑满即下载完成，随后自动拉起安装程序进入安装步骤。
-4. 更新对话框全部使用 Win32 原生控件，键盘全程可操作，
+3. 进度条跑满即下载完成，随后自动拉起安装程序；安装完成后自动清除
+   本程序下载的安装包与续传缓存，避免反复更新积累多个安装包。
+4. 下载失败时保留「发布页」按钮，随时可用浏览器手动下载。
+5. 更新对话框全部使用 Win32 原生控件，键盘全程可操作，
    焦点与状态变化主动通知读屏软件（NVDA / 争渡 / 讲述人等）。
 
 本模块不依赖任何第三方包，只使用标准库 + pywin32 + ctypes。
@@ -288,14 +290,74 @@ def open_link(url):
         return False
 
 
+class _ShellExecuteInfoW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("fMask", wintypes.ULONG),
+        ("hwnd", wintypes.HWND),
+        ("lpVerb", wintypes.LPCWSTR),
+        ("lpFile", wintypes.LPCWSTR),
+        ("lpParameters", wintypes.LPCWSTR),
+        ("lpDirectory", wintypes.LPCWSTR),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", wintypes.HINSTANCE),
+        ("lpIDList", ctypes.c_void_p),
+        ("lpClass", wintypes.LPCWSTR),
+        ("hKeyClass", wintypes.HKEY),
+        ("dwHotKey", wintypes.DWORD),
+        ("hIcon", wintypes.HANDLE),
+        ("hProcess", wintypes.HANDLE),
+    ]
+
+
+SEE_MASK_NOCLOSEPROCESS = 0x00000040
+
+
 def launch_installer(path):
-    """下载完成后拉起安装程序（进度条跑满后的下一步）。"""
+    """拉起安装程序，返回可等待的进程句柄（失败返回 None）。"""
     try:
-        ctypes.windll.shell32.ShellExecuteW(None, "open", path,
-                                            None, None, 1)
-        return True
+        info = _ShellExecuteInfoW()
+        info.cbSize = ctypes.sizeof(info)
+        info.fMask = SEE_MASK_NOCLOSEPROCESS
+        info.lpVerb = "open"
+        info.lpFile = str(path)
+        info.nShow = 1
+        if ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
+            return int(info.hProcess) if info.hProcess else None
     except Exception:
-        return False
+        pass
+    return None
+
+
+# 本程序下载目录里可能出现的文件名前缀；只清理这些确切名字，不碰其他文件。
+_CLEAN_PREFIXES = (
+    "ebook-reader-setup-", "ebook-converter-setup-",
+    "电子书阅读器_安装包_v", "墨香电子书转换工坊_安装包_v",
+)
+
+
+def cleanup_downloads(keep=None):
+    """清除临时目录中本程序遗留的安装包与 .part 缓存，返回被删文件名列表。"""
+    keep = os.path.abspath(keep) if keep else None
+    removed = []
+    try:
+        folder = tempfile.gettempdir()
+        for name in os.listdir(folder):
+            if not name.startswith(_CLEAN_PREFIXES):
+                continue
+            if not (name.endswith(".exe") or name.endswith(".part")):
+                continue
+            path = os.path.join(folder, name)
+            if keep and os.path.abspath(path) == keep:
+                continue
+            try:
+                os.remove(path)
+                removed.append(name)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return removed
 
 
 # ---------------------------------------------------------------- 无障碍常量
@@ -312,6 +374,7 @@ WM_APP_PROGRESS = 0x8000 + 11
 WM_APP_STATUS = 0x8000 + 12
 WM_APP_DONE = 0x8000 + 13
 WM_APP_DLGMODAL = 0x8000 + 14
+WM_APP_CLEANED = 0x8000 + 15
 PBM_SETRANGE = 0x0401
 PBM_SETPOS = 0x0402
 PBM_SETSTEP = 0x0404
@@ -324,6 +387,7 @@ CID_UPDATE = 2005
 CID_LATER = 2006
 CID_HOME = 2007
 CID_CANCEL = 2008
+CID_RELEASE = 2009
 
 _DLGS = {}
 _CLASS = "MoxiangUpdateDialog"
@@ -446,7 +510,12 @@ class UpdateDialog:
         h = self.hwnds.get(cid)
         if not h:
             return
-        win32gui.SendMessage(h, win32con.WM_SETTEXT, 0, str(text))
+        text = str(text)
+        # 状态文本以最后一次 _set 为准，避免早先排队的 WM_APP_STATUS
+        # 在下载快速失败后把「可点发布页」的提示覆盖掉。
+        if cid == CID_STATE:
+            self._status_text = text
+        win32gui.SendMessage(h, win32con.WM_SETTEXT, 0, text)
         if speak:
             _notify_win(h, EVENT_OBJECT_NAMECHANGE)
 
@@ -481,18 +550,21 @@ class UpdateDialog:
                   win32con.BS_DEFPUSHBUTTON)
         _annotate(self.hwnds[CID_UPDATE], "立即更新",
                   "按钮：按回车下载新版本，进度条跑满后自动打开安装程序。")
-        self._ctl("Button", "稍后(&L)", 166, y, 110, 34, CID_LATER)
+        self._ctl("Button", "稍后(&L)", 166, y, 100, 34, CID_LATER)
         _annotate(self.hwnds[CID_LATER], "稍后", "按钮：关闭窗口，不更新。")
-        self._ctl("Button", "项目主页(&H)", 286, y, 130, 34, CID_HOME)
+        self._ctl("Button", "项目主页(&H)", 276, y, 120, 34, CID_HOME)
         _annotate(self.hwnds[CID_HOME], "项目主页",
-                  "按钮：用浏览器打开 GitHub 项目主页与下载页。")
-        self._ctl("Button", "取消下载(&C)", 426, y, 130, 34, CID_CANCEL)
+                  "按钮：用浏览器打开 GitHub 项目主页。")
+        self._ctl("Button", "发布页(&R)", 406, y, 100, 34, CID_RELEASE)
+        _annotate(self.hwnds[CID_RELEASE], "发布页",
+                  "按钮：打开 GitHub 发布页手动下载；下载失败时同样可用。")
+        self._ctl("Button", "取消下载(&C)", 516, y, 128, 34, CID_CANCEL)
         _annotate(self.hwnds[CID_CANCEL], "取消下载",
                   "按钮：中止正在进行的下载。")
         # 说明
         h = self._ctl("Static",
                       "提示：检查与下载均支持国内网络直连，无需梯子；"
-                      "下载完成后会自动打开安装程序。",
+                      "安装完成会自动清除下载的安装包，失败可点「发布页」。",
                       16, 410, 620, 44, 2099, win32con.SS_LEFT, tab=False)
         _annotate(h, "更新说明", "说明更新通道与安装流程。")
 
@@ -510,6 +582,10 @@ class UpdateDialog:
             if cid == CID_HOME:
                 open_link(REPO_URL)
                 self._set(CID_STATE, "已在浏览器中打开项目主页。", True)
+                return 0
+            if cid == CID_RELEASE:
+                open_link(RELEASES_URL)
+                self._set(CID_STATE, "已在浏览器中打开发布页，可手动下载安装包。", True)
                 return 0
             if cid == CID_CANCEL:
                 self.cancel.set()
@@ -531,6 +607,11 @@ class UpdateDialog:
             return 0
         elif msg == WM_APP_DONE:
             self._on_done(wparam == 1)
+            return 0
+        elif msg == WM_APP_CLEANED:
+            self._set(CID_STATE,
+                      "安装完成，已清除下载缓存与安装包（%d 个）。" % int(wparam),
+                      True)
             return 0
         elif msg == win32con.WM_CLOSE:
             if self._downloading:
@@ -583,7 +664,7 @@ class UpdateDialog:
                 if rel.get("pending") or not has_url:
                     self._post_status(
                         "发现新版本 %s，安装包正在准备、暂未提供下载。"
-                        "可点「项目主页」查看发布进度。" % latest)
+                        "可点「发布页」查看下载进度。" % latest)
                     win32gui.SendMessage(
                         self.hwnds[CID_NOTES], win32con.WM_SETTEXT, 0,
                         format_notes(self.notes) + "\r\n\r\n"
@@ -641,6 +722,9 @@ class UpdateDialog:
                                              % (self.app_name,
                                                 self.release.get("version", "")))
         self.dest = os.path.join(tempfile.gettempdir(), fname)
+        # 先把历史遗留的本程序安装包/续传缓存清掉，只保留本次要用的目标文件，
+        # 避免反复更新在临时目录里堆出十几个安装包。
+        cleanup_downloads(keep=self.dest)
         rel = self.release
 
         def progress(done, total, pct):
@@ -672,16 +756,45 @@ class UpdateDialog:
         self._downloading = False
         self._set_enabled(CID_UPDATE, True)
         if not ok:
-            self._set(CID_STATE, "下载未完成：%s" % getattr(self, "_err", "已取消"), True)
+            err = getattr(self, "_err", "已取消")
+            self._set(CID_STATE,
+                      "下载未完成：%s。可点「发布页」手动下载。" % err, True)
+            self._set(CID_NOTES,
+                      "下载未完成：%s\r\n\r\n"
+                      "「发布页」按钮始终保留，可在浏览器中手动下载安装包；"
+                      "网络恢复后也可再次点「立即更新」续传。" % err)
             return
         self._set(CID_STATE, "下载完成（100%），正在打开安装程序…", True)
         self._set(CID_NOTES,
                   "下载已完成。\r\n\r\n"
                   "接下来请在安装向导中点击「下一步」完成安装；"
                   "安装前建议先关闭本程序。\r\n\r\n"
-                  "安装包位置：%s" % self.dest)
+                  "安装完成后会自动清除本次下载的安装包与续传缓存，"
+                  "不会留下多个安装包。")
         _notify_win(self.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
-        launch_installer(self.dest)
+
+        proc = launch_installer(self.dest)
+
+        def watch_installer():
+            # 安装向导退出后清理；拿不到进程句柄时短暂等待，仍保证缓存不堆积。
+            try:
+                if proc:
+                    k32 = ctypes.windll.kernel32
+                    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+                    h = wintypes.HANDLE(proc)
+                    k32.WaitForSingleObject(h, 0xFFFFFFFF)
+                    k32.CloseHandle(h)
+                else:
+                    time.sleep(5)
+            except Exception:
+                pass
+            n = len(cleanup_downloads())
+            try:
+                win32gui.PostMessage(self.hwnd, WM_APP_CLEANED, n, 0)
+            except Exception:
+                pass
+
+        threading.Thread(target=watch_installer, daemon=True).start()
         self.result = "installed"
 
     def close(self):
@@ -712,6 +825,8 @@ class UpdateDialog:
             u.GetMessageW.restype = wintypes.BOOL
             u.IsDialogMessageW.argtypes = [wintypes.HWND, ctypes.c_void_p]
             u.IsDialogMessageW.restype = wintypes.BOOL
+            u.TranslateMessage.argtypes = [ctypes.c_void_p]
+            u.DispatchMessageW.argtypes = [ctypes.c_void_p]
             msg = wintypes.MSG()
             while not self.done:
                 r = u.GetMessageW(ctypes.byref(msg), None, 0, 0)
@@ -721,8 +836,8 @@ class UpdateDialog:
                     break
                 if u.IsDialogMessageW(self.hwnd, ctypes.byref(msg)):
                     continue
-                win32gui.TranslateMessage(ctypes.byref(msg))
-                win32gui.DispatchMessage(ctypes.byref(msg))
+                u.TranslateMessage(ctypes.byref(msg))
+                u.DispatchMessageW(ctypes.byref(msg))
         finally:
             win32gui.EnableWindow(self.parent, True)
             try:

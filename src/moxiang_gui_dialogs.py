@@ -382,6 +382,62 @@ class TextDialog(ModalDialog):
             self.close(True)
 
 
+# ==================== 选项（原「设置」选项卡内容） ====================
+class OptionsDialog(ModalDialog):
+    """默认输出格式、性能档、语音播报、子文件夹等集中设置。
+
+    原「设置」选项卡去掉后，这些设置改由菜单「设置 → 选项…」打开本对话框；
+    全部为原生控件，Tab / 方向键 / 空格 / 回车 / Esc 均可操作，读屏可读。
+    """
+    CID_FMT, CID_PERF, CID_SPEECH, CID_RECURSIVE = 2301, 2302, 2303, 2304
+    CID_OK, CID_CANCEL = 1, 2
+
+    def __init__(self, app, fmt_items, fmt_index, perf_items, perf_index,
+                 speech, recursive, focus=None):
+        super().__init__(app, "选项", 540, 300)
+        self.fmt_items = fmt_items
+        self.perf_items = perf_items
+        self.fmt_index = max(0, fmt_index)
+        self.perf_index = max(0, perf_index)
+        self.speech = bool(speech)
+        self.recursive = bool(recursive)
+        self.focus = focus
+        self._build()
+
+    def _build(self):
+        self.label("默认输出格式：", 20, 20, 140, 22)
+        self.combo(self.fmt_items, 180, 16, 320, self.CID_FMT, self.fmt_index)
+        self.label("性能档：", 20, 58, 140, 22)
+        self.combo(self.perf_items, 180, 54, 320, self.CID_PERF, self.perf_index)
+        self.checkbox("启用语音播报", 20, 100, 300, self.CID_SPEECH, self.speech)
+        self.checkbox("添加文件夹时包含子文件夹", 20, 134, 440,
+                      self.CID_RECURSIVE, self.recursive)
+        self.button("确定", 320, 186, 90, self.CID_OK, default=True)
+        self.button("取消", 424, 186, 90, self.CID_CANCEL)
+        for cid, name, h in (
+                (self.CID_FMT, "默认输出格式",
+                 "新建任务时使用的输出格式；上下方向键选择"),
+                (self.CID_PERF, "性能档", "识别与转换时的并行线程数"),
+                (self.CID_SPEECH, "启用语音播报", "关闭后只保留界面文字提示"),
+                (self.CID_RECURSIVE, "包含子文件夹",
+                 "添加文件夹时是否递归加入子文件夹中的电子书"),
+                (self.CID_OK, "确定", "保存设置并关闭对话框"),
+                (self.CID_CANCEL, "取消", "放弃修改并关闭对话框")):
+            self.set_acc(self.hwnds[cid], name=name, help_text=h)
+
+    def _first_focus(self):
+        return self.hwnds.get(self.focus or self.CID_FMT)
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OK:
+            self.close({"fmt": self.combo_index(self.CID_FMT),
+                        "perf": self.combo_index(self.CID_PERF),
+                        "speech": self.is_checked(self.CID_SPEECH),
+                        "recursive": self.is_checked(self.CID_RECURSIVE)})
+        elif cid == self.CID_CANCEL:
+            self.close(None)
+
+
 # ==================== 单条任务输出格式 ====================
 class FormatDialog(ModalDialog):
     CID_COMBO, CID_OK, CID_CANCEL = 2201, 1, 2

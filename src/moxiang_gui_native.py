@@ -31,7 +31,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import moxiang_core as core
 import moxiang_queue as mq
 import moxiang_speech as speech
-from moxiang_gui_dialogs import ConflictDialog, TextDialog, FormatDialog
+from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
+                                 OptionsDialog)
 
 
 class _ICC(ctypes.Structure):
@@ -103,7 +104,7 @@ OFN_FILEMUSTEXIST = 0x00001000
 OFN_PATHMUSTEXIST = 0x00000800
 OFN_HIDEREADONLY = 0x00000004
 
-PAGE_NAMES = ["任务队列", "设置", "转换日志"]
+PAGE_NAMES = ["任务队列", "转换日志"]
 # 单文件与批量共用一条转换入口：加入几条文件就生成几条任务。
 MODE_KEYS = {ord("1"): "转换文件", ord("3"): "TXT 文件合并"}
 FORMAT_ITEMS = ["TXT 纯文本", "EPUB 电子书", "PDF 文档"]
@@ -133,7 +134,7 @@ MID = {
     "task_fmt_sel": 5031,
     "view_queue": 5040, "view_settings": 5041, "view_log": 5042,
     "view_fontup": 5043, "view_fontdown": 5044,
-    "set_outdir": 5050, "set_perf": 5051, "set_speech": 5052,
+    "set_options": 5049, "set_outdir": 5050, "set_perf": 5051, "set_speech": 5052,
     "set_fmt_txt": 5053, "set_fmt_epub": 5054, "set_fmt_pdf": 5055,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
     "help_update": 5064, "help_home": 5065,
@@ -300,7 +301,7 @@ class NativeApp:
         self.executor = mq.QueueExecutor(self.manager, self._emit,
                                          self._request_conflict,
                                          perf_provider=self.current_perf)
-        self.pages = [[], [], []]
+        self.pages = [[], []]
         self._cur_page = -1
         self.hmenu = None
         self._acc_bufs = []
@@ -550,11 +551,9 @@ class NativeApp:
             # 焦点本来就在选项卡标题上，保持不动，允许左右键连续切换标签。
             self._focus(ID["tab"])
             return
-        if idx == 1:
-            self._focus(ID["out"])
-        elif idx == 0:
+        if idx == 0:
             self._focus(ID["queue"])
-        elif idx == 2:
+        elif idx == 1:
             self._focus(ID["log"])
 
     # ---------------- 控件布局 ----------------
@@ -576,22 +575,33 @@ class NativeApp:
 
         self._button("添加文件…", 24, 300, 140, I["add_files"], P)
         self._button("添加文件夹…", 172, 300, 140, I["add_folder"], P)
-        self._button("移除选中项", 320, 300, 140, I["remove"], P)
-        self._button("清空队列", 468, 300, 120, I["clear"], P)
+        # 输出目录与「浏览」按钮直接在转换页：选好文件后按 Tab 即到当前
+        # 输出目录，再按 Tab 到浏览按钮，可像常规转换工具那样改换文件夹。
+        self._label("输出目录：", 324, 306, 90, page=P)
+        self._ctl("Edit", self.manager.settings.get("out_dir", str(mq.DEFAULT_OUT_DIR)),
+                  414, 296, 380, 26, I["out"], win32con.ES_AUTOHSCROLL,
+                  win32con.WS_EX_CLIENTEDGE, page=P)
+        self._button("浏览…", 804, 295, 140, I["pickout"], P, h=30)
         self.set_acc(I["add_files"], help_text="打开多选文件对话框，添加为独立任务", shortcut="Ctrl+O")
         self.set_acc(I["add_folder"], help_text="选择文件夹，将其中的电子书加入队列")
+        self.set_acc(I["out"], name="输出目录",
+                     help_text="转换结果写入此目录；可直接键入路径，或按 Tab 后选择浏览按钮")
+        self.set_acc(I["pickout"], name="浏览输出目录",
+                     help_text="打开文件夹选择窗口，更换输出目录")
+
+        self._button("移除选中项", 24, 340, 140, I["remove"], P)
+        self._button("清空队列", 172, 340, 120, I["clear"], P)
+        self._label("输出格式：", 320, 344, 90, page=P)
+        _def_fmt = self.manager.settings.get("format", "txt")
+        self._combo(FORMAT_ITEMS, 414, 336, 180, I["fmt"], P,
+                    FORMAT_KEYS.index(_def_fmt) if _def_fmt in FORMAT_KEYS else 0)
         self.set_acc(I["remove"], help_text="移除任务列表中选中的任务", shortcut="Delete")
         self.set_acc(I["clear"], help_text="清空全部任务")
-
-        self._label("输出格式：", 24, 348, 90, page=P)
-        _def_fmt = self.manager.settings.get("format", "txt")
-        self._combo(FORMAT_ITEMS, 120, 344, 180, I["fmt"], P,
-                    FORMAT_KEYS.index(_def_fmt) if _def_fmt in FORMAT_KEYS else 0)
         self.set_acc(I["fmt"], name="输出格式",
                      help_text="选择 TXT、EPUB 或 PDF，用上下方向键切换；"
                                "切换后自动应用到整条队列")
 
-        y = 388
+        y = 380
         self._button("开始转换", 24, y, 130, I["go"], P, h=34, big=True)
         self._button("暂停", 162, y, 100, I["pause"], P, h=34, big=True)
         self._button("继续", 270, y, 100, I["resume"], P, h=34, big=True)
@@ -606,15 +616,15 @@ class NativeApp:
                           (I["retry"], "仅重新执行失败的任务")):
             self.set_acc(cid, help_text=htxt)
 
-        self._ctl("msctls_progress32", "", 24, 434, 800, 20, I["progress"],
+        self._ctl("msctls_progress32", "", 24, 426, 800, 20, I["progress"],
                   ex=win32con.WS_EX_CLIENTEDGE, tabstop=False, page=P)
         try:
             import commctrl as _cc
             u32.SendMessageW(self.hwnds[I["progress"]], _cc.PBM_SETRANGE32, 0, 100)
         except Exception:
             pass
-        self._label("0%", 834, 434, 80, page=P, cid=I["pct"])
-        self._label("总计 -- 页｜已用 --:--｜剩余 --:--", 24, 460, 980,
+        self._label("0%", 834, 426, 80, page=P, cid=I["pct"])
+        self._label("总计 -- 页｜已用 --:--｜剩余 --:--", 24, 452, 980,
                     page=P, cid=I["detail"])
         # 进度条、百分比、详情行原本没有任何无障碍注解，读屏既读不到
         # 进度条角色，也读不到更新的百分比；补上与阅读器一致的说明。
@@ -626,54 +636,17 @@ class NativeApp:
                      help_text="只读文本：显示总页数、已用时间与剩余时间。")
         # 状态提示改为不可聚焦的 Static：只读文本本就不该占用 Tab 焦点，
         # 否则 Tab 遍历很容易停在这里，读屏用户要离开窗口再回来才能继续操作。
-        self._ctl("Static", "", 24, 488, 980, 62, I["status"],
+        self._ctl("Static", "", 24, 480, 980, 62, I["status"],
                   win32con.SS_LEFT, win32con.WS_EX_CLIENTEDGE,
                   font=self.f_small, tabstop=False, page=P)
         self.set_acc(I["status"], name="状态提示",
                      help_text="只读状态栏，显示当前操作与执行结果；不占用 Tab 焦点")
 
-        # ===== 第 1 页：设置 =====
+        # ===== 第 1 页：转换日志 =====
+        # 原「设置」选项卡已取消：输出目录/浏览按钮放进任务页，其余设置项
+        # （默认格式、性能档、语音播报、子文件夹）走「设置 → 选项…」对话框；
+        # 字号仍在「视图」菜单调整。
         P = 1
-        self._label("输出目录：", 24, 60, 100, page=P)
-        self._ctl("Edit", self.manager.settings.get("out_dir", str(mq.DEFAULT_OUT_DIR)),
-                  130, 56, 700, 26, I["out"], win32con.ES_AUTOHSCROLL,
-                  win32con.WS_EX_CLIENTEDGE, page=P)
-        self._button("选择…", 840, 55, 140, I["pickout"], P, h=30)
-        self.set_acc(I["out"], name="输出目录",
-                     help_text="全部输出文件写入此目录，位于 D 盘工作区")
-        self.set_acc(I["pickout"], help_text="选择输出目录")
-
-        self._label("默认输出格式：", 24, 100, 120, page=P)
-        fmts = self.manager.settings.get("format", "txt")
-        self._combo(FORMAT_ITEMS, 150, 96, 220, I["set_fmt"], P,
-                    FORMAT_KEYS.index(fmts) if fmts in FORMAT_KEYS else 0)
-        self._label("性能档：", 400, 100, 80, page=P)
-        self._combo(self._worker_labels(), 480, 96, 240, I["perf"], P)
-        self.set_acc(I["set_fmt"], name="默认输出格式",
-                     help_text="新建任务时使用的默认输出格式")
-        self.set_acc(I["perf"], name="性能档",
-                     help_text="识别与转换时的并行线程数")
-
-        self._checkbox("启用语音播报", 24, 140, 300, I["speech"], P,
-                       self.manager.settings.get("speech", True))
-        self._checkbox("添加文件夹时包含子文件夹", 24, 172, 400,
-                       I["recursive"], P,
-                       self.manager.settings.get("recursive", True))
-        self.set_acc(I["speech"], help_text="关闭后仅保留界面文字提示")
-        self.set_acc(I["recursive"], help_text="添加文件夹时是否包含子文件夹中的电子书")
-        self._label("目标文件已存在时，将提示选择跳过、覆盖或重命名。",
-                    24, 212, 700, page=P)
-        self._label("全部转换在本机完成，输出文件写入输出目录。",
-                    24, 240, 700, page=P)
-        self._label("高对比度与减少动画由 Windows 统一响应；字号可在「视图」菜单调整。",
-                    24, 268, 760, page=P)
-        self._button("增大字号", 24, 304, 140, I["fontup"], P)
-        self._button("减小字号", 172, 304, 140, I["fontdown"], P)
-        self.set_acc(I["fontup"], help_text="增大界面字号")
-        self.set_acc(I["fontdown"], help_text="减小界面字号")
-
-        # ===== 第 2 页：转换日志 =====
-        P = 2
         self._ctl("Edit", "", 24, 60, 980, 500, I["log"],
                   win32con.ES_MULTILINE | win32con.ES_READONLY |
                   win32con.ES_AUTOVSCROLL | win32con.WS_VSCROLL |
@@ -785,17 +758,16 @@ class NativeApp:
         # 视图(&V)
         vm = pop()
         item(vm, MID["view_queue"], "任务队列(&Q)")
-        # 明确为「设置选项卡」，与顶层「设置」菜单区分开。
-        item(vm, MID["view_settings"], "设置选项卡(&S)")
         item(vm, MID["view_log"], "转换日志(&L)")
         sep(vm)
         item(vm, MID["view_fontup"], "增大字号(&I)")
         item(vm, MID["view_fontdown"], "减小字号(&D)")
         submenu(m, vm, "视图(&V)")
 
-        # 设置(&S)
+        # 设置(&S)：原「设置」选项卡已取消，集中到「选项…」对话框
         sm = pop()
-        item(sm, MID["set_outdir"], "输出目录(&O)…")
+        item(sm, MID["set_options"], "选项(&O)…")
+        item(sm, MID["set_outdir"], "输出目录(&D)…")
         item(sm, MID["set_perf"], "性能档(&P)…")
         item(sm, MID["set_speech"], "语音播报(&V)",
              checked=self.manager.settings.get("speech", True))
@@ -922,8 +894,6 @@ class NativeApp:
             I["cancel"]: lambda: self.cancel_pending(),
             I["retry"]: lambda: self.retry_failed(),
             I["pickout"]: lambda: self.pick_out(),
-            I["fontup"]: lambda: self.change_font(1),
-            I["fontdown"]: lambda: self.change_font(-1),
             I["clearlog"]: lambda: set_text(self.hwnds[I["log"]], ""),
         }
         if cid in buttons:
@@ -936,27 +906,6 @@ class NativeApp:
         if cid == I["queue"] and code == LBN_DBLCLK:
             self.format_dialog()
             return
-        if cid == I["speech"] and code in (win32con.BN_CLICKED, 0):
-            on = self.is_checked(I["speech"])
-            self.manager.settings["speech"] = on
-            mq.save_settings(self.manager.settings)
-            self.speech.set_enabled(on)
-            self._refresh_menus()
-            # 与菜单切换保持一致：同样朗读开关结果，避免两种入口
-            # 一个播报一个不播报。
-            self.set_status("语音播报已启用。" if on else "语音播报已关闭。",
-                            announce=True)
-            return
-        if cid == I["recursive"] and code in (win32con.BN_CLICKED, 0):
-            self.manager.settings["recursive"] = self.is_checked(I["recursive"])
-            mq.save_settings(self.manager.settings)
-            return
-        if cid == I["set_fmt"] and code == win32con.CBN_SELCHANGE:
-            # 与「设置 → 默认输出格式」菜单走同一条路径，保证两个入口
-            # 行为一致（都会同步任务页的「输出格式」下拉框）。
-            i = self._combo_index(I["set_fmt"])
-            self.set_default_format(FORMAT_KEYS[max(0, i)])
-            return
         if cid == I["out"] and code == win32con.EN_CHANGE:
             # 创建期也会同步派发 EN_CHANGE，此时 self.hwnds 尚未登记该控件
             h = lparam or self.hwnds.get(I["out"])
@@ -967,9 +916,6 @@ class NativeApp:
             # 下拉是输出格式的唯一入口：切换后自动应用到整条队列，
             # 无需单独的「应用」按钮。
             self.apply_format_all()
-            return
-        if cid == I["perf"] and code == win32con.CBN_SELCHANGE:
-            self.set_status("性能档：" + self._combo_text(I["perf"]))
             return
 
     def _check_focus(self):
@@ -1018,8 +964,11 @@ class NativeApp:
         return FORMAT_KEYS[i] if 0 <= i < len(FORMAT_KEYS) else "txt"
 
     def current_perf(self):
-        label = self._combo_text(ID["perf"])
-        if label.startswith("自动"):
+        # 性能档现在存于设置项（由「设置 → 选项…」维护），不再依赖控件。
+        idx = int(self.manager.settings.get("perf", 0) or 0)
+        labels = self._worker_labels()
+        label = labels[idx] if 0 <= idx < len(labels) else (labels[0] if labels else "")
+        if not label or label.startswith("自动"):
             return None, None
         if label.startswith("多进程"):
             return core.HW["max_workers"], 8
@@ -1273,8 +1222,7 @@ class NativeApp:
     def set_default_format(self, fmt):
         self.manager.settings["format"] = fmt
         mq.save_settings(self.manager.settings)
-        win32gui.SendMessage(self.hwnds[ID["set_fmt"]], CB_SETCURSEL,
-                             FORMAT_KEYS.index(fmt), 0)
+        # 任务页的「输出格式」下拉框同步；原设置页下拉框已取消。
         win32gui.SendMessage(self.hwnds[ID["fmt"]], CB_SETCURSEL,
                              FORMAT_KEYS.index(fmt), 0)
         self.set_status("默认输出格式：" + dict(zip(FORMAT_KEYS, FORMAT_ITEMS))[fmt],
@@ -1345,6 +1293,35 @@ class NativeApp:
             return
         self.log_msg("[队列] 重试失败任务")
         self.start_queue(retry_only=True)
+
+    # ---------------- 选项对话框 ----------------
+    def open_options(self, focus=None):
+        s = self.manager.settings
+        perf_labels = self._worker_labels()
+        perf = int(s.get("perf", 0) or 0)
+        fmt = s.get("format", "txt")
+        dlg = OptionsDialog(
+            self, FORMAT_ITEMS,
+            FORMAT_KEYS.index(fmt) if fmt in FORMAT_KEYS else 0,
+            perf_labels, perf if 0 <= perf < len(perf_labels) else 0,
+            s.get("speech", True), s.get("recursive", True),
+            focus=({"perf": OptionsDialog.CID_PERF,
+                    "speech": OptionsDialog.CID_SPEECH,
+                    "recursive": OptionsDialog.CID_RECURSIVE,
+                    "fmt": OptionsDialog.CID_FMT}.get(focus)
+                   if focus else None))
+        res = dlg.run()
+        if not res:
+            return
+        self.set_default_format(FORMAT_KEYS[max(0, min(len(FORMAT_KEYS) - 1,
+                                                       res["fmt"]))])
+        s["perf"] = max(0, min(len(perf_labels) - 1, res["perf"]))
+        s["speech"] = bool(res["speech"])
+        s["recursive"] = bool(res["recursive"])
+        mq.save_settings(s)
+        self.speech.set_enabled(s["speech"])
+        self._refresh_menus()
+        self.set_status("选项已保存。", announce=True)
 
     # ---------------- 文件与目录选择 ----------------
     def pick_out(self):
@@ -1507,30 +1484,27 @@ class NativeApp:
             self._apply_page(0, keep_tab_focus=False)
             self.set_status("当前选项卡：任务队列")
         elif cid == M["view_settings"]:
-            self._apply_page(1, keep_tab_focus=False)
-            self.set_status("当前选项卡：设置")
+            self.open_options()
         elif cid == M["view_log"]:
-            self._apply_page(2, keep_tab_focus=False)
+            self._apply_page(1, keep_tab_focus=False)
             self.set_status("当前选项卡：转换日志")
         elif cid == M["view_fontup"]:
             self.change_font(1)
         elif cid == M["view_fontdown"]:
             self.change_font(-1)
+        elif cid == M["set_options"]:
+            self.open_options()
         elif cid == M["set_outdir"]:
-            self._apply_page(1, keep_tab_focus=False)
+            self._apply_page(0, keep_tab_focus=False)
             self._focus(ID["out"])
-            self.set_status("输出目录：可在输入框中修改，或按「选择」按钮。")
+            self.set_status("输出目录：可直接在输入框中修改，或按 Tab 到浏览按钮选择文件夹。")
         elif cid == M["set_perf"]:
-            self._apply_page(1, keep_tab_focus=False)
-            self._focus(ID["perf"])
-            self.set_status("性能档：使用上下方向键选择。")
+            self.open_options(focus="perf")
         elif cid == M["set_speech"]:
             on = not self.manager.settings.get("speech", True)
             self.manager.settings["speech"] = on
             mq.save_settings(self.manager.settings)
             self.speech.set_enabled(on)
-            win32gui.SendMessage(self.hwnds[ID["speech"]], BM_SETCHECK,
-                                 1 if on else 0, 0)
             self._refresh_menus()
             self.set_status("语音播报已启用。" if on else "语音播报已关闭。",
                             announce=True)

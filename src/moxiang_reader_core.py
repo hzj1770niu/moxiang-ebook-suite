@@ -715,6 +715,8 @@ def _load_pdf(path, b, meta, say, font_size,
                     img = img[:, :, :3]
                 result = core.run_ocr(engine, img)
                 lines = core._ocr_result_to_lines(result)
+                scale = pix.width / float(doc[i].rect.width or 1)
+                tables = core.detect_page_tables(doc[i], scale=scale, img=img)
                 boxes = core.detect_image_regions(img)
                 imgs = {}
                 deco = []
@@ -726,7 +728,8 @@ def _load_pdf(path, b, meta, say, font_size,
                         imgs[key] = png
                         deco.append(box + (key,))
                 els = core.layout_order_lines(
-                    lines, width=pix.width, images=deco, return_elements=True)
+                    lines, width=pix.width, images=deco, tables=tables,
+                    return_elements=True)
                 _feed_elements(b, els, imgs, meta, recs=recs)
                 ocr_done += 1
                 # 每页识别完成立即落盘：中途退出（关窗口 / Ctrl+Q）也不丢进度

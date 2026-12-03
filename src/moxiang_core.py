@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.4"
+APP_VERSION = "2.0.8"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -658,12 +658,433 @@ def _split_line_at_gaps(ln, bounds, gaps):
     return out if len(out) >= 2 else [ln]
 
 
+def _is_vertical_layout(lines):
+    """判断本页是否为竖排版式（繁体中文书籍 / 中文古籍）。
+
+    依据「中文字符」加权的文本框形状：竖排列框是「细高」的（h > w），
+    横排行框是「扁宽」的（w 明显大于 h）。竖排页上常有页眉、页码、
+    英文图注等横排元素，但它们不含中文——只统计 CJK 字符可完全
+    排除这类干扰。判定：横向中文占比 < 35%（且中文不少于 8 字）。
+    近方形框（单字、标点）按竖向统计——竖排页的单字列、页码都是
+    近方形；横排页里近方形中文框极少，不影响判定。
+    """
+    def cjk(s):
+        return sum(1 for c in str(s) if 0x2E80 <= ord(c) <= 0x9FFF
+                   or 0x3000 <= ord(c) <= 0x303F or 0xFF00 <= ord(c) <= 0xFFEF)
+
+    if not lines:
+        return False
+    v_chars = h_chars = 0
+    for ln in lines:
+        try:
+            x0, y0, x1, y1 = float(ln[0]), float(ln[1]), float(ln[2]), float(ln[3])
+            text = ln[4]
+        except Exception:
+            continue
+        n = cjk(text)
+        if n <= 0:
+            continue
+        w = x1 - x0
+        h = y1 - y0
+        if w > h * 1.6:
+            h_chars += n
+        else:
+            v_chars += n
+    total = v_chars + h_chars
+    return total >= 8 and h_chars / float(total) < 0.35
+
+
+def layout_order_vertical(lines, width=None, images=None, return_elements=False):
+    """竖排页版面排序：列从右到左，列内从上到下。
+
+    竖排书（繁体中文、古籍）的阅读方向与传统横排相反：
+      - 整页由若干竖列组成，第一列在最右侧，依次向左；
+      - 每列内文字自上而下连续阅读。
+    OCR 的每个竖排检测框天然对应一列中的一段（框内文字已是
+    自上而下的正确顺序），因此只需：
+      1. 按 x 坐标把框聚成竖列；
+      2. 列内按 y 排序，y 紧邻的竖排段拼接为连续文本，间隔大则分段；
+      3. 列按 x 从右到左输出。
+    少量横排元素（页眉、英文图注、页码）按 x 位置归入最近列、
+    在列内按 y 独立成行——朗读时它出现在与其版面位置对应的段落附近。
+    images: 插图区域 [(x0,y0,x1,y1[,key]), ...]，同样归列、按 y 插入。
+    返回格式与 layout_order_lines 完全一致。
+    """
+    if not lines:
+        return []
+    all_x = [ln[2] for ln in lines] + [ln[0] for ln in lines]
+    all_y = [ln[3] for ln in lines] + [ln[1] for ln in lines]
+    w = width or (max(all_x) - min(all_x) + 1)
+    h = max(all_y) - min(all_y) + 1
+
+    # 页眉/页脚窄行过滤（与横排分支同标准，避免页码混入正文流）
+    body = []
+    for ln in lines:
+        x0, y0, x1, y1, text = ln
+        t = text.strip()
+        tiny = (y1 - y0) < h * 0.012
+        if ((y0 < h * 0.02 or y0 > h * 0.965) and tiny and len(t) <= 6):
+            continue
+        body.append(ln)
+    if not body:
+        body = lines
+
+    # 竖排字宽（列宽）中位数：列内拼接与列间判定的基准
+    vw = sorted(float(ln[2]) - float(ln[0]) for ln in body
+                if float(ln[3]) - float(ln[1]) > (float(ln[2]) - float(ln[0])))
+    med_vw = vw[len(vw) // 2] if vw else w * 0.02
+
+    # --- 1. 聚列 ---
+    # 正文竖列 = 「细高且不宽」的框：x 对齐良好、y 必然错开，先单独聚列。
+    # 大框（竖排标题、整页图）若作为列代表会「吞并」它横跨的所有列，
+    # 因此大元素与横排元素不参与列代表，事后按 x 重叠归入最近的列。
+    # 通栏大元素（覆盖近半页）按 y 前置/后置，与横排分支的通栏图同规则。
+    def _box(e):
+        b = e[4][:4]   # e = (x0, cx, cy, kind, item)
+        return (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+
+    elems = []  # (x0, cx, cy, kind, item)
+    for ln in body:
+        b = (float(ln[0]), float(ln[1]), float(ln[2]), float(ln[3]))
+        elems.append((b[0], (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, "text", ln))
+    if images:
+        for box in images:
+            b = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+            elems.append((b[0], (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, "img", box))
+    elems.sort(key=lambda e: e[0])
+
+    def _is_column_item(b):
+        bw, bh = b[2] - b[0], b[3] - b[1]
+        return bh > bw and bw <= med_vw * 2.5
+
+    def _same_col(ca, cb):
+        ax0, ay0, ax1, ay1 = ca
+        bx0, by0, bx1, by1 = cb
+        ov = min(ax1, bx1) - max(ax0, bx0)
+        min_w = min(ax1 - ax0, bx1 - bx0)
+        if min_w <= 0:
+            return False
+        y_ov = min(ay1, by1) - max(ay0, by0)
+        min_h = min(ay1 - ay0, by1 - by0)
+        if min_h > 0 and y_ov > 0.6 * min_h:
+            return ov > 0.8 * min_w      # 同一水平位置：近乎完全重叠才算同列
+        return ov > 0.25 * min_w         # 上下错开：宽松重叠即可
+
+    body_top = min((b[1] for e in elems for b in [_box(e)]), default=0)
+    body_bottom = max((b[3] for e in elems for b in [_box(e)]), default=h)
+    body_range = max(1.0, body_bottom - body_top)
+
+    top_items, bottom_items = [], []   # 通栏大元素：页顶 / 页底前置后置
+    col_elems = []                     # 参与聚列的竖排窄框
+    others = []                        # 大框与横排元素：事后归列
+    for e in elems:
+        b = _box(e)
+        bw = b[2] - b[0]
+        big = bw > w * 0.45 or (b[3] - b[1]) > h * 0.55
+        if big:
+            by = (b[1] + b[3]) / 2.0
+            if by <= body_top + body_range * 0.15:
+                top_items.append(e)
+            elif by >= body_bottom - body_range * 0.15:
+                bottom_items.append(e)
+            else:
+                others.append(e)       # 中部大元素仍归列（按 y 插入列流）
+        elif _is_column_item(b):
+            col_elems.append(e)
+        else:
+            others.append(e)
+
+    cols = []  # 每列 {"rep": 最近窄框的 x 区间, "items": [...]}
+    for e in col_elems:
+        b = _box(e)
+        placed = None
+        for c in reversed(cols[-4:]):   # 只回看最近几列（已按 x0 排序）
+            if _same_col(c["rep"], b):
+                placed = c
+                break
+        if placed:
+            placed["items"].append(e)
+            placed["rep"] = b           # 列位置跟踪：窄框间 x 一致，漂移可忽略
+        else:
+            cols.append({"rep": b, "items": [e]})
+
+    # 横排元素 / 大元素：归入 x 重叠最大的列；与任何列都不重叠则独立成列
+    for e in others:
+        b = _box(e)
+        best, best_ov = None, 0.0
+        for c in cols:
+            ov = min(c["rep"][2], b[2]) - max(c["rep"][0], b[0])
+            if ov > best_ov:
+                best, best_ov = c, ov
+        if best is not None:
+            best["items"].append(e)
+        else:
+            cols.append({"rep": b, "items": [e]})
+
+    # --- 2. 列内按 y 排序；竖排段 y 紧邻则拼接，间隔大则分段 ---
+    # 同列内两个竖排段 y 间隔小于 1.8 倍字宽（字高≈字宽）视为同段连续；
+    # 拼接要求前后两个框都是竖排细高框，横排元素（图注/页眉）独立成行。
+    join_gap = med_vw * 1.8
+
+    def _is_vertical_box(it):
+        return (float(it[3]) - float(it[1])) > (float(it[2]) - float(it[0]))
+
+    def _flush():
+        nonlocal buf
+        if buf:
+            joined = "".join(b[4] for b in buf)
+            if joined.strip():
+                result.append(joined if not return_elements else ("text", joined))
+        buf = []
+
+    result = []
+    top_items.sort(key=lambda e: e[2])
+    for e in top_items:
+        if e[3] == "text":
+            if e[4][4].strip():
+                result.append(e[4][4] if not return_elements else ("text", e[4][4]))
+        elif return_elements:
+            result.append(("img", e[4]))
+    for c in sorted(cols, key=lambda c: -c["rep"][0]):  # 右列在前
+        members = sorted(c["items"], key=lambda e: (e[2], e[1]))
+        buf = []       # 当前拼接中的连续文本段
+        buf_y1 = None
+        for x0, cx, cy, kind, item in members:
+            if kind != "text":
+                _flush()               # 图片：先吐出已积累文本
+                if return_elements:
+                    result.append(("img", item))
+                continue
+            ix0, iy0, ix1, iy1 = (float(item[0]), float(item[1]),
+                                  float(item[2]), float(item[3]))
+            y_gap = (iy0 - buf_y1) if buf_y1 is not None else 1e9
+            if (buf and y_gap <= join_gap and _is_vertical_box(item)
+                    and _is_vertical_box(buf[-1])):
+                buf.append(item)       # 竖排连续段：直接续接
+                buf_y1 = iy1
+                continue
+            _flush()
+            buf, buf_y1 = [item], iy1
+        _flush()
+    bottom_items.sort(key=lambda e: e[2])
+    for e in bottom_items:
+        if e[3] == "text":
+            if e[4][4].strip():
+                result.append(e[4][4] if not return_elements else ("text", e[4][4]))
+        elif return_elements:
+            result.append(("img", e[4]))
+    return result
+
+
+def _cluster_1d(values, max_gap):
+    """把一维坐标聚成簇，返回每簇 [min, max, center]。"""
+    values = list(values)
+    if not values:
+        return []
+    vals = sorted(float(v) for v in values)
+    groups = [[vals[0], vals[0]]]
+    for v in vals[1:]:
+        if v - groups[-1][1] <= max_gap:
+            groups[-1][1] = v
+        else:
+            groups.append([v, v])
+    return [[g[0], g[1], (g[0] + g[1]) / 2.0] for g in groups]
+
+
+def _raster_table_regions(img):
+    """从扫描页位图里找有线框的表格，返回 [(x0,y0,x1,y1,row_count,col_count)]。
+
+    只对「横竖线都明显」的表格下手，避免把正文段落或插图误判成表格；
+    无框线表格仍由原有版面排序按行输出，不会丢字。
+    """
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return []
+    try:
+        h, w = img.shape[:2]
+        if h < 200 or w < 200:
+            return []
+        gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if img.ndim == 3 else img
+        bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
+        hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(24, w // 45), 1))
+        vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(24, h // 45)))
+        hor = cv2.morphologyEx(bw, cv2.MORPH_OPEN, hk)
+        ver = cv2.morphologyEx(bw, cv2.MORPH_OPEN, vk)
+        hrows = _cluster_1d(np.where(hor.sum(axis=1) > w * 0.28)[0], 4)
+        vcols = _cluster_1d(np.where(ver.sum(axis=0) > h * 0.28)[0], 4)
+        if len(hrows) < 3 or len(vcols) < 3:
+            return []
+        # 只保留彼此真正相交的线（长横线 / 长竖线可能来自不同区域）
+        def _linked_h(g):
+            y = int(g[2])
+            return sum(1 for c in vcols
+                       if np.any(bw[max(0, y - 2):min(h, y + 3),
+                                    max(0, int(c[2]) - 2):min(w, int(c[2]) + 3)])
+                       ) >= max(2, len(vcols) // 2)
+        def _linked_v(g):
+            x = int(g[2])
+            return sum(1 for r in hrows
+                       if np.any(bw[max(0, int(r[2]) - 2):min(h, int(r[2]) + 3),
+                                    max(0, x - 2):min(w, x + 3)])
+                       ) >= max(2, len(hrows) // 2)
+        hrows = [g for g in hrows if _linked_h(g)]
+        vcols = [g for g in vcols if _linked_v(g)]
+        if len(hrows) < 3 or len(vcols) < 3:
+            return []
+        x0, x1 = vcols[0][2], vcols[-1][2]
+        y0, y1 = hrows[0][2], hrows[-1][2]
+        if x1 - x0 < w * 0.18 or y1 - y0 < h * 0.08:
+            return []
+        if x1 - x0 > w * 0.85 or y1 - y0 > h * 0.55:
+            return []
+        if (x1 - x0) * (y1 - y0) < w * h * 0.025:
+            return []
+        # 线必须在候选区域内真正贯通，防止把多栏正文的竖边误当表格线
+        ya, yb = int(y0), min(h, int(y1) + 1)
+        xa, xb = int(x0), min(w, int(x1) + 1)
+        vgood = [g for g in vcols if xa <= g[2] <= xb
+                 and np.count_nonzero(ver[ya:yb, max(0, int(g[2]) - 1):
+                                          min(w, int(g[2]) + 2)].max(axis=1))
+                 >= (yb - ya) * 0.45]
+        hgood = [g for g in hrows if ya <= g[2] <= yb
+                 and np.count_nonzero(hor[max(0, int(g[2]) - 1):
+                                          min(h, int(g[2]) + 2), xa:xb].max(axis=0))
+                 >= (xb - xa) * 0.45]
+        if len(vgood) < 3 or len(hgood) < 3:
+            return []
+        return [(float(vgood[0][2]), float(hgood[0][2]),
+                 float(vgood[-1][2]), float(hgood[-1][2]),
+                 len(hgood) - 1, len(vgood) - 1)]
+    except Exception:
+        return []
+
+
+def detect_page_tables(page, scale=1.0, img=None):
+    """取页面表格结构：矢量 / 文字层用 PyMuPDF；纯扫描页用线框检测。
+
+    返回 [{bbox:(x0,y0,x1,y1), cells:[[(x0,y0,x1,y1),...],... ],
+           rows, cols, extract:[[str,...],...]}]，坐标与 OCR 行一致。
+    """
+    out = []
+    try:
+        found = page.find_tables()
+        for tb in (found.tables or []):
+            x0, y0, x1, y1 = [float(v) * scale for v in tb.bbox]
+            rows = getattr(tb, "row_count", 0) or 0
+            cols = getattr(tb, "col_count", 0) or 0
+            flat = list(tb.cells or [])
+            # PyMuPDF 的 Table.cells 是「行优先的一维 Rect 列表」，不是嵌套列表
+            if cols > 0 and len(flat) >= rows * cols:
+                cells = [[tuple(float(v) * scale for v in flat[r * cols + c])
+                          for c in range(cols)] for r in range(rows)]
+            else:
+                cells = []
+            if not cells:
+                continue
+            try:
+                extract = [[str(c or "") for c in row] for row in (tb.extract() or [])]
+            except Exception:
+                extract = []
+            out.append({"bbox": (x0, y0, x1, y1), "cells": cells,
+                        "rows": rows, "cols": cols, "extract": extract})
+    except Exception:
+        pass
+    if img is not None:
+        for x0, y0, x1, y1, rows, cols in _raster_table_regions(img):
+            # 与 PyMuPDF 已识别表格重叠则跳过，避免重复输出
+            if any(min(x1, t["bbox"][2]) - max(x0, t["bbox"][0]) > (x1 - x0) * 0.4
+                   and min(y1, t["bbox"][3]) - max(y0, t["bbox"][1]) > (y1 - y0) * 0.4
+                   for t in out):
+                continue
+            cw = (x1 - x0) / float(cols)
+            ch = (y1 - y0) / float(rows)
+            cells = [[(x0 + c * cw, y0 + r * ch, x0 + (c + 1) * cw, y0 + (r + 1) * ch)
+                      for c in range(cols)] for r in range(rows)]
+            out.append({"bbox": (x0, y0, x1, y1), "cells": cells,
+                        "rows": rows, "cols": cols, "extract": []})
+    return out
+
+
+def _table_lines_to_text(lines, table):
+    """把落在表格内的 OCR 行按单元格、再按行还原为可朗读文本。"""
+    cells = table.get("cells") or []
+    if not cells:
+        return ""
+    grid = [["" for _ in row] for row in cells]
+    # OCR 行按中心点归入单元格；同格多行按阅读顺序拼接
+    for ln in lines:
+        cx = (float(ln[0]) + float(ln[2])) / 2.0
+        cy = (float(ln[1]) + float(ln[3])) / 2.0
+        for r, row in enumerate(cells):
+            placed = False
+            for c, rect in enumerate(row):
+                if (rect[0] - 3 <= cx <= rect[2] + 3
+                        and rect[1] - 3 <= cy <= rect[3] + 3):
+                    part = str(ln[4]).strip()
+                    if part:
+                        grid[r][c] = (grid[r][c] + " " + part).strip()
+                    placed = True
+                    break
+            if placed:
+                break
+    # OCR 没读到内容的格子再补文字层提取值，避免同一格重复两遍
+    for r, row in enumerate(table.get("extract") or []):
+        for c, val in enumerate(row):
+            if r < len(grid) and c < len(grid[r]) and not grid[r][c] and str(val or "").strip():
+                grid[r][c] = " ".join(str(val).split())
+    rows = []
+    for r, row in enumerate(grid):
+        vals = [v for v in row if v.strip()]
+        if vals:
+            rows.append("第%d行：%s。" % (r + 1, "，".join(vals)))
+    if not rows:
+        return ""
+    return "表格开始，共%d行%d列。\n%s\n表格结束。" % (
+        len(grid), max((len(r) for r in grid), default=0), "\n".join(rows))
+
+
+def _split_horizontal_bands(lines, width, med_h, h):
+    """按大垂直空白把页面切成「通栏段」：先分段，段内再聚栏。
+
+    有些页面上半部单栏、下半部双栏（或反之），整页一次性找栏间隙必然
+    串栏。只有各段的栏数不同才启用分段，避免把普通段落间距切成碎段。
+    """
+    items = sorted(lines, key=lambda ln: (float(ln[1]) + float(ln[3])) / 2.0)
+    bands, cur, last_cy = [], [], None
+    for ln in items:
+        cy = (float(ln[1]) + float(ln[3])) / 2.0
+        if last_cy is not None and cy - last_cy > max(med_h * 3.2, h * 0.035):
+            if cur:
+                bands.append(cur)
+            cur = []
+        cur.append(ln)
+        last_cy = cy
+    if cur:
+        bands.append(cur)
+    # 单行的通栏块（表格、大标题）也要保留；否则会把表格整块丢掉。
+    if len(bands) < 2 or max(len(b) for b in bands) < 2:
+        return []
+    sigs = []
+    for band in bands:
+        gaps = [g for g in _find_column_gaps(band, width)
+                if g[1] - g[0] >= width * 0.012
+                and g[0] > width * 0.01 and g[1] < width * 0.99]
+        sigs.append(len(gaps))
+    if len(set(sigs)) < 2:
+        return []
+    return bands
+
+
 def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ratio=0.62,
-                       images=None, return_elements=False):
+                       images=None, return_elements=False, tables=None, _banded=False):
     """
     版面分析排序：消除串栏、串版。
     lines: 每项 (x0, y0, x1, y1, text) —— 文本行的文本框。
     images: 可选 [(x0,y0,x1,y1), ...] 图片区域；提供时按版面位置插入。
+    tables: 可选 detect_page_tables() 的结果；表格内文字按单元格行优先输出，
+            供读屏软件逐行朗读，不会与正文串栏。
     返回按阅读顺序排列的 text 列表；return_elements=True 时返回
     [("text", 文本), ("img", (x0,y0,x1,y1)), ...] 供 EPUB 保留插图位置。
 
@@ -676,6 +1097,19 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     """
     if not lines:
         return []
+
+    # 竖排版式（繁体中文书籍 / 古籍）：列从右到左、列内自上而下，
+    # 横排算法会把竖列拼成乱序，必须走专门的竖排排序。
+    if not _banded and _is_vertical_layout(lines):
+        result = layout_order_vertical(
+            lines, width=width, images=images, return_elements=return_elements)
+        # 竖排页上的表格极少；有则按表格行优先附在页尾，避免打乱列序。
+        for table in tables or []:
+            text = _table_lines_to_text(lines, table)
+            if text:
+                result.append(("text", text) if return_elements else text)
+        return result
+
     if len(lines) <= 3:
         return [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
 
@@ -687,6 +1121,61 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     heights = sorted(ln[3] - ln[1] for ln in lines if ln[3] > ln[1])
     med_h = heights[len(heights) // 2] if heights else 20
     y_tol = max(4, med_h * 0.62)
+
+    # --- 表格：把框内文字按单元格行优先拼成一个「跨栏块」，再参与排序 ---
+    if tables:
+        body_lines = []
+        table_lines = [[] for _ in tables]
+        for ln in lines:
+            cx = (float(ln[0]) + float(ln[2])) / 2.0
+            cy = (float(ln[1]) + float(ln[3])) / 2.0
+            hit = None
+            for ti, table in enumerate(tables):
+                tx0, ty0, tx1, ty1 = table["bbox"]
+                if tx0 - 4 <= cx <= tx1 + 4 and ty0 - 4 <= cy <= ty1 + 4:
+                    hit = ti
+                    break
+            if hit is None:
+                body_lines.append(ln)
+            else:
+                table_lines[hit].append(ln)
+        for table, tlines in zip(tables, table_lines):
+            text = _table_lines_to_text(tlines, table)
+            if not text:
+                # 没有 OCR 行但文字层能提取出表格内容时，不能丢字
+                grid = table.get("extract") or []
+                if grid:
+                    rows = ["第%d行：%s。" % (r + 1, "，".join(
+                        " ".join(str(c or "").split()) for c in row if str(c or "").strip()))
+                        for r, row in enumerate(grid)]
+                    rows = [r for r in rows if r.split("：", 1)[-1].strip("。 ")]
+                    if rows:
+                        text = "表格开始，共%d行%d列。\n%s\n表格结束。" % (
+                            len(grid), max((len(r) for r in grid), default=0),
+                            "\n".join(rows))
+            if text:
+                ty0, ty1 = table["bbox"][1], table["bbox"][3]
+                # 全宽伪行：保证作为跨栏块按 Y 插入，绝不被切成两栏文字
+                body_lines.append((0, ty0, w, ty1, text))
+        lines = body_lines
+        if len(lines) <= 3:
+            return [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
+
+    # --- 先分段后聚栏：上半单栏 / 下半双栏这类混合版面不串栏 ---
+    if not _banded:
+        bands = _split_horizontal_bands(lines, w, med_h, h)
+        if bands:
+            result = []
+            for band in bands:
+                by0 = min(float(ln[1]) for ln in band)
+                by1 = max(float(ln[3]) for ln in band)
+                imgs = [im for im in (images or [])
+                        if by0 - med_h * 2 <= (float(im[1]) + float(im[3])) / 2.0
+                        <= by1 + med_h * 2]
+                result.extend(layout_order_lines(
+                    band, width=w, images=imgs or None,
+                    return_elements=return_elements, _banded=True))
+            return result
 
     # --- 1. 过滤阅读器工具栏/页脚（页面顶部或底部的极窄居中文字组）---
     ui_words = ("读览天下", "目录", "缩小", "放大", "双页", "搜索", "工具")
@@ -1004,7 +1493,8 @@ def extract_pdf_text_layer(doc, page, progress=None):
     blocks = page.get_text("blocks")
     blocks = [b for b in blocks if len(b) >= 5 and isinstance(b[4], str) and b[4].strip()]
     items = [(b[0], b[1], b[2], b[3], b[4].strip()) for b in blocks]
-    ordered = layout_order_lines(items, width=page.rect.width)
+    tables = detect_page_tables(page)
+    ordered = layout_order_lines(items, width=page.rect.width, tables=tables)
     return "\n".join(ordered)
 
 
@@ -1052,7 +1542,9 @@ def ocr_pdf_page(page, ocr_engine, dpi=200):
         img = img[:, :, :3]
     result = run_ocr(ocr_engine, img)
     lines = _ocr_result_to_lines(result)
-    ordered = layout_order_lines(lines, width=pix.width)
+    scale = pix.width / float(page.rect.width or 1)
+    tables = detect_page_tables(page, scale=scale, img=img)
+    ordered = layout_order_lines(lines, width=pix.width, tables=tables)
     return "\n".join(ordered)
 
 
@@ -1133,7 +1625,9 @@ def _ocr_page_worker(src, page_index, dpi=200):
             img = img[:, :, :3]
         result = run_ocr(_OCR_WORKER, img)
         lines = _ocr_result_to_lines(result)
-        ordered = layout_order_lines(lines, width=pix.width)
+        scale = pix.width / float(page.rect.width or 1)
+        tables = detect_page_tables(page, scale=scale, img=img)
+        ordered = layout_order_lines(lines, width=pix.width, tables=tables)
         return "\n".join(ordered)
     finally:
         doc.close()
@@ -1161,9 +1655,12 @@ def _ocr_page_worker_img(src, page_index, dpi=200):
             img = img[:, :, :3]
         result = run_ocr(_OCR_WORKER, img)
         lines = _ocr_result_to_lines(result)
+        scale = pix.width / float(page.rect.width or 1)
+        tables = detect_page_tables(page, scale=scale, img=img)
         boxes = detect_image_regions(img)
         if not boxes:
-            return [("text", t) for t in layout_order_lines(lines, width=pix.width)]
+            return [("text", t) for t in layout_order_lines(
+                lines, width=pix.width, tables=tables)]
         # key 用页码+序号，值为 (box, png_bytes)
         imgs = {}
         layout_boxes = []
@@ -1178,7 +1675,7 @@ def _ocr_page_worker_img(src, page_index, dpi=200):
         decorated = [(k, b) for k, b in layout_boxes]
         els = layout_order_lines(lines, width=pix.width,
                                  images=[b + (k,) for k, b in decorated],
-                                 return_elements=True)
+                                 tables=tables, return_elements=True)
         out = []
         for kind, val in els:
             if kind == "text":
@@ -2083,6 +2580,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 progress("EPUB 模式：保留原位置插图", 0.015)
             if progress:
                 progress(f"并行OCR：{n} 个进程处理 {total} 页", 0.02)
+
+            def report_ocr_progress(done):
+                """OCR 阶段统一上报：进度只增不倒退，并带已完成页数供读屏播报。"""
+                if not progress:
+                    return
+                # OCR 阶段占 2%~96%，剩余区间留给后处理；不能从 2% 倒退到 0。
+                ratio = 0.02 + 0.94 * (max(0, done) / float(total))
+                progress(f"本地识别 第 {done}/{total} 页（{n} 进程）", ratio)
+
             try:
                 with ProcessPoolExecutor(max_workers=n) as ex:
                     # 逐页提交，暂停时不再投递新任务，减少处理器占用
@@ -2113,10 +2619,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                     parts[i] = r
                             except Exception as e:
                                 warnings.append(f"第{i+1}页OCR失败: {e}")
-                            if progress:
-                                done = submitted - len(futs)
-                                progress(f"本地识别 第 {done}/{total} 页（{n} 进程）",
-                                         done / float(total))
+                            report_ocr_progress(submitted - len(futs))
                         if pause_ctrl is not None and pause_ctrl.paused:
                             # 等待已提交任务完成期间保持暂停，不投递新页
                             while futs and pause_ctrl.paused:
@@ -2137,9 +2640,17 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                                 parts[i] = r
                                         except Exception as e:
                                             warnings.append(f"第{i+1}页OCR失败: {e}")
+                                        report_ocr_progress(submitted - len(futs))
                     if futs:
+                        # 全部页面已提交，剩下的页在这里完成。必须逐页上报进度，
+                        # 否则大部头扫描书在这一段会长时间停在 2% 且没有页数播报。
+                        done = submitted - len(futs)
                         for fut in as_completed(futs):
-                            i = futs[fut]
+                            if not checkpoint():
+                                doc.close()
+                                return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
+                                                     time.time()-start, ["任务已停止"])
+                            i = futs.pop(fut)
                             try:
                                 r = fut.result()
                                 if want_imgs:
@@ -2149,6 +2660,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                     parts[i] = r
                             except Exception as e:
                                 warnings.append(f"第{i+1}页OCR失败: {e}")
+                            done += 1
+                            report_ocr_progress(done)
             except Exception as e:
                 # 多进程不可用时回退单进程
                 warnings.append(f"并行失败，回退单进程：{e}")
@@ -2164,6 +2677,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         if pix.n == 4:
                             im = im[:, :, :3]
                         lines = _ocr_result_to_lines(run_ocr(ocr_engine, im))
+                        scale = pix.width / float(doc[i].rect.width or 1)
+                        tables = detect_page_tables(doc[i], scale=scale, img=im)
                         boxes = detect_image_regions(im)
                         imgs = {}
                         deco = []
@@ -2175,7 +2690,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                 deco.append((key, b))
                         els = layout_order_lines(lines, width=pix.width,
                                                  images=[b + (k,) for k, b in deco],
-                                                 return_elements=True)
+                                                 tables=tables, return_elements=True)
                         pe = []
                         for k, v in els:
                             if k == "text":

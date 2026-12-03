@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.1.8"
+APP_VER = "1.2.1"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 

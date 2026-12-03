@@ -14,9 +14,10 @@
   可对选中项打开、删除、复制路径。
 - 工具栏、状态栏全部为原生控件，Tab 焦点导航由系统对话框管理器处理。
 - 本应用与转换器完全独立：仅通过 moxiang_reader_core 复用已验证的解析方案。
-- 用途定位：为了能自己在电脑上直接阅读自己现有的各种电子书，不转换格式、
-  不改动原文件。与「墨香电子书转换工坊」不同——转换工具把书转换输出成新文件，
-  方便在手机、电子书阅读器、听书机等便携设备上使用；本应用只负责在电脑上读。
+- 用途定位：为了能自己在电脑上直接阅读自己现有的各种电子书，不改动原文件。
+  与「墨香电子书转换工坊」不同——转换工具面向批量格式转换；本应用只负责在电脑上读。
+  如需另存纯文本，可用「文件 → 导出为 TXT」：已识别内容先写出，未识别完的
+  后续识别结果自动追加到同一文件。
 """
 import os
 import re
@@ -240,6 +241,7 @@ BODY_HINT = "正文：使用方向键、PageUp、PageDown 阅读，Ctrl+A 全选
 
 # ---------------- 标准菜单栏命令 ID ----------------
 MID_FILE_OPEN      = 5001
+MID_FILE_EXPORT_TXT = 5005   # 文件 → 导出为 TXT（已识别内容先写出，后续自动续写）
 MID_FILE_EXIT      = 5004
 MID_VIEW_FONTUP    = 5010
 MID_VIEW_FONTDOWN  = 5011
@@ -286,6 +288,38 @@ FILE_FILTER = (
     "*.pdf;*.epub;*.txt;*.html;*.htm;*.xhtml;*.mobi;*.azw;*.azw3;*.prc;*.fb2;"
     "*.chm;*.doc;*.docx;*.rtf;*.mht;*.odt;*.djvu|所有文件 (*.*)|*.*"
 )
+TXT_FILTER = "TXT 文本 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0\0"
+
+
+class OPENFILENAMEW(ctypes.Structure):
+    """原生打开/另存对话框共用结构，字段必须严格匹配 comdlg32。"""
+    _fields_ = [
+        ("lStructSize", wintypes.DWORD),
+        ("hwndOwner", wintypes.HWND),
+        ("hInstance", wintypes.HINSTANCE),
+        ("lpstrFilter", wintypes.LPCWSTR),
+        ("lpstrCustomFilter", wintypes.LPVOID),
+        ("nMaxCustFilter", wintypes.DWORD),
+        ("nFilterIndex", wintypes.DWORD),
+        # 缓冲区字段必须声明为指针类型：LPWSTR(c_wchar_p) 无法接受
+        # create_unicode_buffer 返回的数组，赋值会抛异常导致对话框弹不出来。
+        ("lpstrFile", wintypes.LPVOID),
+        ("nMaxFile", wintypes.DWORD),
+        ("lpstrFileTitle", wintypes.LPVOID),
+        ("nMaxFileTitle", wintypes.DWORD),
+        ("lpstrInitialDir", wintypes.LPCWSTR),
+        ("lpstrTitle", wintypes.LPCWSTR),
+        ("Flags", wintypes.DWORD),
+        ("nFileOffset", wintypes.WORD),
+        ("nFileExtension", wintypes.WORD),
+        ("lpstrDefExt", wintypes.LPCWSTR),
+        ("lCustData", wintypes.LPARAM),
+        ("lpfnHook", wintypes.LPVOID),
+        ("lpTemplateName", wintypes.LPCWSTR),
+        ("pvReserved", wintypes.LPVOID),
+        ("dwReserved", wintypes.DWORD),
+        ("FlagsEx", wintypes.DWORD),
+    ]
 
 
 def make_font(size, bold=False):
@@ -555,6 +589,14 @@ class ReaderApp:
         self.meta = {}
         self.loading = False
         self._cancel_loading = False   # 「视图 → 停止后台识别」标志
+        # 「导出为 TXT」：解析线程产出纯文本时同步累积，导出先把已有内容写出，
+        # 识别未完成时保持文件句柄，后续每页识别结果自动追加到同一文件。
+        self._text_lock = threading.Lock()
+        self._doc_text_parts = []
+        self._doc_text_len = 0
+        self._export = None
+        self._export_done_msg = None
+        self._export_done_progress = None
         self._focus_cid = 0
         # 文档加载完成后「焦点应交给正文区」的待办。程序启动时不抢前台，
         # 窗口未激活时 SetFocus 只设本线程局部焦点，用户切过去会被 Windows
@@ -761,6 +803,8 @@ class ReaderApp:
         sep(fm)
         item(fm, MID_LIB_ADD, "把当前书加入收藏夹(&A)")
         sep(fm)
+        item(fm, MID_FILE_EXPORT_TXT, "导出为 TXT(&T)...")
+        sep(fm)
         item(fm, MID_FILE_EXIT, "退出(&X)\tAlt+F4")
         submenu(m, fm, "文件(&F)")
 
@@ -945,6 +989,7 @@ class ReaderApp:
                 # 却没投递，进程会残留在后台，表现为「Alt+F4 关不掉」。
                 try:
                     self._save_current_position()
+                    self._close_export()
                     self._cancel_switch_timer()
                     ctypes.windll.user32.KillTimer(hwnd, 1)
                     self._unregister_speech_hotkeys()
@@ -1033,40 +1078,6 @@ class ReaderApp:
 
     def _get_open_file_name(self):
         """用原生 OPENFILENAMEW 对话框，标准控件，读屏可读。"""
-        import ctypes
-        from ctypes import wintypes
-
-        class OPENFILENAMEW(ctypes.Structure):
-            _fields_ = [
-                ("lStructSize", wintypes.DWORD),
-                ("hwndOwner", wintypes.HWND),
-                ("hInstance", wintypes.HINSTANCE),
-                ("lpstrFilter", wintypes.LPCWSTR),
-                ("lpstrCustomFilter", wintypes.LPVOID),
-                ("nMaxCustFilter", wintypes.DWORD),
-                ("nFilterIndex", wintypes.DWORD),
-                # 缓冲区字段必须声明为指针类型：LPWSTR(c_wchar_p) 无法直接
-                # 接受 create_unicode_buffer 返回的数组，赋值会抛
-                # "incompatible types ... c_wchar_Array instead of c_wchar_p"，
-                # 导致文件对话框根本弹不出来（表现为菜单/Ctrl+O 无反应）。
-                ("lpstrFile", wintypes.LPVOID),
-                ("nMaxFile", wintypes.DWORD),
-                ("lpstrFileTitle", wintypes.LPVOID),
-                ("nMaxFileTitle", wintypes.DWORD),
-                ("lpstrInitialDir", wintypes.LPCWSTR),
-                ("lpstrTitle", wintypes.LPCWSTR),
-                ("Flags", wintypes.DWORD),
-                ("nFileOffset", wintypes.WORD),
-                ("nFileExtension", wintypes.WORD),
-                ("lpstrDefExt", wintypes.LPCWSTR),
-                ("lCustData", wintypes.LPARAM),
-                ("lpfnHook", wintypes.LPVOID),
-                ("lpTemplateName", wintypes.LPCWSTR),
-                ("pvReserved", wintypes.LPVOID),
-                ("dwReserved", wintypes.DWORD),
-                ("FlagsEx", wintypes.DWORD),
-            ]
-
         buf = ctypes.create_unicode_buffer(4096)
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
@@ -1084,9 +1095,156 @@ class ReaderApp:
             return buf.value, None
         return None, None
 
+    # ---------------- 导出为 TXT（边识别边写） ----------------
+    def _get_save_file_name(self, default_name):
+        """原生「另存为」对话框，标准控件，读屏可读；取消返回 None。"""
+        buf = ctypes.create_unicode_buffer(default_name or "", 4096)
+        ofn = OPENFILENAMEW()
+        ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+        ofn.hwndOwner = self.hwnd
+        ofn.lpstrFilter = TXT_FILTER
+        ofn.nFilterIndex = 1
+        ofn.lpstrFile = ctypes.cast(buf, ctypes.c_void_p)
+        ofn.nMaxFile = 4096
+        try:
+            d = Path(r"D:\墨香电子书转换工坊工作区\output")
+            ofn.lpstrInitialDir = str(d) if d.is_dir() else str(Path(self.current_path).parent)
+        except Exception:
+            ofn.lpstrInitialDir = None
+        ofn.lpstrTitle = "导出为 TXT"
+        ofn.lpstrDefExt = "txt"
+        # OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST |
+        # OFN_HIDEREADONLY | OFN_NOCHANGEDIR
+        ofn.Flags = 0x00080000 | 0x00000002 | 0x00000800 | 0x00000004 | 0x00000008
+        ok = ctypes.windll.comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
+        return buf.value if ok else None
+
+    def export_txt(self):
+        """已识别内容先写出；若仍在识别，后续每页自动追加到同一 TXT。"""
+        if not self.current_path and not getattr(self, "_last_rtf", None):
+            self._status("请先打开一本书，再选择「文件 → 导出为 TXT」。")
+            return
+        self._close_export()
+        default = ((Path(self.current_path).stem + ".txt")
+                   if self.current_path else "导出文本.txt")
+        try:
+            path = self._get_save_file_name(default)
+        except Exception as e:
+            self._status("无法打开保存对话框：" + str(e))
+            _log_exception("export_txt_dialog")
+            return
+        if not path:
+            self._status("已取消导出。")
+            return
+        with self._text_lock:
+            parts = list(self._doc_text_parts)
+            total = self._doc_text_len
+        exp = {
+            "path": path, "doc": self.current_path, "fh": None,
+            "written": 0, "initial": total, "writing": False, "dumping": True,
+            "load_done": not self.loading, "done": False, "error": "",
+            "status": "正在导出已识别内容：0/%d 字" % total, "progress": 0.02,
+        }
+        self._export = exp
+        self._status("正在导出：" + Path(path).name)
+        self._progress(0.02)
+        threading.Thread(target=self._export_work, args=(exp, parts, total),
+                         daemon=True).start()
+
+    def _export_work(self, exp, parts, total):
+        fh = None
+        try:
+            fh = open(exp["path"], "w", encoding="utf-8", newline="")
+            exp["fh"] = fh
+            # 先把「选择路径这一刻」之前已识别好的内容顺序写出，带进度。
+            for idx, part in enumerate(parts):
+                fh.write(part)
+                exp["written"] += len(part)
+                if idx % 16 == 0:
+                    fh.flush()
+                    exp["status"] = "正在导出已识别内容：%d/%d 字" % (
+                        exp["written"], total)
+                    exp["progress"] = min(0.98, exp["written"] / float(total)) \
+                        if total else 0.02
+            fh.flush()
+            # 快照之后可能又识别出了新页：在打开写入开关前一并补齐，
+            # 之后由 on_text 回调直接续写，做到一页不漏、一页不重。
+            with self._text_lock:
+                for s in self._doc_text_parts[len(parts):]:
+                    fh.write(s)
+                    exp["written"] += len(s)
+                fh.flush()
+                exp["writing"] = True
+                exp["dumping"] = False
+                exp["status"] = "已写出前 %d 字；后续识别结果将自动续写。" % exp["written"]
+        except Exception as e:
+            exp["error"] = str(e)
+            exp["dumping"] = False
+            exp["writing"] = False
+            try:
+                if fh is not None:
+                    fh.close()
+            except Exception:
+                pass
+            self._export_done = (exp, "导出失败：" + str(e), 0.0)
+            return
+        if exp["load_done"]:
+            self._finish_export(exp)
+
+    def _export_load_done(self):
+        """后台识别结束（含停止/失败）：把仍在续写的 TXT 收尾。"""
+        exp = self._export
+        if exp is None or exp.get("done"):
+            return
+        exp["load_done"] = True
+        if not exp.get("dumping"):
+            self._finish_export(exp)
+
+    def _finish_export(self, exp):
+        if self._export is not exp or exp.get("done"):
+            return
+        exp["done"] = True
+        exp["writing"] = False
+        try:
+            if exp["fh"]:
+                exp["fh"].flush()
+                exp["fh"].close()
+        except Exception as e:
+            exp["error"] = str(e)
+        if exp.get("error"):
+            text = "导出失败：%s（已写出 %d 字）" % (exp["error"], exp["written"])
+            ratio = 0.0
+        else:
+            text = "导出完成：%s，共 %d 字。" % (exp["path"], exp["written"])
+            ratio = 1.0
+        self._export_done = (exp, text, ratio)
+
+    def _close_export(self, reason=""):
+        exp = self._export
+        if exp is None:
+            return
+        exp["done"] = True
+        exp["writing"] = False
+        try:
+            if exp["fh"]:
+                exp["fh"].flush()
+                exp["fh"].close()
+        except Exception:
+            pass
+        self._export = None
+        if reason:
+            self._status("导出已结束（%s），共写出 %d 字。" % (reason, exp["written"]))
+
     def open_document(self, path, jump=None):
         if self.loading:
             return
+        # 换书即结束上一本的导出（文件已写入的部分保留）
+        self._close_export()
+        # 新书从零累积纯文本：导出用的是这份与正文完全同步的片段流，
+        # 不依赖「边识别边读」开关，EPUB/TXT 等非 PDF 也能导出。
+        with self._text_lock:
+            self._doc_text_parts = []
+            self._doc_text_len = 0
         # 切换书籍前保存上一本的阅读位置
         self._save_current_position()
         self.loading = True
@@ -1128,8 +1286,26 @@ class ReaderApp:
             win32gui.SetWindowText(rich, "")
 
         def on_text(s):
-            with self._stream_lock:
-                self._stream_buf.append(s)
+            if not s:
+                return
+            # 解析线程回调：同步累积全文，并在导出进行中把新识别的
+            # 内容直接追加到目标 TXT（与进度上报同一时刻发生）。
+            with self._text_lock:
+                self._doc_text_parts.append(s)
+                self._doc_text_len += len(s)
+                exp = self._export
+                if (exp is not None and exp.get("doc") == path
+                        and exp.get("writing") and not exp.get("error")):
+                    try:
+                        exp["fh"].write(s)
+                        exp["fh"].flush()
+                        exp["written"] += len(s)
+                    except Exception as e:
+                        exp["error"] = str(e)
+                        exp["writing"] = False
+            if self._stream_on:
+                with self._stream_lock:
+                    self._stream_buf.append(s)
 
         def work():
             # 后台线程必须先初始化 COM（STA）。解析过程中会动态加载 PIL/lxml/ebooklib/
@@ -1153,7 +1329,7 @@ class ReaderApp:
             try:
                 rtf, meta = reader.load_document(
                     path, progress=progress, font_size=self.font_size,
-                    on_text=(on_text if self._stream_on else None),
+                    on_text=on_text,
                     repair_garbled=bool(self.settings.get("repair_garbled", True)),
                     ocr_page_limit=int(self.settings.get("ocr_page_limit", 0) or 0),
                     should_stop=(lambda: self._cancel_loading))
@@ -1173,14 +1349,34 @@ class ReaderApp:
 
     def _poll_pending(self):
         """主线程定时器：轮询后台加载结果并刷新界面。"""
+        # 导出收尾消息优先展示，避免被同一帧的识别进度覆盖。
+        done = getattr(self, "_export_done", None)
+        if done is not None:
+            self._export_done = None
+            exp, text, ratio = done
+            if self._export is exp:
+                self._export = None
+                self._status(text)
+                self._progress(ratio)
         s = getattr(self, "_pending_status", None)
         if s:
             self._pending_status = None
-            self._status(s)
         r = getattr(self, "_pending_ratio", None)
         if r is not None:
             self._pending_ratio = None
-            self._progress(r)
+        exp = self._export
+        if exp is not None and exp.get("dumping"):
+            # 首轮导出阶段：显示导出进度，识别进度先暂存不覆盖。
+            self._status(exp.get("status") or "正在导出已识别内容…")
+            if exp.get("progress") is not None:
+                self._progress(exp["progress"])
+        else:
+            if s:
+                if exp is not None and exp.get("writing"):
+                    s = "%s｜已续写 %d 字到 TXT" % (s, exp["written"])
+                self._status(s)
+            if r is not None:
+                self._progress(r)
         p = getattr(self, "_pending", None)
         # 边识别边读：只把「新增片段」追加到 RichEdit 末尾。
         # 旧实现用 SetWindowText 整体替换，最迟每 800ms 把插入点和滚动位置
@@ -1260,6 +1456,8 @@ class ReaderApp:
 
     def _apply_document(self, rtf, meta):
         self.loading = False
+        # 识别结束：若正在导出，关闭文件并播报最终字数（失败/停止同样收尾）
+        self._export_load_done()
         # 文档处理完毕，「视图 → 停止后台识别」应恢复为不可用
         try:
             self._refresh_menus()
@@ -1392,6 +1590,8 @@ class ReaderApp:
                         self.goto_position(pos)
                 else:
                     self._status("书签对应的书已不存在：" + p)
+        elif cid == MID_FILE_EXPORT_TXT:
+            self.export_txt()
         elif cid == MID_FILE_EXIT:
             win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
         elif cid == MID_VIEW_FONTUP:
@@ -1702,6 +1902,8 @@ class ReaderApp:
         text = (
             "菜单栏：按 Alt 或 F10 激活；Alt+F / V / K / L / S / H 直接打开对应菜单；"
             "Esc 退出菜单。\n\n"
+            "Alt+F 菜单中的「导出为 TXT」：选择保存路径后先写出已识别内容；"
+            "若识别尚未完成，后续每页结果自动续写到同一文件。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
             "Ctrl+L 书库\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
@@ -1785,10 +1987,11 @@ class ReaderApp:
         text = (
             "%s v%s\n\n"
             "这是给自己用的「在电脑上读书」工具：为了能够直接在电脑上阅读自己"
-            "已经拥有的各种电子书，不转换格式、不改动原文件。\n\n"
-            "与「墨香电子书转换工坊」的区别：转换工具是把书转换并输出成新文件，"
-            "方便在手机、电子书阅读器、听书机等便携设备上使用；本阅读器不生成"
-            "转换结果，只负责在电脑上把书读出来。两款软件用途不同，介绍不能混用。\n\n"
+            "已经拥有的各种电子书，不改动原文件。\n\n"
+            "与「墨香电子书转换工坊」的区别：转换工具面向批量格式转换，"
+            "方便在手机、电子书阅读器、听书机等便携设备上使用；本阅读器主要负责"
+            "在电脑上把书读出来。另可用「文件 → 导出为 TXT」把正文另存为纯文本："
+            "先写出已识别内容，识别未完成时后续结果自动续写。\n\n"
             "完全依赖 Windows 原生无障碍（MSAA / UIA），兼容 NVDA、争渡、"
             "讲述人、阳光、JAWS 等任意读屏软件；程序本身不做内置朗读。\n\n"
             "正文为原生 RichEdit 控件，光标可自由移动；插图以 RTF 内联"
