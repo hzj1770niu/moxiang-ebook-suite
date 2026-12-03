@@ -2873,7 +2873,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         out = out_dir / f"{safe}.txt"
         ret, err = write_txt(text, out), None
     elif base_fmt == "epub":
-        out = out_dir / f"{safe}.epub"
+        # Calibre 输出格式使用独立临时 EPUB，避免覆盖同名的既有 EPUB 成书
+        out = out_dir / (f".{safe}.moxiang_tmp.epub"
+                         if fmt in CALIBRE_OUTPUT_KEYS else f"{safe}.epub")
         if calibre_epub:
             # Kindle 格式：Calibre 转出的 EPUB 已完美保留插图与原位置，直接使用
             import shutil
