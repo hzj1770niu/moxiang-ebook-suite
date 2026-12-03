@@ -1897,13 +1897,13 @@ class ReaderApp:
                  or "语音库")
         if "Desktop" in name:
             short += "桌面"
-        # 状态栏也用短名：完整长名（含 Desktop / 语言 / 地区）读屏念一遍
-        # 要两三秒，连按切换时会不断抢话；完整名称仍在朗读菜单列表中可读。
-        self._announce_speech("语音库：%s。" % short)
+        # 切换成功后只念语音库名称（前面不加「语音库」三个字），听起来就是
+        # 「康康」而不是「语音库康康」；状态栏同样只写名称，读屏念一遍即可。
+        self._announce_speech("%s。" % short)
         if self.speech.speaking and self._speech_is_body:
             self.speech.retune()
         else:
-            self.speech.speak("语音库：%s" % short)
+            self.speech.speak(short)
             self._speech_is_body = False
         self._queue_menu_refresh()
 

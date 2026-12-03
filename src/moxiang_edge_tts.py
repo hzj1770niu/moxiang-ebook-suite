@@ -797,7 +797,18 @@ def play_with_mci(audio, on_start=None, should_stop=None):
                 elif mode in ("stopped", "paused"):
                     idle += 1
                     if idle >= 2:
-                        return True
+                        # MCI 报 stopped 时声卡缓冲里还压着一两百毫秒音频，
+                        # 立刻 close 会把最后一个字切掉——短句最明显，
+                        # 例如「康康」被念成「康」。位置没到末尾就先等，
+                        # 到了末尾再留一段缓冲余量才释放设备。
+                        pos = player.position_ms()
+                        if (length and pos and pos < length - 150
+                                and time.time() - started
+                                < length / 1000.0 + 2.0):
+                            idle = 0
+                        else:
+                            time.sleep(0.25)
+                            return True
                 else:
                     # 状态查不到时按已知时长兜底，避免卡死
                     if length and (time.time() - started) * 1000 > length + 600:
