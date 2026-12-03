@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.9"
+APP_VERSION = "2.0.12"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -29,7 +29,8 @@ INPUT_EXTS = (".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml") + CALIBRE_INPU
 OUTPUT_FORMATS = (
     ("txt",  "TXT 纯文本",   ".txt"),
     ("epub", "EPUB 电子书",  ".epub"),
-    ("pdf",  "PDF 文档",     ".pdf"),
+    ("pdf",  "PDF 图文重排",  ".pdf"),
+    ("pdf_layout", "PDF 原版式·可朗读", ".pdf"),
     ("mobi", "MOBI 电子书",  ".mobi"),
     ("azw3", "AZW3 电子书",  ".azw3"),
     ("fb2",  "FB2 电子书",   ".fb2"),
@@ -47,7 +48,7 @@ OUTPUT_LABEL = {k: label for k, label, _ext in OUTPUT_FORMATS}
 OUTPUT_EXT = {k: ext for k, _label, ext in OUTPUT_FORMATS}
 # 需要先生成 EPUB、再交给内置 Calibre 转出的格式
 CALIBRE_OUTPUT_KEYS = frozenset(k for k in OUTPUT_KEYS
-                                if k not in ("txt", "epub", "pdf"))
+                                if k not in ("txt", "epub", "pdf", "pdf_layout"))
 
 
 # ---------------------------------------------------------------------------
@@ -398,7 +399,8 @@ def detect_image_regions(img, min_band_px=160, color_thresh=25,
                 # 填充率过滤：彩色标题/logo 填充率低（零散文字），
                 # 真正照片/插图是大面积连续色块，填充率高。
                 sub = color[y0:y1, int(x0):int(x1)]
-                if not (sub.size and sub.mean() >= min_fill):
+                fill = float(sub.mean()) if sub.size else 0.0
+                if fill < min_fill:
                     continue
                 # 颜色多样性：真正的照片/插图颜色层次丰富；
                 # 大号彩色标题字虽有彩色，但独立颜色数很少 → 排除。
@@ -420,7 +422,11 @@ def detect_image_regions(img, min_band_px=160, color_thresh=25,
                             if yb > ya and xb > xa:
                                 means.append(g[ya:yb, xa:xb].mean())
                     tvar = float(np.std(means)) if means else 0
-                    if ncol >= min_colors and tvar >= 12:
+                    # 大面积纯色块（示意图、纯色封面、色块插图）颜色单一、
+                    # 方差低，但填充率极高且占页面积大，同样应保留。
+                    big_flat = (fill >= 0.9
+                                and (x1 - x0) * (y1 - y0) >= 0.04 * w * h)
+                    if (ncol >= min_colors and tvar >= 12) or big_flat:
                         regions.append((int(x0), int(y0), int(x1), int(y1)))
     regions.sort(key=lambda r: (r[1], r[0]))
     return regions
@@ -933,12 +939,16 @@ def _raster_table_regions(img):
             return []
         gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if img.ndim == 3 else img
         bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
-        hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(24, w // 45), 1))
-        vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(24, h // 45)))
+        # 长核开运算：只有真正贯通的表格线能保留，中文笔画的横竖笔
+        # （一个字的长度）会被抹掉，避免把正文行误当成表格线。
+        hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(40, w // 16), 1))
+        vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(40, h // 16)))
         hor = cv2.morphologyEx(bw, cv2.MORPH_OPEN, hk)
         ver = cv2.morphologyEx(bw, cv2.MORPH_OPEN, vk)
-        hrows = _cluster_1d(np.where(hor.sum(axis=1) > w * 0.28)[0], 4)
-        vcols = _cluster_1d(np.where(ver.sum(axis=0) > h * 0.28)[0], 4)
+        # 候选线阈值按页宽/页高的比例设，不按整页 28% 卡死，
+        # 否则占页高不到三成的小表格永远漏检。
+        hrows = _cluster_1d(np.where(hor.sum(axis=1) > max(w * 0.18, 150))[0], 4)
+        vcols = _cluster_1d(np.where(ver.sum(axis=0) > max(h * 0.03, 80))[0], 4)
         if len(hrows) < 3 or len(vcols) < 3:
             return []
         # 只保留彼此真正相交的线（长横线 / 长竖线可能来自不同区域）
@@ -1136,7 +1146,8 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
         return result
 
     if len(lines) <= 3:
-        return [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
+        seq = [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
+        return [("text", s) for s in seq] if return_elements else seq
 
     all_x = [ln[2] for ln in lines] + [ln[0] for ln in lines]
     all_y = [ln[3] for ln in lines] + [ln[1] for ln in lines]
@@ -1184,7 +1195,8 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
                 body_lines.append((0, ty0, w, ty1, text))
         lines = body_lines
         if len(lines) <= 3:
-            return [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
+            seq = [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
+            return [("text", s) for s in seq] if return_elements else seq
 
     # --- 先分段后聚栏：上半单栏 / 下半双栏这类混合版面不串栏 ---
     if not _banded:
@@ -1233,7 +1245,11 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     if sep_gaps:
         gaps = sep_gaps
     if not gaps:
-        return _merge_visual_lines(body, y_tol, max(12.0, med_h * 1.35))
+        if not return_elements:
+            return _merge_visual_lines(body, y_tol, max(12.0, med_h * 1.35))
+        # 保留插图元素时必须走下面统一的「栏 + 图片插入」流程，
+        # 否则图片会在无栏页丢失（EPUB / 图文重排 PDF 都需要元素结构）。
+        bounds, gaps = [(0, w)], []
 
     bounds = []
     cur = 0
@@ -1245,7 +1261,9 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     if w - cur > w * 0.05:
         bounds.append((cur, w))
     if len(bounds) < 2:
-        return _merge_visual_lines(body, y_tol, max(12.0, med_h * 1.35))
+        if not return_elements:
+            return _merge_visual_lines(body, y_tol, max(12.0, med_h * 1.35))
+        bounds = [(0, w)]
 
     # --- 3. 分配行到栏 ---
     columns = [[] for _ in bounds]
@@ -1709,6 +1727,40 @@ def _ocr_page_worker_img(src, page_index, dpi=200):
                 x0, y0, x1, y1, key = val
                 out.append(("img", (key, imgs.get(key))))
         return out
+    finally:
+        doc.close()
+
+
+def _layout_page_items(page, engine, dpi=200):
+    """单页 OCR + 版面排序，返回 (阅读顺序全文, [(text, x0,y0,x1,y1)])。
+
+    第二个元素供「原版式 PDF」写不可见文字层用：bbox 为图像坐标，
+    与 layout_order_lines 的输出顺序严格一致，读屏按序朗读不串栏。
+    """
+    pix = page.get_pixmap(dpi=dpi)
+    import numpy as np
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    if pix.n == 4:
+        img = img[:, :, :3]
+    lines = _ocr_result_to_lines(run_ocr(engine, img))
+    scale = pix.width / float(page.rect.width or 1)
+    tables = detect_page_tables(page, scale=scale, img=img)
+    ordered = layout_order_lines(lines, width=pix.width, tables=tables)
+    return "\n".join(ordered), _text_layer_items(lines, ordered)
+
+
+def _ocr_page_layout_worker(src, page_index, dpi=200):
+    """原版式 PDF 用 worker：返回 (全文, 带 bbox 的阅读顺序文字)。"""
+    global _OCR_WORKER
+    if _OCR_WORKER is None:
+        loaded = load_ocr_engine()
+        _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
+        if _OCR_WORKER is None:
+            return "", []
+    import fitz
+    doc = fitz.open(src)
+    try:
+        return _layout_page_items(doc[page_index], _OCR_WORKER, dpi)
     finally:
         doc.close()
 
@@ -2458,6 +2510,237 @@ def write_pdf(text, out_path):
     return out_path, None
 
 
+def _register_cn_font():
+    """注册系统中文字体供 PDF 使用，返回字体名（失败退回 Helvetica）。"""
+    try:
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+    except ImportError:
+        return "Helvetica"
+    for fp in (r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simsun.ttc",
+               r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\simhei.ttf"):
+        if os.path.exists(fp):
+            try:
+                if "MXCN" not in pdfmetrics.getRegisteredFontNames():
+                    pdfmetrics.registerFont(TTFont("MXCN", fp))
+                return "MXCN"
+            except Exception:
+                continue
+    return "Helvetica"
+
+
+def write_pdf_elements(elements, images, out_path, title=None, progress=None):
+    """PDF 图文重排：文字按阅读顺序重新排版，图片插在原文出现的位置。
+
+    elements: [("text", 文本), ("img", (key, png_bytes)), ...]
+    与 write_pdf 的区别只在于保留图片，读屏顺序与纯文本完全一致。
+    """
+    try:
+        from reportlab.pdfgen import canvas
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.lib.utils import ImageReader
+    except ImportError:
+        return None, "缺少 reportlab"
+    import io
+
+    font = _register_cn_font()
+    fs, leading = 11, 18
+    pw, ph, margin = 595, 842, 40
+    usable = pw - margin * 2
+    c = canvas.Canvas(str(out_path), pagesize=(pw, ph))
+    c.setTitle(title or Path(out_path).stem)
+    y = ph - margin
+
+    def new_page():
+        c.showPage()
+        c.setFont(font, fs)
+        return ph - margin
+
+    c.setFont(font, fs)
+    for kind, val in elements:
+        if kind == "text":
+            for para in str(val).split("\n"):
+                para = para.replace("\xa0", " ")
+                if not para.strip():
+                    y -= fs * 0.6
+                    continue
+                line = ""
+                for ch in para:
+                    test = line + ch
+                    if pdfmetrics.stringWidth(test, font, fs) > usable:
+                        if y < margin + leading:
+                            y = new_page()
+                        c.drawString(margin, y, line)
+                        y -= leading
+                        line = ch
+                    else:
+                        line = test
+                if line:
+                    if y < margin + leading:
+                        y = new_page()
+                    c.drawString(margin, y, line)
+                    y -= leading
+                y -= 2
+        elif kind == "img":
+            png = None
+            if isinstance(val, tuple) and len(val) == 2:
+                png = val[1]
+            elif isinstance(val, str):
+                png = (images or {}).get(val)
+            if not png:
+                continue
+            try:
+                img = ImageReader(io.BytesIO(png))
+                iw, ih = img.getSize()
+            except Exception:
+                continue
+            dw = min(usable, float(iw))
+            dh = dw * float(ih) / max(1.0, float(iw))
+            if dh > ph - margin * 2:
+                dh = ph - margin * 2
+                dw = dh * float(iw) / max(1.0, float(ih))
+            if y - dh < margin:
+                y = new_page()
+            try:
+                c.drawImage(img, margin + (usable - dw) / 2.0, y - dh,
+                            width=dw, height=dh)
+            except Exception:
+                continue
+            y -= dh + 6
+    c.save()
+    return str(out_path), None
+
+
+def _norm_ws(s):
+    """去掉全部空白，用于把阅读顺序文本与 OCR 原始行对齐。"""
+    return re.sub(r"\s+", "", str(s or ""))
+
+
+def _text_layer_items(lines, ordered):
+    """把阅读顺序文本与原始行 bbox 对齐。
+
+    返回 [(text, x0, y0, x1, y1)]；对不上的（多行拼接、表格伪行）bbox 为 None，
+    写入时按页面内的流水位置摆放 —— 不可见，只为让读屏按顺序读到。
+    """
+    buckets = {}
+    for ln in lines or []:
+        try:
+            buckets.setdefault(_norm_ws(ln[4]), []).append(ln)
+        except Exception:
+            continue
+    items = []
+    for t in ordered or []:
+        key = _norm_ws(t)
+        cand = buckets.get(key) if key else None
+        if cand:
+            ln = cand.pop(0)
+            items.append((t, float(ln[0]), float(ln[1]), float(ln[2]), float(ln[3])))
+        else:
+            items.append((t, None, None, None, None))
+    return items
+
+
+def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
+    """原版式 PDF：在原 PDF 页上补写「不可见但可选中、可朗读」的文字层。
+
+    页面画面原封不动（矢量文字、分栏、表格线、插图全部留在原位），只对
+    OCR 页按 layout_order_lines 算好的阅读顺序写入 render mode 3 的隐藏文字。
+    读屏按序朗读、不串栏；不重新渲染页面，文件体积几乎不增加。
+    page_items: {页码: [(text, x0, y0, x1, y1), ...]}  —— bbox 为图像像素坐标。
+    """
+    try:
+        import fitz
+    except ImportError:
+        return None, "缺少 PyMuPDF"
+    src = str(src_pdf)
+    try:
+        doc = fitz.open(src)
+    except Exception as e:
+        return None, "无法打开源 PDF：%s" % e
+    scale = float(dpi) / 72.0 if dpi else 200 / 72.0
+    total = len(doc)
+    written = 0
+    try:
+        for i in range(total):
+            items = page_items.get(i) or []
+            if not items:
+                continue          # 已有文字层的页原样保留，无需补写
+            page = doc[i]
+            pw, ph = page.rect.width, page.rect.height
+            if pw <= 1 or ph <= 1:
+                pw, ph = 595, 842
+            flow = 0
+            try:
+                for item in items:
+                    text = str(item[0] or "")
+                    bx = item[1] if len(item) > 1 else None
+                    for seg in text.split("\n"):
+                        seg = seg.strip()
+                        if not seg:
+                            continue
+                        if bx is not None:
+                            fs = max(3.0, (float(item[4]) - float(item[2]))
+                                     / scale * 0.86)
+                            x = float(item[1]) / scale
+                            y = ph - float(item[4]) / scale + fs * 0.16
+                            if not (0 <= x <= pw):
+                                x = 24.0
+                            if not (4 <= y <= ph - 2):
+                                y = max(8.0, ph - 24.0)
+                        else:
+                            # 多行拼合或表格伪行：放在页内纵向流水位，只求顺序正确
+                            fs = 7.0
+                            x = 24.0
+                            y = ph - 24.0 - (flow % max(1, int((ph - 40) / 11.0))) * 11.0
+                            flow += 1
+                        try:
+                            page.insert_text(fitz.Point(x, y), seg, fontsize=fs,
+                                             fontname="china-s", render_mode=3,
+                                             color=(0, 0, 0))
+                            written += 1
+                        except Exception:
+                            continue
+            except Exception:
+                continue
+            if progress and (i % 10 == 0 or i == total - 1):
+                progress("写入原版式文字层 第 %d/%d 页" % (i + 1, total),
+                         min(0.99, (i + 1) / float(total)))
+        doc.save(str(out_path), garbage=3, deflate=True)
+    except Exception as e:
+        return None, "写出原版式 PDF 失败：%s" % e
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+    if not written:
+        # 一页都没写进文字层（例如全部页都已有文字层）时，退回原件交付
+        import shutil
+        try:
+            shutil.copyfile(src, str(out_path))
+        except Exception:
+            pass
+    return str(out_path), None
+
+
+def export_pdf_layout(text, src_path, out_path, progress=None):
+    """阅读器「导出为 → PDF 原版式·可朗读」入口。
+
+    源文件是 PDF 时直接复制原件（原版式与原文字层原样保留，体积不变）；
+    其余格式没有原版式可保，退回与纯文本顺序一致的图文重排 PDF。
+    """
+    src_path = str(src_path or "")
+    if src_path.lower().endswith(".pdf") and os.path.exists(src_path):
+        import shutil
+        try:
+            shutil.copyfile(src_path, str(out_path))
+            return str(out_path), None
+        except Exception as e:
+            return None, "复制原 PDF 失败：%s" % e
+    elements = [("text", t) for t in str(text or "").split("\n\n") if t.strip()]
+    return write_pdf_elements(elements, {}, out_path, Path(out_path).stem, progress)
+
+
 def export_text_to(text, out_path, fmt=None, title=None, progress=None):
     """把纯文本导出为任一受支持格式，供电子书阅读器「导出为」复用。
 
@@ -2478,6 +2761,9 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None):
         return write_txt(text, out_path)
     if fmt == "pdf":
         return write_pdf(text, out_path)
+    if fmt == "pdf_layout":
+        # 无源文件上下文（纯文本导出）：没有原版式可保，输出可朗读的重排 PDF
+        return export_pdf_layout(text, None, out_path, progress)
     if fmt == "epub":
         return write_epub(text, out_path, title or out_path.stem)
     tmp = out_path.with_name("." + out_path.stem + ".moxiang_tmp.epub")
@@ -2559,10 +2845,12 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     pages = 0
     mode = "unknown"
     raw = ""
-    page_elements = {}   # EPUB 图文元素（仅扫描 PDF + EPUB 时使用）
+    page_elements = {}   # EPUB / 图文重排 PDF 的图文元素
+    layout_pages = {}    # 原版式 PDF：每页的阅读顺序文字与 bbox
     html_data = None     # HTML 结构化数据（保留图片与标题层级）
 
-    ext = Path(src).suffix.lower()
+    orig_ext = Path(src).suffix.lower()
+    ext = orig_ext
 
     # Kindle/CHM/Word/RTF/MHT 等格式：先用 Calibre 转成保留插图的 EPUB，再走 EPUB 路径
     if ext in CALIBRE_INPUT_EXTS:
@@ -2671,12 +2959,32 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             req = workers if workers else HW["workers"]
             total = len(ocr_idx)
             n = min(int(req), HW["max_workers"], max(1, total))
-            want_imgs = (fmt == "epub" and keep_images)
-            worker = _ocr_page_worker_img if want_imgs else _ocr_page_worker
+            want_imgs = (fmt in ("epub", "pdf") and keep_images)
+            want_layout = (fmt == "pdf_layout" and orig_ext == ".pdf")
+            if want_layout:
+                worker = _ocr_page_layout_worker
+            elif want_imgs:
+                worker = _ocr_page_worker_img
+            else:
+                worker = _ocr_page_worker
             if want_imgs and progress:
-                progress("EPUB 模式：保留原位置插图", 0.015)
+                progress("保留原位置插图：正在提取图片", 0.015)
+            if want_layout and progress:
+                progress("原版式模式：正在记录文字位置", 0.015)
             if progress:
                 progress(f"并行OCR：{n} 个进程处理 {total} 页", 0.02)
+
+            def store_page(i, r):
+                """统一落库：三种 OCR worker 的返回值分别存入对应结构。"""
+                if want_layout:
+                    text_i, items = r
+                    parts[i] = text_i
+                    layout_pages[i] = items
+                elif want_imgs:
+                    page_elements[i] = r
+                    parts[i] = "\n".join(v for k, v in r if k == "text")
+                else:
+                    parts[i] = r
 
             def report_ocr_progress(done):
                 """OCR 阶段统一上报：进度只增不倒退，并带已完成页数供读屏播报。"""
@@ -2708,12 +3016,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                 continue
                             i = futs.pop(fut)
                             try:
-                                r = fut.result()
-                                if want_imgs:
-                                    page_elements[i] = r
-                                    parts[i] = "\n".join(v for k, v in r if k == "text")
-                                else:
-                                    parts[i] = r
+                                store_page(i, fut.result())
                             except Exception as e:
                                 warnings.append(f"第{i+1}页OCR失败: {e}")
                             report_ocr_progress(submitted - len(futs))
@@ -2729,12 +3032,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                     if fut.done():
                                         i = futs.pop(fut)
                                         try:
-                                            r = fut.result()
-                                            if want_imgs:
-                                                page_elements[i] = r
-                                                parts[i] = "\n".join(v for k, v in r if k == "text")
-                                            else:
-                                                parts[i] = r
+                                            store_page(i, fut.result())
                                         except Exception as e:
                                             warnings.append(f"第{i+1}页OCR失败: {e}")
                                         report_ocr_progress(submitted - len(futs))
@@ -2749,12 +3047,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                                      time.time()-start, ["任务已停止"])
                             i = futs.pop(fut)
                             try:
-                                r = fut.result()
-                                if want_imgs:
-                                    page_elements[i] = r
-                                    parts[i] = "\n".join(v for k, v in r if k == "text")
-                                else:
-                                    parts[i] = r
+                                store_page(i, fut.result())
                             except Exception as e:
                                 warnings.append(f"第{i+1}页OCR失败: {e}")
                             done += 1
@@ -2767,7 +3060,11 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         doc.close()
                         return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                              time.time()-start, ["任务已停止"])
-                    if want_imgs:
+                    if want_layout:
+                        text_i, items = _layout_page_items(doc[i], ocr_engine, dpi)
+                        parts[i] = text_i
+                        layout_pages[i] = items
+                    elif want_imgs:
                         pix = doc[i].get_pixmap(dpi=dpi)
                         import numpy as np
                         im = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
@@ -2801,8 +3098,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     if progress:
                         progress(f"OCR 第 {i+1}/{pages} 页", (i+1)/pages)
 
-        # 3) 混合模式生成保留插图的 EPUB 时，补齐文字层页的文本元素，避免丢字
-        if page_elements and fmt == "epub" and keep_images:
+        # 3) 混合模式生成保留插图的 EPUB / 图文重排 PDF 时，补齐文字层页的文本元素
+        if page_elements and fmt in ("epub", "pdf") and keep_images:
             for i in text_idx:
                 if parts[i].strip():
                     page_elements.setdefault(i, [])
@@ -2829,6 +3126,14 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         else:
                             kept_els.append((kind, val))
                     page_elements[i] = kept_els
+            # 原版式 PDF 的文字层同样剔除水印，避免读屏把广告念出来
+            if layout_pages:
+                for i in list(layout_pages):
+                    layout_pages[i] = [
+                        it for it in layout_pages[i]
+                        if not (it[0].strip() and _wm_normalize(str(it[0]).split("\n")[0])
+                                in wm_norms and len(str(it[0])) <= 40)
+                    ]
 
         raw = "\n".join(parts)
     elif ext in (".epub",):
@@ -2873,7 +3178,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         out = out_dir / f"{safe}.txt"
         ret, err = write_txt(text, out), None
     elif base_fmt == "epub":
-        out = out_dir / f"{safe}.epub"
+        # Calibre 输出格式使用独立临时 EPUB，避免覆盖同名的既有 EPUB 成书
+        out = out_dir / (f".{safe}.moxiang_tmp.epub"
+                         if fmt in CALIBRE_OUTPUT_KEYS else f"{safe}.epub")
         if calibre_epub:
             # Kindle 格式：Calibre 转出的 EPUB 已完美保留插图与原位置，直接使用
             import shutil
@@ -2914,7 +3221,48 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             ret, err = write_epub(text, out, title or stem)
     elif base_fmt == "pdf":
         out = out_dir / f"{safe}.pdf"
-        ret, err = write_pdf(text, out)
+        if page_elements:
+            # 图文重排：文字按阅读顺序重排，图片回到原文位置
+            all_els = []
+            for i in range(pages):
+                all_els.extend(page_elements.get(i, []))
+            fixed_els = []
+            for k, v in all_els:
+                if k == "text":
+                    t, f, s = repair_text(v)
+                    fixed += f
+                    suspicious += s
+                    fixed_els.append((k, t))
+                else:
+                    fixed_els.append((k, v))
+            ret, err = write_pdf_elements(fixed_els, {}, out, title or stem, progress)
+        else:
+            ret, err = write_pdf(text, out)
+    elif base_fmt == "pdf_layout":
+        # 与「PDF 图文重排」同名同扩展名，加后缀避免两种 PDF 互相覆盖
+        out = out_dir / f"{safe}（原版式）.pdf"
+        if layout_pages:
+            # 原版式：保留原页画面，补写不可见可朗读文字层
+            ret, err = write_pdf_layout(src, out, layout_pages, dpi=dpi,
+                                        progress=progress)
+        elif orig_ext == ".pdf":
+            # 没有需要补写的页：全书都有现成文字层，原件本就是「原版式 + 可读文本」
+            import shutil
+            try:
+                shutil.copyfile(src, str(out))
+                ret, err = str(out), None
+                if mode == "text-layer":
+                    warnings.append("原 PDF 自带可读文字层，已按原版式原样交付")
+                else:
+                    warnings.append("这些页没有可补文字层的识别结果，已原样交付；"
+                                    "扫描页需启用 OCR 才能朗读")
+            except Exception as e:
+                ret, err = None, "复制原 PDF 失败：%s" % e
+        else:
+            # 非 PDF 源没有原版式可保：退回图文重排，保证内容不丢
+            elements = [("text", t) for t in text.split("\n\n") if t.strip()]
+            ret, err = write_pdf_elements(elements, {}, out, title or stem, progress)
+            warnings.append("源文件不是 PDF，无原版式可保留，已输出图文重排 PDF")
     else:
         return ConvertResult(src, "", pages, mode, len(text), 0, fixed, suspicious,
                              time.time()-start, [f"不支持输出格式: {fmt}"])

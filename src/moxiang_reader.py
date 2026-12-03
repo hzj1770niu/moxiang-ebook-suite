@@ -1205,9 +1205,13 @@ class ReaderApp:
         def work():
             try:
                 doc = exp.get("doc")
-                ret, err = core.export_text_to(
-                    text, exp["path"], fmt=exp["fmt"],
-                    title=(Path(doc).stem if doc else None))
+                if exp["fmt"] == "pdf_layout":
+                    # 原版式导出：PDF 源直接交付原件（版式与文字层原样保留）
+                    ret, err = core.export_pdf_layout(text, doc, exp["path"])
+                else:
+                    ret, err = core.export_text_to(
+                        text, exp["path"], fmt=exp["fmt"],
+                        title=(Path(doc).stem if doc else None))
                 exp["error"] = err
                 if ret:
                     exp["written"] = len(text)
@@ -1215,11 +1219,16 @@ class ReaderApp:
                 exp["error"] = str(e)
                 _log_exception("export_as_work")
             exp["done"] = True
+            note = ""
+            if (not exp.get("error") and exp.get("fmt") == "pdf_layout"
+                    and str(exp.get("doc") or "").lower().endswith(".pdf")):
+                note = ("（已原样复制原件；若原文件是扫描件、朗读不到文字，"
+                        "请用转换工坊的「PDF 原版式·可朗读」生成文字层）")
             if exp.get("error"):
                 self._export_done = (exp, "导出失败：%s" % exp["error"], 0.0)
             else:
                 self._export_done = (
-                    exp, "导出完成：%s，共 %d 字。" % (exp["path"], exp["written"]), 1.0)
+                    exp, "导出完成：%s，共 %d 字。%s" % (exp["path"], exp["written"], note), 1.0)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2070,7 +2079,7 @@ class ReaderApp:
             "与「墨香电子书转换工坊」的区别：转换工具面向批量格式转换，"
             "方便在手机、电子书阅读器、听书机等便携设备上使用；本阅读器主要负责"
             "在电脑上把书读出来。另可用「文件 → 导出为」把正文导出为 TXT、EPUB、"
-            "PDF、MOBI、AZW3 等全部支持格式；TXT 支持边识别边续写。\n\n"
+            "PDF（图文重排或原版式）、MOBI、AZW3 等全部支持格式；TXT 支持边识别边续写。\n\n"
             "完全依赖 Windows 原生无障碍（MSAA / UIA），兼容 NVDA、争渡、"
             "讲述人、阳光、JAWS 等任意读屏软件；程序本身不做内置朗读。\n\n"
             "正文为原生 RichEdit 控件，光标可自由移动；插图以 RTF 内联"

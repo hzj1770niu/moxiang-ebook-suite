@@ -3,7 +3,7 @@
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.2.2"
+#define MyAppVersion "1.2.5"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 

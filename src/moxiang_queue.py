@@ -41,7 +41,8 @@ STATUS_TEXT = {
     "cancelled": "已取消",
     "encrypted": "需要密码",
 }
-FORMAT_TEXT = {"txt": "TXT", "epub": "EPUB", "pdf": "PDF"}
+FORMAT_TEXT = {"txt": "TXT", "epub": "EPUB", "pdf": "PDF 图文重排",
+               "pdf_layout": "PDF 原版式"}
 KIND_TEXT = {"convert": "转换", "merge": "TXT 合并"}
 
 DEFAULT_SETTINGS = {
@@ -503,7 +504,7 @@ class QueueExecutor:
                                    progress=self._progress,
                                    pause_ctrl=pc,
                                    out_name=t.out_name or None,
-                                   keep_images=(t.fmt == "epub"),
+                                   keep_images=(t.fmt in ("epub", "pdf")),
                                    workers=workers, threads=threads)
                 output = res.output
                 if not output:
