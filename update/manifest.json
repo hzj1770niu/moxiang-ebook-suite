@@ -7,16 +7,25 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.2.1",
+        "version": "1.2.2",
         "date": "2026-12-03",
-        "file": "电子书阅读器_安装包_v1.2.1.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.1/ebook-reader-setup-v1.2.1-x64.exe",
-        "size": 464357111,
-        "sha256": "5a057cc5505242cd89a1e8970c1843646b793deb2a8287c35dcbfa1f85d0932c",
-        "pending": false,
+        "file": "电子书阅读器_安装包_v1.2.2.exe",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.2.2",
+          "date": "2026-12-03",
+          "notes": [
+            "「文件 → 导出为」由单一 TXT 扩展为全部 12 种格式：TXT、EPUB、PDF、MOBI、AZW3、FB2、DOCX、RTF、LIT、PDB、SNB、LRF。TXT 仍支持边识别边续写，其它格式识别完成后自动写出并朗读结果。",
+            "安装时可选注册资源管理器文件关联：所有支持格式均可「通过电子书阅读器打开」或「通过电子书阅读器转换」；默认关联为可选项，卸载时恢复原关联。",
+            "命令行传入文件自动打开，配合右键菜单使用。"
+          ]
+        },
         {
           "version": "1.2.1",
           "date": "2026-12-03",
@@ -128,16 +137,25 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.8",
+        "version": "2.0.9",
         "date": "2026-12-03",
-        "file": "墨香电子书转换工坊_安装包_v2.0.8.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.8/ebook-converter-setup-v2.0.8-x64.exe",
-        "size": 458574326,
-        "sha256": "e9980feb43b682ed3fcfd8fd9b7cc71603bb652a4d18299fe891de38c180bcf7",
-        "pending": false,
+        "file": "墨香电子书转换工坊_安装包_v2.0.9.exe",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "2.0.9",
+          "date": "2026-12-03",
+          "notes": [
+            "输出格式扩展为全部 12 种：TXT、EPUB、PDF、MOBI、AZW3、FB2、DOCX、RTF、LIT、PDB、SNB、LRF；MOBI 等格式由内置 Calibre 离线转出，不联网、不增大安装包。",
+            "任务菜单「整队列输出格式」「默认输出格式」与「选中任务输出格式」对话框全部覆盖新格式，读屏可逐项朗读；命令行传入文件时自动加入队列，供资源管理器右键调用。",
+            "与电子书阅读器共用同一张输出格式表，两端格式始终一致。"
+          ]
+        },
         {
           "version": "2.0.8",
           "date": "2026-12-03",

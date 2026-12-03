@@ -3,7 +3,7 @@
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 
@@ -38,6 +38,8 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务:"
+Name: "fileassoc"; Description: "注册文件关联：右键「通过电子书阅读器打开 / 转换」"; GroupDescription: "文件关联:"
+Name: "defaultassoc"; Description: "设为所有支持格式的默认打开程序（可随时在设置中改回）"; GroupDescription: "文件关联:"; Flags: unchecked
 
 [Files]
 ; 许可界面语音简介：必须放在 [Files] 最前面并禁用压缩，保证许可页立即发声
@@ -64,6 +66,9 @@ Type: dirifempty; Name: "{group}"
 Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_reader.py"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
 
 [Code]
+procedure RegisterAssocs; forward;
+procedure UnregisterAssocs; forward;
+
 procedure CreateShortcutSafe(LnkPath, Target, Params, WorkDir, IconPath: String);
 var
   WshShell: Variant;
@@ -97,6 +102,135 @@ begin
   { 图标名统一为「电子书阅读器」：清除历史遗留的「墨香电子书阅读器」快捷方式 }
   DeleteFile(ExpandConstant('{autodesktop}\墨香电子书阅读器.lnk'));
   DeleteFile(ExpandConstant('{group}\墨香电子书阅读器.lnk'));
+  { 资源管理器文件关联：右键打开 / 转换，全部支持格式 }
+  if WizardIsTaskSelected('fileassoc') then
+    RegisterAssocs;
+end;
+
+{ ==================== 资源管理器文件关联 ====================
+  全部写在 HKCU\Software\Classes，无需管理员权限；卸载时删除我们建的
+  右键动词，默认关联则恢复安装前的原值，不留下垃圾。 }
+const
+  AssocProgID = 'MoxiangReader.Assoc';
+
+var
+  AssocVerbs: array[0..1] of String;
+  AssocLabels: array[0..1] of String;
+  AssocExts: array[0..19] of String;
+  AssocInited: Boolean;
+
+procedure InitAssocTables;
+begin
+  if AssocInited then Exit;
+  AssocVerbs[0] := 'MoxiangReader.Open';
+  AssocVerbs[1] := 'MoxiangReader.Convert';
+  AssocLabels[0] := '通过电子书阅读器打开';
+  AssocLabels[1] := '通过电子书阅读器转换';
+  AssocExts[0] := '.pdf';   AssocExts[1] := '.epub';  AssocExts[2] := '.txt';
+  AssocExts[3] := '.html';  AssocExts[4] := '.htm';   AssocExts[5] := '.xhtml';
+  AssocExts[6] := '.mobi';  AssocExts[7] := '.azw';   AssocExts[8] := '.azw3';
+  AssocExts[9] := '.prc';   AssocExts[10] := '.fb2';  AssocExts[11] := '.lit';
+  AssocExts[12] := '.pdb';  AssocExts[13] := '.chm';  AssocExts[14] := '.doc';
+  AssocExts[15] := '.docx'; AssocExts[16] := '.rtf';  AssocExts[17] := '.mht';
+  AssocExts[18] := '.odt';  AssocExts[19] := '.djvu';
+  AssocInited := True;
+end;
+
+procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1, dwItem2: LongWord);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+function ReaderCommand: String;
+begin
+  Result := '"' + ExpandConstant('{app}\Python313\pythonw.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_reader.py') + '" "%1"';
+end;
+
+function ConverterCommand: String;
+begin
+  Result := '"' + ExpandConstant('{app}\Python313\pythonw.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_gui_native.py') + '" "%1"';
+end;
+
+procedure RefreshAssocs;
+begin
+  SHChangeNotify($08000000, 0, 0, 0);  { SHCNE_ASSOCCHANGED }
+end;
+
+procedure RegisterAssocs;
+var
+  I, J: Integer;
+  Base, Old: String;
+begin
+  InitAssocTables;
+  Base := 'Software\Classes\' + AssocProgID;
+  RegWriteStringValue(HKCU, Base, '', '电子书阅读器文档');
+  RegWriteStringValue(HKCU, Base + '\DefaultIcon', '',
+    ExpandConstant('{app}\src\ebook_reader.ico') + ',0');
+  RegWriteStringValue(HKCU, Base + '\shell\open', '', '通过电子书阅读器打开');
+  RegWriteStringValue(HKCU, Base + '\shell\open\command', '', ReaderCommand);
+  RegWriteStringValue(HKCU, Base + '\shell\convert', '', '通过电子书阅读器转换');
+  RegWriteStringValue(HKCU, Base + '\shell\convert\command', '', ConverterCommand);
+
+  for I := 0 to High(AssocExts) do
+  begin
+    for J := 0 to High(AssocVerbs) do
+    begin
+      RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J],
+        '', AssocLabels[J]);
+      if J = 0 then
+        RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+          '', ReaderCommand)
+      else
+        RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+          '', ConverterCommand);
+    end;
+    { 默认打开程序：先备份原值，卸载时还原 }
+    if WizardIsTaskSelected('defaultassoc') then
+    begin
+      Old := '';
+      if RegQueryStringValue(HKCU, 'Software\Classes\' + AssocExts[I], '', Old) then
+        RegWriteStringValue(HKCU, Base + '\Backup', Copy(AssocExts[I], 2, 999), Old)
+      else
+        RegWriteStringValue(HKCU, Base + '\Backup', Copy(AssocExts[I], 2, 999), '(none)');
+      RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I], '', AssocProgID);
+    end;
+  end;
+  RefreshAssocs;
+end;
+
+procedure UnregisterAssocs;
+var
+  I, J: Integer;
+  Base, Old, Ext: String;
+begin
+  InitAssocTables;
+  Base := 'Software\Classes\' + AssocProgID;
+  for I := 0 to High(AssocExts) do
+  begin
+    Ext := AssocExts[I];
+    for J := 0 to High(AssocVerbs) do
+      RegDeleteKeyIncludingSubkeys(HKCU,
+        'Software\Classes\' + Ext + '\shell\' + AssocVerbs[J]);
+    Old := '';
+    if RegQueryStringValue(HKCU, Base + '\Backup', Copy(Ext, 2, 999), Old) then
+    begin
+      if Old = '(none)' then
+        RegDeleteValue(HKCU, 'Software\Classes\' + Ext, '')
+      else
+        RegWriteStringValue(HKCU, 'Software\Classes\' + Ext, '', Old);
+    end
+    else if RegQueryStringValue(HKCU, 'Software\Classes\' + Ext, '', Old) and
+            (Old = AssocProgID) then
+      RegDeleteValue(HKCU, 'Software\Classes\' + Ext, '');
+  end;
+  RegDeleteKeyIncludingSubkeys(HKCU, Base);
+  RefreshAssocs;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    UnregisterAssocs;
 end;
 
 const

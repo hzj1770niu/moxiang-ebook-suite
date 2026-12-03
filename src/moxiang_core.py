@@ -16,13 +16,38 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.8"
+APP_VERSION = "2.0.9"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
 CALIBRE_INPUT_EXTS = (".mobi", ".azw", ".azw3", ".prc", ".fb2", ".lit", ".pdb",
                       ".chm", ".doc", ".docx", ".rtf", ".mht", ".odt", ".djvu")
 INPUT_EXTS = (".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml") + CALIBRE_INPUT_EXTS
+
+# 全部输出格式。前三种由本程序直接写出；其余由内置 Calibre 从 EPUB 转出。
+# 转换工坊的下拉框、菜单与阅读器「导出为」共用这一张表，确保两端格式一致。
+OUTPUT_FORMATS = (
+    ("txt",  "TXT 纯文本",   ".txt"),
+    ("epub", "EPUB 电子书",  ".epub"),
+    ("pdf",  "PDF 文档",     ".pdf"),
+    ("mobi", "MOBI 电子书",  ".mobi"),
+    ("azw3", "AZW3 电子书",  ".azw3"),
+    ("fb2",  "FB2 电子书",   ".fb2"),
+    ("docx", "Word 文档",    ".docx"),
+    ("rtf",  "RTF 文档",     ".rtf"),
+    ("lit",  "LIT 电子书",   ".lit"),
+    ("pdb",  "PDB 电子书",   ".pdb"),
+    ("snb",  "SNB 电子书",   ".snb"),
+    ("lrf",  "LRF 电子书",   ".lrf"),
+)
+OUTPUT_KEYS = tuple(k for k, _label, _ext in OUTPUT_FORMATS)
+OUTPUT_LABELS = tuple(label for _k, label, _ext in OUTPUT_FORMATS)
+OUTPUT_EXTS = tuple(ext for _k, _label, ext in OUTPUT_FORMATS)
+OUTPUT_LABEL = {k: label for k, label, _ext in OUTPUT_FORMATS}
+OUTPUT_EXT = {k: ext for k, _label, ext in OUTPUT_FORMATS}
+# 需要先生成 EPUB、再交给内置 Calibre 转出的格式
+CALIBRE_OUTPUT_KEYS = frozenset(k for k in OUTPUT_KEYS
+                                if k not in ("txt", "epub", "pdf"))
 
 
 # ---------------------------------------------------------------------------
@@ -1762,6 +1787,37 @@ def calibre_to_epub(src, dst, progress=None):
         return None, f"Calibre 转换异常: {e}"
 
 
+def calibre_convert(src, dst, progress=None):
+    """用内置 Calibre 把 EPUB 转成 MOBI/AZW3/DOCX 等全部受支持格式。
+
+    与 calibre_to_epub 分开，避免改变已验证的 Kindle 输入路径；
+    输出路径固定为 dst，失败时返回 (None, 错误信息)。
+    """
+    exe = find_calibre()
+    if not exe:
+        return None, "未找到内置转换组件，无法导出该格式（请检查安装是否完整）"
+    dst = str(dst)
+    if progress:
+        ext = Path(dst).suffix.upper().lstrip(".")
+        progress("正在生成 %s 格式…" % ext, 0.90)
+    import subprocess
+    try:
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0
+        r = subprocess.run([exe, str(src), dst, "--enable-heuristics"],
+                           capture_output=True, text=True, timeout=600,
+                           startupinfo=si)
+        if r.returncode != 0 or not os.path.exists(dst):
+            return None, "%s 生成失败：%s" % (
+                Path(dst).suffix.upper().lstrip("."),
+                " ".join((r.stderr or r.stdout or "").split())[-200:])
+        return dst, None
+    except Exception as e:
+        return None, "%s 生成异常：%s" % (
+            Path(dst).suffix.upper().lstrip("."), e)
+
+
 def word_to_html(src, dst_html, progress=None):
     """用本机 Word 自动化把 DOC/DOCX/RTF/MHT/CHM 转成 HTML。
 
@@ -2402,6 +2458,47 @@ def write_pdf(text, out_path):
     return out_path, None
 
 
+def export_text_to(text, out_path, fmt=None, title=None, progress=None):
+    """把纯文本导出为任一受支持格式，供电子书阅读器「导出为」复用。
+
+    TXT/EPUB/PDF 由本程序直接写出；其余格式先写临时 EPUB，再用内置
+    Calibre 转换，临时文件在返回前删除。返回 (输出路径, 错误信息)。
+    """
+    out_path = Path(out_path)
+    if fmt is None:
+        fmt = out_path.suffix.lower().lstrip(".")
+    fmt = str(fmt).lower().lstrip(".")
+    if fmt not in OUTPUT_KEYS:
+        return None, "不支持的导出格式：%s" % fmt
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        return None, "无法创建导出目录：%s" % e
+    if fmt == "txt":
+        return write_txt(text, out_path)
+    if fmt == "pdf":
+        return write_pdf(text, out_path)
+    if fmt == "epub":
+        return write_epub(text, out_path, title or out_path.stem)
+    tmp = out_path.with_name("." + out_path.stem + ".moxiang_tmp.epub")
+    ret, err = write_epub(text, tmp, title or out_path.stem)
+    if err:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        return None, err
+    try:
+        return calibre_convert(str(tmp), str(out_path), progress)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+
+
 # ---------------------------------------------------------------------------
 # 主转换流程
 # ---------------------------------------------------------------------------
@@ -2770,10 +2867,12 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
 
     stem = Path(src).stem
     safe = re.sub(r'[\\/:*?"<>|]', "_", out_name or stem)
-    if fmt == "txt":
+    # MOBI/AZW3/DOCX 等先走已验证的 EPUB 路径，最后一步交给内置 Calibre
+    base_fmt = "epub" if fmt in CALIBRE_OUTPUT_KEYS else fmt
+    if base_fmt == "txt":
         out = out_dir / f"{safe}.txt"
         ret, err = write_txt(text, out), None
-    elif fmt == "epub":
+    elif base_fmt == "epub":
         out = out_dir / f"{safe}.epub"
         if calibre_epub:
             # Kindle 格式：Calibre 转出的 EPUB 已完美保留插图与原位置，直接使用
@@ -2813,7 +2912,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 ret, err = write_epub(text, out, title or stem)
         else:
             ret, err = write_epub(text, out, title or stem)
-    elif fmt == "pdf":
+    elif base_fmt == "pdf":
         out = out_dir / f"{safe}.pdf"
         ret, err = write_pdf(text, out)
     else:
@@ -2821,6 +2920,23 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                              time.time()-start, [f"不支持输出格式: {fmt}"])
     if err:
         warnings.append(err)
+
+    # 最后一步：EPUB → MOBI/AZW3/DOCX/…（内置 Calibre，无需联网）
+    if fmt in CALIBRE_OUTPUT_KEYS:
+        if not ret:
+            return ConvertResult(src, "", pages, mode, len(text), 0, fixed, suspicious,
+                                 time.time()-start, [f"EPUB 中间文件生成失败：{err}"])
+        tmp_epub = out
+        final = out_dir / f"{safe}{OUTPUT_EXT[fmt]}"
+        ret, c_err = calibre_convert(str(tmp_epub), str(final), progress)
+        if ret:
+            try:
+                if Path(tmp_epub) != final and Path(tmp_epub).exists():
+                    Path(tmp_epub).unlink()
+            except Exception:
+                pass
+        if c_err:
+            warnings.append(c_err)
 
     # 统一清理 Kindle 格式转换产生的中间 EPUB（输出 TXT/PDF 时同样需要清理）
     cleanup_calibre_temp()

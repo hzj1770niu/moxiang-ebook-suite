@@ -16,8 +16,8 @@
 - 本应用与转换器完全独立：仅通过 moxiang_reader_core 复用已验证的解析方案。
 - 用途定位：为了能自己在电脑上直接阅读自己现有的各种电子书，不改动原文件。
   与「墨香电子书转换工坊」不同——转换工具面向批量格式转换；本应用只负责在电脑上读。
-  如需另存纯文本，可用「文件 → 导出为 TXT」：已识别内容先写出，未识别完的
-  后续识别结果自动追加到同一文件。
+  如需另存，可用「文件 → 导出为」：支持 TXT/EPUB/PDF/MOBI/AZW3 等全部格式。
+  TXT 已识别内容先写出、未识别完的后续自动追加；其它格式识别完成后一次写出。
 """
 import os
 import re
@@ -241,7 +241,8 @@ BODY_HINT = "正文：使用方向键、PageUp、PageDown 阅读，Ctrl+A 全选
 
 # ---------------- 标准菜单栏命令 ID ----------------
 MID_FILE_OPEN      = 5001
-MID_FILE_EXPORT_TXT = 5005   # 文件 → 导出为 TXT（已识别内容先写出，后续自动续写）
+MID_FILE_EXPORT_TXT = 5005   # 兼容旧调用；菜单已改为「导出为」子菜单
+MID_EXPORT_BASE   = 5100     # 文件 → 导出为 → 全部支持格式（基址 + 格式序号）
 MID_FILE_EXIT      = 5004
 MID_VIEW_FONTUP    = 5010
 MID_VIEW_FONTDOWN  = 5011
@@ -803,7 +804,10 @@ class ReaderApp:
         sep(fm)
         item(fm, MID_LIB_ADD, "把当前书加入收藏夹(&A)")
         sep(fm)
-        item(fm, MID_FILE_EXPORT_TXT, "导出为 TXT(&T)...")
+        em = pop()
+        for i, (_key, label, _ext) in enumerate(core.OUTPUT_FORMATS):
+            item(em, MID_EXPORT_BASE + i, "&%d 导出为 %s" % (i + 1, label))
+        submenu(fm, em, "导出为(&E)")
         sep(fm)
         item(fm, MID_FILE_EXIT, "退出(&X)\tAlt+F4")
         submenu(m, fm, "文件(&F)")
@@ -1096,13 +1100,16 @@ class ReaderApp:
         return None, None
 
     # ---------------- 导出为 TXT（边识别边写） ----------------
-    def _get_save_file_name(self, default_name):
+    def _get_save_file_name(self, default_name, fmt="txt"):
         """原生「另存为」对话框，标准控件，读屏可读；取消返回 None。"""
+        label = core.OUTPUT_LABEL.get(fmt, "TXT 纯文本")
+        ext = core.OUTPUT_EXT.get(fmt, ".txt")
+        filt = "%s (*%s)\0*%s\0所有文件 (*.*)\0*.*\0\0" % (label, ext, ext)
         buf = ctypes.create_unicode_buffer(default_name or "", 4096)
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
         ofn.hwndOwner = self.hwnd
-        ofn.lpstrFilter = TXT_FILTER
+        ofn.lpstrFilter = filt
         ofn.nFilterIndex = 1
         ofn.lpstrFile = ctypes.cast(buf, ctypes.c_void_p)
         ofn.nMaxFile = 4096
@@ -1111,8 +1118,8 @@ class ReaderApp:
             ofn.lpstrInitialDir = str(d) if d.is_dir() else str(Path(self.current_path).parent)
         except Exception:
             ofn.lpstrInitialDir = None
-        ofn.lpstrTitle = "导出为 TXT"
-        ofn.lpstrDefExt = "txt"
+        ofn.lpstrTitle = "导出为 " + label
+        ofn.lpstrDefExt = ext.lstrip(".")
         # OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST |
         # OFN_HIDEREADONLY | OFN_NOCHANGEDIR
         ofn.Flags = 0x00080000 | 0x00000002 | 0x00000800 | 0x00000004 | 0x00000008
@@ -1122,7 +1129,7 @@ class ReaderApp:
     def export_txt(self):
         """已识别内容先写出；若仍在识别，后续每页自动追加到同一 TXT。"""
         if not self.current_path and not getattr(self, "_last_rtf", None):
-            self._status("请先打开一本书，再选择「文件 → 导出为 TXT」。")
+            self._status("请先打开一本书，再选择「文件 → 导出为 → TXT 纯文本」。")
             return
         self._close_export()
         default = ((Path(self.current_path).stem + ".txt")
@@ -1150,6 +1157,71 @@ class ReaderApp:
         self._progress(0.02)
         threading.Thread(target=self._export_work, args=(exp, parts, total),
                          daemon=True).start()
+
+    def export_as(self, fmt):
+        """文件 → 导出为：全部支持格式共用入口；TXT 仍为边识别边写。"""
+        if fmt == "txt":
+            self.export_txt()
+            return
+        if not self.current_path and not getattr(self, "_last_rtf", None):
+            self._status("请先打开一本书，再选择「文件 → 导出为」。")
+            return
+        self._close_export()
+        label = core.OUTPUT_LABEL.get(fmt, fmt.upper())
+        ext = core.OUTPUT_EXT.get(fmt, "." + fmt)
+        default = ((Path(self.current_path).stem + ext) if self.current_path
+                   else ("导出电子书" + ext))
+        try:
+            path = self._get_save_file_name(default, fmt)
+        except Exception as e:
+            self._status("无法打开保存对话框：" + str(e))
+            _log_exception("export_as_dialog")
+            return
+        if not path:
+            self._status("已取消导出。")
+            return
+        exp = {
+            "path": path, "fmt": fmt, "doc": self.current_path, "fh": None,
+            "written": 0, "initial": 0, "dumping": False, "writing": False,
+            "load_done": not self.loading, "started": False, "done": False,
+            "error": "", "status": "正在导出为 %s…" % label, "progress": 0.05,
+        }
+        self._export = exp
+        self._status("正在导出为 %s：%s" % (label, Path(path).name))
+        self._progress(0.05)
+        if self.loading:
+            # 识别未完成时先记住目标；_apply_document 收尾后自动导出全文。
+            self._status("正在识别，完成后自动导出为 %s。" % label)
+            return
+        self._start_other_export(exp)
+
+    def _start_other_export(self, exp):
+        """非 TXT 格式：以当前已识别全文为源，后台写出，不阻塞读屏。"""
+        with self._text_lock:
+            text = "".join(self._doc_text_parts)
+        exp["started"] = True
+        label = core.OUTPUT_LABEL.get(exp["fmt"], exp["fmt"].upper())
+
+        def work():
+            try:
+                doc = exp.get("doc")
+                ret, err = core.export_text_to(
+                    text, exp["path"], fmt=exp["fmt"],
+                    title=(Path(doc).stem if doc else None))
+                exp["error"] = err
+                if ret:
+                    exp["written"] = len(text)
+            except Exception as e:
+                exp["error"] = str(e)
+                _log_exception("export_as_work")
+            exp["done"] = True
+            if exp.get("error"):
+                self._export_done = (exp, "导出失败：%s" % exp["error"], 0.0)
+            else:
+                self._export_done = (
+                    exp, "导出完成：%s，共 %d 字。" % (exp["path"], exp["written"]), 1.0)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _export_work(self, exp, parts, total):
         fh = None
@@ -1192,9 +1264,14 @@ class ReaderApp:
             self._finish_export(exp)
 
     def _export_load_done(self):
-        """后台识别结束（含停止/失败）：把仍在续写的 TXT 收尾。"""
+        """后台识别结束（含停止/失败）：TXT 收尾，或启动排队的全格式导出。"""
         exp = self._export
         if exp is None or exp.get("done"):
+            return
+        if exp.get("fmt") and exp.get("fmt") != "txt":
+            exp["load_done"] = True
+            if not exp.get("started"):
+                self._start_other_export(exp)
             return
         exp["load_done"] = True
         if not exp.get("dumping"):
@@ -1590,8 +1667,8 @@ class ReaderApp:
                         self.goto_position(pos)
                 else:
                     self._status("书签对应的书已不存在：" + p)
-        elif cid == MID_FILE_EXPORT_TXT:
-            self.export_txt()
+        elif MID_EXPORT_BASE <= cid < MID_EXPORT_BASE + len(core.OUTPUT_KEYS):
+            self.export_as(core.OUTPUT_KEYS[cid - MID_EXPORT_BASE])
         elif cid == MID_FILE_EXIT:
             win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
         elif cid == MID_VIEW_FONTUP:
@@ -1902,8 +1979,10 @@ class ReaderApp:
         text = (
             "菜单栏：按 Alt 或 F10 激活；Alt+F / V / K / L / S / H 直接打开对应菜单；"
             "Esc 退出菜单。\n\n"
-            "Alt+F 菜单中的「导出为 TXT」：选择保存路径后先写出已识别内容；"
-            "若识别尚未完成，后续每页结果自动续写到同一文件。\n\n"
+            "Alt+F 菜单中的「导出为」子菜单：支持 TXT/EPUB/PDF/MOBI/AZW3 等"
+            "全部格式，方向键选中后回车，再在保存对话框选择路径。\n"
+            "TXT 会先写出已识别内容，若识别尚未完成，后续每页结果自动续写；"
+            "其它格式在识别完成后一次写出并朗读结果。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
             "Ctrl+L 书库\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
@@ -1990,8 +2069,8 @@ class ReaderApp:
             "已经拥有的各种电子书，不改动原文件。\n\n"
             "与「墨香电子书转换工坊」的区别：转换工具面向批量格式转换，"
             "方便在手机、电子书阅读器、听书机等便携设备上使用；本阅读器主要负责"
-            "在电脑上把书读出来。另可用「文件 → 导出为 TXT」把正文另存为纯文本："
-            "先写出已识别内容，识别未完成时后续结果自动续写。\n\n"
+            "在电脑上把书读出来。另可用「文件 → 导出为」把正文导出为 TXT、EPUB、"
+            "PDF、MOBI、AZW3 等全部支持格式；TXT 支持边识别边续写。\n\n"
             "完全依赖 Windows 原生无障碍（MSAA / UIA），兼容 NVDA、争渡、"
             "讲述人、阳光、JAWS 等任意读屏软件；程序本身不做内置朗读。\n\n"
             "正文为原生 RichEdit 控件，光标可自由移动；插图以 RTF 内联"

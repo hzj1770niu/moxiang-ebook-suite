@@ -107,8 +107,9 @@ OFN_HIDEREADONLY = 0x00000004
 PAGE_NAMES = ["任务队列", "转换日志"]
 # 单文件与批量共用一条转换入口：加入几条文件就生成几条任务。
 MODE_KEYS = {ord("1"): "转换文件", ord("3"): "TXT 文件合并"}
-FORMAT_ITEMS = ["TXT 纯文本", "EPUB 电子书", "PDF 文档"]
-FORMAT_KEYS = ["txt", "epub", "pdf"]
+# 输出格式与阅读器「导出为」共用核心表，两端始终一致
+FORMAT_ITEMS = list(core.OUTPUT_LABELS)
+FORMAT_KEYS = list(core.OUTPUT_KEYS)
 
 ID = {
     "tab": 1000,
@@ -132,10 +133,13 @@ MID = {
     "task_remove": 5026, "task_clear": 5027,
     "task_fmt_txt": 5028, "task_fmt_epub": 5029, "task_fmt_pdf": 5030,
     "task_fmt_sel": 5031,
+    # 全格式菜单项：基址 + 格式序号（预留 20 个，足够后续扩展）
+    "task_fmt_base": 5200,
     "view_queue": 5040, "view_settings": 5041, "view_log": 5042,
     "view_fontup": 5043, "view_fontdown": 5044,
     "set_options": 5049, "set_outdir": 5050, "set_perf": 5051, "set_speech": 5052,
     "set_fmt_txt": 5053, "set_fmt_epub": 5054, "set_fmt_pdf": 5055,
+    "set_fmt_base": 5300,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
     "help_update": 5064, "help_home": 5065,
 }
@@ -598,7 +602,7 @@ class NativeApp:
         self.set_acc(I["remove"], help_text="移除任务列表中选中的任务", shortcut="Delete")
         self.set_acc(I["clear"], help_text="清空全部任务")
         self.set_acc(I["fmt"], name="输出格式",
-                     help_text="选择 TXT、EPUB 或 PDF，用上下方向键切换；"
+                     help_text="共 %d 种输出格式，用上下方向键切换；" % len(FORMAT_KEYS) +
                                "切换后自动应用到整条队列")
 
         y = 380
@@ -748,9 +752,9 @@ class NativeApp:
         fmtm = pop()
         # 与「设置 → 默认输出格式」的子项加前缀区分，避免两个菜单里
         # 出现完全相同、却作用不同的三项，读屏和视觉都容易混淆。
-        item(fmtm, MID["task_fmt_txt"], "整队列设为 TXT 纯文本(&T)")
-        item(fmtm, MID["task_fmt_epub"], "整队列设为 EPUB 电子书(&E)")
-        item(fmtm, MID["task_fmt_pdf"], "整队列设为 PDF 文档(&P)")
+        for i, label in enumerate(FORMAT_ITEMS):
+            item(fmtm, MID["task_fmt_base"] + i,
+                 "&%d 整队列设为 %s" % (i + 1, label))
         submenu(tm, fmtm, "整队列输出格式(&U)")
         item(tm, MID["task_fmt_sel"], "选中任务输出格式(&I)…")
         submenu(m, tm, "任务(&T)")
@@ -773,9 +777,9 @@ class NativeApp:
              checked=self.manager.settings.get("speech", True))
         sep(sm)
         dfmt = pop()
-        item(dfmt, MID["set_fmt_txt"], "默认设为 TXT 纯文本(&T)")
-        item(dfmt, MID["set_fmt_epub"], "默认设为 EPUB 电子书(&E)")
-        item(dfmt, MID["set_fmt_pdf"], "默认设为 PDF 文档(&P)")
+        for i, label in enumerate(FORMAT_ITEMS):
+            item(dfmt, MID["set_fmt_base"] + i,
+                 "&%d 默认设为 %s" % (i + 1, label))
         submenu(sm, dfmt, "默认输出格式(&F)")
         submenu(m, sm, "设置(&S)")
 
@@ -1474,10 +1478,8 @@ class NativeApp:
             self.remove_selected()
         elif cid == M["task_clear"]:
             self.clear_queue()
-        elif cid in (M["task_fmt_txt"], M["task_fmt_epub"], M["task_fmt_pdf"]):
-            self.set_queue_format({M["task_fmt_txt"]: "txt",
-                                   M["task_fmt_epub"]: "epub",
-                                   M["task_fmt_pdf"]: "pdf"}[cid])
+        elif M["task_fmt_base"] <= cid < M["task_fmt_base"] + len(FORMAT_KEYS):
+            self.set_queue_format(FORMAT_KEYS[cid - M["task_fmt_base"]])
         elif cid == M["task_fmt_sel"]:
             self.format_dialog()
         elif cid == M["view_queue"]:
@@ -1508,10 +1510,8 @@ class NativeApp:
             self._refresh_menus()
             self.set_status("语音播报已启用。" if on else "语音播报已关闭。",
                             announce=True)
-        elif cid in (M["set_fmt_txt"], M["set_fmt_epub"], M["set_fmt_pdf"]):
-            self.set_default_format({M["set_fmt_txt"]: "txt",
-                                     M["set_fmt_epub"]: "epub",
-                                     M["set_fmt_pdf"]: "pdf"}[cid])
+        elif M["set_fmt_base"] <= cid < M["set_fmt_base"] + len(FORMAT_KEYS):
+            self.set_default_format(FORMAT_KEYS[cid - M["set_fmt_base"]])
         elif cid == M["help_doc"]:
             self.show_help()
         elif cid == M["help_keys"]:
@@ -1698,6 +1698,12 @@ def _handle_hotkey(app, msg):
 
 def main():
     app = NativeApp()
+    # 资源管理器右键「通过电子书阅读器转换」会把文件路径作为命令行参数传入，
+    # 启动时直接加入任务队列，无需用户再手动添加。
+    incoming = [a for a in sys.argv[1:]
+                if a and os.path.isfile(a) and Path(a).suffix.lower() in core.INPUT_EXTS]
+    if incoming:
+        app._add(incoming)
     user32 = ctypes.windll.user32
     msg = MSGSTRUCT()
     while True:

@@ -14,6 +14,8 @@ import win32gui
 import win32con
 import win32api
 
+import moxiang_core as core
+
 u32 = ctypes.windll.user32
 u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
                              wintypes.WPARAM, wintypes.LPARAM]
@@ -444,10 +446,9 @@ class FormatDialog(ModalDialog):
 
     def __init__(self, app, current="txt", allow_pdf=True):
         super().__init__(app, "设置选中任务输出格式", 460, 220)
-        self.items = (["TXT 纯文本", "EPUB 电子书", "PDF 文档"]
-                      if allow_pdf else ["TXT 纯文本", "EPUB 电子书"])
-        self.keys = (["txt", "epub", "pdf"]
-                     if allow_pdf else ["txt", "epub"])
+        # 全部受支持格式由核心统一定义；allow_pdf 参数仅为旧调用兼容保留。
+        self.items = list(core.OUTPUT_LABELS)
+        self.keys = list(core.OUTPUT_KEYS)
         self.current = current
         self._build()
 
@@ -458,7 +459,8 @@ class FormatDialog(ModalDialog):
         self.button("确定", 214, 130, 100, self.CID_OK, default=True)
         self.button("取消", 324, 130, 90, self.CID_CANCEL)
         self.set_acc(self.hwnds[self.CID_COMBO], name="输出格式",
-                     help_text="使用上下方向键选择 TXT、EPUB 或 PDF")
+                     help_text="使用上下方向键选择任意支持的输出格式，共 %d 种"
+                               % len(self.keys))
 
     def _first_focus(self):
         return self.hwnds[self.CID_COMBO]
