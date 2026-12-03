@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.11"
+APP_VERSION = "2.0.9"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2873,9 +2873,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         out = out_dir / f"{safe}.txt"
         ret, err = write_txt(text, out), None
     elif base_fmt == "epub":
-        # Calibre 输出格式使用独立临时 EPUB，避免覆盖同名的既有 EPUB 成书
-        out = out_dir / (f".{safe}.moxiang_tmp.epub"
-                         if fmt in CALIBRE_OUTPUT_KEYS else f"{safe}.epub")
+        out = out_dir / f"{safe}.epub"
         if calibre_epub:
             # Kindle 格式：Calibre 转出的 EPUB 已完美保留插图与原位置，直接使用
             import shutil
