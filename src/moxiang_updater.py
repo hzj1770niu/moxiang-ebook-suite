@@ -41,10 +41,12 @@ CHANGELOG_URL = REPO_URL + "/blob/main/CHANGELOG.md"
 
 # 清单 CDN 源：国内可直连的 jsDelivr 节点优先，转发镜像与官方源兜底。
 _MANIFEST_TEMPLATES = (
-    "https://gcore.jsdelivr.net/gh/{repo}@main/{path}",
+    # gcore 节点对 @main 缓存可达 7 天且忽略查询参数、purge 不生效，
+    # 放在末位，避免它返回旧清单挡住真正的最新版本。
     "https://fastly.jsdelivr.net/gh/{repo}@main/{path}",
-    "https://cdn.jsdelivr.net/gh/{repo}@main/{path}",
     "https://testingcf.jsdelivr.net/gh/{repo}@main/{path}",
+    "https://cdn.jsdelivr.net/gh/{repo}@main/{path}",
+    "https://gcore.jsdelivr.net/gh/{repo}@main/{path}",
     "https://gh-proxy.com/https://raw.githubusercontent.com/{repo}/main/{path}",
     "https://raw.githubusercontent.com/{repo}/main/{path}",
     "https://api.github.com/repos/{repo}/contents/{path}",
