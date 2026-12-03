@@ -7,16 +7,25 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.2.3",
+        "version": "1.2.4",
         "date": "2026-12-03",
-        "file": "电子书阅读器_安装包_v1.2.3.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.3/ebook-reader-setup-v1.2.3-x64.exe",
-        "size": 464361251,
-        "sha256": "6e99f4d75c7b9184a70bac8347f9389d761750de8b94435640c5ba894e740b4d",
+        "file": "电子书阅读器_安装包_v1.2.4.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.4/ebook-reader-setup-v1.2.4-x64.exe",
+        "size": 464361362,
+        "sha256": "931b60d93b8c6ffbcead767c4c7a5a98b8efc2bc04265c0c33bf0472897ee8c9",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.2.4",
+          "date": "2026-12-03",
+          "notes": [
+            "再次修复检查更新：jsDelivr 的 @main 旧提交映射即使 purge 也会返回旧清单，改为优先 GitHub contents API 实时读取。",
+            "v1.2.3 的「导出为」全格式与资源管理器打开/转换文件关联保持不变。",
+            "安装包、发布直链与更新清单已同步到新版本。"
+          ]
+        },
         {
           "version": "1.2.3",
           "date": "2026-12-03",
@@ -146,16 +155,25 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.10",
+        "version": "2.0.11",
         "date": "2026-12-03",
-        "file": "墨香电子书转换工坊_安装包_v2.0.10.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.10/ebook-converter-setup-v2.0.10-x64.exe",
-        "size": 458576825,
-        "sha256": "5ddc96a7466b64be9c6b1aa7397c0d68f2222e94767c684c6c912c67e1568311",
+        "file": "墨香电子书转换工坊_安装包_v2.0.11.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.11/ebook-converter-setup-v2.0.11-x64.exe",
+        "size": 458577004,
+        "sha256": "ebaf0a309615ea694620f2a37a56b6d7b00606f9388c71997c970f4ac71a7ab9",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "2.0.11",
+          "date": "2026-12-03",
+          "notes": [
+            "再次修复检查更新：jsDelivr 的 @main 旧提交映射即使 purge 也会返回旧清单，改为优先 GitHub contents API 实时读取。",
+            "v2.0.10 的 12 种格式输出、无障碍排版与文件关联保持不变。",
+            "安装包、发布直链与更新清单已同步到新版本。"
+          ]
+        },
         {
           "version": "2.0.10",
           "date": "2026-12-03",
