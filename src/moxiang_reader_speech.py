@@ -22,10 +22,19 @@ JSON 状态。支持的指令：
 """
 
 import asyncio
+import ctypes
 import json
+import os
+import queue
 import sys
 import threading
 import time
+
+# 微软自然语音（在线）：不依赖读屏软件，也不要求装语音包
+try:
+    import moxiang_edge_tts as _edge
+except Exception:
+    _edge = None
 
 # SAPI 桌面语音（同步朗读，独立线程内执行）
 try:
@@ -79,8 +88,226 @@ def winrt_voices():
     return out
 
 
+def edge_voices():
+    """在线微软自然语音。列在最前，阅读器默认优先用它。"""
+    if _edge is None:
+        return []
+    out = []
+    for short, label in _edge.CHINESE_VOICES:
+        out.append({"id": "edge:" + short, "kind": "edge",
+                    "name": label, "raw_id": short})
+    return out
+
+
 def all_voices():
-    return sapi_voices() + winrt_voices()
+    return edge_voices() + sapi_voices() + winrt_voices() + zdsr_voices()
+
+
+# ---------------------------------------------------------------------------
+# 争渡读屏 ZDSRAPI（独立通道）
+#
+# 微软自然语音（晓晓、云希等）由争渡读屏以 OpenTTS 插件形式安装，只对争渡
+# 开放。这里通过争渡官方 API 的「独立通道」借声：文字交给争渡朗读，用的就是
+# 用户在争渡里为该通道选定的语音库（可设为微软晓晓），全程离线，不额外占内存。
+# 代价：争渡必须处于运行状态；语速由争渡控制，本程序不重复提供调速。
+# ---------------------------------------------------------------------------
+_ZDSR_CACHE = {"path": None, "checked": False}
+
+
+def _zdsr_dll_path():
+    if _ZDSR_CACHE["checked"]:
+        return _ZDSR_CACHE["path"]
+    _ZDSR_CACHE["checked"] = True
+    names = ("ZDSRAPI_x64.dll",)
+    cands = []
+    env = os.environ.get("MOXIANG_ZDSR_DLL")
+    if env:
+        cands.append(env)
+    for base in (os.environ.get("ProgramFiles(x86)"),
+                 os.environ.get("ProgramFiles"),
+                 r"C:\Program Files (x86)", r"C:\Program Files"):
+        if base:
+            for name in names:
+                cands.append(os.path.join(base, "zdsr", "zdsr", name))
+    for p in cands:
+        if p and os.path.isfile(p):
+            _ZDSR_CACHE["path"] = p
+            return p
+    # 兜底：从卸载信息里找争渡安装目录（自定义安装路径时）
+    try:
+        import winreg
+        roots = ((winreg.HKEY_LOCAL_MACHINE,
+                  r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                 (winreg.HKEY_LOCAL_MACHINE,
+                  r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+                 (winreg.HKEY_CURRENT_USER,
+                  r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"))
+        for root, sub in roots:
+            try:
+                key = winreg.OpenKey(root, sub)
+            except Exception:
+                continue
+            for i in range(winreg.QueryInfoKey(key)[0]):
+                try:
+                    name = winreg.EnumKey(key, i)
+                    sk = winreg.OpenKey(key, name)
+                    disp = str(winreg.QueryValueEx(sk, "DisplayName")[0])
+                    if "争渡" not in disp and "zdsr" not in disp.lower():
+                        continue
+                    loc = str(winreg.QueryValueEx(sk, "InstallLocation")[0] or "")
+                    for tail in (r"zdsr\ZDSRAPI_x64.dll", "ZDSRAPI_x64.dll"):
+                        p = os.path.join(loc, tail)
+                        if os.path.isfile(p):
+                            _ZDSR_CACHE["path"] = p
+                            return p
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return None
+
+
+class ZdsrEngine:
+    """争渡读屏独立通道的朗读封装。
+
+    InitTTS(1, 通道名, 0)：type=1 走独立通道，不打断读屏自己的播报；
+    bKeyDownInterrupt=0 表示按键不打断，用户翻页、按快捷键不影响连续朗读。
+    """
+
+    def __init__(self):
+        self.dll = None
+        self.ready = False
+        self.message = ""
+        self._lock = threading.Lock()
+
+    def ensure(self):
+        with self._lock:
+            if self.ready:
+                return True
+            path = _zdsr_dll_path()
+            if not path:
+                self.message = "未找到争渡读屏的语音接口"
+                return False
+            if self.dll is None:
+                try:
+                    dll = ctypes.WinDLL(path)
+                except Exception as e:
+                    self.message = "加载争渡语音接口失败：%s" % e
+                    return False
+                dll.InitTTS.argtypes = [ctypes.c_int, ctypes.c_wchar_p,
+                                        ctypes.c_int]
+                dll.InitTTS.restype = ctypes.c_int
+                dll.Speak.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+                dll.Speak.restype = ctypes.c_int
+                dll.GetSpeakState.restype = ctypes.c_int
+                dll.StopSpeak.argtypes = []
+                dll.StopSpeak.restype = None
+                self.dll = dll
+            try:
+                rc = self.dll.InitTTS(1, "墨香阅读器", 0)
+            except Exception as e:
+                self.message = "初始化争渡语音通道失败：%s" % e
+                return False
+            if rc == 0:
+                # InitTTS 在争渡未运行时也可能返回 0（内部只是装载接口），
+                # 必须再用 GetSpeakState 探一次：2=未授权，9=通道未就绪，
+                # 4=空闲可用，3=正在朗读。否则会误判成可用而静默无声。
+                try:
+                    st = self.dll.GetSpeakState()
+                except Exception:
+                    st = 0
+                if st in (2, 9):
+                    self.message = ("争渡读屏未运行或未授权" if st == 2
+                                    else "争渡读屏的独立通道尚未就绪")
+                    return False
+                self.ready = True
+                self.message = ""
+                return True
+            if rc == 2:
+                self.message = "争渡读屏未运行或未授权"
+            else:
+                self.message = "争渡语音通道不可用（代码 %s）" % rc
+            return False
+
+    def speak(self, text, gen, current_gen, stop_flag, note):
+        """逐段交给争渡朗读；每 60 毫秒查一次状态，切换/停止能立刻生效。
+
+        返回值：第一段就说不出声（rc!=0）时返回 False，主程序据此回退到系统
+        语音并提示原因；已经正常开口后中途失败则返回 True，避免同一段文字
+        被念两遍。
+        """
+        dll = self.dll
+        off = 0
+        spoken = False
+        for seg in _split_text(text, 240):
+            if gen != current_gen() or stop_flag.is_set():
+                break
+            note(off, len(seg))
+            off += len(seg)
+            try:
+                rc = dll.Speak(seg, 0)      # 0 = 排队，不打断已在念的句子
+            except Exception:
+                rc = 8
+            if rc != 0:
+                if rc == 2:
+                    self.ready = False
+                    self.message = "争渡读屏已退出或未授权"
+                elif rc == 9:
+                    self.ready = False
+                    self.message = "争渡读屏的独立通道尚未就绪"
+                return spoken
+            spoken = True
+            idle = 0
+            while True:
+                if gen != current_gen() or stop_flag.is_set():
+                    try:
+                        dll.StopSpeak()
+                    except Exception:
+                        pass
+                    return
+                try:
+                    st = dll.GetSpeakState()
+                except Exception:
+                    st = 4
+                if st == 3:
+                    idle = 0
+                elif st == 4:
+                    idle += 1
+                    if idle >= 3:
+                        break
+                else:
+                    return spoken   # 通道异常（如 9）：交给主程序兜底
+                time.sleep(0.06)
+        return spoken
+
+    def stop(self):
+        if self.dll is not None:
+            try:
+                self.dll.StopSpeak()
+            except Exception:
+                pass
+
+
+_ZDSR = ZdsrEngine()
+
+
+def zdsr_voices():
+    """争渡接口存在时提供一个语音库条目（名称里标明来源）。"""
+    if not _zdsr_dll_path():
+        return []
+    return [{"id": "zdsr:1", "kind": "zdsr",
+             "name": "微软自然语音（争渡读屏）"}]
+
+
+
+def _preferred_sapi_id():
+    """争渡不可用时兜底：优先挑中文 SAPI 语音，避免念出英文库。"""
+    for item in sapi_voices():
+        n = item.get("name", "")
+        if any(k in n for k in ("Huihui", "Chinese", "中文", "Yaoyao",
+                                "Kangkang")):
+            return item["id"]
+    return ""
 
 
 def xml_escape(s):
@@ -134,6 +361,16 @@ class SpeechEngine:
     def _speak_sapi(self, text, voice_id, rate_level, gen):
         if _client is None:
             return
+        # 每个线程各自初始化 COM。争渡的 ZDSRAPI 会在调用线程里收尾 COM
+        # 套间，之后同一线程再 Dispatch("SAPI.SpVoice") 会报「尚未调用
+        # CoInitialize」；这里显式初始化，SAPI 直属线程与兜底路径都可靠。
+        inited = False
+        try:
+            import pythoncom
+            pythoncom.CoInitialize()
+            inited = True
+        except Exception:
+            pass
         v = _client.Dispatch("SAPI.SpVoice")
         self.sapi_voice = v          # stop() 用 SVSFPurgeBeforeSpeak 即时打断
         try:
@@ -165,6 +402,98 @@ class SpeechEngine:
                 v.Speak(seg, 0)
             except Exception:
                 break
+        if inited:
+            try:
+                import pythoncom
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
+
+    # ---------- 争渡读屏独立通道 ----------
+    def _speak_zdsr(self, text, rate_level, gen):
+        """交给争渡朗读：语速、音色由争渡的通道设置决定，这里只负责切段与停止。"""
+        self.stop_flag.clear()
+
+        def note(off, seg_len):
+            with self._job_lock:
+                self._job_offset = off
+                self._job_seg_len = seg_len
+                # 争渡语速不可见，按每秒约 6 字估时长，仅用于「切换参数后续读」
+                self._job_seg_dur = max(0.2, seg_len / 6.0)
+                self._job_seg_start = time.time()
+
+        return _ZDSR.speak(text, gen, lambda: self._gen, self.stop_flag, note)
+
+    # ---------- 微软自然语音（在线） ----------
+    def _speak_edge(self, text, voice_id, rate_level, gen):
+        """边合成边播放：后台预取下一段，段间不留空档。
+
+        在线合成首段约 1.5~2 秒（含握手），若串行「合成一段播一段」，每段
+        之间都会停两秒。这里用一个小队列提前合成下一段，实际听起来只在前
+        面等一次。返回值：首段就没出声 → False，上层回退系统语音并提示；
+        中途失败或被中断 → True/False 由 interrupted 区分。
+        """
+        if _edge is None:
+            return False
+        short = (voice_id or "").split(":", 1)[-1] or "zh-CN-XiaoxiaoNeural"
+        pct = max(-90, min(200, int(rate_level) * 10))
+        self.stop_flag.clear()
+        segs = _split_text(text, 200)
+        offsets = []
+        acc = 0
+        for seg in segs:
+            offsets.append(acc)
+            acc += len(seg)
+        q = queue.Queue(maxsize=2)
+        error = {"msg": ""}
+
+        def producer():
+            for idx, seg in enumerate(segs):
+                if gen != self._gen or self.stop_flag.is_set():
+                    q.put((idx, None))
+                    return
+                try:
+                    audio = _edge.synthesize(seg, short, pct)
+                except Exception as e:
+                    error["msg"] = str(e) or e.__class__.__name__
+                    q.put((idx, None))
+                    return
+                q.put((idx, audio))
+
+        threading.Thread(target=producer, daemon=True).start()
+        spoken = False
+        for idx in range(len(segs)):
+            if gen != self._gen or self.stop_flag.is_set():
+                return True
+            item = q.get()
+            if item[1] is None:
+                if not spoken and error["msg"]:
+                    self.message = "在线语音不可用：%s" % error["msg"]
+                    return False
+                break
+            with self._job_lock:
+                self._job_offset = offsets[idx]
+                self._job_seg_len = len(segs[idx])
+                self._job_seg_dur = 0.0
+                self._job_seg_start = time.time()
+
+            def on_start(length_ms, idx=idx):
+                with self._job_lock:
+                    self._job_seg_dur = max(0.2, length_ms / 1000.0)
+                    self._job_seg_start = time.time()
+
+            ok = _edge.play_with_mci(
+                item[1], on_start=on_start,
+                should_stop=lambda: gen != self._gen or self.stop_flag.is_set())
+            if not ok:
+                if gen != self._gen or self.stop_flag.is_set():
+                    return True
+                if not spoken:
+                    self.message = "在线语音播放失败"
+                    return False
+                break
+            spoken = True
+        return spoken
 
     # ---------- WinRT ----------
     async def _speak_winrt(self, text, voice_id, rate_level, gen):
@@ -294,6 +623,46 @@ class SpeechEngine:
                     self._job_active = False
                 emit({"event": "done", "seq": seq})
 
+        if kind == "zdsr":
+            def zdsr_runner():
+                try:
+                    ok = _ZDSR.ensure() and self._speak_zdsr(text, rate_level, gen)
+                    if not ok and gen == self._gen:
+                        # 争渡没启动时不能静默：播报一句系统语音，让用户知道
+                        # 现在听到的不是微软自然语音，同时在状态栏说明原因。
+                        emit({"event": "notice",
+                              "message": "%s，本次改用系统语音朗读。"
+                                         % _ZDSR.message})
+                        self._speak_sapi(text, _preferred_sapi_id(),
+                                         rate_level, gen)
+                finally:
+                    finish()
+            t = threading.Thread(target=zdsr_runner, daemon=True)
+            t.start()
+            self._thread = t
+            return
+        if kind == "edge":
+            def edge_runner():
+                try:
+                    try:
+                        ok = self._speak_edge(text, vid, rate_level, gen)
+                    except Exception as e:
+                        self.message = "在线语音异常：%s" % e
+                        ok = False
+                    if not ok and gen == self._gen and not self.stop_flag.is_set():
+                        # 网络不通/服务变更时不能静默：一句话说明后立刻用
+                        # 系统语音把这段念出来，用户不会觉得「按下没反应」。
+                        emit({"event": "notice",
+                              "message": "%s，本次改用系统语音朗读。"
+                                         % (self.message or "在线语音不可用")})
+                        self._speak_sapi(text, _preferred_sapi_id(),
+                                         rate_level, gen)
+                finally:
+                    finish()
+            t = threading.Thread(target=edge_runner, daemon=True)
+            t.start()
+            self._thread = t
+            return
         if kind == "sapi":
             def sapi_runner():
                 try:

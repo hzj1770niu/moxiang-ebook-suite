@@ -7,16 +7,26 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.2.5",
+        "version": "1.2.6",
         "date": "2026-12-03",
-        "file": "电子书阅读器_安装包_v1.2.5.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.5/ebook-reader-setup-v1.2.5-x64.exe",
-        "size": 464364718,
-        "sha256": "a234f3de34c12e5f7f61dae5afad30d4280b7a6a7639f0a9325a2daef6df8f20",
+        "file": "电子书阅读器_安装包_v1.2.6.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.2.6/ebook-reader-setup-v1.2.6-x64.exe",
+        "size": 464380784,
+        "sha256": "45d7f58dac8f9d5bb6f6212ebd1f8935819bb206185bf9887916a48535dcbae1",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.2.6",
+          "date": "2026-12-03",
+          "notes": [
+            "新增内置微软自然语音（在线）：晓晓、晓伊、云希、云健、云扬、云夏、晓北、晓妮共八种，不需要安装语音包，也不依赖争渡读屏。",
+            "朗读菜单语音库列表按「微软自然语音 / 系统语音 / 争渡通道」分组，Ctrl+Shift+左右光标切换，Ctrl+Shift+上下光标调语速。",
+            "首次升级自动切到微软晓晓；断网或服务不可用时自动回退系统语音，并在状态栏与朗读提示里说明原因。",
+            "在线语音需要联网，朗读文字会发送到微软语音服务合成；隐私内容可用系统语音或争渡通道（本机合成）。"
+          ]
+        },
         {
           "version": "1.2.5",
           "date": "2026-12-03",

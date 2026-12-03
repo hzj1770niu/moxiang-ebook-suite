@@ -140,6 +140,7 @@ def rich_set_sel(hwnd, start, end):
 # 文档加载完成后请求把焦点交给正文区（自定义消息）
 # WM_APP+1 已用于语音库列表刷新，这里用 +2
 WM_APP_FOCUS_BODY = win32con.WM_APP + 2
+WM_APP_SPEECH_NOTICE = win32con.WM_APP + 3   # 朗读服务提示回主线程写状态栏
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -386,6 +387,7 @@ class SpeechClient:
         self._events = []
         self._speak_seq = 0          # 每次朗读的唯一序号，用于匹配 done 事件
         self._on_done = {}           # seq -> 朗读结束回调（切换库后重读正文）
+        self.on_notice = None        # 朗读服务端提示（如争渡未运行）回调
 
     def _script(self):
         return str(Path(__file__).resolve().parent / "moxiang_reader_speech.py")
@@ -446,6 +448,13 @@ class SpeechClient:
                 self._events.append(ev)
                 if ev.get("event") == "done":
                     self._handle_done(ev)
+                elif ev.get("event") == "notice":
+                    cb = self.on_notice
+                    if cb:
+                        try:
+                            cb(str(ev.get("message") or ""))
+                        except Exception:
+                            pass
                 # 事件列表只保留最近 100 条，避免长时间朗读后无限增长；
                 # voices 事件必须保留，refresh_voices 靠它取语音库列表。
                 if len(self._events) > 100:
@@ -610,8 +619,17 @@ class ReaderApp:
         self._jump_to = None
         # 朗读：档位/语音库持久化，快捷键可自定义
         self.speech = SpeechClient()
+        self.speech.on_notice = self._on_speech_notice
+        self._speech_notice = ""
         self.speech.rate = int(self.settings.get("speech_rate", 20))
         self.speech.voice_id = str(self.settings.get("speech_voice", ""))
+        # 老用户之前选的是系统语音或争渡通道。微软自然语音现在内置可用，
+        # 首次升级自动切到「微软晓晓」一次；之后用户手动选过就不再干预。
+        if (not self.settings.get("speech_edge_default")
+                and not self.speech.voice_id.startswith("edge:")):
+            self.settings["speech_edge_default"] = True
+            self.speech.voice_id = "edge:zh-CN-XiaoxiaoNeural"
+            self.settings["speech_voice"] = self.speech.voice_id
         # 是否正在朗读正文（而非短提示）。切换语音库/语速时，只有朗读正文
         # 才需要就地热切换；新版用一条 retune 指令完成，不再有定时器、
         # 提示音、重读全文，因此无需防抖与合并状态。
@@ -952,6 +970,9 @@ class ReaderApp:
                 # 连续按键只排队一次，避免每次都同步重建整套菜单拖慢热键。
                 self._menu_refresh_queued = False
                 self._build_menu()
+                return 0
+            if msg == WM_APP_SPEECH_NOTICE:
+                self._status(getattr(self, "_speech_notice", "") or "")
                 return 0
             if msg == WM_APP_FOCUS_BODY:
                 # 窗口激活后延迟到消息队列里再交付焦点：此时 Windows 已完成
@@ -1761,6 +1782,16 @@ class ReaderApp:
     def _announce_speech(self, text):
         self._status(text)
 
+    def _on_speech_notice(self, message):
+        """朗读服务发来的提示：在后台线程里只能投递，状态栏由主线程改。"""
+        if not message:
+            return
+        self._speech_notice = message
+        try:
+            win32gui.PostMessage(self.hwnd, WM_APP_SPEECH_NOTICE, 0, 0)
+        except Exception:
+            pass
+
     def _speech_body(self):
         """取当前要朗读的正文（与「开始朗读」保持一致的长度上限）。"""
         return self._speech_text()[:6000]
@@ -1827,7 +1858,17 @@ class ReaderApp:
             self._announce_speech("朗读服务启动失败。")
         self._build_menu()
 
+    def _current_voice(self):
+        return next((v for v in self.speech.voices
+                     if v.get("id") == self.speech.voice_id), None)
+
     def speech_rate(self, delta):
+        v = self._current_voice() or {}
+        if v.get("kind") == "zdsr":
+            # 争渡的独立通道没有对外语速接口，语速要回争渡里改；这里不假装
+            # 生效，直接说明，免得用户反复按键以为坏了。
+            self._announce_speech("争渡语音的语速请在争渡读屏的语音设置里调整。")
+            return
         r = self.speech.rate + delta * self.speech.RATE_STEP
         r = max(self.speech.RATE_MIN, min(self.speech.RATE_MAX, r))
         self.speech.rate = r
@@ -1846,7 +1887,7 @@ class ReaderApp:
         # 完整库名（如 "Microsoft Zira Desktop - English (United States)"）
         # 念一遍要 1~2 秒；状态栏写全名供读屏读取，短提示用可区分的短名。
         short = name.replace("Microsoft ", "").strip()
-        for sep in (" Desktop", " - ", " ("):
+        for sep in (" Desktop", " - ", " (", "（", "-"):
             i = short.find(sep)
             if i > 0:
                 short = short[:i]
