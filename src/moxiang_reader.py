@@ -242,8 +242,13 @@ BODY_HINT = "正文：使用方向键、PageUp、PageDown 阅读，Ctrl+A 全选
 
 # ---------------- 标准菜单栏命令 ID ----------------
 MID_FILE_OPEN      = 5001
-MID_FILE_EXPORT_TXT = 5005   # 兼容旧调用；菜单已改为「导出为」子菜单
-MID_EXPORT_BASE   = 5100     # 文件 → 导出为 → 全部支持格式（基址 + 格式序号）
+MID_FILE_EXPORT_TXT = 5005   # 兼容旧调用；菜单已改为「导出为…」
+MID_EXPORT_AS      = 5006   # 文件 → 导出为…（一个另存为对话框里选格式）
+# 旧版是「导出为」子菜单，13 个格式各占一个编号。该编号段与「最近打开」
+# 完全重叠（都是 5100 起），菜单命令先命中「最近打开」分支，于是点
+# 「导出为 EPUB」实际执行了「打开最近第 2 个文件」，窗口直接跳到那本书。
+# 现在菜单统一走 MID_EXPORT_AS，这里只保留一个不与任何段冲突的备用基址。
+MID_EXPORT_BASE   = 5400     # 5400..5412 备用；不得与 5100/5200/5300 段重叠
 MID_FILE_EXIT      = 5004
 MID_VIEW_FONTUP    = 5010
 MID_VIEW_FONTDOWN  = 5011
@@ -276,6 +281,31 @@ MID_SPEECH_VOICEP  = 5064   # 上一个语音库
 MID_SPEECH_VOICE_BASE = 5300  # 5300..5399 语音库动态列表
 MID_RECENT_BASE    = 5100   # 5100..5119 最近打开
 MID_BOOKMARK_BASE  = 5200   # 5200..5219 书签快捷跳转
+
+
+def resolve_export_target(path, filter_index, default_fmt):
+    """把另存为对话框的结果整理成 (路径, 格式键)。
+
+    filter_index：对话框「保存类型」的序号（0 起，13 种格式 + 所有文件）。
+    选「所有文件」时按用户手打的扩展名判断；扩展名未知就退回默认格式。
+    最终强制把扩展名改成该格式的扩展名，避免「.pdf 里装 EPUB」。
+    """
+    keys = list(core.OUTPUT_KEYS)
+    suffix = Path(path).suffix.lower().lstrip(".")
+    try:
+        idx = int(filter_index)
+    except Exception:
+        idx = -1
+    if 0 <= idx < len(keys):
+        fmt = keys[idx]
+    elif suffix in core.OUTPUT_KEYS:
+        fmt = suffix
+    else:
+        fmt = default_fmt if default_fmt in keys else keys[0]
+    ext = core.OUTPUT_EXT[fmt]
+    if Path(path).suffix.lower() != ext:
+        path = str(Path(path).with_suffix(ext))
+    return path, fmt
 
 SC_KEYMENU = 0xF100
 MF_POPUP = 0x00000010
@@ -387,6 +417,8 @@ class SpeechClient:
         self._events = []
         self._speak_seq = 0          # 每次朗读的唯一序号，用于匹配 done 事件
         self._on_done = {}           # seq -> 朗读结束回调（切换库后重读正文）
+        self._pending_cmds = []      # 进程未就绪时排队的指令
+        self._starting = False       # 是否已有线程在启动朗读进程
         self.on_notice = None        # 朗读服务端提示（如争渡未运行）回调
 
     def _script(self):
@@ -485,18 +517,57 @@ class SpeechClient:
                 pass
 
     def _send(self, obj):
+        """发指令给朗读进程（主线程绝不因「重启进程」卡住）。
+
+        朗读进程活着时直接写管道，几毫秒返回。进程不在（首次朗读、崩溃后）
+        时把指令排进队列，由后台线程启动进程并补发：旧实现在这里同步
+        subprocess + 等 ready，最长可卡 8 秒，表现为按下切换快捷键后整个
+        窗口僵住几秒——这正是「切语音库不跟手」的另一个来源。
+        """
         with self._lock:
-            if not self._start():
-                return False
-            try:
-                # 纯 ASCII 字节（中文 \uXXXX 转义）：不依赖任何 locale 编码
-                payload = json.dumps(obj, ensure_ascii=True) + "\n"
-                self.proc.stdin.write(payload.encode("ascii"))
-                self.proc.stdin.flush()
-                return True
-            except Exception:
-                self.proc = None
-                return False
+            if self.proc is not None and self.proc.poll() is None:
+                try:
+                    payload = json.dumps(obj, ensure_ascii=True) + "\n"
+                    self.proc.stdin.write(payload.encode("ascii"))
+                    self.proc.stdin.flush()
+                    return True
+                except Exception:
+                    self.proc = None
+            self._pending_cmds.append(obj)
+            self._start_async_locked()
+            return True
+
+    def _start_async_locked(self):
+        """在后台启动朗读进程，就绪后补发排队指令（调用方需持锁）。"""
+        if self._starting:
+            return
+        self._starting = True
+
+        def work():
+            ok = self._start()
+            with self._lock:
+                self._starting = False
+                if not ok:
+                    return
+                cmds, self._pending_cmds = self._pending_cmds, []
+                for o in cmds:
+                    try:
+                        payload = json.dumps(o, ensure_ascii=True) + "\n"
+                        self.proc.stdin.write(payload.encode("ascii"))
+                        self.proc.stdin.flush()
+                    except Exception:
+                        self.proc = None
+                        break
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def prewarm(self):
+        """让朗读进程预留一条已握手的在线语音连接。
+
+        冷连接握手约 1.4 秒，是切换语音库「不跟手」的主要原因；朗读进程
+        一起动就预热，之后复用连接，切库点完基本就出声。
+        """
+        return self._send({"cmd": "prewarm"})
 
     def refresh_voices(self):
         if not self._send({"cmd": "list"}):
@@ -510,6 +581,12 @@ class SpeechClient:
                 break
             time.sleep(0.1)
         self.voices = got or []
+        # 列表里有在线语音就顺手预热一条连接：真正按下切换快捷键时省掉握手。
+        if any(v.get("kind") == "edge" for v in self.voices):
+            try:
+                self.prewarm()
+            except Exception:
+                pass
         # 持久化里保存的语音库若已被卸载，或首次运行尚未选择，
         # 自动指向第一个可用语音库，避免朗读时落到「默认语音」。
         ids = [v.get("id", "") for v in self.voices]
@@ -822,10 +899,9 @@ class ReaderApp:
         sep(fm)
         item(fm, MID_LIB_ADD, "把当前书加入收藏夹(&A)")
         sep(fm)
-        em = pop()
-        for i, (_key, label, _ext) in enumerate(core.OUTPUT_FORMATS):
-            item(em, MID_EXPORT_BASE + i, "&%d 导出为 %s" % (i + 1, label))
-        submenu(fm, em, "导出为(&E)")
+        # 导出：一个「另存为」对话框，保存类型下拉里列出全部 13 种格式。
+        # 旧版是 13 项子菜单，既啰嗦又因命令编号与「最近打开」重叠而跳到别的书。
+        item(fm, MID_EXPORT_AS, "导出为(&E)...")
         sep(fm)
         item(fm, MID_FILE_EXIT, "退出(&X)\tAlt+F4")
         submenu(m, fm, "文件(&F)")
@@ -1120,80 +1196,73 @@ class ReaderApp:
             return buf.value, None
         return None, None
 
-    # ---------------- 导出为 TXT（边识别边写） ----------------
-    def _get_save_file_name(self, default_name, fmt="txt"):
-        """原生「另存为」对话框，标准控件，读屏可读；取消返回 None。"""
-        label = core.OUTPUT_LABEL.get(fmt, "TXT 纯文本")
-        ext = core.OUTPUT_EXT.get(fmt, ".txt")
-        filt = "%s (*%s)\0*%s\0所有文件 (*.*)\0*.*\0\0" % (label, ext, ext)
+    # ---------------- 导出为（一个另存为对话框，含全部格式） ----------------
+    def _save_filter(self):
+        """「保存类型」下拉：13 种格式 + 所有文件。
+
+        注意结尾必须是双 NUL：单 NUL 会被 Win32 当成「过滤器到此为止」，
+        对话框就干脆不显示保存类型下拉（旧实现用双 NUL 才是对的）。
+        """
+        parts = []
+        for _k, label, ext in core.OUTPUT_FORMATS:
+            parts.append("%s (*%s)" % (label, ext))
+            parts.append("*" + ext)
+        parts.append("所有文件 (*.*)")
+        parts.append("*.*")
+        return "\0".join(parts) + "\0\0"
+
+    def _get_save_file_name(self, default_name, default_fmt="epub"):
+        """原生「另存为」对话框（标准控件，读屏可读）。
+
+        返回 (路径, 格式键)，取消返回 (None, None)。保存类型里列出全部支持
+        格式，选哪个就按哪个扩展名保存；用户手打了别的扩展名时以所选类型为准，
+        避免出现「.pdf 里装着 EPUB」这种名实不符的文件。
+        """
+        keys = list(core.OUTPUT_KEYS)
+        if default_fmt not in keys:
+            default_fmt = keys[0]
         buf = ctypes.create_unicode_buffer(default_name or "", 4096)
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
         ofn.hwndOwner = self.hwnd
-        ofn.lpstrFilter = filt
-        ofn.nFilterIndex = 1
+        ofn.lpstrFilter = self._save_filter()
+        ofn.nFilterIndex = keys.index(default_fmt) + 1
         ofn.lpstrFile = ctypes.cast(buf, ctypes.c_void_p)
         ofn.nMaxFile = 4096
         try:
-            d = Path(r"D:\墨香电子书转换工坊工作区\output")
-            ofn.lpstrInitialDir = str(d) if d.is_dir() else str(Path(self.current_path).parent)
+            base_d = Path(self.current_path).parent if self.current_path else None
+            ofn.lpstrInitialDir = str(base_d) if base_d else None
         except Exception:
             ofn.lpstrInitialDir = None
-        ofn.lpstrTitle = "导出为 " + label
-        ofn.lpstrDefExt = ext.lstrip(".")
+        ofn.lpstrTitle = "导出为"
+        ofn.lpstrDefExt = core.OUTPUT_EXT[default_fmt].lstrip(".")
         # OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST |
         # OFN_HIDEREADONLY | OFN_NOCHANGEDIR
         ofn.Flags = 0x00080000 | 0x00000002 | 0x00000800 | 0x00000004 | 0x00000008
-        ok = ctypes.windll.comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
-        return buf.value if ok else None
-
-    def export_txt(self):
-        """已识别内容先写出；若仍在识别，后续每页自动追加到同一 TXT。"""
-        if not self.current_path and not getattr(self, "_last_rtf", None):
-            self._status("请先打开一本书，再选择「文件 → 导出为 → TXT 纯文本」。")
-            return
-        self._close_export()
-        default = ((Path(self.current_path).stem + ".txt")
-                   if self.current_path else "导出文本.txt")
+        if not ctypes.windll.comdlg32.GetSaveFileNameW(ctypes.byref(ofn)):
+            return None, None
+        path = buf.value
         try:
-            path = self._get_save_file_name(default)
-        except Exception as e:
-            self._status("无法打开保存对话框：" + str(e))
-            _log_exception("export_txt_dialog")
-            return
-        if not path:
-            self._status("已取消导出。")
-            return
-        with self._text_lock:
-            parts = list(self._doc_text_parts)
-            total = self._doc_text_len
-        exp = {
-            "path": path, "doc": self.current_path, "fh": None,
-            "written": 0, "initial": total, "writing": False, "dumping": True,
-            "load_done": not self.loading, "done": False, "error": "",
-            "status": "正在导出已识别内容：0/%d 字" % total, "progress": 0.02,
-        }
-        self._export = exp
-        self._status("正在导出：" + Path(path).name)
-        self._progress(0.02)
-        threading.Thread(target=self._export_work, args=(exp, parts, total),
-                         daemon=True).start()
+            idx = int(ofn.nFilterIndex or 1) - 1
+        except Exception:
+            idx = 0
+        path, fmt = resolve_export_target(path, idx, default_fmt)
+        return path, fmt
 
-    def export_as(self, fmt):
-        """文件 → 导出为：全部支持格式共用入口；TXT 仍为边识别边写。"""
-        if fmt == "txt":
-            self.export_txt()
-            return
+    def export_as_dialog(self):
+        """文件 → 导出为：默认 EPUB，可在保存类型里改成任意格式。"""
+        self.export_as("epub")
+
+    def export_as(self, fmt="epub"):
+        """按指定格式导出：先弹另存为对话框，再按所选格式写出。"""
         if not self.current_path and not getattr(self, "_last_rtf", None):
             self._status("请先打开一本书，再选择「文件 → 导出为」。")
             return
-        self._close_export()
-        label = core.OUTPUT_LABEL.get(fmt, fmt.upper())
-        ext = core.OUTPUT_EXT.get(fmt, "." + fmt)
-        default = ((Path(self.current_path).stem + ext) if self.current_path
-                   else ("导出电子书" + ext))
+        fmt = fmt if fmt in core.OUTPUT_KEYS else "epub"
+        stem = Path(self.current_path).stem if self.current_path else "导出电子书"
         try:
-            path = self._get_save_file_name(default, fmt)
+            path, chosen = self._get_save_file_name(
+                stem + core.OUTPUT_EXT[fmt], fmt)
         except Exception as e:
             self._status("无法打开保存对话框：" + str(e))
             _log_exception("export_as_dialog")
@@ -1201,20 +1270,54 @@ class ReaderApp:
         if not path:
             self._status("已取消导出。")
             return
-        exp = {
-            "path": path, "fmt": fmt, "doc": self.current_path, "fh": None,
-            "written": 0, "initial": 0, "dumping": False, "writing": False,
-            "load_done": not self.loading, "started": False, "done": False,
-            "error": "", "status": "正在导出为 %s…" % label, "progress": 0.05,
-        }
+        self._begin_export(chosen, path)
+
+    def export_txt(self):
+        """兼容旧入口：等同「导出为」并默认 TXT。"""
+        self.export_as("txt")
+
+    def _begin_export(self, fmt, path):
+        """建立一次导出任务：TXT 边识别边写，其它格式识别完成后一次写出。"""
+        self._close_export()
+        label = core.OUTPUT_LABEL.get(fmt, fmt.upper())
+        is_txt = fmt == "txt"
+        with self._text_lock:
+            have = self._doc_text_len
+            parts = list(self._doc_text_parts) if is_txt else []
+        if is_txt:
+            exp = {
+                "path": path, "fmt": "txt", "doc": self.current_path, "fh": None,
+                "written": 0, "initial": have, "writing": False, "dumping": True,
+                "load_done": not self.loading, "started": False, "done": False,
+                "error": "", "status": "正在导出已识别内容：0/%d 字" % have,
+                "progress": 0.02,
+            }
+        else:
+            exp = {
+                "path": path, "fmt": fmt, "doc": self.current_path, "fh": None,
+                "written": 0, "initial": 0, "dumping": False, "writing": False,
+                "load_done": not self.loading, "started": False, "done": False,
+                "error": "", "status": "正在导出为 %s…" % label, "progress": 0.05,
+            }
         self._export = exp
         self._status("正在导出为 %s：%s" % (label, Path(path).name))
-        self._progress(0.05)
+        self._progress(0.02 if is_txt else 0.05)
         if self.loading:
-            # 识别未完成时先记住目标；_apply_document 收尾后自动导出全文。
+            # 识别未完成时先记住目标；收尾后自动导出全书。
             self._status("正在识别，完成后自动导出为 %s。" % label)
             return
-        self._start_other_export(exp)
+        if have == 0 and self.current_path:
+            # 扫描版还没识别出文字：先按正常识别流程跑完，再按识别排版写出；
+            # 否则只会导出一份空文件。
+            self._status("正在识别本书内容，识别完成后自动导出为 %s。" % label)
+            self.open_document(self.current_path)
+            self._export = exp          # open_document 内部会清空导出状态
+            return
+        if is_txt:
+            threading.Thread(target=self._export_work, args=(exp, parts, have),
+                             daemon=True).start()
+        else:
+            self._start_other_export(exp)
 
     def _start_other_export(self, exp):
         """非 TXT 格式：以当前已识别全文为源，后台写出，不阻塞读屏。"""
@@ -1697,7 +1800,10 @@ class ReaderApp:
                         self.goto_position(pos)
                 else:
                     self._status("书签对应的书已不存在：" + p)
+        elif cid == MID_EXPORT_AS:
+            self.export_as_dialog()
         elif MID_EXPORT_BASE <= cid < MID_EXPORT_BASE + len(core.OUTPUT_KEYS):
+            # 兼容旧命令号（若旧菜单残留）：直接按该格式导出
             self.export_as(core.OUTPUT_KEYS[cid - MID_EXPORT_BASE])
         elif cid == MID_FILE_EXIT:
             win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
@@ -1884,19 +1990,18 @@ class ReaderApp:
         self.settings["speech_voice"] = self.speech.voice_id
         data.save_settings(self.settings)
         name = v.get("name", "") or "语音库"
-        # 完整库名（如 "Microsoft Zira Desktop - English (United States)"）
-        # 念一遍要 1~2 秒；状态栏写全名供读屏读取，短提示用可区分的短名。
-        short = name.replace("Microsoft ", "").strip()
-        for sep in (" Desktop", " - ", " (", "（", "-"):
+        # 列表里的名字已经是「慧慧」「微软晓晓（女声，通用）」这种中文名，
+        # 念的时候去掉括号里的说明，避免「微软晓晓（女声，通用）」这样的
+        # 长串拖慢确认；状态栏仍写全名，读屏需要细节时可查。
+        short = name
+        for sep in ("（", " (", " - "):
             i = short.find(sep)
             if i > 0:
                 short = short[:i]
                 break
-        short = ({"Huihui": "慧慧", "Yaoyao": "瑶瑶",
-                  "Kangkang": "康康"}.get(short, short[:12])
-                 or "语音库")
-        if "Desktop" in name:
-            short += "桌面"
+        short = short.strip() or "语音库"
+        if len(short) > 14:
+            short = short[:14]
         # 切换成功后只念语音库名称（前面不加「语音库」三个字），听起来就是
         # 「康康」而不是「语音库康康」；状态栏同样只写名称，读屏念一遍即可。
         self._announce_speech("%s。" % short)

@@ -2758,7 +2758,12 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None):
     except Exception as e:
         return None, "无法创建导出目录：%s" % e
     if fmt == "txt":
-        return write_txt(text, out_path)
+        # 统一返回 (路径, 错误信息)：write_txt 只回路径，调用方按元组解包会崩。
+        try:
+            write_txt(text, out_path)
+            return str(out_path), ""
+        except Exception as e:
+            return None, str(e)
     if fmt == "pdf":
         return write_pdf(text, out_path)
     if fmt == "pdf_layout":

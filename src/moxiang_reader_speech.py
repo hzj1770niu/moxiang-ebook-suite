@@ -51,6 +51,47 @@ except Exception:
     _Synth = _Player = _MediaSource = None
 
 
+# 系统语音库在注册表里的英文代号 → 中文名。SAPI 与 OneCore 会各自枚举出
+# 同一个声音（如 Huihui 既在 SAPI 的 Desktop 版里，也在 OneCore 里），
+# 名称还不一样（"Microsoft Huihui Desktop - Chinese (Simplified)" 与
+# "Microsoft Huihui"），列表看起来像两套重复的库，念出来的名字也和菜单
+# 显示的英文对不上。这里统一成中文短名，并按同一个代号去重。
+_ALIAS = {
+    "huihui": "慧慧", "yaoyao": "瑶瑶", "kangkang": "康康",
+    "hanhan": "涵涵", "xiaoxiao": "晓晓", "xiaoyi": "晓伊",
+    "yunxi": "云希", "yunjian": "云健", "yunyang": "云扬",
+    "yunxia": "云夏", "xiaobei": "晓北", "xiaoni": "晓妮",
+    "zira": "Zira", "david": "David", "mark": "Mark",
+    "hazel": "Hazel", "george": "George", "susan": "Susan",
+}
+
+
+def _core_token(name):
+    """从完整语音名里取出核心代号：Microsoft Huihui Desktop - ... → Huihui。"""
+    s = (name or "").replace("Microsoft", "").strip()
+    for sep in (" Desktop", " - ", "(", "（", "-", "，", ","):
+        i = s.find(sep)
+        if i > 0:
+            s = s[:i]
+    return s.strip()
+
+
+def _pretty(kind, desc, lang=""):
+    """返回 (中文显示名, 去重键)。"""
+    token = _core_token(desc)
+    key = token.lower().replace(" ", "")
+    label = _ALIAS.get(key, "") or token or "语音"
+    # 只能念英文的库留在列表里但标明，免得用户选中后听到一串怪音
+    if kind in ("sapi", "winrt") and lang and not lang.lower().startswith("zh"):
+        label += "（英文）"
+    elif kind in ("sapi", "winrt") and not lang:
+        low = (desc or "").lower()
+        if "english" in low or key in ("zira", "david", "mark", "hazel",
+                                       "george", "susan"):
+            label += "（英文）"
+    return label, key
+
+
 def sapi_voices():
     out = []
     if _client is None:
@@ -59,9 +100,12 @@ def sapi_voices():
         v = _client.Dispatch("SAPI.SpVoice")
         for t in v.GetVoices():
             try:
-                out.append({"id": "sapi:" + t.GetDescription(),
-                            "name": t.GetDescription(),
-                            "kind": "sapi"})
+                desc = t.GetDescription()
+                label, key = _pretty("sapi", desc)
+                out.append({"id": "sapi:" + desc,
+                            "name": label,
+                            "kind": "sapi",
+                            "_key": key})
             except Exception:
                 pass
     except Exception:
@@ -76,11 +120,15 @@ def winrt_voices():
     try:
         for v in _Synth.all_voices:
             try:
-                out.append({"id": "winrt:" + v.id,
-                            "name": v.display_name,
+                raw = v.id
+                label, key = _pretty("winrt", v.display_name,
+                                     getattr(v, "language", "") or "")
+                out.append({"id": "winrt:" + raw,
+                            "name": label,
                             "kind": "winrt",
                             "language": v.language,
-                            "raw_id": v.id})
+                            "raw_id": raw,
+                            "_key": key})
             except Exception:
                 pass
     except Exception:
@@ -94,13 +142,24 @@ def edge_voices():
         return []
     out = []
     for short, label in _edge.CHINESE_VOICES:
+        key = short.split("-")[-1].replace("Neural", "").lower()
         out.append({"id": "edge:" + short, "kind": "edge",
-                    "name": label, "raw_id": short})
+                    "name": label, "raw_id": short, "_key": key})
     return out
 
 
 def all_voices():
-    return edge_voices() + sapi_voices() + winrt_voices() + zdsr_voices()
+    """全部语音库：在线优先，其次系统新版（OneCore），同名库只留一个。"""
+    raw = edge_voices() + winrt_voices() + sapi_voices() + zdsr_voices()
+    out, seen = [], set()
+    for v in raw:
+        key = v.pop("_key", "") or _core_token(v.get("name")).lower()
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        out.append(v)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -292,11 +351,18 @@ _ZDSR = ZdsrEngine()
 
 
 def zdsr_voices():
-    """争渡接口存在时提供一个语音库条目（名称里标明来源）。"""
+    """争渡接口存在时提供一个语音库条目（名称如实标明是「争渡当前语音」）。
+
+    旧名称写作「微软自然语音（争渡读屏）」，但实际发出什么音色完全取决于
+    用户在争渡里给这个通道选的库——可能根本不是微软语音。名字与实际声音
+    对不上，还和上面 8 个真正的微软在线语音撞名，看起来像重复库。改为
+    如实描述，去重键也单独设置，不再和微软语音混淆。
+    """
     if not _zdsr_dll_path():
         return []
     return [{"id": "zdsr:1", "kind": "zdsr",
-             "name": "微软自然语音（争渡读屏）"}]
+             "name": "争渡读屏当前语音（音色随读屏设置）",
+             "_key": "zdsr-channel"}]
 
 
 
@@ -820,6 +886,14 @@ def _force_utf8_stdio():
 def main():
     _force_utf8_stdio()
     emit({"event": "ready"})
+    # 先把在线语音的连接握手做掉：冷连接约 1.4 秒，正好是「按下 Ctrl+Shift+
+    # 方向键要等一下才出声」的那段停顿。这里在朗读进程起来时就后台握手，
+    # 之后每次合成都复用连接并自动补一条，切库基本点完就出声。
+    if _edge is not None:
+        try:
+            _edge.prewarm()
+        except Exception:
+            pass
     engine = SpeechEngine()
     for line in sys.stdin:
         line = line.strip()
@@ -833,6 +907,14 @@ def main():
         cmd = req.get("cmd")
         if cmd == "list":
             emit({"event": "voices", "voices": all_voices()})
+        elif cmd == "prewarm":
+            # 主进程打开语音菜单 / 启动时预留热连接，切库时不用再等握手。
+            if _edge is not None:
+                try:
+                    _edge.prewarm()
+                except Exception:
+                    pass
+            emit({"event": "warmed"})
         elif cmd == "speak":
             voice = req.get("voice") or {}
             engine.speak(req.get("text", ""), voice,

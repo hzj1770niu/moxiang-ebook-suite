@@ -622,14 +622,20 @@ def _json_headers(ts):
     return t
 
 
-def synthesize(text, voice="zh-CN-XiaoxiaoNeural", rate_pct=0,
-               connect_timeout=8, receive_timeout=20):
-    """把一段文字合成成 MP3 字节串。失败抛异常，由上层回退系统语音。"""
-    if os.environ.get("MOXIANG_EDGE_OFFLINE"):
-        # 排障开关：设为 1 即当作断网处理，用来验证回退路径。
-        raise RuntimeError("在线语音已禁用（MOXIANG_EDGE_OFFLINE）")
-    text = "".join(ch for ch in (text or "") if ch >= " " or ch in "\n\t")
-    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+# ---------------- 连接复用：切换语音库「跟手」的关键 ----------------
+# 实测本机：一次冷连接（TCP+TLS+WebSocket 握手 + speech.config）约 1.4 秒，
+# 而同一连接上再来一轮合成只要 0.5 秒。所以按下 Ctrl+Shift+方向键时那一下
+# 迟滞，七成是在等握手，不是等合成。这里保留几条已握手的空闲连接，并在每次
+# 合成结束后立刻在后台补上，保证下一次开口（尤其是刚切库就要念库名）不用等。
+_POOL = []
+_POOL_LOCK = threading.Lock()
+_POOL_MAX = 2
+_POOL_TTL = 120.0          # 摸过的连接最多闲置两分钟；服务端先断也没关系，会重连
+_PREFETCHING = [False]
+
+
+def _open_conn(connect_timeout=8, receive_timeout=20):
+    """建一条已完成握手、且已发过 speech.config 的连接。"""
     query = (
         "TrustedClientToken=%s&ConnectionId=%s&Sec-MS-GEC=%s"
         "&Sec-MS-GEC-Version=2-%s"
@@ -638,15 +644,7 @@ def synthesize(text, voice="zh-CN-XiaoxiaoNeural", rate_pct=0,
     ws = _WS(timeout=receive_timeout)
     try:
         ws.connect(query, connect_timeout=connect_timeout)
-    except Exception:
-        try:
-            ws.close()
-        except Exception:
-            pass
-        raise
-    audio = bytearray()
-    rid = uuid.uuid4().hex
-    try:
+        # 同一连接上的多轮合成都用这一份配置，只需发一次。
         ws.send_text(
             "X-Timestamp:%s\r\nContent-Type:application/json; charset=utf-8\r\n"
             "Path:speech.config\r\n\r\n"
@@ -655,40 +653,152 @@ def synthesize(text, voice="zh-CN-XiaoxiaoNeural", rate_pct=0,
             '"outputFormat":"%s"}}}}\r\n'
             % (_json_headers(time.time()), AUDIO_FORMAT)
         )
-        rate = ("+%d%%" % rate_pct) if rate_pct >= 0 else ("%d%%" % rate_pct)
-        ssml = (
-            "<speak version='1.0' "
-            "xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-CN'>"
-            "<voice name='%s'><prosody pitch='+0Hz' rate='%s' volume='+0%%'>"
-            "%s</prosody></voice></speak>" % (voice, rate, text)
-        )
-        ws.send_text(
-            "X-RequestId:%s\r\nContent-Type:application/ssml+xml\r\n"
-            "X-Timestamp:%sZ\r\nPath:ssml\r\n\r\n%s"
-            % (rid, time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()), ssml)
-        )
-        while True:
-            kind, payload = ws.recv()
-            if kind == "close":
+    except Exception:
+        try:
+            ws.close()
+        except Exception:
+            pass
+        raise
+    ws.idle_at = time.time()
+    return ws
+
+
+def _take_conn():
+    now = time.time()
+    with _POOL_LOCK:
+        while _POOL:
+            ws = _POOL.pop()
+            if now - getattr(ws, "idle_at", 0.0) <= _POOL_TTL:
+                return ws
+            try:
+                ws.close()
+            except Exception:
+                pass
+    return None
+
+
+def _put_conn(ws):
+    ws.idle_at = time.time()
+    with _POOL_LOCK:
+        keep = len(_POOL) < _POOL_MAX
+        if keep:
+            _POOL.append(ws)
+    if not keep:
+        try:
+            ws.close()
+        except Exception:
+            pass
+    prewarm()
+
+
+def prewarm():
+    """后台补一条热连接（不阻塞调用方，重复调用无副作用）。"""
+    with _POOL_LOCK:
+        if len(_POOL) >= _POOL_MAX or _PREFETCHING[0]:
+            return
+        _PREFETCHING[0] = True
+
+    def work():
+        try:
+            ws = _open_conn()
+        except Exception:
+            ws = None
+        finally:
+            with _POOL_LOCK:
+                _PREFETCHING[0] = False
+        if ws is None:
+            return
+        with _POOL_LOCK:
+            if len(_POOL) < _POOL_MAX:
+                _POOL.append(ws)
+                ws.idle_at = time.time()
+                return
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _synth_on(ws, text, voice, rate_pct):
+    """在已握手的连接上跑一轮合成，返回 MP3 字节。"""
+    audio = bytearray()
+    rate = ("+%d%%" % rate_pct) if rate_pct >= 0 else ("%d%%" % rate_pct)
+    ssml = (
+        "<speak version='1.0' "
+        "xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-CN'>"
+        "<voice name='%s'><prosody pitch='+0Hz' rate='%s' volume='+0%%'>"
+        "%s</prosody></voice></speak>" % (voice, rate, text)
+    )
+    ws.send_text(
+        "X-RequestId:%s\r\nContent-Type:application/ssml+xml\r\n"
+        "X-Timestamp:%sZ\r\nPath:ssml\r\n\r\n%s"
+        % (uuid.uuid4().hex, time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()),
+           ssml)
+    )
+    while True:
+        kind, payload = ws.recv()
+        if kind == "close":
+            raise EOFError("连接已关闭")
+        if kind == "text":
+            path = b""
+            head = payload.split(b"\r\n\r\n", 1)[0]
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"path:"):
+                    path = line.split(b":", 1)[1].strip()
+            if path == b"turn.end":
                 break
-            if kind == "text":
-                path = b""
-                head = payload.split(b"\r\n\r\n", 1)[0]
-                for line in head.split(b"\r\n"):
-                    if line.lower().startswith(b"path:"):
-                        path = line.split(b":", 1)[1].strip()
-                if path == b"turn.end":
-                    break
-            else:
-                if len(payload) < 2:
-                    continue
-                n = struct.unpack(">H", payload[:2])[0]
-                audio += payload[2 + n:]
-    finally:
-        ws.close()
+        else:
+            if len(payload) < 2:
+                continue
+            n = struct.unpack(">H", payload[:2])[0]
+            audio += payload[2 + n:]
     if not audio:
         raise RuntimeError("语音服务没有返回音频")
     return bytes(audio)
+
+
+def synthesize(text, voice="zh-CN-XiaoxiaoNeural", rate_pct=0,
+               connect_timeout=8, receive_timeout=20):
+    """把一段文字合成成 MP3 字节串。失败抛异常，由上层回退系统语音。"""
+    if os.environ.get("MOXIANG_EDGE_OFFLINE"):
+        # 排障开关：设为 1 即当作断网处理，用来验证回退路径。
+        raise RuntimeError("在线语音已禁用（MOXIANG_EDGE_OFFLINE）")
+    text = "".join(ch for ch in (text or "") if ch >= " " or ch in "\n\t")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    ws = _take_conn()
+    if ws is None:
+        # 池里没有热连接：现连（约 1.4 秒），不留退路，失败直接抛给上层。
+        ws = _open_conn(connect_timeout, receive_timeout)
+        try:
+            audio = _synth_on(ws, text, voice, rate_pct)
+        except Exception:
+            try:
+                ws.close()
+            except Exception:
+                pass
+            raise
+    else:
+        try:
+            audio = _synth_on(ws, text, voice, rate_pct)
+        except Exception:
+            # 热连接被服务端闲置关闭是正常现象：换新连接重试一次即可。
+            try:
+                ws.close()
+            except Exception:
+                pass
+            ws = _open_conn(connect_timeout, receive_timeout)
+            try:
+                audio = _synth_on(ws, text, voice, rate_pct)
+            except Exception:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+                raise
+    _put_conn(ws)
+    return audio
 
 
 class MciPlayer:
@@ -781,6 +891,11 @@ def play_with_mci(audio, on_start=None, should_stop=None):
             if not player.play_file(path):
                 return False
             length = player.length_ms() or 0
+            if not length:
+                # MCI 偶尔读不到长度（返回 0），此时 position 判据全部失效，
+                # 短句（如「康康」）会在声卡缓冲还没放完时就被 close，
+                # 听起来像只念了半个字。按 48kbit/s 码率从字节数估时长兜底。
+                length = int(len(audio) / 6.0)
             if on_start:
                 try:
                     on_start(length)
@@ -801,10 +916,12 @@ def play_with_mci(audio, on_start=None, should_stop=None):
                         # 立刻 close 会把最后一个字切掉——短句最明显，
                         # 例如「康康」被念成「康」。位置没到末尾就先等，
                         # 到了末尾再留一段缓冲余量才释放设备。
+                        elapsed = time.time() - started
                         pos = player.position_ms()
-                        if (length and pos and pos < length - 150
-                                and time.time() - started
-                                < length / 1000.0 + 2.0):
+                        too_early = (length and elapsed
+                                     < length / 1000.0 - 0.15)
+                        if too_early or (length and pos
+                                         and pos < length - 150):
                             idle = 0
                         else:
                             time.sleep(0.25)
