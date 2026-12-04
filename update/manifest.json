@@ -10,10 +10,10 @@
         "version": "1.3.3",
         "date": "2026-12-04",
         "file": "电子书阅读器_安装包_v1.3.3.exe",
-        "url": "",
-        "size": 0,
-        "sha256": "",
-        "pending": true,
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.3/ebook-reader-setup-v1.3.3-x64.exe",
+        "size": 464399624,
+        "sha256": "a7927743da609b7f239cef3f665c8d7b057e99230ca34ba783e1d9ef6663956b",
+        "pending": false,
         "mirrors": []
       },
       "releases": [
@@ -248,10 +248,10 @@
         "version": "2.0.13",
         "date": "2026-12-04",
         "file": "墨香电子书转换工坊_安装包_v2.0.13.exe",
-        "url": "",
-        "size": 0,
-        "sha256": "",
-        "pending": true,
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.13/ebook-converter-setup-v2.0.13-x64.exe",
+        "size": 458613666,
+        "sha256": "6e4566ab8352cc7a3275038fb9ebebb526605b129c6ff8dfbe51b7f4aa1e7a3c",
+        "pending": false,
         "mirrors": []
       },
       "releases": [
