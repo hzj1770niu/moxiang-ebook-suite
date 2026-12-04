@@ -7,16 +7,27 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.3.3",
+        "version": "1.3.4",
         "date": "2026-12-04",
-        "file": "电子书阅读器_安装包_v1.3.3.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.3/ebook-reader-setup-v1.3.3-x64.exe",
-        "size": 464399624,
-        "sha256": "a7927743da609b7f239cef3f665c8d7b057e99230ca34ba783e1d9ef6663956b",
-        "pending": false,
+        "file": "电子书阅读器_安装包_v1.3.4.exe",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.3.4",
+          "date": "2026-12-04",
+          "notes": [
+            "进度条对读屏完全可见：打开、识别、导出的每一次百分比变化都会发出系统标准值变化事件。NVDA 会按「读屏 → 进度条更新」的设置朗读百分比或发出随进度升高的提示音（无需软件自己加音效），讲述人、争渡等也能读到当前值。",
+            "修复阅读器进度条始终不动的问题：此前误把「读取位置」的消息当成「设置位置」，进度永远停在 0，读屏自然读不到任何变化。",
+            "非 TXT 格式导出（EPUB、PDF、MOBI、AZW3、DOCX 等）原来只有 5% 和 100% 两点，现在按实际写出比例连续更新，长书导出不再「看着像卡死」。",
+            "导出状态文字补充百分比，例如「正在导出已识别内容：12 345/141 632 字（8%）」。",
+            "进度条名称由「识别进度」改为「处理进度」，覆盖打开、识别、导出全过程。"
+          ]
+        },
         {
           "version": "1.3.3",
           "date": "2026-12-04",
@@ -245,16 +256,24 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.13",
+        "version": "2.0.14",
         "date": "2026-12-04",
-        "file": "墨香电子书转换工坊_安装包_v2.0.13.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.13/ebook-converter-setup-v2.0.13-x64.exe",
-        "size": 458613666,
-        "sha256": "6e4566ab8352cc7a3275038fb9ebebb526605b129c6ff8dfbe51b7f4aa1e7a3c",
-        "pending": false,
+        "file": "墨香电子书转换工坊_安装包_v2.0.14.exe",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "2.0.14",
+          "date": "2026-12-04",
+          "notes": [
+            "转换工坊进度条同样在每次变化时发出标准值变化事件：NVDA 会朗读百分比或发出随进度升高的提示音，讲述人、争渡等可直接读取当前进度；单本与批量转换都生效。",
+            "更新程序下载新版本时的进度条一并修正，下载百分比可被读屏读到。"
+          ]
+        },
         {
           "version": "2.0.13",
           "date": "2026-12-04",

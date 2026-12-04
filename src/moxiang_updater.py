@@ -369,7 +369,7 @@ _notify.argtypes = [wintypes.DWORD, wintypes.HWND,
                     ctypes.c_long, ctypes.c_long]
 EVENT_OBJECT_FOCUS = 0x8005
 EVENT_OBJECT_NAMECHANGE = 0x800C
-EVENT_OBJECT_VALUECHANGE = 0x800E
+EVENT_OBJECT_VALUECHANGE = 0x8005   # 进度条值变化（0x800E 是 OBJECT_SHOW，不能混用）
 OBJID_CLIENT = 0xFFFFFFFC
 
 WM_APP_PROGRESS = 0x8000 + 11
@@ -600,7 +600,11 @@ class UpdateDialog:
             pct = wparam & 0xFFFF
             h = self.hwnds.get(CID_BAR)
             if h:
-                win32gui.SendMessage(h, PBM_SETPOS, pct, 0)
+                # 先设值再发标准值变化事件：读屏据此播报百分比或发出
+                # 随进度升高的提示音；系统进度条本身不会主动发这个事件。
+                if int(win32gui.SendMessage(h, 0x0408, 0, 0)) != pct:   # PBM_GETPOS
+                    win32gui.SendMessage(h, PBM_SETPOS, pct, 0)
+                    _notify_win(h, EVENT_OBJECT_VALUECHANGE)
             self._set(CID_STATE, self._progress_text, False)
             _notify_win(self.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
             # 每 20% 朗读一次，避免刷屏

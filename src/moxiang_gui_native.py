@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import moxiang_core as core
 import moxiang_queue as mq
 import moxiang_speech as speech
+import moxiang_a11y as a11y
 from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
                                  OptionsDialog)
 
@@ -1256,8 +1257,7 @@ class NativeApp:
         set_text(self.hwnds[ID["pct"]], "0%")
         set_text(self.hwnds[ID["detail"]], "总计 -- 页｜已用 --:--｜剩余 --:--")
         try:
-            import commctrl as _cc
-            u32.SendMessageW(self.hwnds[ID["progress"]], _cc.PBM_SETPOS, 0, 0)
+            a11y.set_progress(self.hwnds[ID["progress"]], 0)
         except Exception:
             pass
         if self.executor.start(retry_only=retry_only):
@@ -1571,6 +1571,9 @@ class NativeApp:
         elif kind == "task_begin":
             t, idx = p["task"], p["index"]
             name = Path(t.source).name
+            # 每条任务都从 0% 重新走一遍，读屏能听出「这本开始了」。
+            a11y.set_progress(self.hwnds[ID["progress"]], 0)
+            set_text(self.hwnds[ID["pct"]], "0%")
             self.set_status("正在处理任务 %d：%s" % (idx + 1, name), announce=True)
             self.log_msg("[开始] 任务 %d：%s ｜ %s" %
                          (idx + 1, name, t.fmt.upper()))
@@ -1579,11 +1582,8 @@ class NativeApp:
         elif kind == "progress":
             ratio = max(0.0, min(1.0, float(p.get("ratio") or 0)))
             pr = int(ratio * 100)
-            try:
-                import commctrl as _cc
-                u32.SendMessageW(self.hwnds[ID["progress"]], _cc.PBM_SETPOS, pr, 0)
-            except Exception:
-                pass
+            # 标准进度条事件：读屏据此播报百分比或发出随进度升高的提示音。
+            a11y.set_progress(self.hwnds[ID["progress"]], pr)
             set_text(self.hwnds[ID["pct"]], "%d%%" % pr)
             # 百分比文本变化也发标准事件；与播报同频节流，避免逐帧刷屏。
             if time.monotonic() - self._last_progress_say > 4.0:
@@ -1625,6 +1625,9 @@ class NativeApp:
         t, idx = p["task"], p["index"]
         nxt, nxt_idx = p.get("next_task"), p.get("next_index", -1)
         self.refresh_list()
+        # 当前任务跑满：读屏读到 100%，紧接着播报本任务结果。
+        a11y.set_progress(self.hwnds[ID["progress"]], 100)
+        set_text(self.hwnds[ID["pct"]], "100%")
         cur = "任务 %d 处理结果：%s，文件：%s" % (
             idx + 1, speech.result_text(t), Path(t.source).name)
         text = speech.compose_task_speech(idx, t, self.manager.count(),
@@ -1646,8 +1649,7 @@ class NativeApp:
         self.refresh_list()
         self._sync_controls()
         try:
-            import commctrl as _cc
-            u32.SendMessageW(self.hwnds[ID["progress"]], _cc.PBM_SETPOS, 100, 0)
+            a11y.set_progress(self.hwnds[ID["progress"]], 100)
         except Exception:
             pass
         set_text(self.hwnds[ID["pct"]], "100%")

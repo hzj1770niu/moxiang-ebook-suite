@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.13"
+APP_VERSION = "2.0.14"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1816,25 +1816,83 @@ def find_calibre():
     return None
 
 
-def _calibre_run(exe, args, timeout=600, retries=1):
+def _calibre_run(exe, args, timeout=600, retries=1, progress=None,
+                 base=0.0, span=1.0):
     """调用 Calibre 命令行，失败自动重试一次。
 
     批量转换时偶发一次「conversion.py, line 242, in __call__」的失败
     （Calibre 自己的临时目录/文件句柄竞争），同一个文件单独再转一次就
     正常。这里在 60 秒内失败时原地重试一次，避免用户看到「批量里偶尔
     有一条失败、手动重试又好了」。真正的格式错误仍会如实报错。
+
+    progress 不为空时，实时读取 Calibre 自己输出的百分比（如「34% 正在
+    对电子书进行转换…」），按 base + span×百分比 折算成本程序的进度，
+    让进度条持续前进、读屏持续有反馈，而不是从 1% 直接跳到 90%。
     """
     import subprocess
+    import threading
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     si.wShowWindow = 0
+
+    def _run_once():
+        p = subprocess.Popen(
+            [exe] + list(args), stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            encoding="utf-8", errors="ignore", bufsize=1, startupinfo=si)
+        lines = []
+
+        def _read():
+            try:
+                for line in p.stdout:
+                    s = line.rstrip("\r\n")
+                    if not s:
+                        continue
+                    lines.append(s)
+                    if progress is None:
+                        continue
+                    m = re.match(r"\s*(\d{1,3})\s*%", s)
+                    if not m:
+                        continue
+                    try:
+                        pct = max(0, min(100, int(m.group(1))))
+                    except ValueError:
+                        continue
+                    try:
+                        progress("正在转换：%d%%" % pct,
+                                 base + span * pct / 100.0)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        th = threading.Thread(target=_read, daemon=True)
+        th.start()
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            try:
+                p.wait(10)
+            except Exception:
+                pass
+            lines.append("转换超时（%d 秒）" % timeout)
+            rc = -1
+        th.join(1.0)
+
+        class _R:
+            pass
+        r = _R()
+        r.returncode = rc
+        r.stdout = "\n".join(lines)
+        r.stderr = ""
+        return r
+
     last = None
     for attempt in range(retries + 1):
         t0 = time.time()
         try:
-            last = subprocess.run([exe] + list(args), capture_output=True,
-                                  text=True, timeout=timeout,
-                                  startupinfo=si)
+            last = _run_once()
         except Exception as e:
             last = e
             if attempt < retries and time.time() - t0 < 60:
@@ -1875,7 +1933,10 @@ def calibre_to_epub(src, dst, progress=None):
         src_ext = Path(src).suffix.upper().lstrip(".")
         progress(f"调用 Calibre 转换 {src_ext} 格式（保留插图）...", 0.01)
     try:
-        r, raw = _calibre_run(exe, [str(src), str(dst), "--enable-heuristics"])
+        # 内置组件自己会输出 1%…100%，折算到 0.01-0.31：进度条连续前进，
+        # 读屏可随之播报；读完后的解析阶段再由后续步骤接管。
+        r, raw = _calibre_run(exe, [str(src), str(dst), "--enable-heuristics"],
+                              progress=progress, base=0.01, span=0.30)
         if r.returncode != 0 or not os.path.exists(str(dst)):
             return None, "Calibre 转换失败：%s" % _calibre_err_text(
                 raw or (r.stderr or r.stdout))
@@ -1898,7 +1959,8 @@ def calibre_convert(src, dst, progress=None):
         ext = Path(dst).suffix.upper().lstrip(".")
         progress("正在生成 %s 格式…" % ext, 0.90)
     try:
-        r, raw = _calibre_run(exe, [str(src), dst, "--enable-heuristics"])
+        r, raw = _calibre_run(exe, [str(src), dst, "--enable-heuristics"],
+                              progress=progress, base=0.90, span=0.09)
         if r.returncode != 0 or not os.path.exists(dst):
             return None, "%s 生成失败：%s" % (
                 Path(dst).suffix.upper().lstrip("."),

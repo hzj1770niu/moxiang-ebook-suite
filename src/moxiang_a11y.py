@@ -45,6 +45,57 @@ def annotate(hwnd, name=None, help_text=None, shortcut=None):
         return False
 
 
+PBM_SETPOS = 0x0400 + 2
+PBM_GETPOS = 0x0400 + 8
+EVENT_OBJECT_VALUECHANGE = 0x8005
+_PROGRESS_LAST = {}
+
+
+def set_progress(hwnd, percent):
+    """刷新标准进度条，并把「值变化」事件通知所有辅助技术。
+
+    这是 Windows 上让读屏软件识别进度的标准做法，不依赖某个品牌：
+
+    * 控件本身是系统进度条（msctls_progress32），MSAA 角色为
+      ROLE_SYSTEM_PROGRESSBAR、UIA 控件类型为 ProgressBar，值范围 0-100；
+    * 每次值变化后发 EVENT_OBJECT_VALUECHANGE（OBJID_CLIENT）。NVDA 收到
+      该事件后会按用户设置播报百分比或发出随进度升高的提示音，讲述人、
+      争渡、阳光等也据此读取当前值；
+    * 系统进度条在 PBM_SETPOS 时并不主动发这个事件（实测无事件），
+      只更新画面，所以必须由程序补发，否则读屏只能手动去查控件。
+
+    返回实际写入的百分比；值没有变化时不重复发事件，避免读屏刷屏。
+    """
+    try:
+        pct = int(round(float(percent)))
+    except (TypeError, ValueError):
+        pct = 0
+    pct = max(0, min(100, pct))
+    try:
+        import win32api
+        if int(win32api.SendMessage(hwnd, PBM_GETPOS, 0, 0)) == pct:
+            return pct
+        win32api.SendMessage(hwnd, PBM_SETPOS, pct, 0)
+    except Exception:
+        return pct
+    # 事件限速：进度条可能每几十毫秒刷新一次，全部转发会让读屏反复播报；
+    # 0.1 秒一次既能跟上进度，又与 NVDA 自带的进度音间隔相当。
+    # 起点 0% 与终点 100% 不受限速，保证读屏一定听到开始与完成。
+    import time as _time
+    now = _time.monotonic()
+    key = int(hwnd)
+    if pct not in (0, 100) and now - _PROGRESS_LAST.get(key, 0.0) < 0.1:
+        return pct
+    _PROGRESS_LAST[key] = now
+    try:
+        import ctypes
+        ctypes.windll.user32.NotifyWinEvent(
+            EVENT_OBJECT_VALUECHANGE, key, _OBJID_CLIENT, 0)
+    except Exception:
+        pass
+    return pct
+
+
 def auto_props(cls, text, style=0):
     """按标准控件语义生成规范书面语的名称与帮助文本。"""
     t = (text or "").replace("&", "").strip()

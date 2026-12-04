@@ -894,7 +894,9 @@ class ReaderApp:
             (I["findbtn"], None, "按钮：查找下一个。按回车定位下一处匹配。", None),
             (901, None, "说明文字：菜单与查找快捷键。", None),
             (I["rich"], "阅读正文", BODY_HINT, None),
-            (I["progress"], "识别进度", "进度：显示后台识别进度。", None),
+            (I["progress"], "处理进度",
+             "进度条：显示打开、识别、导出等后台任务的完成百分比；"
+             "数值随进度更新，读屏可直接读取。", None),
             (I["status"], None, "状态：显示当前操作结果与提示。", None),
         )
         for cid, name, help_text, shortcut in rows:
@@ -1322,10 +1324,17 @@ class ReaderApp:
         h = self.hwnds.get(ID["progress"])
         if not h:
             return
+        pct = max(0.0, min(1.0, ratio)) * 100
         try:
-            win32gui.SendMessage(h, 0x0400 + 8, 0, int(max(0, min(100, ratio * 100))))  # PBM_SETPOS
+            # 统一走标准进度条事件：值变化时通知读屏，NVDA 会按用户设置
+            # 播报百分比或发出随进度升高的提示音。
+            import moxiang_a11y as a11y
+            a11y.set_progress(h, pct)
         except Exception:
-            pass
+            try:
+                win32gui.SendMessage(h, 0x0400 + 2, int(pct), 0)  # PBM_SETPOS
+            except Exception:
+                pass
 
     # ---------------- 功能 ----------------
     def pick_file(self):
@@ -1538,10 +1547,22 @@ class ReaderApp:
                     else:
                         ret, err = core.export_pdf_layout(text, doc, exp["path"])
                 else:
+                    # 把写出进度回传给主线程：进度条与读屏事件因此连续更新，
+                    # 而不是从 5% 直接跳到 100%。
+                    def report(msg, ratio=None):
+                        if msg:
+                            exp["status"] = str(msg)
+                        if ratio is not None:
+                            try:
+                                exp["progress"] = max(
+                                    float(exp.get("progress") or 0.0),
+                                    min(0.99, float(ratio)))
+                            except (TypeError, ValueError):
+                                pass
                     ret, err = core.export_text_to(
                         text, exp["path"], fmt=exp["fmt"],
                         title=(Path(doc).stem if doc else None),
-                        elements=els)
+                        elements=els, progress=report)
                 exp["error"] = err
                 if ret:
                     exp["written"] = len(text)
@@ -1582,10 +1603,11 @@ class ReaderApp:
                 exp["written"] += len(part)
                 if idx % 16 == 0:
                     fh.flush()
-                    exp["status"] = "正在导出已识别内容：%d/%d 字" % (
-                        exp["written"], total)
-                    exp["progress"] = min(0.98, exp["written"] / float(total)) \
-                        if total else 0.02
+                    pct = int(min(0.98, exp["written"] / float(total)) * 100) \
+                        if total else 2
+                    exp["status"] = "正在导出已识别内容：%d/%d 字（%d%%）" % (
+                        exp["written"], total, pct)
+                    exp["progress"] = pct / 100.0
             fh.flush()
             # 快照之后可能又识别出了新页：在打开写入开关前一并补齐，
             # 之后由 on_text 回调直接续写，做到一页不漏、一页不重。
@@ -1809,7 +1831,16 @@ class ReaderApp:
                 if exp is not None and exp.get("writing"):
                     s = "%s｜已续写 %d 字到 TXT" % (s, exp["written"])
                 self._say_progress(s)
-            if r is not None:
+            exporting = (exp is not None and exp.get("started")
+                         and not exp.get("done")
+                         and exp.get("progress") is not None
+                         and not self.loading)
+            if exporting:
+                # 其它格式导出：进度条按实际写出比例走，读屏随之播报。
+                self._progress(exp["progress"])
+                if not s:
+                    self._say_progress(exp.get("status") or "正在导出…")
+            elif r is not None:
                 self._progress(r)
         p = getattr(self, "_pending", None)
         # 边识别边读：只把「新增片段」追加到 RichEdit 末尾。
