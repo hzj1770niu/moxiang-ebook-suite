@@ -7,16 +7,25 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.3.9",
+        "version": "1.4.0",
         "date": "2026-12-04",
-        "file": "电子书阅读器_安装包_v1.3.9.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.9/ebook-reader-setup-v1.3.9-x64.exe",
-        "size": 464379949,
-        "sha256": "85422ecabbde5631d3e3da97593310dc68e7783ad3b5b5105be5d883f2bbc405",
-        "pending": false,
+        "file": "电子书阅读器_安装包_v1.4.0.exe",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.4.0",
+          "date": "2026-12-04",
+          "notes": [
+            "修复带插图的 PDF 导出 EPUB 时插图全部丢失：文字层页面以前只取文字，页面上的图片没有进入正文。现在按页面版面把文字与插图一起取出，导出后插图仍在原来的位置（上图下文、左图右文都按原顺序）。",
+            "导出时打开独立的「导出进度」窗口：显示总页数、已导出页数、剩余页数，以及总时长、已用时长、剩余时长。独立进程，不影响阅读器操作，完成后自动关闭。",
+            "导出进行中按 Alt+F4 或点关闭按钮，会先提示「还有书正在转换」，选「否」继续导出，选「是」才退出；纯识别阶段关闭不再询问，下次打开自动从断点续读。"
+          ]
+        },
         {
           "version": "1.3.9",
           "date": "2026-12-04",
@@ -298,16 +307,23 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.14",
+        "version": "2.0.15",
         "date": "2026-12-04",
-        "file": "墨香电子书转换工坊_安装包_v2.0.14.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.14/ebook-converter-setup-v2.0.14-x64.exe",
-        "size": 458528026,
-        "sha256": "2fc703263532a8d077fb3ddfe64c040ef0512063022f4e9b6a4dd42ee16cdf2c",
-        "pending": false,
+        "file": "墨香电子书转换工坊_安装包_v2.0.15.exe",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "2.0.15",
+          "date": "2026-12-04",
+          "notes": [
+            "同步更新启动流程与安装包结构，功能与 2.0.14 相同。"
+          ]
+        },
         {
           "version": "2.0.14",
           "date": "2026-12-04",
