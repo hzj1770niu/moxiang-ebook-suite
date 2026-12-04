@@ -7,16 +7,36 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.3.6",
+        "version": "1.3.8",
         "date": "2026-12-04",
-        "file": "电子书阅读器_安装包_v1.3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.6/ebook-reader-setup-v1.3.6-x64.exe",
-        "size": 464316450,
-        "sha256": "18c4e9ffe6c4f2dcca1b17088350e86049a414864fdbd86c0450774dca150fd8",
+        "file": "电子书阅读器_安装包_v1.3.8.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.8/ebook-reader-setup-v1.3.8-x64.exe",
+        "size": 464378746,
+        "sha256": "225e1486f85969b269612c42b681adbf8d26e0d6f7ee13db6d1c8f4c13f603ee",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.3.8",
+          "date": "2026-12-04",
+          "notes": [
+            "修复资源管理器右键看不到「通过电子书阅读器打开 / 转换」：Windows 11 24H2 起资源管理器不再读取按扩展名注册的动词（.pdf\\shell 写了也不显示，经典菜单里同样没有），只认 SystemFileAssociations 与「所有文件」；WinRAR、7-Zip 能显示也是写在这两处。",
+            "右键动词改注册到 SystemFileAssociations\\.扩展名\\shell，20 种支持格式全部生效；升级时自动清掉旧位置，不会出现两份。",
+            "新增「设置 → 右键菜单直接显示（经典样式）」开关：开启后右键直接显示全部第三方项目（与 Windows 10 相同），切换时自动重启资源管理器，再点一次即恢复 Win11 新式菜单。",
+            "修复「打开方式 / 右键打开」可能跑到转换工坊目录里附带的旧版阅读器：路径查找现在优先阅读器自己的安装目录，其次才回退历史目录。"
+          ]
+        },
+        {
+          "version": "1.3.7",
+          "date": "2026-12-04",
+          "notes": [
+            "修复资源管理器右键看不到「通过电子书阅读器打开 / 转换」：Windows 11 24H2 起资源管理器不再读取按扩展名注册的动词（.pdf\\shell 写了也不显示，经典菜单里同样没有），只认 SystemFileAssociations 与「所有文件」；WinRAR、7-Zip 能显示也是写在这两处。",
+            "右键动词改注册到 SystemFileAssociations\\.扩展名\\shell，20 种支持格式全部生效；升级时自动清掉旧位置，不会出现两份。",
+            "新增「设置 → 右键菜单直接显示（经典样式）」开关：开启后右键直接显示全部第三方项目（与 Windows 10 相同），切换时自动重启资源管理器，再点一次即恢复 Win11 新式菜单。",
+            "说明：Windows 11 新式右键菜单只放系统认可的新式项，不开启上面的开关时，本阅读器的两项位于「显示更多选项」（或按 Shift+F10）中。"
+          ]
+        },
         {
           "version": "1.3.6",
           "date": "2026-12-04",
