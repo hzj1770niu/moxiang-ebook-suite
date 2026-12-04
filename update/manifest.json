@@ -7,16 +7,26 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.3.8",
+        "version": "1.3.9",
         "date": "2026-12-04",
-        "file": "电子书阅读器_安装包_v1.3.8.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.8/ebook-reader-setup-v1.3.8-x64.exe",
-        "size": 464378746,
-        "sha256": "225e1486f85969b269612c42b681adbf8d26e0d6f7ee13db6d1c8f4c13f603ee",
+        "file": "电子书阅读器_安装包_v1.3.9.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.9/ebook-reader-setup-v1.3.9-x64.exe",
+        "size": 464379949,
+        "sha256": "85422ecabbde5631d3e3da97593310dc68e7783ad3b5b5105be5d883f2bbc405",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.3.9",
+          "date": "2026-12-04",
+          "notes": [
+            "右键「通过电子书阅读器转换」不再调用转换工坊，改为直接打开本书并弹出阅读器自带的「导出为」：选好格式和保存位置即可完成单本转换。",
+            "转换工坊只负责批量；单本书用导出就够了。没装工坊的电脑，右键转换同样可用。",
+            "导出支持 TXT、EPUB、PDF（图文重排）、PDF（原版式·可朗读）、MOBI、AZW3、FB2、Word、RTF、LIT、PDB、SNB、LRF；需要 Calibre 的格式由软件自带 Calibre 完成。",
+            "阅读器新增 --export 启动参数；已运行的实例会通过转交文件接到同一指令，不会另开窗口。"
+          ]
+        },
         {
           "version": "1.3.8",
           "date": "2026-12-04",
