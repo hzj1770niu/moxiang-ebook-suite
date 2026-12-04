@@ -54,12 +54,16 @@ def save(cfg):
 
 
 def _spd(rate_level):
-    """界面档位 5..50（20 正常）→ 百度 spd 1..7（5 正常）。"""
+    """界面档位 5..100（20 正常）→ 百度 spd 1..7（5 正常）。
+
+    百度只有 7 档，20~100 用满 5→7；再往上按档位线性放大就饱和了，
+    但这是接口本身的限制，不是我们丢参数。
+    """
     try:
         level = float(rate_level or 20)
     except Exception:
         level = 20.0
-    spd = 5 + (level - 20) * 0.075
+    spd = 5 + (level - 20) * 0.025
     return int(max(1, min(7, round(spd))))
 
 

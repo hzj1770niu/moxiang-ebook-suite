@@ -398,32 +398,60 @@ def xml_escape(s):
              .replace(">", "&gt;").replace('"', "&quot;"))
 
 
-# 界面里的语速档位是 5..50（RATE_MIN/MAX/DEFAULT = 5/50/20），20 为正常。
-# 各语音引擎的「百分比语速」都以 0 为正常，因此必须减去中性档再缩放；
-# 早期代码直接拿档位当 -10..10 用，20 档等于 +200%，听起来像快进 3 倍。
+# 界面语速档位：5..100（20 为正常）。各引擎的「百分比语速」都以 0 为正常，
+# 必须减去中性档再缩放；旧代码直接拿档位当 -10..10 用，20 档等于 +200%，
+# 后来又在主进程先换成 SAPI 的 -10..10 再发过来，结果 20 档只剩 -60%。
+#
+# 上限按各引擎的**实测**能力给，不虚标：档位调到 100 就是该引擎的最快，
+# 而且从 20 到 100 每一档都有可听变化（不然用户会觉得「按了没反应」）。
+#   · 微软在线（edge）：服务端硬上限 +100%（2 倍），再高返回的音频字节数不变
+#   · 系统语音（SAPI / WinRT）：约 +200%（3 倍），再高同样饱和
 RATE_NEUTRAL = 20
+RATE_PCT_SLOW = 3          # 20 档以下每档 3%：5 档 -45%，听慢速/逐字听够用
+RATE_PCT_ONLINE = 1.25     # 20→100 档每档 1.25%：100 档 +100%（在线上限）
+RATE_PCT_LOCAL = 2.5       # 20→100 档每档 2.5%：100 档 +200%（本地上限）
+RATE_PCT_MIN = -50
+
+
+def _as_level(rate_level):
+    try:
+        return float(rate_level)
+    except Exception:
+        return float(RATE_NEUTRAL)
+
+
+def _ramp(level, fast_per_step):
+    if level <= RATE_NEUTRAL:
+        return (level - RATE_NEUTRAL) * RATE_PCT_SLOW
+    return (level - RATE_NEUTRAL) * fast_per_step
 
 
 def rate_to_pct(rate_level):
-    """界面档位 → 相对百分比。20 → 0%，5 → -45%，50 → +90%。"""
-    try:
-        level = float(rate_level)
-    except Exception:
-        level = float(RATE_NEUTRAL)
-    return int(max(-50, min(100, (level - RATE_NEUTRAL) * 3)))
+    """在线语音档位 → 百分比。20 → 0%，5 → -45%，50 → +37%，100 → +100%。"""
+    pct = _ramp(_as_level(rate_level), RATE_PCT_ONLINE)
+    return int(max(RATE_PCT_MIN, min(100, round(pct))))
+
+
+def rate_to_pct_local(rate_level):
+    """系统语音档位 → 百分比。20 → 0%，50 → +75%，100 → +200%。"""
+    pct = _ramp(_as_level(rate_level), RATE_PCT_LOCAL)
+    return int(max(RATE_PCT_MIN, min(200, round(pct))))
 
 
 def rate_to_sapi(rate_level):
-    """界面档位 → SAPI 的 -10..10 档（20 → 0）。"""
-    try:
-        level = float(rate_level)
-    except Exception:
-        level = float(RATE_NEUTRAL)
-    return int(max(-10, min(10, round((level - RATE_NEUTRAL) / 3.0))))
+    """档位 → SAPI 的 -10..10 档（20 → 0，100 → 10，约 3 倍）。
+
+    SAPI 只有 21 个档位，20 以上每 8 档换一级，恰好 100 档到顶；
+    旧代码按 `/3` 算，50 档就到顶，100 档毫无变化。
+    """
+    level = _as_level(rate_level)
+    val = (level - RATE_NEUTRAL) / 3.0 if level <= RATE_NEUTRAL \
+        else (level - RATE_NEUTRAL) / 8.0
+    return int(max(-10, min(10, round(val))))
 
 
-def build_ssml(text, voice_raw_id, rate_level):
-    pct = rate_to_pct(rate_level)
+def build_ssml(text, voice_raw_id, rate_level, online=False):
+    pct = rate_to_pct(rate_level) if online else rate_to_pct_local(rate_level)
     rate_attr = ("+%d%%" % pct) if pct >= 0 else ("%d%%" % pct)
     lang = "zh-CN"
     voice_tag = ('<voice name="%s">' % xml_escape(voice_raw_id)) if voice_raw_id else ""
@@ -544,7 +572,7 @@ class SpeechEngine:
         short = (voice_id or "").split(":", 1)[-1] or "zh-CN-XiaoxiaoNeural"
         pct = rate_to_pct(rate_level)
         self.stop_flag.clear()
-        segs = _split_fast(text, 200, 40)
+        segs = _split_fast(text, 200, getattr(self, "_first_seg", 40))
         offsets = []
         acc = 0
         for seg in segs:
@@ -612,7 +640,7 @@ class SpeechEngine:
         if _cloud is None:
             return False
         self.stop_flag.clear()
-        segs = _split_fast(text, 200, 40)
+        segs = _split_fast(text, 200, getattr(self, "_first_seg", 40))
         offsets = []
         acc = 0
         for seg in segs:
@@ -767,8 +795,15 @@ class SpeechEngine:
             self.player = None
 
     # ---------- 调度 ----------
-    def _start_job(self, text, voice, rate_level, seq=None):
-        """启动一次朗读任务，并记录全文与进度供参数热切换续读。"""
+    def _start_job(self, text, voice, rate_level, seq=None, first_seg=40):
+        """启动一次朗读任务，并记录全文与进度供参数热切换续读。
+
+        first_seg：第一段的最大字数。首段越短越早出声（在线合成耗时随字数
+        近似线性）。正常朗读用 40 字（一整句，衔接自然）；切库/调速时用
+        16 字，因为首段里还塞着「云希。」「语速 100。」这种提示，短一点
+        才能做到「按下键就出声」。
+        """
+        self._first_seg = max(8, int(first_seg or 40))
         self.stop()
         with self._gen_lock:
             self._gen += 1
@@ -909,13 +944,14 @@ class SpeechEngine:
             off += int(seg_len * min(1.0, elapsed / dur))
         return max(0, min(off, len(text)))
 
-    def retune(self, voice, rate_level):
-        """切换语音库/语速：不读提示、不回标题，立刻从当前位置用新参数续读。
+    def retune(self, voice, rate_level, prefix=""):
+        """切换语音库/语速：从当前位置用新参数续读，可选先念一句提示。
 
-        旧实现每次切换都发一条「语速 25 / 语音库 瑶瑶」短朗读，等它念完或
-        2 秒兜底后再从正文开头重新朗读 6000 字，用户听到的是「标题又被念一遍」
-        且要等两次朗读串行完成。这里直接按最新朗读进度切出剩余文本，用新的
-        语音库与语速重启一次朗读：首段 200 字合成约 0.06 秒即可出声。
+        prefix：用**新语音库/新语速**念的一句短提示（「云希。」「语速 30。」）。
+        提示与正文拼成同一个任务交给朗读线程：提示是一段很短的文字，几十
+        毫秒就能合成出声，念完立刻接正文，中间没有「等提示播完再重建任务」
+        的空档，所以用户按下切换键听到的是「云希——接着念」，而不是先静音
+        一两秒再用新声音从下一句开始。
         """
         with self._job_lock:
             if not self._job_active or not self._job_text:
@@ -924,10 +960,12 @@ class SpeechEngine:
         pos = self._current_pos()
         with self._job_lock:
             text = self._job_text
+        pos = _snap_resume(text, pos)
         rest = text[pos:]
-        if not rest.strip():
+        if not rest.strip() and not prefix:
             return 0
-        self._start_job(rest, voice, rate_level, seq)
+        new_text = (prefix + rest) if prefix else rest
+        self._start_job(new_text, voice, rate_level, seq, first_seg=16)
         return pos
 
     def stop(self):
@@ -967,6 +1005,31 @@ def emit(obj):
             sys.stdout.flush()
         except Exception:
             pass
+
+
+_SENT_END = "。！？!?…\n"
+_CLAUSE_END = "，、；;,:： "
+
+
+def _snap_resume(text, pos, back=60):
+    """把「估算出来的续读位置」往前退到最近的句号/逗号之后。
+
+    `_current_pos()` 是按「当前段已播时长 / 段总时长」推算字数的，误差
+    半句话很正常，直接续读就会出现「云希。，像是有人在数」这种从半个
+    标点开始的句子。续读位置往前退一句，听感上是「重说这半句」，比从
+    破句中缝开始自然得多。
+    """
+    if pos <= 0:
+        return 0
+    start = max(0, pos - back)
+    window = text[start:pos]
+    for i in range(len(window) - 1, -1, -1):
+        if window[i] in _SENT_END:
+            return start + i + 1
+    for i in range(len(window) - 1, -1, -1):
+        if window[i] in _CLAUSE_END:
+            return start + i + 1
+    return pos
 
 
 def _split_fast(text, limit=200, first=40):
@@ -1070,13 +1133,14 @@ def main():
         elif cmd == "speak":
             voice = req.get("voice") or {}
             engine.speak(req.get("text", ""), voice,
-                         int(req.get("rate", 0)), seq=req.get("seq"))
+                         int(req.get("rate", 20)), seq=req.get("seq"))
             emit({"event": "speaking", "voice": voice.get("name", "")})
         elif cmd == "retune":
-            # 切换语音库/语速：就地从当前位置用新参数续读，不重发全文、
-            # 不读提示、不回到标题。主进程的 speaking / 正文标志保持不变。
+            # 切换语音库/语速：就地从当前位置用新参数续读，先用新库念一句
+            # 提示（prefix），再接着念正文；不重发全文、不回到标题。
             voice = req.get("voice") or {}
-            pos = engine.retune(voice, int(req.get("rate", 0)))
+            pos = engine.retune(voice, int(req.get("rate", 20)),
+                                prefix=str(req.get("prefix") or ""))
             emit({"event": "retuned", "offset": pos,
                   "voice": voice.get("name", "")})
         elif cmd == "stop":

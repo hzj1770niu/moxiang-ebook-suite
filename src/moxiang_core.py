@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 墨香电子书转换工坊 - 核心转换引擎
 功能：多格式电子书转换、文字层提取、扫描版 OCR、排版优化、缺字漏字弥补
@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.12"
+APP_VERSION = "2.0.13"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1816,6 +1816,56 @@ def find_calibre():
     return None
 
 
+def _calibre_run(exe, args, timeout=600, retries=1):
+    """调用 Calibre 命令行，失败自动重试一次。
+
+    批量转换时偶发一次「conversion.py, line 242, in __call__」的失败
+    （Calibre 自己的临时目录/文件句柄竞争），同一个文件单独再转一次就
+    正常。这里在 60 秒内失败时原地重试一次，避免用户看到「批量里偶尔
+    有一条失败、手动重试又好了」。真正的格式错误仍会如实报错。
+    """
+    import subprocess
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0
+    last = None
+    for attempt in range(retries + 1):
+        t0 = time.time()
+        try:
+            last = subprocess.run([exe] + list(args), capture_output=True,
+                                  text=True, timeout=timeout,
+                                  startupinfo=si)
+        except Exception as e:
+            last = e
+            if attempt < retries and time.time() - t0 < 60:
+                time.sleep(0.8)
+                continue
+            raise
+        if last.returncode == 0:
+            return last, ""
+        if attempt < retries and time.time() - t0 < 60:
+            time.sleep(0.8)
+            continue
+        return last, " ".join((last.stderr or last.stdout or "").split())
+    return last, ""
+
+
+def _calibre_err_text(raw, limit=200):
+    """把 Calibre 的错误输出压成一句能读的话（取最后一段有意义的行）。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return "未知原因"
+    lines = [x.strip() for x in raw.replace("\r", "\n").split("\n") if x.strip()]
+    tail = lines[-1] if lines else raw
+    # Calibre 的报错最后一行通常是「Error: xxx」，优先取它
+    for x in reversed(lines):
+        if x.lower().startswith("error") or "error:" in x.lower():
+            tail = x
+            break
+    tail = " ".join(tail.split())
+    return tail[-limit:]
+
+
 def calibre_to_epub(src, dst, progress=None):
     """用 Calibre 把 MOBI/CHM/DOC/DOCX/RTF/MHT 等格式转成保留插图的 EPUB"""
     exe = find_calibre()
@@ -1824,16 +1874,11 @@ def calibre_to_epub(src, dst, progress=None):
     if progress:
         src_ext = Path(src).suffix.upper().lstrip(".")
         progress(f"调用 Calibre 转换 {src_ext} 格式（保留插图）...", 0.01)
-    import subprocess
     try:
-        si = subprocess.STARTUPINFO()
-        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        si.wShowWindow = 0
-        r = subprocess.run([exe, str(src), str(dst), "--enable-heuristics"],
-                           capture_output=True, text=True, timeout=600,
-                           startupinfo=si)
+        r, raw = _calibre_run(exe, [str(src), str(dst), "--enable-heuristics"])
         if r.returncode != 0 or not os.path.exists(str(dst)):
-            return None, f"Calibre 转换失败: {(r.stderr or r.stdout)[-200:]}"
+            return None, "Calibre 转换失败：%s" % _calibre_err_text(
+                raw or (r.stderr or r.stdout))
         return str(dst), None
     except Exception as e:
         return None, f"Calibre 转换异常: {e}"
@@ -1852,22 +1897,17 @@ def calibre_convert(src, dst, progress=None):
     if progress:
         ext = Path(dst).suffix.upper().lstrip(".")
         progress("正在生成 %s 格式…" % ext, 0.90)
-    import subprocess
     try:
-        si = subprocess.STARTUPINFO()
-        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        si.wShowWindow = 0
-        r = subprocess.run([exe, str(src), dst, "--enable-heuristics"],
-                           capture_output=True, text=True, timeout=600,
-                           startupinfo=si)
+        r, raw = _calibre_run(exe, [str(src), dst, "--enable-heuristics"])
         if r.returncode != 0 or not os.path.exists(dst):
             return None, "%s 生成失败：%s" % (
                 Path(dst).suffix.upper().lstrip("."),
-                " ".join((r.stderr or r.stdout or "").split())[-200:])
+                _calibre_err_text(raw or (r.stderr or r.stdout)))
         return dst, None
     except Exception as e:
         return None, "%s 生成异常：%s" % (
             Path(dst).suffix.upper().lstrip("."), e)
+
 
 
 def word_to_html(src, dst_html, progress=None):

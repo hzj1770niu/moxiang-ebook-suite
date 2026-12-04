@@ -496,12 +496,12 @@ class SettingsDialog(ModalDialog):
         spk = getattr(self.app, "speech", None)
         self.page_ctl(3, "Static", "内置语音朗读：用 Windows 语音库朗读正文，后台也可用。",
                       X, 48, W, 22, _auto_id(), tabstop=False)
-        self.page_ctl(3, "Static", "语速档位（5–50，步长 5，默认 20）：",
+        self.page_ctl(3, "Static", "语速档位（5–100，步长 5，20 为正常）：",
                       X, 80, 220, 22, _auto_id(), tabstop=False)
         self.page_ctl(3, "Edit", str(getattr(spk, "rate", 20)), X + 226, 76, 70, 26,
                       self.CID_SPK_RATE, win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
                       win32con.WS_EX_CLIENTEDGE)
-        self.page_ctl(3, "Static", "切换语音库时会用新库朗读其名称。",
+        self.page_ctl(3, "Static", "朗读中切换语音库/调速会先报名称或档位，再接着念正文。",
                       X, 110, W, 22, _auto_id(), tabstop=False)
         self.page_ctl(3, "Static", "快捷键（可自定义；格式如 Ctrl+P、Ctrl+Shift+Up）：",
                       X, 142, W, 22, _auto_id(), tabstop=False)
@@ -593,7 +593,7 @@ class SettingsDialog(ModalDialog):
         except Exception:
             lim = 0
         try:
-            rate = max(5, min(50, int(self.edit_text(self.CID_SPK_RATE) or 20)))
+            rate = max(5, min(100, int(self.edit_text(self.CID_SPK_RATE) or 20)))
             rate = rate // 5 * 5
         except Exception:
             rate = 20

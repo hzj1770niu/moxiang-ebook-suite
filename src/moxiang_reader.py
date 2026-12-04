@@ -104,6 +104,31 @@ def notify_a11y(hwnd, event=EVENT_OBJECT_NAMECHANGE):
     except Exception:
         pass
 
+
+def uia_notify(hwnd, text):
+    """标准 UIA 通知事件：读屏软件会把这句话直接念出来。
+
+    只改状态栏文字、再发 MSAA「名称改变」时，读屏默认不播报——导出这类
+    后台任务用户就完全听不到进度。UIA 通知是 Windows 10 及以后各读屏
+    （NVDA、讲述人、争渡）都支持的标准通道，失败时静默跳过。
+    """
+    if not text or not hwnd:
+        return
+    try:
+        uia = ctypes.windll.uiautomationcore
+        uia.UiaHostProviderFromHwnd.argtypes = [wintypes.HWND,
+                                                ctypes.POINTER(ctypes.c_void_p)]
+        uia.UiaHostProviderFromHwnd.restype = ctypes.c_long
+        p = ctypes.c_void_p()
+        if uia.UiaHostProviderFromHwnd(hwnd, ctypes.byref(p)) == 0 and p.value:
+            uia.UiaRaiseNotificationEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                wintypes.LPCWSTR, wintypes.LPCWSTR]
+            # NotificationKind_ActionCompleted=2, Processing_All=2
+            uia.UiaRaiseNotificationEvent(p, 2, 2, str(text), "")
+    except Exception:
+        pass
+
 # RichEdit 消息
 # 注意：EM_SETSEL / EM_SCROLLCARET / EM_SETREADONLY 是标准编辑控件消息
 # (0x00B1 / 0x00B7 / 0x00CF)，不是 WM_USER+N。之前误写成 WM_USER+N 后，
@@ -416,14 +441,21 @@ class SpeechClient:
     朗读进程异常退出也不会拖垮阅读器；下次朗读时自动重启。
     """
 
-    # 语速档位：对外 5..50（步长 5），默认 20。映射到 SAPI Rate -10..10。
-    RATE_MIN, RATE_MAX, RATE_DEFAULT, RATE_STEP = 5, 50, 20, 5
+    # 语速档位：对外 5..100（步长 5），默认 20 为正常语速。
+    # 这里只负责「档位」本身；各语音引擎（微软在线 / 系统语音 / 百度在线）
+    # 的百分比换算统一在朗读进程里做（moxiang_reader_speech.rate_to_pct 等）。
+    # 早期这里先换成 SAPI 的 -10..10 再发给子进程，而子进程按「档位」解释，
+    # 于是 20 档发出去是 0、被算成 -60%，100 档也只算到 -30% —— 用户听到的
+    # 就是「语速怎么都上不去、越调越慢」。
+    RATE_MIN, RATE_MAX, RATE_DEFAULT, RATE_STEP = 5, 100, 20, 5
 
     @classmethod
-    def rate_to_sapi(cls, rate):
-        # 5..50 共 10 档线性映射到 SAPI -10..10，保证每按一次都有可听差异。
-        # 旧映射在 45 / 50 两档都饱和到 10，用户会以为「语速不生效」。
-        return max(-10, min(10, round((rate - cls.RATE_DEFAULT) / 3)))
+    def clamp_rate(cls, rate):
+        try:
+            r = int(rate)
+        except Exception:
+            r = cls.RATE_DEFAULT
+        return max(cls.RATE_MIN, min(cls.RATE_MAX, r))
 
     def __init__(self):
         self.proc = None
@@ -630,7 +662,7 @@ class SpeechClient:
             if on_done is not None:
                 self._on_done[seq] = on_done
         ok = self._send({"cmd": "speak", "text": text, "voice": voice or {},
-                         "rate": self.rate_to_sapi(self.rate), "seq": seq})
+                         "rate": self.clamp_rate(self.rate), "seq": seq})
         if ok:
             self.speaking = True
             if on_start:
@@ -640,11 +672,12 @@ class SpeechClient:
                 self._on_done.pop(seq, None)
         return ok
 
-    def retune(self):
+    def retune(self, prefix=""):
         """切换语音库/语速后，让朗读子进程就地用新参数从当前位置续读。
 
-        不重发正文、不新建朗读任务、不改 speaking / 序号，因此不会打断
-        朗读状态，也没有「提示音 → 等结束 → 重读全文」的串行延迟。
+        prefix：先用新语音库/新语速念的一句短提示（如「云希。」「语速 30。」），
+        念完在同一任务里接正文，中间不插空档、也不回正文开头重念标题。
+        不重发正文、不改 speaking / 序号，因此不会打断朗读状态。
         """
         voice = next((v for v in self.voices if v.get("id") == self.voice_id),
                      None)
@@ -652,7 +685,8 @@ class SpeechClient:
             voice = self.voices[0]
             self.voice_id = voice.get("id", "")
         return self._send({"cmd": "retune", "voice": voice or {},
-                           "rate": self.rate_to_sapi(self.rate)})
+                           "rate": self.clamp_rate(self.rate),
+                           "prefix": prefix or ""})
 
     def stop(self):
         ok = self._send({"cmd": "stop"})
@@ -717,7 +751,8 @@ class ReaderApp:
         self.speech = SpeechClient()
         self.speech.on_notice = self._on_speech_notice
         self._speech_notice = ""
-        self.speech.rate = int(self.settings.get("speech_rate", 20))
+        self.speech.rate = self.speech.clamp_rate(
+            self.settings.get("speech_rate", 20))
         self.speech.voice_id = str(self.settings.get("speech_voice", ""))
         # 老用户之前选的是系统语音或争渡通道。微软自然语音现在内置可用，
         # 首次升级自动切到「微软晓晓」一次；之后用户手动选过就不再干预。
@@ -1245,6 +1280,44 @@ class ReaderApp:
         set_text(h, text)
         notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
+    def _say(self, text, force=True):
+        """状态栏文字 + UIA 通知：读屏会真正把这句话念出来。
+
+        只写状态栏时读屏默认不播报（焦点不在状态栏）。导出、打开这类
+        需要让用户「听见结果」的信息必须走 UIA 通知。
+        同一条文字短时间内重复出现时只念一次，避免定时器逐帧刷屏。
+        """
+        text = (text or "").strip()
+        if not text:
+            return
+        self._status(text)
+        now = time.monotonic()
+        if not force and now - getattr(self, "_say_tick", 0.0) < 1.0:
+            return
+        # 同一句话只在 3 秒内去重（连续导出同一本书时文案完全相同，
+        # 不能因为「上次说过」就永远不再播报）。
+        if (text == getattr(self, "_say_last", "")
+                and now - getattr(self, "_say_last_at", 0.0) < 3.0):
+            return
+        self._say_tick = now
+        self._say_last = text
+        self._say_last_at = now
+        uia_notify(self.hwnd, text)
+
+    def _say_progress(self, text, interval=5.0):
+        """后台任务进度播报：按时间节流，避免 100 毫秒一次的刷新读成结巴。"""
+        text = (text or "").strip()
+        if not text:
+            return
+        self._status(text)
+        now = time.monotonic()
+        if (now - getattr(self, "_say_prog_tick", 0.0) < interval
+                or text == getattr(self, "_say_prog_last", "")):
+            return
+        self._say_prog_tick = now
+        self._say_prog_last = text
+        uia_notify(self.hwnd, text)
+
     def _progress(self, ratio):
         h = self.hwnds.get(ID["progress"])
         if not h:
@@ -1353,7 +1426,7 @@ class ReaderApp:
     def export_as(self, fmt="epub"):
         """按指定格式导出：先弹另存为对话框，再按所选格式写出。"""
         if not self.current_path and not getattr(self, "_last_rtf", None):
-            self._status("请先打开一本书，再选择「文件 → 导出为」。")
+            self._say("请先打开一本书，再选择「文件 → 导出为」。")
             return
         fmt = fmt if fmt in core.OUTPUT_KEYS else "epub"
         stem = Path(self.current_path).stem if self.current_path else "导出电子书"
@@ -1361,11 +1434,11 @@ class ReaderApp:
             path, chosen = self._get_save_file_name(
                 stem + core.OUTPUT_EXT[fmt], fmt)
         except Exception as e:
-            self._status("无法打开保存对话框：" + str(e))
+            self._say("无法打开保存对话框：" + str(e))
             _log_exception("export_as_dialog")
             return
         if not path:
-            self._status("已取消导出。")
+            self._say("已取消导出。")
             return
         self._begin_export(chosen, path)
 
@@ -1397,16 +1470,17 @@ class ReaderApp:
                 "error": "", "status": "正在导出为 %s…" % label, "progress": 0.05,
             }
         self._export = exp
-        self._status("正在导出为 %s：%s" % (label, Path(path).name))
+        self._say_last = ""          # 新一次导出：同文案也要重新播报
+        self._say("开始导出为 %s：%s" % (label, Path(path).name))
         self._progress(0.02 if is_txt else 0.05)
         if self.loading and have == 0:
             # 识别刚起步、还没有任何文字：记住目标，收尾后自动导出全书。
-            self._status("正在识别，完成后自动导出为 %s。" % label)
+            self._say("正在识别，完成后自动导出为 %s。" % label)
             return
         if not self.loading and have == 0 and self.current_path:
             # 扫描版还没识别出文字：先按正常识别流程跑完，再按识别排版写出；
             # 否则只会导出一份空文件。
-            self._status("正在识别本书内容，识别完成后自动导出为 %s。" % label)
+            self._say("正在识别本书内容，识别完成后自动导出为 %s。" % label)
             self.open_document(self.current_path)
             self._export = exp          # open_document 内部会清空导出状态
             return
@@ -1417,8 +1491,7 @@ class ReaderApp:
         elif self.loading and have > 0:
             # 扫描版还在识别：先把已有的识别结果按所选格式写出一份，
             # 用户马上就能打开看；识别收尾后再整本重写补齐（见 _export_load_done）。
-            self._status("正在识别；先按已识别的 %d 字导出，完成后自动补齐。"
-                         % have)
+            self._say("正在识别；先按已识别的 %d 字导出，完成后自动补齐。" % have)
             self._start_other_export(exp, partial=True)
         else:
             self._start_other_export(exp)
@@ -1717,7 +1790,7 @@ class ReaderApp:
             exp, text, ratio = done
             if self._export is exp:
                 self._export = None
-                self._status(text)
+                self._say(text)          # 导出结果必须让读屏念出来
                 self._progress(ratio)
         s = getattr(self, "_pending_status", None)
         if s:
@@ -1728,14 +1801,14 @@ class ReaderApp:
         exp = self._export
         if exp is not None and exp.get("dumping"):
             # 首轮导出阶段：显示导出进度，识别进度先暂存不覆盖。
-            self._status(exp.get("status") or "正在导出已识别内容…")
+            self._say_progress(exp.get("status") or "正在导出已识别内容…")
             if exp.get("progress") is not None:
                 self._progress(exp["progress"])
         else:
             if s:
                 if exp is not None and exp.get("writing"):
                     s = "%s｜已续写 %d 字到 TXT" % (s, exp["written"])
-                self._status(s)
+                self._say_progress(s)
             if r is not None:
                 self._progress(r)
         p = getattr(self, "_pending", None)
@@ -2077,8 +2150,38 @@ class ReaderApp:
             pass
 
     def _speech_body(self):
-        """取当前要朗读的正文（与「开始朗读」保持一致的长度上限）。"""
-        return self._speech_text()[:6000]
+        """取当前要朗读的正文（跳过书名标题，与「开始朗读」同一长度上限）。"""
+        return self._skip_book_title(self._speech_text())[:6000]
+
+    def _skip_book_title(self, text):
+        """去掉正文开头那段书名。
+
+        文档载入时 `RtfBuilder.heading()` 会先把文件名作为标题写进正文，
+        朗读时连它一起念，听起来就是每次朗读都先报一遍书名再念正文。
+        用户明确要求只听正文，所以这里把与当前文件名/文件主名一致的开头
+        去掉。只比对**开头**，正文中间正常出现的书名不受影响。
+
+        注意：标题和正文之间不一定有换行（RTF 里常常是同段连续文本，
+        `WM_GETTEXT` 取出来就是「八段锦.txt您下载的文件来自…」），所以
+        不能按「首行」判断，必须按前缀判断。
+        """
+        if not text:
+            return text
+        name = str(getattr(self, "current_path", "") or "")
+        if not name:
+            return text
+        base = os.path.basename(name)
+        stem = os.path.splitext(base)[0]
+        head = text.lstrip("\u3000 \t\r\n")
+        # 长的先试（「书名.txt」比「书名」更具体），两者都认
+        for cand in sorted({base, stem}, key=len, reverse=True):
+            if cand and head.startswith(cand):
+                return head[len(cand):].lstrip("\u3000 \t\r\n")
+        # 兜底：首行恰好就是书名（部分格式会单独成段）
+        first, sep, rest = head.partition("\n")
+        if sep and first.strip() in (base, stem):
+            return rest.lstrip("\u3000 \t\r\n")
+        return text
 
     def _cancel_switch_timer(self):
         """保留接口：新版切换不再使用定时器与提示音，无待取消任务。"""
@@ -2103,14 +2206,15 @@ class ReaderApp:
     def _speech_switch_now(self, announce):
         """切换语音库/语速的统一入口。
 
-        正在朗读正文时：只发一条 retune 指令，子进程立刻用新参数从刚读到
-        的位置继续朗读——不念提示、不等 done、不设定时器、不重发全文，
-        因此不会把正文标题再念一遍，也不会有两次朗读串行的延迟。
-        没有在朗读时：仍用新语音库念一句短提示，让用户确认切换结果。
+        正在朗读正文时：一条 retune 指令把「提示 + 剩余正文」交给朗读进程，
+        先用**新的**语音库/语速念这句提示（「云希。」「语速 30。」），紧接
+        着从原来读到的地方继续念正文。提示与正文在同一个任务里排队，中间
+        不会出现「先等提示念完、再重新朗读全文」的空档，也不会重念书名。
+        没有在朗读时：用新语音库念一句短提示，让用户确认切换结果。
         """
         was_body = self.speech.speaking and self._speech_is_body
         if was_body:
-            self.speech.retune()
+            self.speech.retune(announce)
             self._announce_speech(announce)
         else:
             self._announce_speech(announce)
@@ -2159,14 +2263,22 @@ class ReaderApp:
             # 生效，直接说明，免得用户反复按键以为坏了。
             self._announce_speech("争渡语音的语速请在争渡读屏的语音设置里调整。")
             return
-        r = self.speech.rate + delta * self.speech.RATE_STEP
+        old = int(self.speech.rate)
+        r = old + delta * self.speech.RATE_STEP
         r = max(self.speech.RATE_MIN, min(self.speech.RATE_MAX, r))
         self.speech.rate = r
         self.settings["speech_rate"] = r
         data.save_settings(self.settings)
-        # 正在朗读时只做参数热切换，立即从当前位置按新语速继续，
-        # 不念提示、不重读标题；未朗读时才念一句短提示作确认。
-        self._speech_switch_now("语速 %d。" % r)
+        # 正在朗读时：先用新语速念「语速 30。」，紧接正文；不重读标题。
+        # 已经到顶/到底是常事（用户连按），这时不再重复报同一个数字，
+        # 直接说「已经最快。」，一听就知道上限到了。
+        if r == old:
+            tip = "已经%s。" % ("最快" if delta > 0 else "最慢")
+        elif r in (self.speech.RATE_MIN, self.speech.RATE_MAX):
+            tip = "语速 %d，%s。" % (r, "最慢" if delta < 0 else "最快")
+        else:
+            tip = "语速 %d。" % r
+        self._speech_switch_now(tip)
 
     def _switch_voice(self, v):
         """切换语音库：正在朗读时立即用新库从当前位置续读，不重读标题。"""
@@ -2186,15 +2298,10 @@ class ReaderApp:
         short = short.strip() or "语音库"
         if len(short) > 14:
             short = short[:14]
-        # 切换成功后只念语音库名称（前面不加「语音库」三个字），听起来就是
-        # 「康康」而不是「语音库康康」；状态栏同样只写名称，读屏念一遍即可。
-        self._announce_speech("%s。" % short)
-        if self.speech.speaking and self._speech_is_body:
-            self.speech.retune()
-        else:
-            self.speech.speak(short)
-            self._speech_is_body = False
-        self._queue_menu_refresh()
+        # 正在朗读正文时：由**新语音库**先把名字念出来（「云希。」），紧接着
+        # 从原来读到的地方继续念正文；未朗读时就用新库念一句作确认。
+        # 以前是「停在旧声音上等新任务重建」，中间一段空白听起来像卡住。
+        self._speech_switch_now("%s。" % short)
 
     def speech_voice(self, delta):
         voices = self.speech.voices_by_id()
@@ -2347,7 +2454,8 @@ class ReaderApp:
             "朗读（默认快捷键，均可在设置中自定义，且后台可用）：\n"
             "Ctrl+P 朗读/停止　Ctrl+Shift+↑ 语速加快　Ctrl+Shift+↓ 语速减慢\n"
             "Ctrl+Shift+→ 下一个语音库　Ctrl+Shift+← 上一个语音库\n"
-            "语速以 5 为单位调整，范围 5–50；切换语音库时用该库朗读其名称。\n"
+            "语速以 5 为单位调整，范围 5–100（20 为正常语速）；朗读中切换语音库"
+            "或调速，会先用新语音库报出名称/档位，再接着念正文。\n"
             "若快捷键与其它软件冲突，在「设置」→「朗读」页修改后重新注册。\n\n"
             "正文：方向键、Home / End、PageUp / PageDown、Ctrl+Home 开头、"
             "Ctrl+End 结尾、Ctrl+A 全选、Ctrl+C 复制。\n"

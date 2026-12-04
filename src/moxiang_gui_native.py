@@ -1634,7 +1634,11 @@ class NativeApp:
         state = ("任务 %d 处理完毕：%s，结果：%s。输出位置：%s。" %
                  (idx + 1, Path(t.source).name, speech.result_text(t),
                   t.output or "无"))
-        self.set_status(state, announce=True)
+        # 有读屏时 built-in 播报已静音，把完整三步信息交给 UIA 通知，
+        # 保证读屏用户听到的内容与内置播报一致，且不会两个声音重叠。
+        self.set_status(state, announce=not self.speech.external_reader)
+        if self.speech.external_reader:
+            self.uia_notify(text, msaa=False)
         self.log_msg("[结果] " + state)
         self._sync_controls()
 

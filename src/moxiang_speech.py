@@ -6,16 +6,47 @@
 """
 from __future__ import annotations
 
+import ctypes
 import queue
 import threading
+import time
 from pathlib import Path
 
 _SENTINEL = object()
+
+# 读屏检测缓存：NVDA 可能在本程序启动之后才启动，缓存 10 秒即可兼顾
+# 「迟早能发现」与「不必每条播报都去调一次 DLL」。
+_SR_CACHE = {"at": 0.0, "on": False}
+
+
+def screen_reader_running() -> bool:
+    """当前是否有 NVDA 在运行。
+
+    有读屏时，界面上的状态变化通过 UIA 通知直接交给读屏播报；如果内置
+    SAPI 播报同时开口，两套声音会重叠、互相打断，用户听到的是半句话。
+    因此检测到读屏就把内置播报静音，把播报权完全让给读屏。
+    """
+    now = time.monotonic()
+    if now - _SR_CACHE["at"] < 10.0:
+        return _SR_CACHE["on"]
+    on = False
+    try:
+        dll = ctypes.WinDLL(str(Path(__file__).with_name(
+            "nvdaControllerClient64.dll")))
+        dll.nvdaController_testIfRunning.restype = ctypes.c_long
+        on = dll.nvdaController_testIfRunning() == 0
+    except Exception:
+        on = False
+    _SR_CACHE["at"] = now
+    _SR_CACHE["on"] = bool(on)
+    return _SR_CACHE["on"]
 
 
 class SpeechEngine:
     def __init__(self, enabled: bool = True):
         self.enabled = bool(enabled)
+        # 读屏在跑：内置播报让位，避免两个声音重叠。
+        self.external_reader = screen_reader_running()
         self.q: queue.Queue = queue.Queue()
         self.thread = threading.Thread(target=self._run, daemon=True,
                                        name="MoxiangSpeech")
@@ -36,6 +67,11 @@ class SpeechEngine:
     def say(self, text: str):
         if not self.enabled or not text:
             return
+        # 读屏在运行：同一句状态已经由 UIA 通知说出来了，这里不再重复。
+        if screen_reader_running():
+            self.external_reader = True
+            return
+        self.external_reader = False
         self.q.put(str(text))
 
     def shutdown(self):
