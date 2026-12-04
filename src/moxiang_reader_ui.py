@@ -371,6 +371,7 @@ class SettingsDialog(ModalDialog):
     CID_REMEMBER = 1103
     CID_MAX_RECENT = 1104
     CID_RESTORE_POS = 1105
+    CID_AUTO_UPDATE = 1106
     CID_STREAM = 1201
     CID_REPAIR = 1202
     CID_OCR_LIMIT = 1203
@@ -423,15 +424,20 @@ class SettingsDialog(ModalDialog):
                       X, 156, W, 24, self.CID_RESTORE_POS, win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_RESTORE_POS], BM_SETCHECK,
                              1 if self.s.get("restore_position") else 0, 0)
-        self.page_ctl(0, "Static", "最近记录条数：", X, 194, 110, 22,
+        self.page_ctl(0, "Button", "启动时自动检查更新（发现新版本时弹窗提示）",
+                      X, 188, W, 24, self.CID_AUTO_UPDATE,
+                      win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_AUTO_UPDATE], BM_SETCHECK,
+                             1 if self.s.get("auto_check_update", True) else 0, 0)
+        self.page_ctl(0, "Static", "最近记录条数：", X, 226, 110, 22,
                       _auto_id(), tabstop=False)
-        self.page_ctl(0, "Edit", str(self.s.get("max_recent", 12)), X + 118, 190, 60, 26,
+        self.page_ctl(0, "Edit", str(self.s.get("max_recent", 12)), X + 118, 222, 60, 26,
                       self.CID_MAX_RECENT, win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
                       win32con.WS_EX_CLIENTEDGE)
         self.page_ctl(0, "Static", "按 Alt 键激活菜单栏：文件、视图、书签、书库、设置、帮助。",
-                      X, 232, W, 22, _auto_id(), tabstop=False)
+                      X, 262, W, 22, _auto_id(), tabstop=False)
         self.page_ctl(0, "Static", "按 F10 也可直接跳到菜单栏，Esc 关闭菜单。",
-                      X, 258, W, 22, _auto_id(), tabstop=False)
+                      X, 288, W, 22, _auto_id(), tabstop=False)
 
         # --- 阅读 ---
         self.page_ctl(1, "Button", "扫描版 PDF 边识别边读（识别过程中即可开始朗读）",
@@ -609,6 +615,7 @@ class SettingsDialog(ModalDialog):
             "focus_body": self.is_checked(self.CID_FOCUS_BODY),
             "remember_recent": self.is_checked(self.CID_REMEMBER),
             "restore_position": self.is_checked(self.CID_RESTORE_POS),
+            "auto_check_update": self.is_checked(self.CID_AUTO_UPDATE),
             "stream_preview": self.is_checked(self.CID_STREAM),
             "repair_garbled": self.is_checked(self.CID_REPAIR),
             "ocr_page_limit": lim,

@@ -169,6 +169,23 @@ def format_notes(releases, limit=12):
     return "\r\n".join(lines).strip()
 
 
+def check_latest(app_id, current_ver, timeout=_TIMEOUT):
+    """静默检查更新（启动时自动检查用）。
+
+    返回 {"release", "notes", "latest"}；已是最新或清单里没有本软件时返回 None。
+    网络异常照常抛出，由调用方决定是否提示（自动检查应静默失败）。
+    """
+    m, _src = fetch_manifest(timeout=timeout)
+    rel = app_release(m, app_id)
+    if not rel:
+        return None
+    latest = rel.get("version", "")
+    if not latest or not is_newer(latest, current_ver):
+        return None
+    return {"release": rel, "notes": collect_notes(m, app_id, current_ver),
+            "latest": latest}
+
+
 # ---------------------------------------------------------------- 下载引擎
 def _candidate_urls(release):
     """构造下载 URL 列表：清单显式镜像 + GitHub 原链的各转发镜像。"""
@@ -454,8 +471,9 @@ class UpdateDialog:
 
     W, H = 660, 500
 
-    def __init__(self, parent, app_name, app_id, current_ver):
+    def __init__(self, parent, app_name, app_id, current_ver, auto=False):
         _register_class()
+        self.auto = bool(auto)
         self.parent = parent
         self.app_name = app_name
         self.app_id = app_id
@@ -477,7 +495,8 @@ class UpdateDialog:
         style = (win32con.WS_POPUP | win32con.WS_CAPTION |
                  win32con.WS_SYSMENU | win32con.WS_VISIBLE)
         self.hwnd = win32gui.CreateWindowEx(
-            ex, _CLASS, "检查更新 - " + app_name, style,
+            ex, _CLASS,
+            ("发现新版本 - " if auto else "检查更新 - ") + app_name, style,
             px - self.W // 2, py - self.H // 2, self.W, self.H,
             parent, 0, win32gui.GetModuleHandle(None), None)
         _DLGS[self.hwnd] = self
@@ -548,25 +567,23 @@ class UpdateDialog:
                   "进度条：显示下载百分比，进度变化会主动朗读。")
         # 按钮行
         y = 360
-        self._ctl("Button", "立即更新(&U)", 16, y, 140, 34, CID_UPDATE,
+        self._ctl("Button", "下载更新(&D)", 16, y, 140, 34, CID_UPDATE,
                   win32con.BS_DEFPUSHBUTTON)
-        _annotate(self.hwnds[CID_UPDATE], "立即更新",
-                  "按钮：按回车下载新版本，进度条跑满后自动打开安装程序。")
-        self._ctl("Button", "稍后(&L)", 166, y, 100, 34, CID_LATER)
-        _annotate(self.hwnds[CID_LATER], "稍后", "按钮：关闭窗口，不更新。")
-        self._ctl("Button", "项目主页(&H)", 276, y, 120, 34, CID_HOME)
-        _annotate(self.hwnds[CID_HOME], "项目主页",
-                  "按钮：用浏览器打开 GitHub 项目主页。")
-        self._ctl("Button", "发布页(&R)", 406, y, 100, 34, CID_RELEASE)
+        _annotate(self.hwnds[CID_UPDATE], "下载更新",
+                  "按钮：下载新版本，进度条跑满后自动打开安装程序。")
+        self._ctl("Button", "取消更新(&C)", 166, y, 140, 34, CID_CANCEL)
+        _annotate(self.hwnds[CID_CANCEL], "取消更新",
+                  "按钮：不更新，关闭本窗口；下载过程中按它会中止下载。")
+        self._ctl("Button", "发布页(&R)", 316, y, 120, 34, CID_RELEASE)
         _annotate(self.hwnds[CID_RELEASE], "发布页",
                   "按钮：打开 GitHub 发布页手动下载；下载失败时同样可用。")
-        self._ctl("Button", "取消下载(&C)", 516, y, 128, 34, CID_CANCEL)
-        _annotate(self.hwnds[CID_CANCEL], "取消下载",
-                  "按钮：中止正在进行的下载。")
+        self._ctl("Button", "项目主页(&H)", 446, y, 120, 34, CID_HOME)
+        _annotate(self.hwnds[CID_HOME], "项目主页",
+                  "按钮：用浏览器打开 GitHub 项目主页。")
         # 说明
         h = self._ctl("Static",
-                      "提示：检查与下载均支持国内网络直连，无需梯子；"
-                      "安装完成会自动清除下载的安装包，失败可点「发布页」。",
+                      "提示：检查与下载均支持国内直连，无需梯子；"
+                      "安装完成后自动清除安装包。",
                       16, 410, 620, 44, 2099, win32con.SS_LEFT, tab=False)
         _annotate(h, "更新说明", "说明更新通道与安装流程。")
 
@@ -590,8 +607,13 @@ class UpdateDialog:
                 self._set(CID_STATE, "已在浏览器中打开发布页，可手动下载安装包。", True)
                 return 0
             if cid == CID_CANCEL:
-                self.cancel.set()
-                self._set(CID_STATE, "正在取消下载…", True)
+                if self._downloading:
+                    self.cancel.set()
+                    self._set(CID_STATE, "正在取消下载…", True)
+                else:
+                    # 未开始下载：直接关闭，不更新
+                    self.result = "cancel"
+                    self.close()
                 return 0
         elif msg == WM_APP_STATUS:
             self._set(CID_STATE, self._status_text, True)
@@ -661,9 +683,21 @@ class UpdateDialog:
                     self.hwnds[CID_INFO], win32con.WM_SETTEXT, 0,
                     "当前版本：%s    发现新版本：%s（%s）"
                     % (self.current_ver, latest, rel.get("date", "")))
+                # 更新日志：先单独列出本版的更新内容，再附上中间漏掉的版本，
+                # 用户一眼能看到「这次更新了什么」，读屏也从第一行开始念。
+                mine = ([r for r in self.notes
+                         if str(r.get("version")) == str(latest)] or self.notes)
+                head = "新版本 %s（%s）更新内容：\r\n\r\n" % (
+                    latest, rel.get("date", ""))
+                body = head + "\r\n".join(
+                    "· " + str(n) for n in ((mine[0].get("notes") if mine else []) or []))
+                others = [r for r in self.notes
+                          if str(r.get("version")) != str(latest)]
+                if others:
+                    body += ("\r\n\r\n在此之前还更新过以下版本：\r\n\r\n"
+                             + format_notes(others))
                 win32gui.SendMessage(
-                    self.hwnds[CID_NOTES], win32con.WM_SETTEXT, 0,
-                    format_notes(self.notes))
+                    self.hwnds[CID_NOTES], win32con.WM_SETTEXT, 0, body)
                 # 安装包尚未上传到下载服务器：只看日志，不提供下载按钮。
                 has_url = bool((rel.get("url") or "").strip()) or bool(
                     rel.get("mirrors"))
@@ -682,8 +716,8 @@ class UpdateDialog:
                 size = int(rel.get("size") or 0)
                 sz = ("约 %.1f MB" % (size / 1048576.0)) if size else ""
                 self._post_status(
-                    "发现新版本 %s %s，按「立即更新」开始下载；"
-                    "进度条跑满即下载完成，随后自动进入安装。" % (latest, sz))
+                    "发现新版本 %s%s，点「下载更新」开始下载。"
+                    % (latest, ("（" + sz + "）") if sz else ""))
                 _notify_win(self.hwnds[CID_INFO], EVENT_OBJECT_NAMECHANGE)
             except Exception as e:
                 self._post_status("检查更新失败：%s" % str(e)[:160])
@@ -768,7 +802,7 @@ class UpdateDialog:
             self._set(CID_NOTES,
                       "下载未完成：%s\r\n\r\n"
                       "「发布页」按钮始终保留，可在浏览器中手动下载安装包；"
-                      "网络恢复后也可再次点「立即更新」续传。" % err)
+                      "网络恢复后也可再次点「下载更新」续传。" % err)
             return
         self._set(CID_STATE, "下载完成（100%），正在打开安装程序…", True)
         self._set(CID_NOTES,
@@ -824,7 +858,7 @@ class UpdateDialog:
         win32gui.EnableWindow(self.parent, False)
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
-            win32gui.SetFocus(self.hwnds[CID_LATER])
+            win32gui.SetFocus(self.hwnds[CID_CANCEL])
             u = ctypes.windll.user32
             u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                       wintypes.UINT, wintypes.UINT]
@@ -853,8 +887,12 @@ class UpdateDialog:
         return self.result
 
 
-def show_update_dialog(parent, app_name, app_id, current_ver):
-    """两款软件统一入口：打开检查更新对话框。"""
-    d = UpdateDialog(parent, app_name, app_id, current_ver)
+def show_update_dialog(parent, app_name, app_id, current_ver, auto=False):
+    """两款软件统一入口：打开检查更新对话框。
+
+    auto=True 表示由启动时的自动检查触发：先静默检查，只有确实有新版本
+    才弹出（由调用方先行 check_latest 判断，这里仅用于标题与措辞）。
+    """
+    d = UpdateDialog(parent, app_name, app_id, current_ver, auto=auto)
     d.check()
     return d.run()

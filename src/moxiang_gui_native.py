@@ -64,6 +64,7 @@ WM_DROPFILES = 0x0233
 WM_SYSCOMMAND = 0x0112
 WM_ENTERMENULOOP = 0x0211
 WM_EXITMENULOOP = 0x0212
+WM_APP_UPDATE = 0x8000 + 21   # 启动时自动检查更新，发现新版本后提示
 SC_KEYMENU = 0xF100
 
 TCM_INSERTITEMW = 0x133E
@@ -139,6 +140,7 @@ MID = {
     "view_queue": 5040, "view_settings": 5041, "view_log": 5042,
     "view_fontup": 5043, "view_fontdown": 5044,
     "set_options": 5049, "set_outdir": 5050, "set_perf": 5051, "set_speech": 5052,
+    "set_autoupdate": 5056,
     "set_fmt_txt": 5053, "set_fmt_epub": 5054, "set_fmt_pdf": 5055,
     "set_fmt_base": 5300,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
@@ -334,6 +336,8 @@ class NativeApp:
         self._center()
         u32.SetTimer(self.hwnd, 1, 150, None)
         u32.SetTimer(self.hwnd, 2, 160, None)
+        # 启动后 4 秒再做一次自动检查更新（只查一次，设置里可关闭）
+        u32.SetTimer(self.hwnd, 3, 4000, None)
         ctypes.windll.shell32.DragAcceptFiles(self.hwnd, True)
         self.set_status("就绪。按 Alt 键或 F10 打开菜单，F1 打开帮助文档。")
 
@@ -776,6 +780,8 @@ class NativeApp:
         item(sm, MID["set_perf"], "性能档(&P)…")
         item(sm, MID["set_speech"], "语音播报(&V)",
              checked=self.manager.settings.get("speech", True))
+        item(sm, MID["set_autoupdate"], "启动时自动检查更新(&U)",
+             checked=self.manager.settings.get("auto_check_update", True))
         sep(sm)
         dfmt = pop()
         for i, label in enumerate(FORMAT_ITEMS):
@@ -841,6 +847,12 @@ class NativeApp:
                     self._poll()
                 elif wparam == 2:
                     self._check_focus()
+                elif wparam == 3:
+                    u32.KillTimer(hwnd, 3)
+                    self._auto_check_update()
+                return 0
+            if msg == WM_APP_UPDATE:
+                self._show_update_prompt()
                 return 0
             if msg == win32con.WM_SETTINGCHANGE:
                 # 系统高对比度 / 字体缩放等设置变化：交由系统颜色与字体响应
@@ -1502,6 +1514,13 @@ class NativeApp:
             self.set_status("输出目录：可直接在输入框中修改，或按 Tab 到浏览按钮选择文件夹。")
         elif cid == M["set_perf"]:
             self.open_options(focus="perf")
+        elif cid == M["set_autoupdate"]:
+            on = not self.manager.settings.get("auto_check_update", True)
+            self.manager.settings["auto_check_update"] = on
+            mq.save_settings(self.manager.settings)
+            self._refresh_menus()
+            self.set_status("启动时自动检查更新已开启。" if on else
+                            "启动时自动检查更新已关闭。", announce=True)
         elif cid == M["set_speech"]:
             on = not self.manager.settings.get("speech", True)
             self.manager.settings["speech"] = on
@@ -1526,6 +1545,44 @@ class NativeApp:
             from moxiang_updater import REPO_URL, open_link
             open_link(REPO_URL)
             self.set_status("已在浏览器中打开项目主页。")
+
+    def _auto_check_update(self):
+        """启动时静默检查更新；有新版本才弹窗，失败不打扰用户。"""
+        if not self.manager.settings.get("auto_check_update", True):
+            return
+        if getattr(self, "_update_prompted", False):
+            return
+
+        def work():
+            hit = None
+            try:
+                import moxiang_updater as upd
+                hit = upd.check_latest("converter", core.APP_VERSION)
+            except Exception:
+                hit = None
+            if hit:
+                self._update_hit = hit
+                try:
+                    win32gui.PostMessage(self.hwnd, WM_APP_UPDATE, 0, 0)
+                except Exception:
+                    pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_update_prompt(self):
+        """自动检查确实发现新版本：弹更新窗口（含本版更新日志与下载/取消）。"""
+        if getattr(self, "_update_prompted", False):
+            return
+        self._update_prompted = True
+        hit = getattr(self, "_update_hit", None) or {}
+        self.set_status("发现新版本 %s，正在打开更新窗口。" % (hit.get("latest") or ""),
+                        announce=True)
+        try:
+            import moxiang_updater as upd
+            upd.show_update_dialog(self.hwnd, core.APP_NAME, "converter",
+                                   core.APP_VERSION, auto=True)
+        except Exception as e:
+            self._crash_log("show_update_prompt: %s" % e)
 
     def check_for_updates(self):
         """帮助 → 检查更新：打开在线更新对话框。"""
@@ -1702,7 +1759,38 @@ def _handle_hotkey(app, msg):
     return False
 
 
+def _check_os_support():
+    """最低 Windows 10 1809（内部版本 17763）。低于此版本中文提示后退出。
+
+    启动器 moxiang_gui_launcher.vbs 已在前一步拦截；这里兜住直接运行脚本、
+    旧快捷方式指向 pythonw 的情况，避免出现系统级 DLL 缺失错误。
+    """
+    try:
+        v = sys.getwindowsversion()
+        major, minor, build = int(v.major), int(v.minor), int(v.build)
+    except Exception:
+        return True
+    if major > 10 or (major == 10 and build >= 17763):
+        return True
+    try:
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            "本程序最低需要 Windows 10 1809（内部版本 17763）或更高版本。\n\n"
+            "当前系统版本：%d.%d（内部版本 %d）。\n\n"
+            "Windows 7、Windows 8、Windows 8.1 以及 Windows 10 的早期版本\n"
+            "缺少本程序运行所需的系统组件，无法启动。\n\n"
+            "请升级到 Windows 10 1809 或 Windows 11 后再打开本程序。"
+            % (major, minor, build),
+            "墨香电子书转换工坊 - 系统版本不支持",
+            0x00000000 | 0x00000030)
+    except Exception:
+        pass
+    return False
+
+
 def main():
+    if not _check_os_support():
+        return
     app = NativeApp()
     # 资源管理器右键「通过电子书阅读器转换」会把文件路径作为命令行参数传入，
     # 启动时直接加入任务队列，无需用户再手动添加。

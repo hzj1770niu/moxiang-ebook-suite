@@ -40,6 +40,7 @@ import moxiang_core as core
 import moxiang_reader_core as reader
 import moxiang_reader_data as data
 import moxiang_reader_ui as ui
+import moxiang_reader_toc as reader_toc
 
 # pythonw 启动时 sys.stdout / sys.stderr 为 None。pywin32 的窗口过程回调
 # 一旦抛出 Python 异常，会尝试写 sys.stderr，此时会在 C 层直接崩溃（进程静默退出）。
@@ -167,6 +168,7 @@ def rich_set_sel(hwnd, start, end):
 WM_APP_FOCUS_BODY = win32con.WM_APP + 2
 WM_APP_SPEECH_NOTICE = win32con.WM_APP + 3   # 朗读服务提示回主线程写状态栏
 WM_APP_OPEN_FILE = win32con.WM_APP + 4       # 另一个实例转交「打开这本书」
+WM_APP_UPDATE = win32con.WM_APP + 7          # 启动时自动检查更新，发现新版本后提示
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -255,7 +257,50 @@ ID = {
     "open": 101, "prev": 102, "next": 103, "fontup": 104, "fontdown": 105,
     "find": 106, "findedit": 107, "findbtn": 108,
     "rich": 200, "status": 300, "progress": 400,
+    "toc": 210, "toclab": 211, "tocfilter": 212,
 }
+
+# ---------------- 树控件（系统标准 SysTreeView32，非自绘）----------------
+TVM_INSERTITEMW   = 0x1132
+TVM_DELETEITEM    = 0x1101
+TVM_GETCOUNT      = 0x1105
+TVM_GETNEXTITEM   = 0x110A
+TVM_SELECTITEM    = 0x110B
+TVM_EXPAND        = 0x1102
+TVM_ENSUREVISIBLE = 0x1114
+TVE_EXPAND    = 0x0002
+TVE_COLLAPSE  = 0x0001
+TVGN_CARET    = 0x0009
+TVGN_NEXT     = 0x0001
+TVGN_CHILD    = 0x0004
+TVIF_TEXT     = 0x0001
+TVIF_STATE    = 0x0008
+TVIF_PARAM    = 0x0004
+TVIF_CHILDREN = 0x0040
+TVS_HASBUTTONS     = 0x0001
+TVS_HASLINES       = 0x0002
+TVS_LINESATROOT    = 0x0004
+TVS_SHOWSELALWAYS  = 0x0020
+TVI_ROOT = 0xFFFF0000 if ctypes.sizeof(ctypes.c_void_p) == 4 else 0xFFFFFFFFFFFF0000
+
+
+class TVITEMW(ctypes.Structure):
+    _fields_ = [("mask", ctypes.c_uint),
+                ("hItem", ctypes.c_void_p),
+                ("state", ctypes.c_uint),
+                ("stateMask", ctypes.c_uint),
+                ("pszText", ctypes.c_wchar_p),
+                ("cchTextMax", ctypes.c_int),
+                ("iImage", ctypes.c_int),
+                ("iSelectedImage", ctypes.c_int),
+                ("cChildren", ctypes.c_int),
+                ("lParam", ctypes.c_ssize_t)]
+
+
+class TVINSERTSTRUCTW(ctypes.Structure):
+    _fields_ = [("hParent", ctypes.c_void_p),
+                ("hInsertAfter", ctypes.c_void_p),
+                ("item", TVITEMW)]
 
 # 消息循环层快捷键命令（会以 WM_COMMAND 发给主窗口）
 CMD_FIND_FOCUS = 4001   # Ctrl+F
@@ -283,6 +328,8 @@ MID_VIEW_BOTTOM    = 5013
 MID_VIEW_FIND      = 5014
 MID_VIEW_FINDNEXT  = 5015   # 查找下一个（工具栏按钮的 Alt 菜单入口）
 MID_VIEW_STOP      = 5016   # 停止后台 OCR（大部头乱码书）
+MID_VIEW_TOC       = 5017   # 查看 → 目录（F5）
+MID_VIEW_TOC_CUR   = 5018   # 查看 → 回到当前章（F6）
 MID_BM_ADD         = 5020
 MID_BM_MANAGE      = 5021
 MID_LIB_OPEN       = 5030
@@ -292,6 +339,7 @@ MID_LIB_FOLDER     = 5033
 MID_SET_OPTIONS    = 5040
 MID_SET_ASSOC      = 5041
 MID_SET_UNASSOC    = 5042
+MID_SET_RMENU      = 5043   # 右键菜单直接显示（经典样式）
 MID_HELP_KEYS      = 5050
 MID_HELP_ABOUT     = 5051
 MID_HELP_INTRO     = 5052   # 功能介绍与开源声明
@@ -717,6 +765,160 @@ class SpeechClient:
         return list(self.voices)
 
 
+class ExportMonitor:
+    """导出进度独立窗口（单独进程）的数据源。
+
+    阅读器只负责把「书名 / 总页数 / 已导出页数 / 已用时长 / 预计总时长」
+    写进一个临时 JSON；真正的窗口由 moxiang_export_progress.py 在另一个
+    进程中显示，所以导出时切走阅读器、最小化都不影响它继续报告进度。
+    """
+
+    def __init__(self):
+        self.proc = None
+        self.path = ""
+        self.t0 = 0.0
+        self.ratio = 0.0
+        self.pages_total = 0
+        self.pages_done = 0
+        self.chars = 0
+        self.status = ""
+        self.title = ""
+        self.fmt = ""
+        self.out = ""
+        self._last_write = 0.0
+
+    # ---------------- 生命周期 ----------------
+    def start(self, title, fmt_label, out_path, pages_total=0):
+        self.close()
+        try:
+            import tempfile
+            fd, path = tempfile.mkstemp(prefix="moxiang_export_", suffix=".json")
+            os.close(fd)
+        except Exception:
+            self.path = ""
+            return
+        self.path = path
+        self.t0 = time.time()
+        self.ratio = 0.0
+        self.pages_total = max(0, int(pages_total or 0))
+        self.pages_done = 0
+        self.chars = 0
+        self.status = "正在准备导出…"
+        self.title = str(title or "导出")
+        self.fmt = str(fmt_label or "")
+        self.out = str(out_path or "")
+        self._write(force=True, done=False)
+        self._spawn()
+
+    def _spawn(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "moxiang_export_progress.py")
+        if not os.path.isfile(script):
+            return
+        exe = sys.executable or ""
+        low = exe.lower()
+        if low.endswith("python.exe"):
+            cand = exe[:-len("python.exe")] + "pythonw.exe"
+            if os.path.isfile(cand):
+                exe = cand
+        try:
+            # CREATE_NO_WINDOW：python.exe 兜底时也不弹黑框；pythonw 本身无控制台。
+            flags = 0x08000000 if os.name == "nt" else 0
+            self.proc = subprocess.Popen(
+                [exe, script, self.path], close_fds=True, creationflags=flags)
+        except Exception:
+            self.proc = None
+
+    def close(self):
+        """阅读器退出 / 新任务开始：结束进度窗口进程并删除状态文件。"""
+        p = self.proc
+        self.proc = None
+        if p is not None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        if self.path:
+            try:
+                os.unlink(self.path)
+            except Exception:
+                pass
+        self.path = ""
+
+    # ---------------- 状态 ----------------
+    def update(self, ratio=None, pages_done=None, pages_total=None,
+               status="", chars=None):
+        if not self.path:
+            return
+        if ratio is not None:
+            try:
+                self.ratio = max(self.ratio, min(0.999, float(ratio)))
+            except (TypeError, ValueError):
+                pass
+        if pages_total is not None and int(pages_total or 0) > 0:
+            self.pages_total = int(pages_total)
+        if pages_done is not None:
+            self.pages_done = max(self.pages_done, int(pages_done))
+        if chars is not None:
+            self.chars = max(self.chars, int(chars or 0))
+        if status:
+            self.status = str(status)
+        if self.pages_total:
+            self.pages_done = min(self.pages_done, self.pages_total)
+        self._write(done=False)
+
+    def finish(self, ok, message="", chars=None):
+        if not self.path:
+            return
+        if chars is not None:
+            self.chars = max(self.chars, int(chars or 0))
+        self.ratio = 1.0
+        if ok and self.pages_total:
+            self.pages_done = self.pages_total
+        self.status = str(message or "")
+        self._write(force=True, done=True, ok=bool(ok))
+
+    def _write(self, force=False, done=False, ok=True):
+        if not self.path:
+            return
+        now = time.time()
+        if not force and now - self._last_write < 0.4:
+            return
+        self._last_write = now
+        elapsed = max(0.0, now - self.t0)
+        total = remaining = None
+        # 进度太小时线性外推没有意义（会得到几十小时的假数字），先显示「估算中」
+        if self.ratio >= 0.03:
+            total = elapsed / self.ratio
+            remaining = max(0.0, total - elapsed)
+        data = {
+            "title": self.title,
+            "fmt": self.fmt,
+            "out": self.out,
+            "pages_total": self.pages_total,
+            "pages_done": self.pages_done,
+            "chars": self.chars,
+            "percent": round(self.ratio * 100.0, 1),
+            "elapsed": round(elapsed, 1),
+            "total": round(total, 1) if total is not None else None,
+            "remaining": round(remaining, 1) if remaining is not None else None,
+            "status": self.status,
+            "done": bool(done),
+            "ok": bool(ok),
+        }
+        tmp = self.path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, self.path)
+        except Exception:
+            try:
+                with open(self.path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False)
+            except Exception:
+                pass
+
+
 class ReaderApp:
     WIN_W, WIN_H = 1000, 840
 
@@ -737,6 +939,23 @@ class ReaderApp:
         self._export = None
         self._export_done_msg = None
         self._export_done_progress = None
+        # 导出进度独立窗口（单独进程）：总页数/已导出/剩余页数、总时长/已用/剩余
+        self._monitor = ExportMonitor()
+        # 目录：items 为空表示本书没有目录（入口置灰）
+        self._toc_items = []
+        self._toc_source = ""
+        self._toc_nodes = {}
+        self._toc_open = False
+        self._toc_pending = None      # 后台线程解析好的目录
+        self._toc_build = None        # 分块插入树的状态
+        self._toc_sel = -1            # 上次朗读过的选中项
+        self._toc_sync_tick = 0.0
+        self._toc_seq = 0             # 换书时递增，丢弃过期结果
+        self._toc_view = []           # 显示行：2 条导航 + 过滤后的章节
+        self._toc_cur = 0             # 当前阅读的章节（标题后附加「（当前章）」）
+        self._toc_filter = ""         # 过滤框当前关键字
+        self._toc_filter_pending = False
+        self._toc_filter_due = 0.0
         self._focus_cid = 0
         # 文档加载完成后「焦点应交给正文区」的待办。程序启动时不抢前台，
         # 窗口未激活时 SetFocus 只设本线程局部焦点，用户切过去会被 Windows
@@ -754,7 +973,7 @@ class ReaderApp:
         self.speech.rate = self.speech.clamp_rate(
             self.settings.get("speech_rate", 20))
         self.speech.voice_id = str(self.settings.get("speech_voice", ""))
-        # 老用户之前选的是系统语音或争渡通道。微软自然语音现在内置可用，
+        # 老用户之前选的可能是系统语音。微软自然语音现在内置可用，
         # 首次升级自动切到「微软晓晓」一次；之后用户手动选过就不再干预。
         if (not self.settings.get("speech_edge_default")
                 and not self.speech.voice_id.startswith("edge:")):
@@ -803,6 +1022,9 @@ class ReaderApp:
         self._build_controls()
         self._center()
         ctypes.windll.user32.SetTimer(self.hwnd, 1, 100, None)
+        # 启动后 3.5 秒再自动检查更新：等窗口与正文都就绪，不拖慢启动；
+        # 是否检查由「设置 → 常规 → 启动时自动检查更新」决定。
+        ctypes.windll.user32.SetTimer(self.hwnd, 5, 3500, None)
         self._register_speech_hotkeys()
         try:
             # 只用 SW_SHOWNORMAL 显示窗口，不调用 SetForegroundWindow：
@@ -878,6 +1100,21 @@ class ReaderApp:
                   16, 722, 968, 26, I["status"],
                   win32con.SS_LEFT | win32con.SS_NOTIFY,
                   font=self.f_small, tabstop=False)
+
+        # 目录面板：顶部过滤框 + 系统标准 SysTreeView32，默认隐藏
+        lab = self._ctl("Static", "过滤：", 16, 54, 50, 28, I["toclab"],
+                        win32con.SS_LEFT | win32con.SS_CENTERIMAGE,
+                        font=self.f_small, tabstop=False)
+        win32gui.ShowWindow(lab, win32con.SW_HIDE)
+        flt = self._ctl("Edit", "", 68, 52, 248, 28, I["tocfilter"],
+                        win32con.ES_AUTOHSCROLL, win32con.WS_EX_CLIENTEDGE,
+                        font=self.f_small, tabstop=True)
+        win32gui.ShowWindow(flt, win32con.SW_HIDE)
+        toc = self._ctl("SysTreeView32", "", 16, 88, 300, 606, I["toc"],
+                        TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT |
+                        TVS_SHOWSELALWAYS,
+                        win32con.WS_EX_CLIENTEDGE, font=self.f_base, tabstop=True)
+        win32gui.ShowWindow(toc, win32con.SW_HIDE)
         self._apply_a11y()
 
     def _apply_a11y(self):
@@ -898,6 +1135,18 @@ class ReaderApp:
              "进度条：显示打开、识别、导出等后台任务的完成百分比；"
              "数值随进度更新，读屏可直接读取。", None),
             (I["status"], None, "状态：显示当前操作结果与提示。", None),
+            (I["toc"], "目录",
+             "树状列表：本书目录。前两条是跳到上一章、跳到下一章。"
+             "上下方向键选择章节，左右方向键展开或折叠，回车或空格跳转到该章，"
+             "直接输入一个字可跳到下一个以该字开头的章节，F4 进入过滤框，"
+             "Ctrl 加上下方向键切换上一章下一章，F6 回到当前章，"
+             "Esc 关闭目录并回到正文，Home / End 跳到首尾。"
+             "正在阅读的章节标题后带「当前章」。", "F5"),
+            (I["toclab"], None, "说明文字：目录过滤。", None),
+            (I["tocfilter"], "过滤目录",
+             "输入框：输入关键字即时过滤章节列表，并播报匹配条数。"
+             "按向下方向键或回车进入结果列表，Esc 清空过滤并回到列表。",
+             None),
         )
         for cid, name, help_text, shortcut in rows:
             h = self.hwnds.get(cid)
@@ -973,6 +1222,11 @@ class ReaderApp:
         item(vm, MID_VIEW_FIND, "查找(&F)...\tCtrl+F")
         item(vm, MID_VIEW_FINDNEXT, "查找下一个(&N)\tF3")
         sep(vm)
+        item(vm, MID_VIEW_TOC, "目录(&C)...\tF5",
+             grayed=not getattr(self, "_toc_items", None))
+        item(vm, MID_VIEW_TOC_CUR, "回到当前章(&U)\tF6",
+             grayed=not getattr(self, "_toc_items", None))
+        sep(vm)
         # 「书签列表」与「书签 → 管理书签」原本是两个入口调用同一个
         # 对话框，属于重复入口；只保留书签菜单中的唯一入口。
         item(vm, MID_VIEW_STOP, "停止后台识别(&S)\tCtrl+Q",
@@ -1033,6 +1287,8 @@ class ReaderApp:
         sep(sm)
         item(sm, MID_SET_ASSOC, "注册文件关联(&R)")
         item(sm, MID_SET_UNASSOC, "取消文件关联(&U)")
+        item(sm, MID_SET_RMENU, "右键菜单直接显示（经典样式）：%s"
+             % ("已开启" if data.classic_menu_enabled() else "已关闭"))
         submenu(m, sm, "设置(&S)")
 
         # 帮助(&H)
@@ -1170,18 +1426,30 @@ class ReaderApp:
                 # 另一个实例转交过来的书：读走临时文件并打开，随后删掉。
                 try:
                     hp = _handoff_path()
-                    path = ""
+                    path, want_export = "", False
                     if os.path.isfile(hp):
                         with open(hp, "r", encoding="utf-8") as f:
-                            path = f.read().strip()
+                            raw = f.read().strip()
                         try:
                             os.unlink(hp)
                         except Exception:
                             pass
+                        # 首行是动作（OPEN/EXPORT）；旧版只有一行路径。
+                        head, _, rest = raw.partition("\n")
+                        if head.strip().upper() in ("OPEN", "EXPORT"):
+                            want_export = head.strip().upper() == "EXPORT"
+                            raw = rest.strip()
+                        path = raw
                     if path and os.path.isfile(path):
                         self.open_document(path)
+                        if want_export:
+                            # 右键「转换」：打开后弹出「导出为」。
+                            _request_export_later(self)
                 except Exception:
                     _log_exception("open_from_other_instance")
+                return 0
+            if msg == WM_APP_UPDATE:
+                self._show_update_prompt()
                 return 0
             if msg == WM_HOTKEY:
                 action = self._hotkey_ids.get(wparam)
@@ -1201,6 +1469,11 @@ class ReaderApp:
                     self._on_command(cid, code, lparam)
                 return 0
             if msg == win32con.WM_TIMER:
+                if wparam == 1:
+                    try:
+                        self._toc_tick()
+                    except Exception:
+                        _log_exception("toc_tick")
                 if wparam == 2:      # 延迟合并的菜单刷新
                     ctypes.windll.user32.KillTimer(hwnd, 2)
                     self._menu_refresh_queued = False
@@ -1208,6 +1481,12 @@ class ReaderApp:
                         self._build_menu()
                     except Exception:
                         _log_exception("menu_refresh_timer")
+                elif wparam == 5:    # 启动后自动检查更新（只查一次）
+                    ctypes.windll.user32.KillTimer(hwnd, 5)
+                    try:
+                        self._auto_check_update()
+                    except Exception:
+                        _log_exception("auto_check_update")
                 elif wparam == 3:    # 朗读热键被占用时定时重试注册
                     ctypes.windll.user32.KillTimer(hwnd, 3)
                     try:
@@ -1219,12 +1498,24 @@ class ReaderApp:
                 return 0
             # WM_SYSKEYDOWN / F10 的菜单激活与助记符完全交给系统默认处理
             # （DefWindowProc + 菜单栏），这里不再拦截 Alt+字母。
+            if msg == win32con.WM_CLOSE:
+                # 正在导出（转换）时先确认：直接关掉会中断写文件。
+                # 纯识别阶段不拦（进度已落盘，下次打开自动续读）。
+                if self._export_busy() and not getattr(self, "_exit_confirmed", False):
+                    if not self._confirm_exit_while_exporting():
+                        return 0
+                    self._exit_confirmed = True
+                return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
             if msg == win32con.WM_DESTROY:
                 # 清理步骤任一异常都不能挡住退出：否则窗口已销毁、WM_QUIT
                 # 却没投递，进程会残留在后台，表现为「Alt+F4 关不掉」。
                 try:
                     self._save_current_position()
                     self._close_export()
+                    try:
+                        self._monitor.close()
+                    except Exception:
+                        pass
                     self._cancel_switch_timer()
                     ctypes.windll.user32.KillTimer(hwnd, 1)
                     self._unregister_speech_hotkeys()
@@ -1260,6 +1551,13 @@ class ReaderApp:
             notify_a11y(self.hwnds[I["findedit"]], EVENT_OBJECT_FOCUS)
             if not self._focus_status_silent():
                 self._status(FIND_HINT)
+        elif cid == I["tocfilter"] and code == win32con.EN_CHANGE:
+            # 输入即过滤：延时合并，连续打字只重建一次树
+            self._toc_filter_changed()
+        elif cid == I["tocfilter"] and code == win32con.EN_SETFOCUS:
+            notify_a11y(self.hwnds[I["tocfilter"]], EVENT_OBJECT_FOCUS)
+            self._status("目录过滤框。输入关键字即时过滤章节，"
+                         "向下方向键进入结果列表，Esc 清空。")
         elif cid == I["rich"] and code == win32con.EN_SETFOCUS:
             notify_a11y(self.hwnds[I["rich"]], EVENT_OBJECT_FOCUS)
             if not self._focus_status_silent():
@@ -1484,15 +1782,24 @@ class ReaderApp:
         self._progress(0.02 if is_txt else 0.05)
         if self.loading and have == 0:
             # 识别刚起步、还没有任何文字：记住目标，收尾后自动导出全书。
+            self._start_export_monitor(exp, label)
             self._say("正在识别，完成后自动导出为 %s。" % label)
             return
         if not self.loading and have == 0 and self.current_path:
             # 扫描版还没识别出文字：先按正常识别流程跑完，再按识别排版写出；
             # 否则只会导出一份空文件。
             self._say("正在识别本书内容，识别完成后自动导出为 %s。" % label)
+            # 先摘掉任务再走打开流程：open_document 内部的 _close_export
+            # 会把任务标成已结束，重设回来后导出就再也不会启动。
+            self._export = None
             self.open_document(self.current_path)
+            exp["done"] = False
+            exp["writing"] = False
+            exp["started"] = False
             self._export = exp          # open_document 内部会清空导出状态
+            self._start_export_monitor(exp, label)
             return
+        self._start_export_monitor(exp, label)
         if is_txt:
             # TXT：无论是否仍在识别，立刻把已识别的内容写出，后续页续写。
             threading.Thread(target=self._export_work, args=(exp, parts, have),
@@ -1504,6 +1811,49 @@ class ReaderApp:
             self._start_other_export(exp, partial=True)
         else:
             self._start_other_export(exp)
+
+    # ---------------- 导出进度独立窗口 ----------------
+    def _start_export_monitor(self, exp, label):
+        """为本次导出打开独立进度窗口（单独进程），并写入初始状态。"""
+        try:
+            title = Path(str(exp.get("doc") or "")).stem or "导出"
+            pages = int((self.meta or {}).get("pages") or 0)
+            self._monitor.start(title, label, exp.get("path") or "",
+                                pages_total=pages)
+        except Exception:
+            _log_exception("export_monitor_start")
+
+    def _update_export_monitor(self, status, ratio, exp):
+        """把「第 x/y 页」与实际写出进度同步到独立窗口。"""
+        mon = getattr(self, "_monitor", None)
+        if mon is None or not mon.path:
+            return
+        pages_done = pages_total = None
+        if status:
+            m = re.search(r"第\s*(\d+)\s*/\s*(\d+)\s*页", str(status))
+            if m:
+                pages_done, pages_total = int(m.group(1)), int(m.group(2))
+        if pages_total is None:
+            try:
+                pages_total = int((self.meta or {}).get("pages") or 0) or None
+            except (TypeError, ValueError):
+                pages_total = None
+        r = ratio
+        if r is None and exp is not None:
+            r = exp.get("progress")
+        # 没有逐页状态时（文字层 PDF 一次读完、EPUB 一次写出），按总进度折算
+        # 已导出页数，否则整本导出期间「已导出」永远停在 0，看着像没动。
+        if pages_done is None and pages_total and r:
+            try:
+                pages_done = int(round(max(0.0, min(1.0, float(r))) * pages_total))
+            except (TypeError, ValueError):
+                pages_done = None
+        try:
+            mon.update(ratio=r, pages_done=pages_done, pages_total=pages_total,
+                       status=status or (exp or {}).get("status") or "",
+                       chars=int((exp or {}).get("written") or 0))
+        except Exception:
+            pass
 
     def _start_other_export(self, exp, partial=False):
         """非 TXT 格式：以当前已识别全文为源，后台写出，不阻塞读屏。
@@ -1680,8 +2030,44 @@ class ReaderApp:
         except Exception:
             pass
         self._export = None
+        if not exp.get("_monitor_done"):
+            try:
+                self._monitor.finish(False, "导出已中断" +
+                                     ("（%s）" % reason if reason else ""),
+                                     chars=exp.get("written"))
+                exp["_monitor_done"] = True
+            except Exception:
+                pass
         if reason:
             self._status("导出已结束（%s），共写出 %d 字。" % (reason, exp["written"]))
+
+    def _export_busy(self):
+        """是否还有导出任务在跑（写文件阶段尤其不能直接关窗口）。"""
+        exp = self._export
+        if exp is None:
+            return False
+        if exp.get("done"):
+            return False
+        # 排队中（识别完再写）也算在跑：用户视角「还有书在转换」。
+        return True
+
+    def _confirm_exit_while_exporting(self):
+        """导出未完成时关闭窗口：原生确认框（读屏可直接朗读）。"""
+        try:
+            title = Path(str((self._export or {}).get("doc") or "")).stem
+            msg = ("还有书正在转换（导出），尚未完成。\n\n"
+                   "%s\n\n"
+                   "现在退出会中断这次导出；已经写出的部分会保留。\n"
+                   "确定要退出吗？" % (title or "当前这本书"))
+            r = ctypes.windll.user32.MessageBoxW(
+                self.hwnd, msg, data.APP_NAME,
+                0x00000004 | 0x00000020 | 0x00000100 | 0x00010000)
+            # 4=MB_YESNO, 0x20=ICONQUESTION, 0x100=DEFBUTTON2(默认「否」),
+            # 0x10000=SETFOREGROUND；返回 6 为 IDYES
+            return r == 6
+        except Exception:
+            _log_exception("confirm_exit_export")
+            return True
 
     def open_document(self, path, jump=None):
         if self.loading:
@@ -1805,6 +2191,10 @@ class ReaderApp:
 
     def _poll_pending(self):
         """主线程定时器：轮询后台加载结果并刷新界面。"""
+        try:
+            self._toc_apply_pending()
+        except Exception:
+            _log_exception("toc_apply")
         # 导出收尾消息优先展示，避免被同一帧的识别进度覆盖。
         done = getattr(self, "_export_done", None)
         if done is not None:
@@ -1814,6 +2204,12 @@ class ReaderApp:
                 self._export = None
                 self._say(text)          # 导出结果必须让读屏念出来
                 self._progress(ratio)
+                try:
+                    exp["_monitor_done"] = True
+                    self._monitor.finish(not str(text).startswith("导出失败"),
+                                         text, chars=exp.get("written"))
+                except Exception:
+                    pass
         s = getattr(self, "_pending_status", None)
         if s:
             self._pending_status = None
@@ -1842,6 +2238,9 @@ class ReaderApp:
                     self._say_progress(exp.get("status") or "正在导出…")
             elif r is not None:
                 self._progress(r)
+        # 独立进度窗口：页数与时长按最新的「第 x/y 页」和写出比例刷新
+        if exp is not None and not exp.get("done"):
+            self._update_export_monitor(s, r, exp)
         p = getattr(self, "_pending", None)
         # 边识别边读：只把「新增片段」追加到 RichEdit 末尾。
         # 旧实现用 SetWindowText 整体替换，最迟每 800ms 把插入点和滚动位置
@@ -1938,6 +2337,14 @@ class ReaderApp:
             self._focus_body_pending = False   # 打开失败不抢焦点
             return
         self._last_rtf = rtf          # 字号调整时无需重新解析源文件
+        # meta 里带着逐页/逐文件的字符位置，目录定位要用，必须先赋值
+        if isinstance(meta, dict):
+            self.meta = meta
+        # 正文就绪后再解析目录：目录要按正文的实际字符位置定位
+        try:
+            self._toc_reset()
+        except Exception:
+            _log_exception("toc_reset")
         # 增量预览期间用户可能已用 PageDown / ↓ 翻到正文中段，整体替换前记下，
         # 否则识别一完成就会把读屏位置拉回开头。
         stream_pos = None
@@ -2121,6 +2528,10 @@ class ReaderApp:
                 self._status("已在资源管理器中打开书库文件夹。")
             except Exception as e:
                 self._status("打开书库文件夹失败：" + str(e))
+        elif cid == MID_VIEW_TOC:
+            self._toc_toggle()
+        elif cid == MID_VIEW_TOC_CUR:
+            self._toc_goto_current()
         elif cid == MID_SET_OPTIONS:
             self.show_settings()
         elif cid == MID_SET_ASSOC:
@@ -2129,6 +2540,8 @@ class ReaderApp:
         elif cid == MID_SET_UNASSOC:
             ok, msg = data.unregister_assoc()
             self._status(msg)
+        elif cid == MID_SET_RMENU:
+            self.toggle_classic_menu()
         elif cid == MID_HELP_KEYS:
             self.show_keys()
         elif cid == MID_HELP_INTRO:
@@ -2288,12 +2701,6 @@ class ReaderApp:
                      if v.get("id") == self.speech.voice_id), None)
 
     def speech_rate(self, delta):
-        v = self._current_voice() or {}
-        if v.get("kind") == "zdsr":
-            # 争渡的独立通道没有对外语速接口，语速要回争渡里改；这里不假装
-            # 生效，直接说明，免得用户反复按键以为坏了。
-            self._announce_speech("争渡语音的语速请在争渡读屏的语音设置里调整。")
-            return
         old = int(self.speech.rate)
         r = old + delta * self.speech.RATE_STEP
         r = max(self.speech.RATE_MIN, min(self.speech.RATE_MAX, r))
@@ -2366,6 +2773,45 @@ class ReaderApp:
                 pass
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _auto_check_update(self):
+        """启动时静默检查更新；有新版本才弹窗，失败不打扰用户。"""
+        if not self.settings.get("auto_check_update", True):
+            return
+        if getattr(self, "_update_prompted", False):
+            return
+
+        def work():
+            hit = None
+            try:
+                import moxiang_updater as upd
+                hit = upd.check_latest("reader", data.APP_VER)
+            except Exception:
+                hit = None        # 断网、清单不可用：静默放弃
+            if hit:
+                self._update_hit = hit
+                win32gui.PostMessage(self.hwnd, WM_APP_UPDATE, 0, 0)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_update_prompt(self):
+        """自动检查确实发现新版本：弹更新窗口（含本版更新日志与下载/取消）。"""
+        if getattr(self, "_update_prompted", False):
+            return
+        self._update_prompted = True
+        hit = getattr(self, "_update_hit", None) or {}
+        ver = hit.get("latest") or ""
+        try:
+            self._status("发现新版本 %s，正在打开更新窗口。" % ver)
+        except Exception:
+            pass
+        try:
+            import moxiang_updater as upd
+            upd.show_update_dialog(self.hwnd, data.APP_NAME, "reader",
+                                   data.APP_VER, auto=True)
+        except Exception as e:
+            _log_exception("show_update_prompt")
+            self._status("无法打开更新窗口：%s" % str(e)[:80])
 
     def check_for_updates(self):
         """帮助 → 检查更新：打开在线更新对话框。"""
@@ -2462,6 +2908,34 @@ class ReaderApp:
             self._status("这本书已经在收藏夹里了。")
 
     # ---------------- 设置 / 帮助 ----------------
+    def toggle_classic_menu(self):
+        """切换资源管理器右键菜单样式（新式 / 经典完整菜单）。"""
+        on = data.classic_menu_enabled()
+        if on:
+            ask = ("当前右键菜单是「经典样式」，第三方项目（包括本阅读器）直接显示。\n\n"
+                   "要恢复 Windows 11 新式菜单吗？恢复后，这些项目会重新收进"
+                   "「显示更多选项」。")
+        else:
+            ask = ("Windows 11 默认把第三方软件（WinRAR、7-Zip、本阅读器）的右键项目"
+                   "收进「显示更多选项」，右键后还要再展开一次才能看到。\n\n"
+                   "开启后改为经典完整菜单（和 Windows 10 一样），右键直接显示全部项目。\n"
+                   "需要重启一次资源管理器：任务栏会闪一下，已打开的程序不受影响。\n\n"
+                   "现在开启吗？")
+        r = win32gui.MessageBox(self.hwnd, ask, "右键菜单样式",
+                               win32con.MB_YESNO | win32con.MB_ICONQUESTION
+                               | win32con.MB_DEFBUTTON1)
+        if r != win32con.IDYES:
+            self._say("已取消，右键菜单样式没有改动。")
+            return
+        ok, msg = data.set_classic_menu(not on)
+        if not ok:
+            self._say(msg)
+            return
+        self._say(msg + "正在重启资源管理器……")
+        ok2, msg2 = data.restart_explorer()
+        self._build_menu()
+        self._say(msg2)
+
     def show_settings(self):
         dlg = ui.SettingsDialog(self)
         dlg.run()
@@ -2479,9 +2953,20 @@ class ReaderApp:
             "TXT 会先写出已识别内容，若识别尚未完成，后续每页结果自动续写；"
             "其它格式在识别完成后一次写出并朗读结果。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
-            "Ctrl+L 书库\n"
+            "Ctrl+L 书库　F5 目录　F6 回到当前章\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
             "Alt+F4 退出程序\n\n"
+            "目录面板（F5 打开）：\n"
+            "上下方向键选择章节，回车或空格跳转到该章，Esc 关闭并回到正文。\n"
+            "过滤框：输入关键字即时过滤章节并播报匹配条数，向下方向键或回车进入"
+            "结果列表，Esc 清空过滤；目录里按 F4 可直接进入过滤框，"
+            "Tab 在正文、过滤框、章节树之间轮转。\n"
+            "直接打字：在目录里输入一个字，跳到下一个以该字开头的章节，"
+            "连续输入继续向后查找。\n"
+            "Ctrl+上方向键 / Ctrl+下方向键：跳到上一章 / 下一章（仅在目录里生效）。"
+            "列表最上面也有这两条。\n"
+            "F6：把目录选中项与焦点同步到正在阅读的章节，并播报章节名。\n"
+            "当前正在阅读的章节，标题后带「当前章」，不靠颜色区分。\n\n"
             "朗读（默认快捷键，均可在设置中自定义，且后台可用）：\n"
             "Ctrl+P 朗读/停止　Ctrl+Shift+↑ 语速加快　Ctrl+Shift+↓ 语速减慢\n"
             "Ctrl+Shift+→ 下一个语音库　Ctrl+Shift+← 上一个语音库\n"
@@ -2640,15 +3125,31 @@ TAB_ORDER = ("rich",)
 
 
 def _cycle_tab(app, backward=False):
-    """Tab / Shift+Tab：焦点始终保持在正文区。
+    """Tab / Shift+Tab：正文区是主停靠点，目录面板打开时在三个区域间轮转。
 
     RichEdit 在 WM_GETDLGCODE 里声明 DLGC_WANTTAB，会把 Tab 吃掉当制表符，
     导致 IsDialogMessageW 无法把焦点移出正文区。这里在消息循环层直接接管：
-    无论当前焦点在哪（含被 Ctrl+F 临时移到查找框），按 Tab 都回到正文区。
+    平时无论当前焦点在哪（含被 Ctrl+F 临时移到查找框），按 Tab 都回到正文区；
+    目录面板打开时按「正文 → 目录过滤框 → 章节树 → 正文」轮转，
+    保证过滤框不靠鼠标也能到达。
     工具栏功能请按 Alt 打开标准菜单栏，用助记符或方向键选择。
     """
     try:
         rich = app.hwnds[ID["rich"]]
+        flt = app.hwnds.get(ID.get("tocfilter"))
+        tree = app.hwnds.get(ID.get("toc"))
+        if getattr(app, "_toc_open", False) and flt and tree:
+            order = [rich, flt, tree]
+            cur = win32gui.GetFocus()
+            try:
+                i = order.index(cur)
+            except ValueError:
+                i = 0 if not backward else 1
+            i = (i - 1) % len(order) if backward else (i + 1) % len(order)
+            target = order[i]
+            win32gui.SetFocus(target)
+            notify_a11y(target, EVENT_OBJECT_FOCUS)
+            return
         win32gui.SetFocus(rich)
         notify_a11y(rich, EVENT_OBJECT_FOCUS)
     except Exception:
@@ -2773,7 +3274,48 @@ def _handoff_path():
     return os.path.join(base, "moxiang_reader_open.txt")
 
 
-def _forward_to_existing(path):
+def _request_export_later(app, delay=None):
+    """等主窗口真正可见后，再触发「导出为」。
+
+    启动时立刻 PostMessage 会在 ShowWindow 之前就创建另存为对话框，
+    实测对话框虽然建好了却一直不可见（IsWindowVisible=False），
+    用户看到的就是「右键转换没反应、窗口像卡住」。等可见后再补一点
+    延迟，对话框才会正常出现在前台。
+    """
+    hwnd = app.hwnd
+    try:
+        # 仅供排查用；正常路径用下面的默认值。
+        delay = float(os.environ.get("MOXIANG_EXPORT_DELAY", "0.9")) \
+            if delay is None else float(delay)
+    except Exception:
+        delay = 0.9
+
+    def work():
+        for _ in range(120):
+            try:
+                if win32gui.IsWindowVisible(hwnd):
+                    # 窗口刚显示时可能还没拿到前台：另存为对话框若在
+                    # 非前台状态下创建，会以隐藏样式建出来（实测
+                    # IsWindowVisible=False），用户什么也看不到。
+                    if win32gui.GetForegroundWindow() != hwnd:
+                        try:
+                            win32gui.SetForegroundWindow(hwnd)
+                        except Exception:
+                            pass
+                    break
+            except Exception:
+                return
+            time.sleep(0.1)
+        time.sleep(delay)
+        try:
+            win32gui.PostMessage(hwnd, win32con.WM_COMMAND, MID_EXPORT_AS, 0)
+        except Exception:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _forward_to_existing(path, export=False):
     """已有实例在运行时，把书交给它打开并把窗口带到前台。
 
     单实例是朗读热键可靠的前提：RegisterHotKey 是按窗口+全局注册的，
@@ -2793,8 +3335,11 @@ def _forward_to_existing(path):
         return False
     if path:
         try:
+            # 首行写明要做的事：EXPORT = 打开后直接进「导出为」。
+            # 旧版只有一行路径，接收端按「仅打开」处理，保持兼容。
             with open(_handoff_path(), "w", encoding="utf-8") as f:
-                f.write(os.path.abspath(path))
+                f.write(("EXPORT\n" if export else "OPEN\n")
+                        + os.path.abspath(path))
             win32gui.PostMessage(h, WM_APP_OPEN_FILE, 0, 0)
         except Exception:
             pass
@@ -2804,15 +3349,41 @@ def _forward_to_existing(path):
     except Exception:
         pass
     return True
+
+
+def _check_os_support():
+    """最低 Windows 10 1809（内部版本 17763）。低于此版本给出中文提示后退出。
+
+    正常情况下由 moxiang_launcher.vbs 在启动前拦截（Windows 7 上 Python 根本
+    起不来）；这里再挡一层，覆盖 Windows 8.1 / Windows 10 早期版本直接运行脚本
+    或旧快捷方式的情况。
+    """
     try:
-        win32gui.ShowWindow(h, win32con.SW_RESTORE)
-        win32gui.SetForegroundWindow(h)
+        v = sys.getwindowsversion()
+        major, minor, build = int(v.major), int(v.minor), int(v.build)
+    except Exception:
+        return True
+    if major > 10 or (major == 10 and build >= 17763):
+        return True
+    try:
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            "本程序最低需要 Windows 10 1809（内部版本 17763）或更高版本。\n\n"
+            "当前系统版本：%d.%d（内部版本 %d）。\n\n"
+            "Windows 7、Windows 8、Windows 8.1 以及 Windows 10 的早期版本\n"
+            "缺少本程序运行所需的系统组件，无法启动。\n\n"
+            "请升级到 Windows 10 1809 或 Windows 11 后再打开本程序。"
+            % (major, minor, build),
+            "电子书阅读器 - 系统版本不支持",
+            0x00000000 | 0x00000030)      # MB_OK | MB_ICONWARNING
     except Exception:
         pass
-    return True
+    return False
 
 
 def main():
+    if not _check_os_support():
+        return
     # 主线程初始化为 STA（OleInitialize）。RichEdit 与无障碍（MSAA/UIA）都依赖 COM；
     # 读屏（NVDA/争渡/讲述人）会通过 COM 回调本窗口，必须让消息循环以 STA 方式
     # 处理这些调用，否则会在 input-synchronous 状态触发 0x8001010d 崩溃。
@@ -2826,8 +3397,12 @@ def main():
         if os.path.isfile(_a):
             _argv_path = _a
             break
+    # --export：打开后直接进「导出为」。资源管理器右键的「通过电子书阅读器转换」
+    # 就是用它——单本书直接由阅读器导出成指定格式，不需要转换工坊。
+    _argv_export = any(a.lower() in ("--export", "/export")
+                       for a in sys.argv[1:])
     # 已有实例：转交文件并退出，避免第二个实例抢不到朗读热键
-    if _forward_to_existing(_argv_path):
+    if _forward_to_existing(_argv_path, _argv_export):
         return
     _warmup_modules()
     app = ReaderApp()
@@ -2850,6 +3425,8 @@ def main():
     msg = MSGSTRUCT()
     if _argv_path:
         app.open_document(_argv_path)
+        if _argv_export:
+            _request_export_later(app)
 
     # 标准 STA 消息循环：GetMessageW 在等待期间会自动派发 COM 调用，
     # 无需 CoWaitForMultipleHandles 轮询（轮询反而会造成 input-sync 争用）。
@@ -2881,6 +3458,58 @@ def main():
                 and msg.wParam == win32con.VK_F1):
             win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_HELP_DOC, 0)
             continue
+        # 目录树内的回车/空格跳转、Ctrl+上下切章、Esc 关闭：消息循环层处理。
+        # 不用 SetWindowLongPtr 替换树控件的窗口过程——那样会把系统控件的
+        # 消息处理链打断（TVM_INSERTITEM 全部失败，树永远是空的）。
+        if msg.message == win32con.WM_KEYDOWN:
+            focus = win32gui.GetFocus()
+            if focus and focus == app.hwnds.get(ID.get("toc")):
+                if msg.wParam in (win32con.VK_RETURN, win32con.VK_SPACE):
+                    app._toc_activate()
+                    continue
+                if msg.wParam in (win32con.VK_ESCAPE, win32con.VK_F5):
+                    app._toc_close()
+                    continue
+                if (msg.wParam in (win32con.VK_UP, win32con.VK_DOWN)
+                        and (win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)):
+                    # 仅在目录面板获得焦点时生效，不干扰正文里的 Ctrl+↑/↓
+                    app._toc_step(-1 if msg.wParam == win32con.VK_UP else 1)
+                    continue
+                if msg.wParam == win32con.VK_F4:
+                    app._toc_focus_filter()     # 目录里 F4 进过滤框
+                    continue
+                if win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000:
+                    continue      # 目录里不响应其它 Ctrl 组合（避免误跳）
+            if focus and focus == app.hwnds.get(ID.get("tocfilter")):
+                if msg.wParam in (win32con.VK_DOWN, win32con.VK_RETURN):
+                    # 过滤结果用键盘进入：选中第一条匹配项并朗读
+                    app._toc_focus_tree(first=True)
+                    continue
+                if msg.wParam == win32con.VK_ESCAPE:
+                    app._toc_filter_clear()
+                    continue
+        # 目录里直接打字定位（只认可打印字符；Ctrl 组合产生的控制字符跳过）
+        if msg.message == win32con.WM_CHAR:
+            focus = win32gui.GetFocus()
+            if focus and focus == app.hwnds.get(ID.get("toc")):
+                w = int(msg.wParam)
+                if w >= 0x20 and w != 0x7F:
+                    try:
+                        app._toc_typeahead(chr(w))
+                    except Exception:
+                        _log_exception("toc_typeahead")
+                    continue
+        # F6 回到当前章：焦点与正文同步到正在阅读的章节
+        if (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_F6):
+            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                                 MID_VIEW_TOC_CUR, 0)
+            continue
+        # F5 目录：与「查看 → 目录」同一入口
+        if (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_F5):
+            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_VIEW_TOC, 0)
+            continue
         # F3 查找下一个：工具栏「查找下一个」按钮已退出 Tab 顺序，
         # 其菜单入口（视图 → 查找下一个）与 F3 提供纯键盘访问。
         if (msg.message == win32con.WM_KEYDOWN
@@ -2906,6 +3535,9 @@ def main():
         if not user32.IsDialogMessageW(app.hwnd, ctypes.byref(msg)):
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
+
+
+reader_toc.install(ReaderApp)
 
 
 if __name__ == "__main__":

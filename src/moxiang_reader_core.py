@@ -170,8 +170,18 @@ class RtfBuilder:
         # on_text(纯文本片段)：供阅读器在解析过程中「边识别边读」增量显示。
         # 回调在后台解析线程触发，实现方需自行做线程同步。
         self.on_text = on_text
+        # 已产出的纯文本长度。与 RichEdit 中的字符位置一一对应（RTF 渲染后
+        # 就是这些文本），目录跳转据此把「第几页 / 第几个文件」换算成插入点。
+        self.plain_len = 0
+        self.marks = {}
+
+    def mark(self, name, value):
+        """记下当前插入点对应的「位置标记」（如页号、文件序号）。"""
+        self.marks.setdefault(name, []).append((value, self.plain_len))
 
     def _emit(self, s):
+        if s:
+            self.plain_len += len(s)
         if self.on_text and s:
             try:
                 self.on_text(s)
@@ -363,24 +373,32 @@ def _load_epub(path, builder, meta):
                     if i.get_type() == ebooklib.ITEM_DOCUMENT]
 
         counter = [0]
-        parsed = []
+        has_text = False
+        # 逐个 spine 文件就地渲染，并记下它在正文中的起始字符位置：
+        # EPUB 目录（nav / NCX）是按文件+锚点跳转的，靠这份对照表换算成插入点。
         for it in docs:
+            name = (it.get_name() or "").lstrip("./").lower()
             try:
-                parsed.extend(_split_html(it.get_content(), lookup, counter))
+                parts = _split_html(it.get_content(), lookup, counter)
             except Exception:
                 continue
-        if not parsed or not any(k == "text" and str(v).strip() for k, v in parsed):
+            if not parts:
+                continue
+            builder.mark("spine", name)
+            for kind, val in parts:
+                if kind == "text":
+                    if str(val).strip():
+                        has_text = True
+                    builder.text(val)
+                    meta["chars"] += len(val)
+                else:
+                    n_before = len(builder.parts)
+                    builder.image(val)
+                    if len(builder.parts) > n_before:
+                        meta["images"] += 1
+        if not has_text:
             return False, "EPUB 中没有可读取的正文"
-
-        for kind, val in parsed:
-            if kind == "text":
-                builder.text(val)
-                meta["chars"] += len(val)
-            else:
-                n_before = len(builder.parts)
-                builder.image(val)
-                if len(builder.parts) > n_before:
-                    meta["images"] += 1
+        meta["spine_offsets"] = list(builder.marks.get("spine") or [])
         return True, None
     except Exception as e:
         return False, "EPUB 解析失败：%s" % e
@@ -587,6 +605,137 @@ def pdf_text_is_garbled(text):
     return (sus / float(n) > 0.12) or (han / float(n) < 0.05 and alnum / float(n) > 0.4)
 
 
+# ---------------------------------------------------------------------------
+# PDF 文字层页：文字 + 插图一起按原版面位置输出
+# ---------------------------------------------------------------------------
+_PDF_IMG_MIN_PT = 30.0     # 小于这个尺寸（pt）的多半是项目符号/装饰线/小图标
+
+
+def _pdf_xref_to_bytes(doc, xref):
+    """取出 PDF 里一张图片的原始字节，尽量不重编码（保清晰、体积小）。"""
+    try:
+        info = doc.extract_image(int(xref))
+    except Exception:
+        info = None
+    if info:
+        data = info.get("image")
+        ext = str(info.get("ext") or "").lower()
+        if data:
+            if ext in ("png", "jpeg", "jpg"):
+                return bytes(data)
+            # JPX/BMP/GIF/TIFF 等：转成 PNG，EPUB 与 RichEdit 都认
+            try:
+                from PIL import Image
+                im = Image.open(io.BytesIO(bytes(data)))
+                out = io.BytesIO()
+                if im.mode not in ("RGB", "RGBA", "L"):
+                    im = im.convert("RGB")
+                im.save(out, "PNG")
+                return out.getvalue()
+            except Exception:
+                pass
+    try:
+        import fitz
+        pix = fitz.Pixmap(doc, int(xref))
+        if pix.n - pix.alpha >= 4:      # CMYK 等需要转色彩空间
+            pix = fitz.Pixmap(fitz.csRGB, pix)
+        return pix.tobytes("png")
+    except Exception:
+        return None
+
+
+def _pdf_text_page_images(doc, page):
+    """文字层页上的位图插图：[(bbox, bytes), ...]，过滤装饰图与整页背景。
+
+    此前文字层页只取 get_text()，页面上的插图完全没有进入正文，
+    所以「导出为 EPUB」时图片位置全是空的。这里按 bbox 取回原图，
+    交给 layout_order_lines 与文字一起排序，做到图在原位。
+    """
+    out = []
+    try:
+        infos = page.get_image_info(xrefs=True)
+    except Exception:
+        return out
+    try:
+        pw = float(page.rect.width) or 1.0
+        ph = float(page.rect.height) or 1.0
+    except Exception:
+        return out
+    area = pw * ph
+    cache = {}
+    for info in infos or []:
+        try:
+            x0, y0, x1, y1 = [float(v) for v in info.get("bbox")]
+        except Exception:
+            continue
+        w, h = abs(x1 - x0), abs(y1 - y0)
+        if w < _PDF_IMG_MIN_PT or h < _PDF_IMG_MIN_PT:
+            continue                       # 小图标、项目符号、装饰线
+        if w * h >= area * 0.9:
+            continue                       # 整页背景图：那是扫描件本身，不是插图
+        if h < 60 and (y1 <= ph * 0.08 or y0 >= ph * 0.92):
+            continue                       # 页眉页脚的窄横幅
+        try:
+            xref = int(info.get("xref") or 0)
+        except Exception:
+            xref = 0
+        data = None
+        if xref:
+            if xref in cache:
+                data = cache[xref]
+            else:
+                data = _pdf_xref_to_bytes(doc, xref)
+                cache[xref] = data
+        if data:
+            out.append(((x0, y0, x1, y1), data))
+    return out
+
+
+def _pdf_text_page_elements(doc, page):
+    """文字层页 -> (elements, {key: bytes}, 纯文本)。
+
+    elements 形如 [("text", 文本), ("img", (x0,y0,x1,y1,key)), ...]，
+    与扫描页走同一套 RTF / EPUB 输出路径，插图因此能留在原位置。
+    """
+    items = []
+    try:
+        blocks = page.get_text("blocks")
+    except Exception:
+        blocks = []
+    for blk in blocks:
+        try:
+            if len(blk) >= 7 and int(blk[6]) != 0:
+                continue               # 图片块（默认不输出，稳妥跳过）
+            t = str(blk[4] or "").strip()
+            if not t:
+                continue
+            items.append((blk[0], blk[1], blk[2], blk[3], t))
+        except Exception:
+            continue
+    images = _pdf_text_page_images(doc, page)
+    imgs, deco = {}, []
+    for j, (box, data) in enumerate(images):
+        key = "tp%d" % j
+        imgs[key] = data
+        deco.append(tuple(box) + (key,))
+    if not items and not deco:
+        return [], {}, ""
+    try:
+        tables = core.detect_page_tables(page)
+    except Exception:
+        tables = None
+    try:
+        els = core.layout_order_lines(
+            items, width=page.rect.width, images=deco or None,
+            tables=tables, return_elements=True)
+    except Exception:
+        els = [("text", ln[4]) for ln in sorted(items, key=lambda l: (l[1], l[0]))]
+        els += [("img", d) for d in deco]
+    text = "\n".join(str(e[1]) for e in els
+                     if isinstance(e, (tuple, list)) and e[0] == "text")
+    return els, imgs, text
+
+
 def _load_pdf(path, b, meta, say, font_size,
               repair_garbled=True, ocr_page_limit=0, should_stop=None):
     try:
@@ -686,15 +835,21 @@ def _load_pdf(path, b, meta, say, font_size,
                        "下次打开本书将从断点自动续读。）")
                 break
             if page_kind[i] == "text":
-                t = core.extract_pdf_text_layer(doc, doc[i])
-                b.text(t)
-                meta["chars"] += len(t)
+                b.mark("page", i + 1)
+                els, imgs, t = _pdf_text_page_elements(doc, doc[i])
+                if imgs:
+                    _feed_elements(b, els, imgs, meta)
+                    meta["chars"] += len(t)
+                else:
+                    b.text(t)
+                    meta["chars"] += len(t)
                 say("提取文字层 第 %d/%d 页" % (i + 1, pages), (i + 1) / float(pages))
             else:
                 # 优先使用缓存：该页此前已识别过（关窗口 / Ctrl+Q 保留的进度）
                 if i < cache_done and rdata is not None:
                     recs = rdata.ocr_cache_load_page(cache_dir, i)
                     if recs is not None:
+                        b.mark("page", i + 1)
                         _replay_page(b, recs, meta)
                         cache_restored += 1
                         say("读取缓存 第 %d/%d 页" % (i + 1, pages),
@@ -730,6 +885,7 @@ def _load_pdf(path, b, meta, say, font_size,
                 els = core.layout_order_lines(
                     lines, width=pix.width, images=deco, tables=tables,
                     return_elements=True)
+                b.mark("page", i + 1)
                 _feed_elements(b, els, imgs, meta, recs=recs)
                 ocr_done += 1
                 # 每页识别完成立即落盘：中途退出（关窗口 / Ctrl+Q）也不丢进度
@@ -759,6 +915,7 @@ def _load_pdf(path, b, meta, say, font_size,
                 pass
             if cache_restored and ocr_done == 0 and not stopped and not limited:
                 meta["mode"] += "（全部来自识别缓存）"
+        meta["page_offsets"] = b.marks.get("page") or []
         doc.close()
         say("读取完成，共 %d 页" % pages, 1.0)
         return True

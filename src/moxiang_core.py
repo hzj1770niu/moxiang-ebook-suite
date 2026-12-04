@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.14"
+APP_VERSION = "2.0.16"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1145,7 +1145,9 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
                 result.append(("text", text) if return_elements else text)
         return result
 
-    if len(lines) <= 3:
+    if len(lines) <= 3 and not (return_elements and images):
+        # 少于等于 3 行时走快速路径；但带插图且要保留元素结构时不能走，
+        # 否则「两行图注 + 一张大图」的页面会把图丢掉。
         seq = [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
         return [("text", s) for s in seq] if return_elements else seq
 

@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.3.4"
+APP_VER = "1.4.2"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -36,6 +36,11 @@ DEFAULT_SETTINGS = {
     "restore_position": True,  # 恢复上次阅读位置
     "remember_recent": True,
     "max_recent": 12,
+    # 目录：TXT 分章规则（留空用默认规则）；目录里是否附页码/页码范围
+    "toc_rule": "",
+    "toc_show_pages": False,
+    "toc_expand_levels": 2,    # 打开目录时默认展开几层
+    "auto_check_update": True,  # 启动时自动检查更新，发现新版本弹窗提示
 }
 
 # 注册到「打开方式」的格式（只添加候选，不强行抢默认程序）
@@ -338,20 +343,45 @@ def _install_launcher():
 
     即便用户从开发目录运行本程序点「注册」，关联也应指向已安装的正式版本，
     而不是工作区里的临时脚本。
+
+    顺序很关键：先找阅读器自己的安装目录。历史版本只认「墨香电子书转换工坊」
+    目录，那里面带的是转换工坊打包时附带的**旧版**阅读器脚本，结果右键
+    「打开方式」会用旧版打开电子书（甚至打不开新格式）。
     """
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "墨香电子书转换工坊"
-    py = base / "Python313" / "pythonw.exe"
-    sc = base / "src" / "moxiang_reader.py"
-    if py.exists() and sc.exists():
-        return py, sc
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+    cands = [local / APP_NAME, local / "墨香电子书转换工坊"]
+    here = Path(__file__).resolve().parent.parent
+    if str(here).lower().startswith(str(local).lower()):
+        cands.insert(0, here)
+    for base in cands:
+        py = base / "Python313" / "pythonw.exe"
+        sc = base / "src" / "moxiang_reader.py"
+        if py.exists() and sc.exists():
+            return py, sc
     return None, None
 
 
+def _wscript_path():
+    """系统自带的 wscript.exe（启动器宿主，任何 Windows 版本都有）。"""
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return str(Path(root) / "System32" / "wscript.exe")
+
+
 def _launcher_command():
-    """构造「打开方式」实际执行的命令行（含 "%1" 占位符）。"""
+    """构造「打开方式」实际执行的命令行（含 "%1" 占位符）。
+
+    优先经 moxiang_launcher.vbs 启动：它会在 Windows 7/8/8.1 等不支持的系统上
+    先给出中文提示再退出，而不是让 pythonw 弹「缺少 DLL」的系统错误。
+    """
     py, sc = _install_launcher()
     if py:
+        vbs = sc.parent / "moxiang_launcher.vbs"
+        if vbs.exists():
+            return '"%s" "%s" "%%1"' % (_wscript_path(), vbs)
         return '"%s" "%s" "%%1"' % (py, sc)
+    dev_vbs = SCRIPT_PATH.parent / "moxiang_launcher.vbs"
+    if dev_vbs.exists():
+        return '"%s" "%s" "%%1"' % (_wscript_path(), dev_vbs)
     exe = Path(sys.executable).resolve()
     pw = exe.parent / "pythonw.exe"
     if pw.exists():
@@ -451,6 +481,77 @@ def _delete_key_tree(root, sub):
         winreg.DeleteKey(root, sub)
     except OSError:
         pass
+
+
+# ---------------- 资源管理器右键菜单样式 ----------------
+# Windows 11 的新式右键菜单只显示系统认可的新式菜单项，第三方软件（WinRAR、
+# 7-Zip 也一样）注册的传统动词全部收进「显示更多选项」，右键后还要多按一次
+# 才能看到。把下面两个 CLSID 指到空组件，资源管理器加载失败就会回退到
+# Windows 10 那种完整菜单，第三方动词直接可见。只写 HKCU，随时可撤销。
+CLASSIC_MENU_CLSIDS = (
+    r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}",
+    r"Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}",
+)
+
+
+def classic_menu_enabled():
+    """当前是否处于「经典（完整）右键菜单」状态。"""
+    import winreg
+    for path in CLASSIC_MENU_CLSIDS:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                path + r"\InprocServer32") as k:
+                if winreg.QueryValueEx(k, "")[0] == "":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def set_classic_menu(on):
+    """开启/关闭经典右键菜单。返回 (是否成功, 说明文字)。"""
+    try:
+        import winreg
+        import ctypes
+        for path in CLASSIC_MENU_CLSIDS:
+            if on:
+                with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,
+                                        path + r"\InprocServer32", 0,
+                                        winreg.KEY_WRITE) as k:
+                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "")
+            else:
+                _delete_key_tree(winreg.HKEY_CURRENT_USER, path)
+        try:
+            ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+        except Exception:
+            pass
+        return True, ("已开启：右键菜单将直接显示全部项目。" if on
+                      else "已关闭：恢复 Windows 11 新式右键菜单。")
+    except Exception as e:
+        return False, "设置失败：%s" % e
+
+
+def restart_explorer():
+    """重启资源管理器让菜单样式生效。返回 (是否成功, 说明)。"""
+    import subprocess
+    try:
+        subprocess.run(["taskkill", "/f", "/im", "explorer.exe"],
+                       capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        time.sleep(1.2)
+        subprocess.Popen(["explorer.exe"],
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for _ in range(40):
+            time.sleep(0.25)
+            out = subprocess.run(
+                ["tasklist", "/fi", "imagename eq explorer.exe"],
+                capture_output=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            if out and b"explorer.exe" in out.lower():
+                return True, "资源管理器已重启。"
+        return False, "资源管理器没有自动重启，请按 Ctrl+Shift+Esc 打开任务管理器，运行新任务 explorer.exe。"
+    except Exception as e:
+        return False, "重启资源管理器失败：%s" % e
 
 
 def assoc_status():

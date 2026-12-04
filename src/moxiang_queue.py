@@ -51,6 +51,7 @@ DEFAULT_SETTINGS = {
     "speech": True,
     "font_scale": 1.0,
     "recursive": True,
+    "auto_check_update": True,   # 启动时自动检查更新
 }
 
 

@@ -3,7 +3,7 @@
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.3.4"
+#define MyAppVersion "1.4.2"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 
@@ -26,7 +26,7 @@ UninstallDisplayIcon={app}\src\ebook_reader.ico
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
-MinVersion=10.0
+MinVersion=10.0.17763
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=commandline
 CloseApplications=no
@@ -44,9 +44,9 @@ Name: "defaultassoc"; Description: "设为所有支持格式的默认打开程�
 [Files]
 ; 许可界面语音简介：必须放在 [Files] 最前面并禁用压缩，保证许可页立即发声
 Source: "D:\墨香电子书转换工坊工作区\installer\reader_intro.wav"; Flags: dontcopy nocompression
-Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Excludes: "Doc\*"
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*"; DestDir: "{app}\rapidocr_v6"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*"; DestDir: "{app}\rapidocr_v6"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_软件简介_录音稿.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -63,7 +63,9 @@ Type: files; Name: "{group}\墨香电子书阅读器.lnk"
 Type: dirifempty; Name: "{group}"
 
 [Run]
-Filename: "{app}\Python313\pythonw.exe"; Parameters: """{app}\src\moxiang_reader.py"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
+; 通过启动器运行：它先检查系统版本（低于 Windows 10 1809 给出中文提示并退出），
+; 再拉起 pythonw；直接指向 pythonw 在老系统上只会弹系统的 DLL 缺失错误。
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_launcher.vbs"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
 
 [Code]
 procedure RegisterAssocs; forward;
@@ -92,8 +94,8 @@ var
   Target, Params, WorkDir, IconPath: String;
 begin
   if CurStep <> ssPostInstall then Exit;
-  Target := ExpandConstant('{app}\Python313\pythonw.exe');
-  Params := '"' + ExpandConstant('{app}\src\moxiang_reader.py') + '"';
+  Target := ExpandConstant('{sys}\wscript.exe');
+  Params := '"' + ExpandConstant('{app}\src\moxiang_launcher.vbs') + '"';
   WorkDir := ExpandConstant('{app}\src');
   IconPath := ExpandConstant('{app}\src\ebook_reader.ico');
   CreateShortcutSafe(ExpandConstant('{group}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
@@ -112,6 +114,7 @@ end;
   右键动词，默认关联则恢复安装前的原值，不留下垃圾。 }
 const
   AssocProgID = 'MoxiangReader.Assoc';
+  AssocRoot = 'Software\Classes\SystemFileAssociations\';
 
 var
   AssocVerbs: array[0..1] of String;
@@ -141,14 +144,19 @@ procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1, dwItem2: 
 
 function ReaderCommand: String;
 begin
-  Result := '"' + ExpandConstant('{app}\Python313\pythonw.exe') + '" "' +
-            ExpandConstant('{app}\src\moxiang_reader.py') + '" "%1"';
+  { 一律经启动器：它在老系统上给出中文「最低要求 Windows 10 1809」提示后退出，
+    不会出现系统级的 DLL 缺失错误。 }
+  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_launcher.vbs') + '" "%1"';
 end;
 
 function ConverterCommand: String;
 begin
-  Result := '"' + ExpandConstant('{app}\Python313\pythonw.exe') + '" "' +
-            ExpandConstant('{app}\src\moxiang_gui_native.py') + '" "%1"';
+  { 单本书的「转换」直接用阅读器自己的「导出为」完成（选格式 → 保存），
+    不依赖转换工坊：工坊只负责批量，装在别的地方，没装工坊的电脑点这一项
+    也必须能用。--export 让阅读器打开书后直接弹出「导出为」对话框。 }
+  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_launcher.vbs') + '" --export "%1"';
 end;
 
 procedure RefreshAssocs;
@@ -175,14 +183,23 @@ begin
   begin
     for J := 0 to High(AssocVerbs) do
     begin
-      RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J],
+      { 动词必须写在 SystemFileAssociations\.扩展名\shell 下。
+        Windows 11 24H2 起，资源管理器不再读取「Software\Classes\.扩展名\shell」
+        里第三方注册的动词（实测写了也不显示，连经典菜单都不出现），
+        只认 SystemFileAssociations 与 *；WinRAR、7-Zip 能显示也是因为写在
+        这两处。SystemFileAssociations 从 Vista 起就支持，Win10 同样有效。 }
+      RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J],
         '', AssocLabels[J]);
       if J = 0 then
-        RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+        RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
           '', ReaderCommand)
       else
-        RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+        RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
           '', ConverterCommand);
+      { 旧版本把动词写在 .扩展名\shell 下，新版资源管理器已忽略；
+        升级时清掉，避免在仍认旧位置的系统上出现两份。 }
+      RegDeleteKeyIncludingSubkeys(HKCU,
+        'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J]);
     end;
     { 默认打开程序：先备份原值，卸载时还原 }
     if WizardIsTaskSelected('defaultassoc') then
@@ -209,8 +226,12 @@ begin
   begin
     Ext := AssocExts[I];
     for J := 0 to High(AssocVerbs) do
+    begin
+      RegDeleteKeyIncludingSubkeys(HKCU, AssocRoot + Ext + '\shell\' + AssocVerbs[J]);
+      { 旧版本注册位置，一并清理 }
       RegDeleteKeyIncludingSubkeys(HKCU,
         'Software\Classes\' + Ext + '\shell\' + AssocVerbs[J]);
+    end;
     Old := '';
     if RegQueryStringValue(HKCU, Base + '\Backup', Copy(Ext, 2, 999), Old) then
     begin

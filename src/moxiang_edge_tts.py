@@ -632,7 +632,7 @@ _POOL_LOCK = threading.Lock()
 # 三条：一条正在合成、一条留给「切库/切语速」立即使用、一条备用。
 # 旧值 2 条时，切换瞬间旧任务还占着唯一的热连接，新任务只能现连（约
 # 1.4 秒），这就是「按了切换键要等两秒才出声」的真正原因。
-_POOL_MAX = 3
+_POOL_MAX = 6
 _POOL_TTL = 120.0          # 摸过的连接最多闲置两分钟；服务端先断也没关系，会重连
 _PREFETCHING = [0]
 
@@ -694,19 +694,24 @@ def _put_conn(ws):
     prewarm()
 
 
-def prewarm():
+def prewarm(want=None):
     """后台把连接池补满（不阻塞调用方，重复调用无副作用）。
 
-    只在成功补上一条后继续补下一条；失败（断网、服务异常）就停下，等
-    下一次真正用完连接时再触发，避免离线时无休止重连。
+    连接是「一次握手约 1.4 秒」的重资源，池空时才去握手，用户听到的就是
+    切库前那一段停顿。这里一次就把缺的几条**并行**补齐（旧实现逐条递归，
+    补满 6 条要八九秒，连续切库仍然会撞上空池）。断网时每条都失败即自然
+    停下，不会无休止重连。
     """
     with _POOL_LOCK:
         need = _POOL_MAX - len(_POOL) - _PREFETCHING[0]
+        if want is not None:
+            need = min(need, max(0, int(want)))
         if need <= 0:
             return
-        _PREFETCHING[0] += 1
+        _PREFETCHING[0] += need
 
     def work():
+        ws = None
         try:
             ws = _open_conn()
         except Exception:
@@ -720,16 +725,14 @@ def prewarm():
             if len(_POOL) < _POOL_MAX:
                 ws.idle_at = time.time()
                 _POOL.append(ws)
-                ws = None
-        if ws is not None:
-            try:
-                ws.close()
-            except Exception:
-                pass
-            return
-        prewarm()          # 继续补下一条，直到池满
+                return
+        try:
+            ws.close()
+        except Exception:
+            pass
 
-    threading.Thread(target=work, daemon=True).start()
+    for _ in range(need):
+        threading.Thread(target=work, daemon=True).start()
 
 
 def _synth_on(ws, text, voice, rate_pct):

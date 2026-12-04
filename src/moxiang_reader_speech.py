@@ -165,9 +165,14 @@ def cloud_voices():
 
 
 def all_voices():
-    """全部语音库：在线优先，其次系统新版（OneCore），同名库只留一个。"""
-    raw = (edge_voices() + cloud_voices() + winrt_voices()
-           + sapi_voices() + zdsr_voices())
+    """全部语音库：在线优先，其次系统新版（OneCore），同名库只留一个。
+
+    不再提供「争渡读屏当前语音」条目：那条只是把文字转交给争渡的独立
+    通道，实际音色取决于争渡里给通道选了什么库（很可能并不是列表里
+    显示的那个声音），列出来会误导用户。要听争渡的语音，在争渡里选库
+    后用系统语音或在线语音即可，本程序不冒充。
+    """
+    raw = (edge_voices() + cloud_voices() + winrt_voices() + sapi_voices())
     out, seen = [], set()
     for v in raw:
         key = v.pop("_key", "") or _core_token(v.get("name")).lower()
@@ -367,24 +372,8 @@ class ZdsrEngine:
 _ZDSR = ZdsrEngine()
 
 
-def zdsr_voices():
-    """争渡接口存在时提供一个语音库条目（名称如实标明是「争渡当前语音」）。
-
-    旧名称写作「微软自然语音（争渡读屏）」，但实际发出什么音色完全取决于
-    用户在争渡里给这个通道选的库——可能根本不是微软语音。名字与实际声音
-    对不上，还和上面 8 个真正的微软在线语音撞名，看起来像重复库。改为
-    如实描述，去重键也单独设置，不再和微软语音混淆。
-    """
-    if not _zdsr_dll_path():
-        return []
-    return [{"id": "zdsr:1", "kind": "zdsr",
-             "name": "争渡读屏当前语音（音色随读屏设置）",
-             "_key": "zdsr-channel"}]
-
-
-
 def _preferred_sapi_id():
-    """争渡不可用时兜底：优先挑中文 SAPI 语音，避免念出英文库。"""
+    """在线/新版语音不可用时兜底：优先挑中文 SAPI 语音，避免念出英文库。"""
     for item in sapi_voices():
         n = item.get("name", "")
         if any(k in n for k in ("Huihui", "Chinese", "中文", "Yaoyao",
@@ -484,12 +473,26 @@ class SpeechEngine:
         # 时用它从当前位置续读，而不是回到正文开头重读标题。
         self._job_text = ""
         self._job_offset = 0
+        # 本次任务的正文起点在 _job_text 里的下标。切换语音库/语速时
+        # _job_text = 「提示语 + 剩余正文」，正文从 len(提示语) 开始；
+        # 没有它时任务刚启动（还没播完第一段）算出的当前位置是 0，
+        # 下一次切换就会把整段（含上一条提示语）当成剩余正文再念一遍，
+        # 连按加快键听到的便是「语速 35。」「语速 30。」「语速 25。」
+        # 一路往回退——即用户说的「语速反弹、往下减」。
+        self._job_resume = 0
         self._job_active = False
         self._job_seq = None
         self._job_seg_len = 0
         self._job_seg_dur = 0.0
         self._job_seg_start = time.time()
         self._job_lock = threading.Lock()
+        # SAPI 只有一个 SpVoice 实例：新旧任务的异步朗读必须串行，
+        # 否则旧任务收尾时的清空会误打断刚启动的新语速句子。
+        self._sapi_lock = threading.Lock()
+        # 交接式切换：_cut_gen 之前的任务一旦开始新一段就停。新任务在
+        # 「首段马上要出声」时把自己的代号写进来，旧语音正好在这一刻让位，
+        # 中间不留静音空档（见 _start_job 的 handover 说明）。
+        self._cut_gen = 0
 
     # ---------- SAPI ----------
     def _speak_sapi(self, text, voice_id, rate_level, gen):
@@ -518,24 +521,45 @@ class SpeechEngine:
             v.Rate = rate_to_sapi(rate_level)
         except Exception:
             pass
-        self.stop_flag.clear()
-        # SVSFDefault=0 同步朗读；分句压到 25 字，切换时最多等这一小句
-        # 念完（约 1 秒）。每句开始前记录全文偏移与本句起点，供参数
-        # 热切换时从「当前句」继续，而不是回到正文开头重读标题。
-        off = 0
+        # 接管 SpVoice：先清空上一个任务残留在队列里的语音。旧实现用同步
+        # Speak 且不能中断，连按加速键时每一档都留下半句慢速语音在队列里，
+        # 听到的声音要好几秒才追上当前档位，主观上就是「语速反弹、往下减」。
+        # 清空只由**最新任务**做（旧任务退出时不清），否则会误打断刚启动的
+        # 新语速句子。
+        with self._sapi_lock:
+            try:
+                v.Speak("", 2)          # SVSFPurgeBeforeSpeak
+            except Exception:
+                pass
+        # 分句压到 25 字，异步朗读 + 40 毫秒轮询：被新任务取代时能立刻
+        # 收手，不再把当前这句慢速念完。
+        off = self._job_resume
         for seg in _split_fast(text, 25, 12):
-            if gen != self._gen or self.stop_flag.is_set():
+            if gen != self._gen:
                 break
             with self._job_lock:
+                if gen != self._gen:
+                    break
                 self._job_offset = off
                 self._job_seg_len = len(seg)
                 self._job_seg_dur = len(seg) / 5.0
                 self._job_seg_start = time.time()
             off += len(seg)
-            try:
-                v.Speak(seg, 0)
-            except Exception:
-                break
+            with self._sapi_lock:
+                if gen != self._gen:
+                    break
+                try:
+                    v.Speak(seg, 1)     # SVSFlagsAsync
+                except Exception:
+                    break
+            while True:
+                if gen != self._gen:
+                    break
+                try:
+                    if v.WaitUntilDone(40):
+                        break
+                except Exception:
+                    break
         if inited:
             try:
                 import pythoncom
@@ -573,6 +597,8 @@ class SpeechEngine:
         pct = rate_to_pct(rate_level)
         self.stop_flag.clear()
         segs = _split_fast(text, 200, getattr(self, "_first_seg", 40))
+        # 正文起点：text 可能以「提示语」开头（切库/调速），段偏移要加上它。
+        base = self._job_resume
         offsets = []
         acc = 0
         for seg in segs:
@@ -606,19 +632,32 @@ class SpeechEngine:
                     return False
                 break
             with self._job_lock:
-                self._job_offset = offsets[idx]
+                if not self._alive(gen):
+                    return True
+                self._job_offset = base + offsets[idx]
                 self._job_seg_len = len(segs[idx])
                 self._job_seg_dur = 0.0
                 self._job_seg_start = time.time()
 
             def on_start(length_ms, idx=idx):
+                if not self._alive(gen):
+                    return
                 with self._job_lock:
-                    self._job_seg_dur = max(0.2, length_ms / 1000.0)
-                    self._job_seg_start = time.time()
+                    if gen == self._gen:
+                        self._job_seg_dur = max(0.2, length_ms / 1000.0)
+                        self._job_seg_start = time.time()
 
+            # 新语音的首段已经合成好、马上要出声：这一刻才让旧语音让位。
+            # 之前的 0.5~2 秒静音空档就此消失，听起来是「旧句尾 → 新声音」
+            # 直接接上。若新语音迟迟出不来（断网/失败），旧声音最多再撑
+            # 3 秒就停，不会两条声音叠着念。
+            if gen > self._cut_gen:
+                self._cut_gen = gen
+            hard_deadline = time.time() + 3.0
             ok = _edge.play_with_mci(
                 item[1], on_start=on_start,
-                should_stop=lambda: gen != self._gen or self.stop_flag.is_set())
+                should_stop=lambda: gen < self._cut_gen or (
+                    gen != self._gen and time.time() > hard_deadline))
             if not ok:
                 if gen != self._gen or self.stop_flag.is_set():
                     return True
@@ -641,6 +680,8 @@ class SpeechEngine:
             return False
         self.stop_flag.clear()
         segs = _split_fast(text, 200, getattr(self, "_first_seg", 40))
+        # 正文起点：text 可能以「提示语」开头（切库/调速），段偏移要加上它。
+        base = self._job_resume
         offsets = []
         acc = 0
         for seg in segs:
@@ -674,19 +715,29 @@ class SpeechEngine:
                     return False
                 break
             with self._job_lock:
-                self._job_offset = offsets[idx]
+                if not self._alive(gen):
+                    return True
+                self._job_offset = base + offsets[idx]
                 self._job_seg_len = len(segs[idx])
                 self._job_seg_dur = 0.0
                 self._job_seg_start = time.time()
 
             def on_start(length_ms):
+                if not self._alive(gen):
+                    return
                 with self._job_lock:
-                    self._job_seg_dur = max(0.2, length_ms / 1000.0)
-                    self._job_seg_start = time.time()
+                    if gen == self._gen:
+                        self._job_seg_dur = max(0.2, length_ms / 1000.0)
+                        self._job_seg_start = time.time()
 
+            # 同微软在线语音：新首段就绪的那一刻才让旧语音让位。
+            if gen > self._cut_gen:
+                self._cut_gen = gen
+            hard_deadline = time.time() + 3.0
             ok = _edge.play_with_mci(
                 item[1], on_start=on_start,
-                should_stop=lambda: gen != self._gen or self.stop_flag.is_set())
+                should_stop=lambda: gen < self._cut_gen or (
+                    gen != self._gen and time.time() > hard_deadline))
             if not ok:
                 if gen != self._gen or self.stop_flag.is_set():
                     return True
@@ -722,11 +773,13 @@ class SpeechEngine:
                     synth.voice = v
                     break
         self.stop_flag.clear()
-        off = 0
+        off = self._job_resume
         for seg in _split_fast(text, 200, 80):
             if gen != self._gen or self.stop_flag.is_set():
                 break
             with self._job_lock:
+                if gen != self._gen:
+                    break
                 self._job_offset = off
                 self._job_seg_len = len(seg)
                 self._job_seg_dur = 0.0
@@ -761,6 +814,8 @@ class SpeechEngine:
             limit = dur if dur > 0.2 else est
             seg_start = time.time()
             with self._job_lock:
+                if gen != self._gen:
+                    break
                 self._job_seg_dur = max(0.1, limit)
                 self._job_seg_start = seg_start
             deadline = seg_start + max(120.0, (limit or 5) * 2 + 10)
@@ -795,16 +850,41 @@ class SpeechEngine:
             self.player = None
 
     # ---------- 调度 ----------
-    def _start_job(self, text, voice, rate_level, seq=None, first_seg=40):
+    def _start_job(self, text, voice, rate_level, seq=None, first_seg=40,
+                   resume=0, handover=False):
         """启动一次朗读任务，并记录全文与进度供参数热切换续读。
 
         first_seg：第一段的最大字数。首段越短越早出声（在线合成耗时随字数
         近似线性）。正常朗读用 40 字（一整句，衔接自然）；切库/调速时用
-        16 字，因为首段里还塞着「云希。」「语速 100。」这种提示，短一点
+        8 字，因为首段里还塞着「云希。」「语速 100。」这种提示，短一点
         才能做到「按下键就出声」。
+
+        resume：正文在 text 里的起始下标。切库/调速时 text 由「提示语 +
+        剩余正文」拼成，必须把正文起点记下来，否则任务刚启动、还没来得及
+        播放第一段时，_current_pos() 会算成 0，下一次切换就把提示语连同
+        正文重新念一遍（连按加速键听到语速往回退的根因）。
+
+        handover：交接式切换。旧任务是「先停掉声音、再等新语音合成」，
+        中间有一段 0.5~2 秒的纯静音，听起来就是「停顿很久才切过去」。
+        交接式反着来：旧语音继续响着，等新语音的第一段合成好、马上就要
+        出声的那一刻才切掉旧的（见 _cut_gen），用户听不到静音空档。
         """
         self._first_seg = max(8, int(first_seg or 40))
-        self.stop()
+        # 语音库列表尚未加载时主程序会传空 dict；必须回退到 SAPI 默认语音，
+        # 否则 kind=None 会误落进 WinRT 分支，而 WinRT 不可用时完全不发声。
+        kind = ((voice.get("kind") or "sapi")
+                if isinstance(voice, dict) else "sapi")
+        vid = voice.get("id", "") if isinstance(voice, dict) else ""
+        self.current_kind = kind
+        # 系统语音（SAPI/WinRT）切换本来就在 0.1~0.3 秒内，且共用同一个
+        # 合成设备，交接反而会叠音；只有在线语音（MCI 播放）做交接。
+        if not (handover and kind in ("edge", "cloud")):
+            self.stop()
+        self.stop_flag.clear()
+        # 取任务代号必须放在 stop() 之后：stop() 自己会把代号加一（让旧任务
+        # 的 finish 失效），早取一步的话新任务拿到的是「已被作废」的代号，
+        # 于是每段开头的 gen 校验立刻判定过期——系统语音会一声不响地
+        # 直接退出（只听得到清空队列的那一下），表现为「选了慧慧却没有声音」。
         with self._gen_lock:
             self._gen += 1
             gen = self._gen
@@ -812,16 +892,11 @@ class SpeechEngine:
             self._job_text = text
             self._job_seq = seq
             self._job_offset = 0
+            self._job_resume = max(0, min(int(resume or 0), len(text)))
             self._job_seg_len = 0
             self._job_seg_dur = 0.0
             self._job_seg_start = time.time()
             self._job_active = True
-        # 语音库列表尚未加载时主程序会传空 dict；必须回退到 SAPI 默认语音，
-        # 否则 kind=None 会误落进 WinRT 分支，而 WinRT 不可用时完全不发声。
-        kind = ((voice.get("kind") or "sapi")
-                if isinstance(voice, dict) else "sapi")
-        vid = voice.get("id", "") if isinstance(voice, dict) else ""
-        self.current_kind = kind
 
         def finish():
             # 朗读自然结束时回报主程序，让 speaking 状态复位。
@@ -832,24 +907,6 @@ class SpeechEngine:
                     self._job_active = False
                 emit({"event": "done", "seq": seq})
 
-        if kind == "zdsr":
-            def zdsr_runner():
-                try:
-                    ok = _ZDSR.ensure() and self._speak_zdsr(text, rate_level, gen)
-                    if not ok and gen == self._gen:
-                        # 争渡没启动时不能静默：播报一句系统语音，让用户知道
-                        # 现在听到的不是微软自然语音，同时在状态栏说明原因。
-                        emit({"event": "notice",
-                              "message": "%s，本次改用系统语音朗读。"
-                                         % _ZDSR.message})
-                        self._speak_sapi(text, _preferred_sapi_id(),
-                                         rate_level, gen)
-                finally:
-                    finish()
-            t = threading.Thread(target=zdsr_runner, daemon=True)
-            t.start()
-            self._thread = t
-            return
         if kind == "edge":
             def edge_runner():
                 try:
@@ -924,6 +981,13 @@ class SpeechEngine:
     def speak(self, text, voice, rate_level, seq=None):
         self._start_job(text, voice, rate_level, seq)
 
+    def _alive(self, gen):
+        """本任务是否仍是「最新任务」。切库/调速连按时，旧任务必须在
+        写进度、播下一段之前用这个判定让位，否则旧任务算出来的字符位置
+        会盖掉新任务的，下一次切换就从更早的地方续读——用户听到提示语
+        数字往回退（语速「反弹」）。"""
+        return gen == self._gen and not self.stop_flag.is_set()
+
     def _current_pos(self):
         """估算「当前正读到全文的第几个字」。
 
@@ -942,7 +1006,10 @@ class SpeechEngine:
         if dur > 0.1 and seg_len:
             elapsed = max(0.0, time.time() - start)
             off += int(seg_len * min(1.0, elapsed / dur))
-        return max(0, min(off, len(text)))
+            return max(0, min(off, len(text)))
+        # 本段还没开始出声（合成中 / 刚切过来）：当前位置就是正文起点，
+        # 不能返回 0——否则连按切换键会把提示语当成正文反复重念。
+        return max(0, min(self._job_resume, len(text)))
 
     def retune(self, voice, rate_level, prefix=""):
         """切换语音库/语速：从当前位置用新参数续读，可选先念一句提示。
@@ -957,6 +1024,13 @@ class SpeechEngine:
             if not self._job_active or not self._job_text:
                 return 0
             seq = self._job_seq
+        # 用户按下切库键后往往一两秒内还要再切：立刻把在线语音的连接池
+        # 补满，别等下一次切换时才发现池空（池空就要重新握手 1.4 秒）。
+        if _edge is not None:
+            try:
+                _edge.prewarm()
+            except Exception:
+                pass
         pos = self._current_pos()
         with self._job_lock:
             text = self._job_text
@@ -965,7 +1039,10 @@ class SpeechEngine:
         if not rest.strip() and not prefix:
             return 0
         new_text = (prefix + rest) if prefix else rest
-        self._start_job(new_text, voice, rate_level, seq, first_seg=16)
+        # 正文起点 = 提示语长度：连按时下一次从这里继续，提示语不会被
+        # 当成正文再念一遍（语速「反弹」的直接原因）。
+        self._start_job(new_text, voice, rate_level, seq, first_seg=8,
+                        resume=len(prefix) if prefix else 0, handover=True)
         return pos
 
     def stop(self):
@@ -974,6 +1051,8 @@ class SpeechEngine:
         # done（done 表示「自然读完」），否则主程序会误以为朗读结束。
         with self._gen_lock:
             self._gen += 1
+            # 让正在播的那一段也立刻让位（交接机制里旧任务只认 _cut_gen）
+            self._cut_gen = self._gen
         with self._job_lock:
             self._job_active = False
         if self.player is not None:
