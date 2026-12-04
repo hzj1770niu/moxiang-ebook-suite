@@ -141,6 +141,7 @@ def rich_set_sel(hwnd, start, end):
 # WM_APP+1 已用于语音库列表刷新，这里用 +2
 WM_APP_FOCUS_BODY = win32con.WM_APP + 2
 WM_APP_SPEECH_NOTICE = win32con.WM_APP + 3   # 朗读服务提示回主线程写状态栏
+WM_APP_OPEN_FILE = win32con.WM_APP + 4       # 另一个实例转交「打开这本书」
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -278,6 +279,7 @@ MID_SPEECH_RATEUP  = 5061   # 语速加快
 MID_SPEECH_RATEDN  = 5062   # 语速减慢
 MID_SPEECH_VOICEN  = 5063   # 下一个语音库
 MID_SPEECH_VOICEP  = 5064   # 上一个语音库
+MID_SPEECH_RELOAD  = 5071   # 重新扫描语音库（装/删语音包后不用重启）
 MID_SPEECH_VOICE_BASE = 5300  # 5300..5399 语音库动态列表
 MID_RECENT_BASE    = 5100   # 5100..5119 最近打开
 MID_BOOKMARK_BASE  = 5200   # 5200..5219 书签快捷跳转
@@ -964,6 +966,8 @@ class ReaderApp:
                      mark + v.get("name", "语音"))
         else:
             item(pm, 0, "（未检测到语音库）", grayed=True)
+        sep(pm)
+        item(pm, MID_SPEECH_RELOAD, "重新扫描语音库(&S)")
         submenu(m, pm, "朗读(&P)")
 
         # 书签(&K)
@@ -1021,8 +1025,17 @@ class ReaderApp:
 
     # ---------------- 全局朗读热键 ----------------
     def _register_speech_hotkeys(self):
-        """注册全局热键（后台也可用）；重复或被占用的键记录并提示。"""
+        """注册全局热键（后台也可用）；失败的在窗口内兜底，保证按键始终有效。"""
+        self._unregister_speech_hotkeys()
         self._hotkey_ids = {}
+        # 窗口内兜底表：(Ctrl/Shift/Alt 状态, 虚拟键) -> 命令。
+        # 只在「全局热键注册失败」时才登记。以前把 Ctrl+P 无条件登记进
+        # 这张表，而 RegisterHotKey 成功时 Ctrl+P 的 WM_KEYDOWN 仍然会
+        # 到达前台窗口 —— 一次按键被处理两遍，朗读刚打开就被第二次关掉，
+        # 表现就是「按 Ctrl+P 没反应，点菜单才正常」。
+        # 其余组合同样只在注册失败时登记，避免抢走 RichEdit 的
+        # Ctrl+Shift+方向键选择文本功能。
+        self._key_fallback = {}
         failed = []
         seen = {}
         for i, action in enumerate(DEFAULT_SPEECH_HOTKEYS):
@@ -1044,11 +1057,47 @@ class ReaderApp:
                 self._hotkey_ids[hid] = action
                 seen[(mods, vk)] = action
             else:
+                # 被其它程序（或另一个本程序实例）占用：本窗口聚焦时仍然可用
+                fallback_mods = mods & (MOD_ALT | MOD_CONTROL | MOD_SHIFT)
+                self._key_fallback[(fallback_mods, vk)] = _SPEECH_CIDS[action]
                 failed.append("%s（%s 已被其它程序占用）" % (label, spec))
         self._hotkey_failed = failed
+        if failed:
+            # 常见原因是刚退出的实例还没被系统回收、或其它程序的全局热键
+            # 暂时占着。6 秒后重试，最多 6 次；期间 Ctrl+P 在窗口内仍可用。
+            if getattr(self, "_hotkey_retries", 0) < 6:
+                self._hotkey_retries = getattr(self, "_hotkey_retries", 0) + 1
+                try:
+                    ctypes.windll.user32.SetTimer(self.hwnd, 3, 6000, None)
+                except Exception:
+                    pass
+            if not getattr(self, "_hotkey_warned", False):
+                self._hotkey_warned = True
+                self._status("朗读快捷键暂时不可用：%s。已在窗口内保留 Ctrl+P。"
+                             % "；".join(failed))
+        else:
+            self._hotkey_retries = 0
+            if getattr(self, "_hotkey_warned", False):
+                self._hotkey_warned = False
+                self._status("朗读快捷键已恢复：Ctrl+P 朗读/停止等全部可用。")
+
+    def _dispatch_hotkey(self, cid):
+        """执行朗读快捷键命令，并对同一命令做 120ms 去重。
+
+        全局热键（WM_HOTKEY）与窗口内兜底（WM_KEYDOWN）在部分环境下会
+        对同一次按键各触发一次；朗读是「切换」语义，连触发两次等于没按。
+        这里以时间为闸门，保证一次物理按键只产生一次效果。
+        """
+        now = time.time()
+        last = getattr(self, "_hotkey_last", {})
+        if now - last.get(cid, 0.0) < 0.12:
+            return
+        last[cid] = now
+        self._hotkey_last = last
+        self._on_menu(cid)
 
     def _unregister_speech_hotkeys(self):
-        for hid in list(self._hotkey_ids):
+        for hid in list(getattr(self, "_hotkey_ids", {})):
             try:
                 ctypes.windll.user32.UnregisterHotKey(self.hwnd, hid)
             except Exception:
@@ -1080,11 +1129,28 @@ class ReaderApp:
                 if (wparam & 0xFFFF) != 0:
                     win32gui.PostMessage(hwnd, WM_APP_FOCUS_BODY, 0, 0)
                 return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+            if msg == WM_APP_OPEN_FILE:
+                # 另一个实例转交过来的书：读走临时文件并打开，随后删掉。
+                try:
+                    hp = _handoff_path()
+                    path = ""
+                    if os.path.isfile(hp):
+                        with open(hp, "r", encoding="utf-8") as f:
+                            path = f.read().strip()
+                        try:
+                            os.unlink(hp)
+                        except Exception:
+                            pass
+                    if path and os.path.isfile(path):
+                        self.open_document(path)
+                except Exception:
+                    _log_exception("open_from_other_instance")
+                return 0
             if msg == WM_HOTKEY:
                 action = self._hotkey_ids.get(wparam)
                 cid = _SPEECH_CIDS.get(action)
                 if cid:
-                    self._on_menu(cid)
+                    self._dispatch_hotkey(cid)
                 return 0
             if msg == win32con.WM_COMMAND:
                 cid = win32api.LOWORD(wparam)
@@ -1098,7 +1164,21 @@ class ReaderApp:
                     self._on_command(cid, code, lparam)
                 return 0
             if msg == win32con.WM_TIMER:
-                self._poll_pending()
+                if wparam == 2:      # 延迟合并的菜单刷新
+                    ctypes.windll.user32.KillTimer(hwnd, 2)
+                    self._menu_refresh_queued = False
+                    try:
+                        self._build_menu()
+                    except Exception:
+                        _log_exception("menu_refresh_timer")
+                elif wparam == 3:    # 朗读热键被占用时定时重试注册
+                    ctypes.windll.user32.KillTimer(hwnd, 3)
+                    try:
+                        self._register_speech_hotkeys()
+                    except Exception:
+                        _log_exception("hotkey_retry")
+                else:
+                    self._poll_pending()
                 return 0
             # WM_SYSKEYDOWN / F10 的菜单激活与助记符完全交给系统默认处理
             # （DefWindowProc + 菜单栏），这里不再拦截 Alt+字母。
@@ -1511,6 +1591,14 @@ class ReaderApp:
     def open_document(self, path, jump=None):
         if self.loading:
             return
+        # 朗读中换书：立刻让上一本噤声，新书载入完成后自动接着念新书。
+        # 放在最前面，避免旧书的声音还在念、用户却已经在看新书。
+        self._resume_speech_after_load = bool(
+            self.speech.speaking and self._speech_is_body)
+        if self._resume_speech_after_load:
+            self.speech.stop()
+            self._speech_is_body = False
+            self._announce_speech("已停止朗读上一本，新书打开后自动接着朗读。")
         # 换书即结束上一本的导出（文件已写入的部分保留）
         self._close_export()
         # 新书从零累积纯文本：导出用的是这份与正文完全同步的片段流，
@@ -1742,6 +1830,7 @@ class ReaderApp:
             win32gui.SendMessage(rich, EM_SETREADONLY, 1, 0)
             self._status("读取失败：" + str(err))
             self._progress(0)
+            self._resume_speech_after_load = False
             self._focus_body_pending = False   # 打开失败不抢焦点
             return
         self._last_rtf = rtf          # 字号调整时无需重新解析源文件
@@ -1793,6 +1882,30 @@ class ReaderApp:
         # 避免同一段打开信息被读屏重复朗读两遍。
         if get_text(self.hwnds[ID["status"]]).strip() != desc.strip():
             self._status(desc)
+        # 换书前正在朗读正文：新书已就绪，立刻接着念新书（不等用户再按 Ctrl+P）
+        self._resume_speech_if_needed()
+
+    def _resume_speech_if_needed(self):
+        """朗读中按 Ctrl+O 换书：新书载入完成后自动接着朗读新书正文。
+
+        以前换书只是把旧书的声音留在后台继续念，或者干脆停掉要用户自己
+        再按一次朗读键。现在旧书在打开动作开始时立刻噤声，新书一载入就
+        用同一个语音库从新书开头继续念，状态栏也会说明。
+        """
+        if not getattr(self, "_resume_speech_after_load", False):
+            return
+        self._resume_speech_after_load = False
+        text = self._speech_body()
+        if not text.strip():
+            self._announce_speech("新书正文为空，未继续朗读。")
+            return
+        ok = self.speech.speak(text)
+        if ok:
+            self._speech_is_body = True
+            self._announce_speech("已切换到新书，继续朗读。")
+        else:
+            self._announce_speech("新书已打开，但朗读服务未能启动。")
+        self._build_menu()
 
     def change_font(self, delta):
         self.font_size = max(12, min(48, self.font_size + delta))
@@ -1937,6 +2050,8 @@ class ReaderApp:
             self.speech_voice(1)
         elif cid == MID_SPEECH_VOICEP:
             self.speech_voice(-1)
+        elif cid == MID_SPEECH_RELOAD:
+            self.reload_voices()
         elif MID_SPEECH_VOICE_BASE <= cid < MID_SPEECH_VOICE_BASE + 100:
             self.speech_voice_pick(cid - MID_SPEECH_VOICE_BASE)
 
@@ -1970,14 +2085,20 @@ class ReaderApp:
         return
 
     def _queue_menu_refresh(self):
-        """把菜单刷新排入消息队列，连续切换只重建一次。"""
+        """把菜单刷新延迟 180 毫秒合并执行，让切换热键立刻返回。
+
+        旧实现直接 PostMessage 立即重建整套菜单（十几个子菜单 + 语音库 +
+        最近打开 + 书签），这段时间主线程在处理键序里的下一条消息，用户
+        连按切换键时会明显觉得「按键排在菜单后面」。语音库勾选状态晚
+        0.18 秒更新，肉眼与读屏都感觉不到。
+        """
         if getattr(self, "_menu_refresh_queued", False):
             return
+        self._menu_refresh_queued = True
         try:
-            win32gui.PostMessage(self.hwnd, win32con.WM_APP + 1, 0, 0)
-            self._menu_refresh_queued = True
+            ctypes.windll.user32.SetTimer(self.hwnd, 2, 180, None)
         except Exception:
-            pass
+            self._menu_refresh_queued = False
 
     def _speech_switch_now(self, announce):
         """切换语音库/语速的统一入口。
@@ -2089,6 +2210,24 @@ class ReaderApp:
         voices = self.speech.voices_by_id()
         if 0 <= index < len(voices):
             self._switch_voice(voices[index])
+
+    def reload_voices(self):
+        """重新扫描语音库（装/删语音包、改在线语音后使用，无需重启）。"""
+        self._status("正在重新扫描语音库…")
+
+        def work():
+            try:
+                voices = self.speech.refresh_voices()
+            except Exception:
+                voices = []
+            self._speech_notice = "语音库已刷新，共 %d 个。" % len(voices)
+            try:
+                win32gui.PostMessage(self.hwnd, WM_APP_SPEECH_NOTICE, 0, 0)
+                win32gui.PostMessage(self.hwnd, win32con.WM_APP + 1, 0, 0)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
 
     def check_for_updates(self):
         """帮助 → 检查更新：打开在线更新对话框。"""
@@ -2320,13 +2459,19 @@ def _trace_msg(msg):
 
 
 class MSGSTRUCT(ctypes.Structure):
-    # Windows x64 的 MSG 结构共 48 字节，末尾必须包含 lPrivate 字段；
+    # Windows x64 的 MSG 结构共 48 字节，末尾必须包含 lPrivate 字段。
     # 漏掉它会比系统少 8 字节，GetMessageW 写入时越界破坏栈内存，
     # 在不同启动环境下表现为随机崩溃（0x8001010d）。
     _fields_ = [("hwnd", wintypes.HWND), ("message", wintypes.UINT),
                 ("wParam", wintypes.WPARAM), ("lParam", wintypes.LPARAM),
                 ("time", wintypes.DWORD), ("pt", wintypes.POINT),
                 ("lPrivate", wintypes.DWORD)]
+
+
+class COPYDATASTRUCT(ctypes.Structure):
+    """WM_COPYDATA 载荷：第二个实例把要打开的书转交给已在运行的实例。"""
+    _fields_ = [("dwData", ctypes.c_ulong), ("cbData", ctypes.c_ulong),
+                ("lpData", ctypes.c_void_p)]
 
 
 def _warmup_modules():
@@ -2446,9 +2591,23 @@ def _handle_hotkey(app, msg):
         return False
     u = ctypes.windll.user32
     ctrl = bool(u.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
+    alt = bool(u.GetAsyncKeyState(win32con.VK_MENU) & 0x8000)
+    if not ctrl and not alt:
+        return False
+    shift = bool(u.GetAsyncKeyState(win32con.VK_SHIFT) & 0x8000)
+    key = msg.wParam & 0xFF
+    # 朗读热键的窗口内兜底（Ctrl+P 永远走这里；其它组合仅在全局注册失败
+    # 时登记）。以前 Ctrl+P 只依赖 RegisterHotKey，一旦被其它程序或另一个
+    # 本程序实例占住就完全没有反应，只能去菜单点朗读。
+    mods = ((MOD_CONTROL if ctrl else 0) | (MOD_SHIFT if shift else 0)
+            | (MOD_ALT if alt else 0))
+    fb = getattr(app, "_key_fallback", None) or {}
+    cid_fb = fb.get((mods, key))
+    if cid_fb is not None:
+        app._dispatch_hotkey(cid_fb)
+        return True
     if not ctrl:
         return False
-    key = msg.wParam & 0xFF
     table = {
         ord("F"): CMD_FIND_FOCUS,
         ord("O"): CMD_OPEN_FILE,
@@ -2469,6 +2628,51 @@ def _handle_hotkey(app, msg):
     return True
 
 
+def _handoff_path():
+    """第二个实例与已运行实例之间转交“要打开哪本书”的临时文件。"""
+    base = os.environ.get("TEMP") or os.environ.get("TMP") or "."
+    return os.path.join(base, "moxiang_reader_open.txt")
+
+
+def _forward_to_existing(path):
+    """已有实例在运行时，把书交给它打开并把窗口带到前台。
+
+    单实例是朗读热键可靠的前提：RegisterHotKey 是按窗口+全局注册的，
+    第二个实例注册同样的 Ctrl+P 必然失败，表现就是「按 Ctrl+P 没反应，
+    点菜单的朗读却正常」。以前没有单实例保护，双击两次就会出现这种
+    自相矛盾的状态。
+
+    转交方式用「临时文件 + WM_APP 通知」而不是 WM_COPYDATA：WM_COPYDATA
+    在跨进程、跨完整性级别时会被 UIPI 直接吞掉且不报错，实测接收方
+    什么也收不到；写文件再通知没有这个限制。
+    """
+    try:
+        h = win32gui.FindWindow("MoxiangReader", None)
+    except Exception:
+        return False
+    if not h:
+        return False
+    if path:
+        try:
+            with open(_handoff_path(), "w", encoding="utf-8") as f:
+                f.write(os.path.abspath(path))
+            win32gui.PostMessage(h, WM_APP_OPEN_FILE, 0, 0)
+        except Exception:
+            pass
+    try:
+        win32gui.ShowWindow(h, win32con.SW_RESTORE)
+        win32gui.SetForegroundWindow(h)
+    except Exception:
+        pass
+    return True
+    try:
+        win32gui.ShowWindow(h, win32con.SW_RESTORE)
+        win32gui.SetForegroundWindow(h)
+    except Exception:
+        pass
+    return True
+
+
 def main():
     # 主线程初始化为 STA（OleInitialize）。RichEdit 与无障碍（MSAA/UIA）都依赖 COM；
     # 读屏（NVDA/争渡/讲述人）会通过 COM 回调本窗口，必须让消息循环以 STA 方式
@@ -2477,6 +2681,15 @@ def main():
         ctypes.windll.ole32.OleInitialize(None)
     except Exception:
         pass
+    # 命令行传入文件路径时自动打开（便于快捷方式/测试；支持 --debug 等开关混用）
+    _argv_path = ""
+    for _a in sys.argv[1:]:
+        if os.path.isfile(_a):
+            _argv_path = _a
+            break
+    # 已有实例：转交文件并退出，避免第二个实例抢不到朗读热键
+    if _forward_to_existing(_argv_path):
+        return
     _warmup_modules()
     app = ReaderApp()
     # 后台加载语音库列表，不阻塞窗口启动；加载完刷新朗读菜单
@@ -2496,11 +2709,8 @@ def main():
     user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
     user32.GetAsyncKeyState.restype = ctypes.c_short
     msg = MSGSTRUCT()
-    # 命令行传入文件路径时自动打开（便于快捷方式/测试；支持 --debug 等开关混用）
-    for _a in sys.argv[1:]:
-        if os.path.isfile(_a):
-            app.open_document(_a)
-            break
+    if _argv_path:
+        app.open_document(_argv_path)
 
     # 标准 STA 消息循环：GetMessageW 在等待期间会自动派发 COM 调用，
     # 无需 CoWaitForMultipleHandles 轮询（轮询反而会造成 input-sync 争用）。

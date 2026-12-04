@@ -36,6 +36,12 @@ try:
 except Exception:
     _edge = None
 
+# 第三方云端语音（火山引擎 / 豆包、阿里云百炼）：只在用户填了密钥后出现
+try:
+    import moxiang_cloud_tts as _cloud
+except Exception:
+    _cloud = None
+
 # SAPI 桌面语音（同步朗读，独立线程内执行）
 try:
     import win32com.client as _client
@@ -148,9 +154,20 @@ def edge_voices():
     return out
 
 
+def cloud_voices():
+    """公开在线语音（免密钥，目前是百度）：永远出现在语音库里。"""
+    if _cloud is None:
+        return []
+    try:
+        return _cloud.voices()
+    except Exception:
+        return []
+
+
 def all_voices():
     """全部语音库：在线优先，其次系统新版（OneCore），同名库只留一个。"""
-    raw = edge_voices() + winrt_voices() + sapi_voices() + zdsr_voices()
+    raw = (edge_voices() + cloud_voices() + winrt_voices()
+           + sapi_voices() + zdsr_voices())
     out, seen = [], set()
     for v in raw:
         key = v.pop("_key", "") or _core_token(v.get("name")).lower()
@@ -381,9 +398,32 @@ def xml_escape(s):
              .replace(">", "&gt;").replace('"', "&quot;"))
 
 
+# 界面里的语速档位是 5..50（RATE_MIN/MAX/DEFAULT = 5/50/20），20 为正常。
+# 各语音引擎的「百分比语速」都以 0 为正常，因此必须减去中性档再缩放；
+# 早期代码直接拿档位当 -10..10 用，20 档等于 +200%，听起来像快进 3 倍。
+RATE_NEUTRAL = 20
+
+
+def rate_to_pct(rate_level):
+    """界面档位 → 相对百分比。20 → 0%，5 → -45%，50 → +90%。"""
+    try:
+        level = float(rate_level)
+    except Exception:
+        level = float(RATE_NEUTRAL)
+    return int(max(-50, min(100, (level - RATE_NEUTRAL) * 3)))
+
+
+def rate_to_sapi(rate_level):
+    """界面档位 → SAPI 的 -10..10 档（20 → 0）。"""
+    try:
+        level = float(rate_level)
+    except Exception:
+        level = float(RATE_NEUTRAL)
+    return int(max(-10, min(10, round((level - RATE_NEUTRAL) / 3.0))))
+
+
 def build_ssml(text, voice_raw_id, rate_level):
-    # rate_level: -10..10；映射为百分比（每档 10%）
-    pct = int(rate_level * 10)
+    pct = rate_to_pct(rate_level)
     rate_attr = ("+%d%%" % pct) if pct >= 0 else ("%d%%" % pct)
     lang = "zh-CN"
     voice_tag = ('<voice name="%s">' % xml_escape(voice_raw_id)) if voice_raw_id else ""
@@ -447,7 +487,7 @@ class SpeechEngine:
         except Exception:
             pass
         try:
-            v.Rate = max(-10, min(10, int(rate_level)))
+            v.Rate = rate_to_sapi(rate_level)
         except Exception:
             pass
         self.stop_flag.clear()
@@ -455,7 +495,7 @@ class SpeechEngine:
         # 念完（约 1 秒）。每句开始前记录全文偏移与本句起点，供参数
         # 热切换时从「当前句」继续，而不是回到正文开头重读标题。
         off = 0
-        for seg in _split_text(text, 25):
+        for seg in _split_fast(text, 25, 12):
             if gen != self._gen or self.stop_flag.is_set():
                 break
             with self._job_lock:
@@ -502,9 +542,9 @@ class SpeechEngine:
         if _edge is None:
             return False
         short = (voice_id or "").split(":", 1)[-1] or "zh-CN-XiaoxiaoNeural"
-        pct = max(-90, min(200, int(rate_level) * 10))
+        pct = rate_to_pct(rate_level)
         self.stop_flag.clear()
-        segs = _split_text(text, 200)
+        segs = _split_fast(text, 200, 40)
         offsets = []
         acc = 0
         for seg in segs:
@@ -555,7 +595,75 @@ class SpeechEngine:
                 if gen != self._gen or self.stop_flag.is_set():
                     return True
                 if not spoken:
-                    self.message = "在线语音播放失败"
+                    self.message = "微软在线语音播放失败"
+                    return False
+                break
+            spoken = True
+        return spoken
+
+    # ---------- 公开在线语音（免密钥：百度） ----------
+    def _speak_cloud(self, text, voice_id, rate_level, gen):
+        """公开在线语音合成：与微软在线语音同样的「预取下一段 + MCI 播放」。
+
+        百度接口单次往返约 0.3~1 秒，因此第一段只发 40 字：按下朗读键后
+        先出声，后续 200 字一段在后台预取，段与段之间不留空档。
+        失败时返回 False，由上层回退系统语音并说明原因。
+        """
+        if _cloud is None:
+            return False
+        self.stop_flag.clear()
+        segs = _split_fast(text, 200, 40)
+        offsets = []
+        acc = 0
+        for seg in segs:
+            offsets.append(acc)
+            acc += len(seg)
+        q = queue.Queue(maxsize=2)
+        error = {"msg": ""}
+
+        def producer():
+            for idx, seg in enumerate(segs):
+                if gen != self._gen or self.stop_flag.is_set():
+                    q.put((idx, None))
+                    return
+                try:
+                    audio = _cloud.synthesize(seg, voice_id, rate_level)
+                except Exception as e:
+                    error["msg"] = str(e) or e.__class__.__name__
+                    q.put((idx, None))
+                    return
+                q.put((idx, audio))
+
+        threading.Thread(target=producer, daemon=True).start()
+        spoken = False
+        for idx in range(len(segs)):
+            if gen != self._gen or self.stop_flag.is_set():
+                return True
+            item = q.get()
+            if item[1] is None:
+                if not spoken and error["msg"]:
+                    self.message = "百度在线语音不可用：%s" % error["msg"]
+                    return False
+                break
+            with self._job_lock:
+                self._job_offset = offsets[idx]
+                self._job_seg_len = len(segs[idx])
+                self._job_seg_dur = 0.0
+                self._job_seg_start = time.time()
+
+            def on_start(length_ms):
+                with self._job_lock:
+                    self._job_seg_dur = max(0.2, length_ms / 1000.0)
+                    self._job_seg_start = time.time()
+
+            ok = _edge.play_with_mci(
+                item[1], on_start=on_start,
+                should_stop=lambda: gen != self._gen or self.stop_flag.is_set())
+            if not ok:
+                if gen != self._gen or self.stop_flag.is_set():
+                    return True
+                if not spoken:
+                    self.message = "百度在线语音播放失败"
                     return False
                 break
             spoken = True
@@ -587,7 +695,7 @@ class SpeechEngine:
                     break
         self.stop_flag.clear()
         off = 0
-        for seg in _split_text(text, 200):
+        for seg in _split_fast(text, 200, 80):
             if gen != self._gen or self.stop_flag.is_set():
                 break
             with self._job_lock:
@@ -729,6 +837,26 @@ class SpeechEngine:
             t.start()
             self._thread = t
             return
+        if kind in ("baidu", "cloud"):
+            def cloud_runner():
+                try:
+                    try:
+                        ok = self._speak_cloud(text, vid, rate_level, gen)
+                    except Exception as e:
+                        self.message = "百度在线语音异常：%s" % e
+                        ok = False
+                    if not ok and gen == self._gen and not self.stop_flag.is_set():
+                        emit({"event": "notice",
+                              "message": "%s，本次改用系统语音朗读。"
+                                         % (self.message or "百度在线语音不可用")})
+                        self._speak_sapi(text, _preferred_sapi_id(),
+                                         rate_level, gen)
+                finally:
+                    finish()
+            t = threading.Thread(target=cloud_runner, daemon=True)
+            t.start()
+            self._thread = t
+            return
         if kind == "sapi":
             def sapi_runner():
                 try:
@@ -839,6 +967,30 @@ def emit(obj):
             sys.stdout.flush()
         except Exception:
             pass
+
+
+def _split_fast(text, limit=200, first=40):
+    """切段，并让**第一段**更短。
+
+    在线合成耗时差不多随字数线性增长：本机实测 200 字约 1.3 秒、40 字约
+    0.6 秒。切换语音库/语速时用户最在意的是「按下键多久听到新声音」，
+    所以第一段压到 40 字，后续仍按 200 字走，兼顾跟手与吞吐。
+    第一段尽量在标点处断开，避免把词切碎。
+    """
+    segs = _split_text(text, limit)
+    if not segs or len(segs[0]) <= first:
+        return segs
+    head = segs[0][:first]
+    for sep in ("，", "、", "；", ",", " "):
+        i = head.rfind(sep)
+        if i >= max(6, first // 2):
+            head = head[:i + 1]
+            break
+    rest = segs[0][len(head):]
+    out = [head]
+    if rest.strip():
+        out.append(rest)
+    return out + segs[1:]
 
 
 def _split_text(text, limit=180):

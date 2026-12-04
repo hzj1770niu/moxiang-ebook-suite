@@ -1,22 +1,33 @@
 {
   "schema": 1,
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.3.0",
-        "date": "2026-12-03",
-        "file": "电子书阅读器_安装包_v1.3.0.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.0/ebook-reader-setup-v1.3.0-x64.exe",
-        "size": 464388340,
-        "sha256": "808749cd78cb5144001aec326eaa27297c70ddc083f9573db46d42087950a021",
+        "version": "1.3.1",
+        "date": "2026-12-04",
+        "file": "电子书阅读器_安装包_v1.3.1.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.3.1/ebook-reader-setup-v1.3.1-x64.exe",
+        "size": 464394650,
+        "sha256": "387be1aa102951dd1e5b9617ca8258125444463d4a47f865d6f247dda2ba1981",
         "pending": false,
         "mirrors": []
       },
       "releases": [
+        {
+          "version": "1.3.1",
+          "date": "2026-12-04",
+          "notes": [
+            "Ctrl+P 朗读快捷键真正可用：修复一次按键被处理两遍的冲突（朗读刚开就被同一按键关掉），以前表现为「按快捷键没反应、只能到菜单里点朗读」。",
+            "只允许一个窗口：再次双击书文件会把书交给已运行的窗口打开，不再出现第二个抢不到快捷键、按了没反应的实例。",
+            "朗读途中打开新书，立即改读新书正文，不再把上一本书的内容接着念完。",
+            "语速恢复正常：以前 20 档相当于 3 倍速（+200%），听起来像快进；现在 20 档是正常语速、5 档最慢、50 档最快，微软在线、系统语音、百度在线三处统一换算。",
+            "新增免费在线语音「百度在线（女声）」：不需要任何密钥，联网即用，与微软在线语音一样支持快捷键即时切换语音库和语速。"
+          ]
+        },
         {
           "version": "1.3.0",
           "date": "2026-12-03",

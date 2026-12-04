@@ -629,9 +629,12 @@ def _json_headers(ts):
 # 合成结束后立刻在后台补上，保证下一次开口（尤其是刚切库就要念库名）不用等。
 _POOL = []
 _POOL_LOCK = threading.Lock()
-_POOL_MAX = 2
+# 三条：一条正在合成、一条留给「切库/切语速」立即使用、一条备用。
+# 旧值 2 条时，切换瞬间旧任务还占着唯一的热连接，新任务只能现连（约
+# 1.4 秒），这就是「按了切换键要等两秒才出声」的真正原因。
+_POOL_MAX = 3
 _POOL_TTL = 120.0          # 摸过的连接最多闲置两分钟；服务端先断也没关系，会重连
-_PREFETCHING = [False]
+_PREFETCHING = [0]
 
 
 def _open_conn(connect_timeout=8, receive_timeout=20):
@@ -692,11 +695,16 @@ def _put_conn(ws):
 
 
 def prewarm():
-    """后台补一条热连接（不阻塞调用方，重复调用无副作用）。"""
+    """后台把连接池补满（不阻塞调用方，重复调用无副作用）。
+
+    只在成功补上一条后继续补下一条；失败（断网、服务异常）就停下，等
+    下一次真正用完连接时再触发，避免离线时无休止重连。
+    """
     with _POOL_LOCK:
-        if len(_POOL) >= _POOL_MAX or _PREFETCHING[0]:
+        need = _POOL_MAX - len(_POOL) - _PREFETCHING[0]
+        if need <= 0:
             return
-        _PREFETCHING[0] = True
+        _PREFETCHING[0] += 1
 
     def work():
         try:
@@ -705,18 +713,21 @@ def prewarm():
             ws = None
         finally:
             with _POOL_LOCK:
-                _PREFETCHING[0] = False
+                _PREFETCHING[0] -= 1
         if ws is None:
             return
         with _POOL_LOCK:
             if len(_POOL) < _POOL_MAX:
-                _POOL.append(ws)
                 ws.idle_at = time.time()
-                return
-        try:
-            ws.close()
-        except Exception:
-            pass
+                _POOL.append(ws)
+                ws = None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+            return
+        prewarm()          # 继续补下一条，直到池满
 
     threading.Thread(target=work, daemon=True).start()
 
