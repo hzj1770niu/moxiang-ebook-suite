@@ -147,7 +147,11 @@ def edge_voices():
     if _edge is None:
         return []
     out = []
-    for short, label in _edge.CHINESE_VOICES:
+    try:
+        listing = _edge.voices()
+    except Exception:
+        listing = list(_edge.CHINESE_VOICES)
+    for short, label in listing:
         key = short.split("-")[-1].replace("Neural", "").lower()
         out.append({"id": "edge:" + short, "kind": "edge",
                     "name": label, "raw_id": short, "_key": key})

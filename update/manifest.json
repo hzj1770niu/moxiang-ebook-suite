@@ -7,24 +7,33 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.7",
+        "version": "1.4.8",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.7.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.7/ebook-reader-setup-v1.4.7-x64.exe",
-        "size": 454771139,
-        "sha256": "25d1492f415e75e8f474935654206323e72045c79c7dc8a73f14bebefc3f7d61",
+        "file": "电子书阅读器_安装包_v1.4.8.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.8/ebook-reader-setup-v1.4.8-x64.exe",
+        "size": 454773656,
+        "sha256": "0393b17775684d20e5bd9daa5866acd1f27df61de79059ec27514e2af2ef685d",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.7",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.8",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.7.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.7/ebook-reader-patch-v1.4.7.zip",
-          "size": 427190,
-          "sha256": "45d287bc466adcc1e872479500d4937561499b5566d8d658cdabcf25167ea98e",
+          "file": "电子书阅读器_补丁包_v1.4.8.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.8/ebook-reader-patch-v1.4.8.zip",
+          "size": 429684,
+          "sha256": "94d779975e7116793a825cf3bf8cb010fe4eb178598f25ba3515b373ec1e14ba",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.8",
+          "date": "2026-12-05",
+          "notes": [
+            "微软自然语音的语音库列表改为动态获取并缓存一周，不再硬编码：音色从 8 个补齐到 14 个，新增中国香港与台湾国语。",
+            "顺序固定（老音色在前、新音色在后），菜单序号不错位；微软上线新音色会自动出现，无需升级软件。",
+            "断网用上次缓存，从未联网则用内置 14 个音色清单；朗读、快捷键、当前选择都不受影响。"
+          ]
+        },
         {
           "version": "1.4.7",
           "date": "2026-12-05",
