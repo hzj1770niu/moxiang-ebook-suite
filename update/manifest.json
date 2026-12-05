@@ -347,24 +347,33 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.21",
+        "version": "2.0.22",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.21.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.21/ebook-converter-setup-v2.0.21-x64.exe",
-        "size": 448971498,
-        "sha256": "46433862113c7ada9fb9c5ef5b2a02a1eaf289e17a1e729d7dcdc31a9cc2b9a9",
+        "file": "墨香电子书转换工坊_安装包_v2.0.22.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.22/ebook-converter-setup-v2.0.22-x64.exe",
+        "size": 448973970,
+        "sha256": "ed9fe454ab84349478d4476b5139d51afae3476ec2e89a72a38fb5a5a0ed6cd1",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.21",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.22",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.21.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.21/ebook-converter-patch-v2.0.21.zip",
-          "size": 413312,
-          "sha256": "7a168c27112fabc54460d5671682829dc35beca2f468259755d16cf1b94d9a56",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.22.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.22/ebook-converter-patch-v2.0.22.zip",
+          "size": 415522,
+          "sha256": "7817f882f8df054fae25a748e115bb557c8d2b961b65017401742494f02ab00a",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.22",
+          "date": "2026-12-05",
+          "notes": [
+            "修复导出 EPUB（及 MOBI/AZW3/DOCX 等）插图丢失或不在原位：文字版 PDF 现按页面位置提取内嵌原图，图片回到原文句段之间；EPUB 源导出时沿用原书插图、分章与目录；HTML 源图片链接修正为有效路径。",
+            "修复扫描版 PDF 纯插图页（无文字）整页连图被丢弃的问题。",
+            "仅跳过图标、装饰线、整页底纹与逐页重复的页眉标志，避免包内出现大量重复图片。"
+          ]
+        },
         {
           "version": "2.0.21",
           "date": "2026-12-05",

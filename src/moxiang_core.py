@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.21"
+APP_VERSION = "2.0.22"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -742,6 +742,9 @@ def layout_order_vertical(lines, width=None, images=None, return_elements=False)
     返回格式与 layout_order_lines 完全一致。
     """
     if not lines:
+        if images and return_elements:
+            ims = sorted(images, key=lambda b: (float(b[1]), float(b[0])))
+            return [("img", b) for b in ims]
         return []
     all_x = [ln[2] for ln in lines] + [ln[0] for ln in lines]
     all_y = [ln[3] for ln in lines] + [ln[1] for ln in lines]
@@ -1131,6 +1134,10 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
       5. 从左到右依次输出各栏。
     """
     if not lines:
+        # 纯插图页（扫描书的图版页、跨页大图）：没有文字也要把图按位置输出
+        if images and return_elements:
+            ims = sorted(images, key=lambda b: (float(b[1]), float(b[0])))
+            return [("img", b) for b in ims]
         return []
 
     # 竖排版式（繁体中文书籍 / 古籍）：列从右到左、列内自上而下，
@@ -1541,6 +1548,128 @@ def extract_pdf_text_layer(doc, page, progress=None):
     tables = detect_page_tables(page)
     ordered = layout_order_lines(items, width=page.rect.width, tables=tables)
     return "\n".join(ordered)
+
+
+def pdf_repeated_xrefs(doc):
+    """找出几乎每页都出现的图片（页眉标志、水印、底纹），返回 xref 集合。
+
+    这类装饰图如果逐页带进 EPUB，会变成几十上百张重复图片，
+    既撑大文件又在每页正文里插一张无关图，因此整本排除。
+    """
+    counts = {}
+    try:
+        total = len(doc)
+    except Exception:
+        return set()
+    if total < 3:
+        return set()
+    try:
+        for i in range(total):
+            seen = set()
+            for info in doc[i].get_image_info(xrefs=True) or []:
+                x = int(info.get("xref") or 0)
+                if x and x not in seen:
+                    seen.add(x)
+                    counts[x] = counts.get(x, 0) + 1
+    except Exception:
+        return set()
+    limit = max(3, int(total * 0.5))
+    return {x for x, c in counts.items() if c >= limit}
+
+
+def pdf_page_images(doc, page, min_side=28.0, min_ratio=0.012,
+                    max_ratio=0.85, skip_xrefs=None, text_blocks=0):
+    """取出文字层页面上「正文级」的图片，返回 [(bbox, 原始字节, 扩展名)]。
+
+    坐标单位与文字块一致（PDF 点），供 layout_order_lines 按版面位置插入。
+    只跳过图标、装饰线、极小色块、整页底图与逐页重复的水印/标志，
+    正文插图/照片一律保留原始清晰度：优先用文档内嵌的原图字节，
+    取不到（带蒙版或变换）再按区域渲染。
+    """
+    out = []
+    try:
+        infos = page.get_image_info(xrefs=True) or []
+    except Exception:
+        return out
+    pw = float(page.rect.width or 1)
+    ph = float(page.rect.height or 1)
+    page_area = pw * ph
+    for info in infos:
+        bbox = info.get("bbox")
+        if not bbox:
+            continue
+        try:
+            x0, y0, x1, y1 = (float(v) for v in bbox[:4])
+        except Exception:
+            continue
+        x0, y0 = max(0.0, x0), max(0.0, y0)
+        x1, y1 = min(pw, x1), min(ph, y1)
+        if x1 - x0 < min_side or y1 - y0 < min_side:
+            continue
+        area = (x1 - x0) * (y1 - y0)
+        if area < page_area * min_ratio:
+            continue
+        xref = int(info.get("xref") or 0)
+        # 整页底图（扫描页/底纹）：页面上还有成段文字时视为背景，不带出
+        if area > page_area * max_ratio and text_blocks >= 3:
+            continue
+        if xref and skip_xrefs and xref in skip_xrefs:
+            continue
+        data, ext = None, "png"
+        if xref:
+            try:
+                base = doc.extract_image(xref)
+                data = base.get("image")
+                ext = (base.get("ext") or "png").lower()
+            except Exception:
+                data = None
+        if not data:
+            try:
+                import fitz
+                zoom = 200 / 72.0
+                pix = page.get_pixmap(clip=fitz.Rect(x0, y0, x1, y1),
+                                      matrix=fitz.Matrix(zoom, zoom))
+                data, ext = pix.tobytes("png"), "png"
+            except Exception:
+                continue
+        out.append(((x0, y0, x1, y1), data, ext))
+    return out
+
+
+def extract_pdf_text_layer_elements(doc, page, skip_xrefs=None):
+    """文字层页面 → 图文元素序列 [("text", 文本), ("img", (key, 字节, 扩展名))]。
+
+    与 OCR 路径同一套版面排序，图片因此回到原文位置；页面没有插图时返回空
+    元素列表，调用方仍走原来的纯文字路径，行为不变。
+    返回 (元素列表, 该页纯文本)。
+    """
+    blocks = page.get_text("blocks")
+    blocks = [b for b in blocks if len(b) >= 5 and isinstance(b[4], str) and b[4].strip()]
+    items = [(b[0], b[1], b[2], b[3], b[4].strip()) for b in blocks]
+    imgs = pdf_page_images(doc, page, skip_xrefs=skip_xrefs, text_blocks=len(items))
+    tables = detect_page_tables(page)
+    if not imgs:
+        ordered = layout_order_lines(items, width=page.rect.width, tables=tables)
+        return [], "\n".join(ordered)
+    box_list = []
+    pool = {}
+    for k, (bb, data, ext) in enumerate(imgs):
+        key = "p%dx%d" % (int(page.number), k)
+        pool[key] = (key, data, ext)
+        box_list.append((bb[0], bb[1], bb[2], bb[3], key))
+    els = layout_order_lines(items, width=page.rect.width, images=box_list,
+                             tables=tables, return_elements=True)
+    out, text = [], []
+    for kind, val in els:
+        if kind == "text":
+            out.append(("text", val))
+            text.append(val)
+        else:
+            key = val[4] if len(val) > 4 else None
+            item = pool.get(key)
+            if item:
+                out.append(("img", item))
+    return out, "\n".join(text)
 
 
 def run_ocr(engine, img):
@@ -2307,11 +2436,13 @@ img { max-width:100%; height:auto; display:block; margin:1em auto; }
                            media_type="text/css", content=css.encode("utf-8"))
         book.add_item(st)
 
-        # 内嵌图片
+        # 内嵌图片：正文片段里引用的是裸文件名（read_html 已把 src 改写为
+        # image_001.png 形式），因此图片必须放在包根目录的同名路径，
+        # 否则链接指向不存在的 images/…，阅读器里就是"图片丢失"。
         for fname, blob in data.get("images", []):
             mt = "image/jpeg" if fname.lower().endswith((".jpg", ".jpeg")) else \
                  ("image/png" if fname.lower().endswith(".png") else "image/gif")
-            item = epub.EpubItem(uid=fname, file_name=f"images/{fname}",
+            item = epub.EpubItem(uid=fname, file_name=fname,
                                  media_type=mt, content=blob)
             book.add_item(item)
 
@@ -2586,17 +2717,25 @@ div.mx-img img { max-width: 100%; height: auto; }
             safe = htmlmod.escape(str(val)).replace("\n", "<br/>")
             body_parts.append(f"<p>{safe}</p>")
         elif kind == "img":
-            # val 是 (key, png_bytes)，或旧式的 key（从 images 字典取）
-            if isinstance(val, tuple) and len(val) == 2 and isinstance(val[1], (bytes, bytearray)):
+            # val 是 (key, 图片字节[, 扩展名])，或旧式的 key（从 images 字典取）
+            ext = "png"
+            if isinstance(val, tuple) and len(val) >= 2 and isinstance(val[1], (bytes, bytearray)):
                 png = val[1]
+                if len(val) > 2 and val[2]:
+                    ext = str(val[2]).lower().lstrip(".")
             else:
                 png = images.get(val)
             if not png:
                 continue
             img_no += 1
-            fname = f"images/fig{img_no:03d}.png"
+            mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                    "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp",
+                    "tif": "image/tiff", "tiff": "image/tiff"}.get(ext, "image/png")
+            if ext not in ("png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"):
+                ext, mime = "png", "image/png"
+            fname = f"images/fig{img_no:03d}.{ext}"
             item = epub.EpubItem(uid=f"img{img_no}", file_name=fname,
-                                 media_type="image/png", content=png)
+                                 media_type=mime, content=png)
             book.add_item(item)
             used.add(fname)
             body_parts.append(
@@ -2737,7 +2876,7 @@ def write_pdf_elements(elements, images, out_path, title=None, progress=None):
                 y -= 2
         elif kind == "img":
             png = None
-            if isinstance(val, tuple) and len(val) == 2:
+            if isinstance(val, tuple) and len(val) >= 2 and isinstance(val[1], (bytes, bytearray)):
                 png = val[1]
             elif isinstance(val, str):
                 png = (images or {}).get(val)
@@ -3077,6 +3216,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     calibre_epub = None  # Kindle 格式经 Calibre 转出的、保留插图的 EPUB
+    epub_passthrough = False  # EPUB 源直接沿用（图片、分章、目录原样带出）
 
     def cleanup_calibre_temp():
         """清理 Kindle 格式转换产生的中间 EPUB，避免停止时残留临时文件。"""
@@ -3220,12 +3360,24 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 progress(f"使用本地引擎 {ocr_version}", 0.01)
 
         # 1) 正常文字层页：极快，顺序提取（不漏字、不串栏）
+        want_img_pages = (fmt in ("epub", "pdf") and keep_images)
+        skip_img_xrefs = set()
+        if want_img_pages and progress:
+            progress("保留原位置插图：正在提取文字层页面图片", 0.01)
+        if want_img_pages:
+            skip_img_xrefs = pdf_repeated_xrefs(doc)
         for i in text_idx:
             if not checkpoint():
                 doc.close()
                 return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                      time.time()-start, ["任务已停止"])
-            parts[i] = extract_pdf_text_layer(doc, doc[i])
+            if want_img_pages:
+                els, txt = extract_pdf_text_layer_elements(doc, doc[i], skip_img_xrefs)
+                parts[i] = txt
+                if els:
+                    page_elements[i] = els
+            else:
+                parts[i] = extract_pdf_text_layer(doc, doc[i])
             if progress and i % 5 == 0:
                 progress(f"提取文字层 第 {i+1}/{pages} 页", (i+1)/pages)
 
@@ -3377,9 +3529,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         # 3) 混合模式生成保留插图的 EPUB / 图文重排 PDF 时，补齐文字层页的文本元素
         if page_elements and fmt in ("epub", "pdf") and keep_images:
             for i in text_idx:
+                if page_elements.get(i):
+                    continue          # 已由文字层插图提取填好（图文元素齐全）
                 if parts[i].strip():
-                    page_elements.setdefault(i, [])
-                    page_elements[i].insert(0, ("text", parts[i]))
+                    page_elements[i] = [("text", parts[i])]
         doc.close()
 
         # 跨页重复水印/广告/报头过滤：文字层与 OCR 两条路径统一处理
@@ -3417,6 +3570,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if err:
             warnings.append(err)
         mode = "text-layer"
+        # EPUB 源：图片、分章与目录本来就在书里，重新抽文字再拼会丢失插图。
+        # 输出 EPUB 或 Kindle/Word 等由 Calibre 转出的格式时，直接沿用原书
+        # （Calibre 中间文件同样由它转出），图片与原文位置完整保留。
+        # 注意：MOBI/AZW3 等格式在上一步已被改写成 .epub 中间文件，
+        # 那些是 calibre_epub 路径，不能在这里再复制原始压缩包。
+        if (keep_images and orig_ext == ".epub"
+                and str(src_for_read) == str(src)
+                and fmt in (("epub",) + tuple(CALIBRE_OUTPUT_KEYS))):
+            epub_passthrough = True
     elif ext in (".txt",):
         raw, err = read_txt(src)
         if err:
@@ -3466,6 +3628,14 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 os.remove(calibre_epub)   # 清理临时文件
             except Exception:
                 pass
+        elif epub_passthrough:
+            import shutil
+            try:
+                shutil.copyfile(src, str(out))
+                ret, err = str(out), None
+                warnings.append("EPUB 源：插图、分章与目录按原书完整保留")
+            except Exception as e:
+                ret, err = None, "复制原 EPUB 失败：%s" % e
         elif page_elements:
             # 保留原位置插图：按页顺序汇总图文元素
             all_els = []
