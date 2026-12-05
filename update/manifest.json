@@ -7,24 +7,34 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.8",
+        "version": "1.4.9",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.8.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.8/ebook-reader-setup-v1.4.8-x64.exe",
-        "size": 454773656,
-        "sha256": "0393b17775684d20e5bd9daa5866acd1f27df61de79059ec27514e2af2ef685d",
+        "file": "电子书阅读器_安装包_v1.4.9.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.9/ebook-reader-setup-v1.4.9-x64.exe",
+        "size": 454775155,
+        "sha256": "477f62f116b2c45704bb4a21c32c56f175e8ab45d597ec4375b1b89b171ec50e",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.8",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.9",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.8.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.8/ebook-reader-patch-v1.4.8.zip",
-          "size": 429684,
-          "sha256": "94d779975e7116793a825cf3bf8cb010fe4eb178598f25ba3515b373ec1e14ba",
+          "file": "电子书阅读器_补丁包_v1.4.9.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.9/ebook-reader-patch-v1.4.9.zip",
+          "size": 430764,
+          "sha256": "b65a37689e79cafcbf3a4ff22df06524fe041b5383fdfe1c192c0b9ce14ecaec",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.9",
+          "date": "2026-12-05",
+          "notes": [
+            "修复在线更新卡在 90% 多不动：镜像把补丁包最后约 34 KB 的连接挂住，旧版要等 20 秒读超时再逐个换源，进度条最长五十多秒没反应；现在 8 秒断开并先用同一来源续传，实测约 9 秒完成。",
+            "修复补丁替换被占用文件中断：正被程序加载的 nvdaControllerClient64.dll 换不掉会整包回滚；内容相同的文件现在直接跳过。",
+            "下载中断后进度条保留已下载位置，按钮变「继续下载」，从断点接着下，不再丢掉续传文件。",
+            "下载源去掉已停止服务的 mirror.ghproxy.com。"
+          ]
+        },
         {
           "version": "1.4.8",
           "date": "2026-12-05",
@@ -376,24 +386,32 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.24",
+        "version": "2.0.25",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.24.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.24/moxiang-converter-setup-v2.0.24-x64.exe",
-        "size": 448985171,
-        "sha256": "ec6b4c3c9a36ea30893fa418e567f98b80b3e824b360eac492c357137e9459fb",
+        "file": "墨香电子书转换工坊_安装包_v2.0.25.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.25/moxiang-converter-setup-v2.0.25-x64.exe",
+        "size": 448988248,
+        "sha256": "ed8d09915d6c1dd9f142324c3b69c2ccc2996e5893ef64e033d660c878715ac1",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.24",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.25",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.24.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.24/moxiang-converter-patch-v2.0.24.zip",
-          "size": 427751,
-          "sha256": "ef6d8730e010bc9949ce2127ff6b4426d9097e2597b5b4afa2ce61dbe8cbd02e",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.25.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.25/moxiang-converter-patch-v2.0.25.zip",
+          "size": 430790,
+          "sha256": "b4349c2efeec8ce2f0cd60bdfeecb58b3d0bb2cde5a7f312b5cca3b0fa8d4fe9",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.25",
+          "date": "2026-12-05",
+          "notes": [
+            "同步更新程序的下载与补丁替换修复，与阅读器 1.4.9 相同：尾块挂死不再让进度条卡在 90% 多、被占用文件不再导致整包回滚。",
+            "下载中断后可断点继续；去掉已停止服务的 mirror.ghproxy.com。"
+          ]
+        },
         {
           "version": "2.0.24",
           "date": "2026-12-05",

@@ -54,15 +54,17 @@ _MANIFEST_TEMPLATES = (
 )
 
 # 安装包下载镜像前缀（空串表示 GitHub 官方直连）。
+# mirror.ghproxy.com 已停止服务，每次都要白等一个连接超时，已移除。
 _MIRROR_PREFIXES = (
     "https://gh-proxy.com/",
-    "https://ghfast.top/",
     "https://ghproxy.net/",
-    "https://mirror.ghproxy.com/",
+    "https://ghfast.top/",
     "",
 )
 
 _TIMEOUT = 12
+_READ_TIMEOUT = 8          # 下载连接与读取超时：镜像卡住时尽快断开重连
+_SAME_SOURCE_TRIES = 2     # 同一来源续传重试次数（长连接被挂死时重连常常能取完）
 _CHUNK = 64 * 1024
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MoxiangUpdater/1.0"
 
@@ -203,101 +205,161 @@ def _candidate_urls(release):
     return urls
 
 
+def _part_size(part):
+    try:
+        return os.path.getsize(part) if os.path.isfile(part) else 0
+    except Exception:
+        return 0
+
+
+def _fetch_once(url, part, base_total, progress=None, status=None, cancel=None):
+    """用一个来源取一次（支持断点续传），返回 (已取字节数, 总字节数)。
+
+    读取异常原样抛出，由调用方决定是同源重连还是换源。
+    """
+    done = _part_size(part)
+    total = base_total
+    if base_total and done > base_total:
+        # 残留文件比清单还大，说明不是同一个文件，丢掉重下
+        try:
+            os.remove(part)
+        except Exception:
+            pass
+        done = 0
+    headers = {"Range": "bytes=%d-" % done} if done > 0 else {}
+    if status:
+        tail = ("，已下载 %d%%" % (done * 100 // base_total)) if (done and base_total) else ""
+        status("正在连接下载源：%s%s" % (url.split("/")[2], tail))
+    r = _http_open(url, timeout=_READ_TIMEOUT, headers=headers)
+    try:
+        # 处理断点：服务器忽略 Range 时从头写
+        if done > 0 and getattr(r, "status", None) != 206:
+            done = 0
+            mode = "wb"
+        else:
+            mode = "ab" if done > 0 else "wb"
+        cr = r.headers.get("Content-Range")
+        if cr and "/" in cr:
+            try:
+                total = int(cr.rsplit("/", 1)[1]) or total
+            except Exception:
+                pass
+        if not total:
+            try:
+                total = int(r.headers.get("Content-Length") or 0) + done
+            except Exception:
+                total = 0
+        with open(part, mode) as f:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise RuntimeError("已取消下载")
+                buf = r.read(_CHUNK)
+                if not buf:
+                    break
+                f.write(buf)
+                done += len(buf)
+                if progress:
+                    pct = (done * 100 // total) if total else 0
+                    progress(done, total, min(100, pct))
+    finally:
+        try:
+            r.close()
+        except Exception:
+            pass
+    return done, total
+
+
 def download(release, dest, progress=None, status=None, cancel=None):
     """多镜像 + 断点续传下载。
 
     progress(done, total, percent) 逐块回调；
     status(text) 文本状态回调；cancel 为 threading.Event，置位则中止。
     成功返回 dest，失败抛 RuntimeError。
+
+    镜像常在最后几十 KB 上把长连接挂死（不再发数据也不断开）：旧实现要等到
+    20 秒读超时、再逐个换源各等十几秒，界面最长五十多秒一动不动，用户以为
+    卡死在 92%。现在读超时 8 秒，且同一来源先重连续传两次——重新发一个
+    Range 请求通常就能把尾块取完，不必换源。
     """
     urls = _candidate_urls(release)
     if not urls:
         raise RuntimeError("清单中没有可用的下载地址")
-    total = int(release.get("size") or 0)
+    base_total = int(release.get("size") or 0)
     expected = (release.get("sha256") or "").strip().lower()
     errors = []
     part = dest + ".part"
 
-    for url in urls:
+    for idx, url in enumerate(urls):
         if cancel is not None and cancel.is_set():
             raise RuntimeError("已取消下载")
-        done = 0
-        if os.path.isfile(part):
-            done = os.path.getsize(part)
-        if status:
-            status("正在连接下载源：%s" % url.split("/")[2])
-        headers = {}
-        if done > 0:
-            headers["Range"] = "bytes=%d-" % done
-        try:
-            r = _http_open(url, timeout=20, headers=headers)
-            # 处理断点：服务器忽略 Range 时从头写
-            if done > 0 and getattr(r, "status", None) != 206:
-                done = 0
-                mode = "wb"
-            else:
-                mode = "ab" if done > 0 else "wb"
-            cr = r.headers.get("Content-Range")
-            if cr and "/" in cr:
-                try:
-                    total = int(cr.rsplit("/", 1)[1]) or total
-                except Exception:
-                    pass
-            if not total:
-                try:
-                    total = int(r.headers.get("Content-Length") or 0) + done
-                except Exception:
-                    total = 0
-            r_total = total
-            with open(part, mode) as f:
-                while True:
-                    if cancel is not None and cancel.is_set():
-                        r.close()
-                        raise RuntimeError("已取消下载")
-                    buf = r.read(_CHUNK)
-                    if not buf:
-                        break
-                    f.write(buf)
-                    done += len(buf)
-                    if progress:
-                        pct = (done * 100 // r_total) if r_total else 0
-                        progress(done, r_total, min(100, pct))
-            r.close()
-        except Exception as e:
-            errors.append(url.split("/")[2] + " -> " + str(e)[:70])
-            # 保留 .part，下一个镜像从已有字节继续
-            continue
+        host = url.split("/")[2]
+        for attempt in range(_SAME_SOURCE_TRIES + 1):
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError("已取消下载")
+            try:
+                done, total = _fetch_once(url, part, base_total, progress=progress,
+                                          status=status, cancel=cancel)
+            except Exception as e:
+                if cancel is not None and cancel.is_set():
+                    raise RuntimeError("已取消下载")
+                errors.append(host + " -> " + str(e)[:70])
+                got = _part_size(part)
+                if base_total and 0 < got < base_total and attempt < _SAME_SOURCE_TRIES:
+                    if status:
+                        status("连接中断（已收到 %d%%），正在用同一来源续传…"
+                               % (got * 100 // base_total))
+                    time.sleep(0.6)
+                    continue
+                break
 
-        if done <= 0:
-            errors.append(url.split("/")[2] + " -> 空文件")
-            continue
-        if expected:
-            if status:
-                status("下载完成，正在校验文件完整性…")
-            h = hashlib.sha256()
-            with open(part, "rb") as f:
-                for b in iter(lambda: f.read(1024 * 1024), b""):
-                    h.update(b)
-            if h.hexdigest().lower() != expected:
-                # 校验失败：丢弃续传文件，换下一个源重下
-                try:
-                    os.remove(part)
-                except Exception:
-                    pass
-                errors.append(url.split("/")[2] + " -> 校验和不匹配")
-                continue
-        try:
-            if os.path.exists(dest):
-                os.remove(dest)
-            os.replace(part, dest)
-        except Exception as e:
-            raise RuntimeError("保存安装包失败：%s" % e)
-        if progress:
-            progress(done, r_total or done, 100)
-        return dest
+            if done <= 0:
+                errors.append(host + " -> 空文件")
+                break
+            if expected:
+                if status:
+                    status("下载完成，正在校验文件完整性…")
+                h = hashlib.sha256()
+                with open(part, "rb") as f:
+                    for b in iter(lambda: f.read(1024 * 1024), b""):
+                        h.update(b)
+                if h.hexdigest().lower() != expected:
+                    # 校验失败：丢弃续传文件，换下一个源重下
+                    try:
+                        os.remove(part)
+                    except Exception:
+                        pass
+                    errors.append(host + " -> 校验和不匹配")
+                    break
+            elif base_total and done < base_total:
+                # 清单没给校验和时只能看长度，明显不足就是没下完
+                if attempt < _SAME_SOURCE_TRIES:
+                    if status:
+                        status("文件不完整（%d%%），正在续传…"
+                               % (done * 100 // base_total))
+                    time.sleep(0.6)
+                    continue
+                errors.append(host + " -> 长度不足")
+                break
+            try:
+                if os.path.exists(dest):
+                    os.remove(dest)
+                os.replace(part, dest)
+            except Exception as e:
+                raise RuntimeError("保存安装包失败：%s" % e)
+            if progress:
+                progress(done, total or done, 100)
+            return dest
 
     raise RuntimeError("下载失败，已尝试 %d 个来源：\n%s"
                        % (len(urls), "\n".join(errors)))
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(b)
+    return h.hexdigest().lower()
 
 
 def patch_of(release):
@@ -358,15 +420,33 @@ def apply_patch(zip_path, target_dir, progress=None):
                     raise RuntimeError("补丁包缺少文件：%s" % name)
                 data = z.read(name)
                 want = str(item.get("sha256") or "").lower()
-                if want and hashlib.sha256(data).hexdigest().lower() != want:
+                got = hashlib.sha256(data).hexdigest().lower()
+                if want and got != want:
                     raise RuntimeError("补丁文件校验失败：%s" % name)
                 dst = os.path.join(base, name)
                 if os.path.isfile(dst):
+                    # 内容完全相同的文件直接跳过。补丁包是全量代码包，
+                    # 其中 nvdaControllerClient64.dll 等资源几乎每个版本都一样，
+                    # 而它正被本进程加载（更新对话框就在程序里打开），
+                    # 强行 os.replace 会 WinError 5 导致整包回滚。
+                    try:
+                        same = (got == _file_sha256(dst))
+                    except Exception:
+                        same = False
+                    if same:
+                        if progress:
+                            progress(i + 1, total, name)
+                        continue
                     shutil.copy2(dst, os.path.join(backup_dir, name))
                 tmp = dst + ".new"
                 with open(tmp, "wb") as f:
                     f.write(data)
-                os.replace(tmp, dst)
+                try:
+                    os.replace(tmp, dst)
+                except PermissionError:
+                    raise RuntimeError(
+                        "文件正被占用，无法替换：%s（请先关闭本软件再更新，"
+                        "或改用「下载完整包」）" % name)
                 done.append(name)
                 if progress:
                     progress(i + 1, total, name)
@@ -465,7 +545,9 @@ def cleanup_downloads(keep=None):
             if not (name.endswith(".exe") or name.endswith(".part")):
                 continue
             path = os.path.join(folder, name)
-            if keep and os.path.abspath(path) == keep:
+            # 本次要用的目标文件与它的 .part 续传文件都要留着，
+            # 否则下载中断后「继续下载」会丢掉断点、从头再来。
+            if keep and os.path.abspath(path) in (keep, keep + ".part"):
                 continue
             try:
                 os.remove(path)
@@ -590,6 +672,7 @@ class UpdateDialog:
         self._font = 0
         self._last_speak_pct = -1
         self._last_bar_pct = -1
+        self._last_dl_pct = 0
         self._last_bar_time = 0.0
         self._use_patch = False
         self._bar_name = "下载进度"
@@ -742,7 +825,12 @@ class UpdateDialog:
                 self._set(CID_STATE, self._progress_text, False)
                 _notify_win(self.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
                 return 0
+            self._last_dl_pct = pct
             if h:
+                # 换源后重新拿到总长度时，把先前藏起来的进度条再显示出来，
+                # 否则进度条会一直隐身，用户只剩一行文字可看。
+                if not win32gui.IsWindowVisible(h):
+                    win32gui.ShowWindow(h, win32con.SW_SHOW)
                 # 先设值再发标准值变化事件：读屏据此播报百分比或发出
                 # 随进度升高的提示音；系统进度条本身不会主动发这个事件。
                 if int(win32gui.SendMessage(h, 0x0408, 0, 0)) != pct:   # PBM_GETPOS
@@ -972,6 +1060,8 @@ class UpdateDialog:
                 win32gui.PostMessage(self.hwnd, WM_APP_DONE, 0, 0)
 
         self._last_bar_pct = -1
+        self._last_dl_pct = 0
+        self._err = ""
         self._bar(0, "下载进度", force=True)
         if self._use_patch:
             self._set(CID_STATE, "开始下载补丁包（只含程序代码）…", True)
@@ -1006,6 +1096,13 @@ class UpdateDialog:
                       "失败原因：%s" % err)
             return
         self._bar(100, "下载进度", force=True)
+        try:
+            win32gui.SetWindowText(
+                self.hwnds[CID_UPDATE],
+                ("下载补丁更新(&D)" if patch_of(self.release)
+                 else "下载安装包(&D)"))
+        except Exception:
+            pass
         self._set(CID_STATE,
                   "补丁已替换 %d 个文件。请关闭本窗口，再重新打开软件即完成更新。"
                   % count, True)
@@ -1024,12 +1121,22 @@ class UpdateDialog:
         self._set_enabled(CID_UPDATE, True)
         if not ok:
             err = getattr(self, "_err", "已取消")
+            pct = max(0, min(100, getattr(self, "_last_dl_pct", 0)))
+            # 进度条保持已下载的位置，不清零；重点是说清楚「不是死机，
+            # 是网络中断，可以从断点接着下」，否则用户只看到 92% 不动。
             self._set(CID_STATE,
-                      "下载未完成：%s。可点「发布页」手动下载。" % err, True)
+                      "下载中断：%s。已收到 %d%%，点「继续下载」可从断点接着下。"
+                      % (err, pct), True)
             self._set(CID_NOTES,
-                      "下载未完成：%s\r\n\r\n"
-                      "「发布页」按钮始终保留，可在浏览器中手动下载安装包；"
-                      "网络恢复后也可再次点「下载更新」续传。" % err)
+                      "下载中断：%s\r\n\r\n"
+                      "已经下载的部分保留着，点「继续下载」会从 %d%% 处接着下，"
+                      "不用从头再来。\r\n\r\n"
+                      "若多次中断，点「下载完整包」到发布页手动下载安装包。"
+                      % (err, pct))
+            try:
+                win32gui.SetWindowText(self.hwnds[CID_UPDATE], "继续下载(&R)")
+            except Exception:
+                pass
             return
         bar = self.hwnds.get(CID_BAR)
         if bar:
