@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香电子书转换工坊 - 任务队列引擎。
 
 职责：任务模型、按完整路径去重、目标文件冲突判定、加密 PDF 入队检测、
@@ -657,6 +657,8 @@ class QueueExecutor:
                                    # MOBI/AZW3/DOCX 等由 EPUB 转出，同样要保留插图
                                    keep_images=(t.fmt in ("epub", "pdf")
                                                 or t.fmt in core.CALIBRE_OUTPUT_KEYS),
+                                   # GUI 自检对话框的选择：EPUB→EPUB 是否清洗重建
+                                   repair_epub=bool(getattr(self.m, "epub_repair", False)),
                                    workers=workers, threads=threads)
                 output = res.output
                 if not output:

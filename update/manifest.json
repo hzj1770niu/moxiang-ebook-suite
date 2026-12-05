@@ -7,24 +7,34 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.11",
+        "version": "1.4.12",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.11.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.11/ebook-reader-setup-v1.4.11-x64.exe",
-        "size": 454781213,
-        "sha256": "d6c06238d06ac216bc635ca023a2ee12b04e3772e29a5bc4ca76230034673ae5",
+        "file": "电子书阅读器_安装包_v1.4.12.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.12/ebook-reader-setup-v1.4.12-x64.exe",
+        "size": 454788516,
+        "sha256": "557b4f02b5ad0ed1fe20e4046b4df5eb305f380123d6eae2c47b10157595bd3b",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.11",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.12",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.11.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.11/ebook-reader-patch-v1.4.11.zip",
-          "size": 437793,
-          "sha256": "33509c5080eb96e232c3439006bedb28028a39a43fd1927f89cece06be2f5546",
+          "file": "电子书阅读器_补丁包_v1.4.12.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.12/ebook-reader-patch-v1.4.12.zip",
+          "size": 446798,
+          "sha256": "e7ea070eb9f93141a249e192108e72019bc228d5763f272cde2e8ad1389a1d2a",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.12",
+          "date": "2026-12-05",
+          "notes": [
+            "同步转换工坊 2.0.29 的水印过滤与 EPUB 修复能力：导出 EPUB 时跨页重复的页眉、页码、水印同样被剔除。",
+            "新增：导出 EPUB 前先体检原书，导出时按文章分文件、生成目录、带封面。",
+            "修复：导出为 EPUB、PDF 时正文变成 b'\\xe6\\x8e\\xa8...' 乱码的缺陷。",
+            "阅读、朗读、目录、书签、快捷键与 1.4.11 完全相同，本次只改导出与过滤。"
+          ]
+        },
         {
           "version": "1.4.11",
           "date": "2026-12-05",
@@ -404,24 +414,35 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.28",
+        "version": "2.0.29",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.28.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.28/moxiang-converter-setup-v2.0.28-x64.exe",
-        "size": 448995164,
-        "sha256": "9ee2dca967319195c89d03caffb6a9c38a1a9ba8a97137c65744bc1e2cdb13a0",
+        "file": "墨香电子书转换工坊_安装包_v2.0.29.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.29/moxiang-converter-setup-v2.0.29-x64.exe",
+        "size": 449002789,
+        "sha256": "09d062a86d2e82f62067a7bfcdee4bc51e25bb196211931355f82dbf833537a1",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.28",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.29",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.28.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.28/moxiang-converter-patch-v2.0.28.zip",
-          "size": 437819,
-          "sha256": "bc8aed2ff0abb8ad123f4d0650fa7bb0bb9d00c69c2369ba6fd3c891621ae67c",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.29.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.29/moxiang-converter-patch-v2.0.29.zip",
+          "size": 446823,
+          "sha256": "4eb10c384f819fb7b1c9310ca499db8a1540ca6d8576da9768a850bc19f308f0",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.29",
+          "date": "2026-12-05",
+          "notes": [
+            "新增：EPUB 转 EPUB 自动体检。查出会让读屏反复念同一段、卡在页尾不往下读的结构问题时，弹窗说明问题与修复后的改善，由用户决定修复还是原样复制；结构正常的书照旧原样复制。",
+            "新增：EPUB 清洗重建。去掉「返回目录」失效链接、页脚刊头套话、中转站水印，按文章重新分文件并生成目录，图片逐张搬运，正文一字不少。实测电脑报 2024–2026 共 113 本，结构问题清零。",
+            "新增：跨页重复水印过滤。按坐标、颜色、旋转角度、位置四重判定，剔除每页重复的页眉、页脚、页码、斜向水印、浅灰水印、公众号广告，读屏不再逐页重复念同一句；正文不误删。",
+            "修复：EPUB、网页、HTML 转 PDF 等格式时正文变成 b'\\xe6\\x8e\\xa8...' 乱码（把图片字节流当文字解析）。",
+            "改进：页码、出版日期、期号这类纯数字行只在页面首尾才当页脚删除，正文中间的单独数字行不再被误删。"
+          ]
+        },
         {
           "version": "2.0.28",
           "date": "2026-12-05",

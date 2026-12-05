@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.28"
+APP_VERSION = "2.0.29"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1670,11 +1670,12 @@ def pdf_has_text_layer(doc, sample=8):
     return total / n >= 50
 
 
-def extract_pdf_text_layer(doc, page, progress=None):
-    """提取文字层，按版面分栏排序（消除串栏）"""
-    blocks = page.get_text("blocks")
-    blocks = [b for b in blocks if len(b) >= 5 and isinstance(b[4], str) and b[4].strip()]
-    items = [(b[0], b[1], b[2], b[3], b[4].strip()) for b in blocks]
+def extract_pdf_text_layer(doc, page, progress=None, marks=None):
+    """提取文字层，按版面分栏排序（消除串栏）。
+
+    marks: pdf_repeated_text_marks() 的结果，用于剔除每页重复的水印/页眉页脚。
+    """
+    items = page_text_blocks(page, marks)
     tables = detect_page_tables(page)
     ordered = layout_order_lines(items, width=page.rect.width, tables=tables)
     return "\n".join(ordered)
@@ -1705,6 +1706,221 @@ def pdf_repeated_xrefs(doc):
         return set()
     limit = max(3, int(total * 0.5))
     return {x for x, c in counts.items() if c >= limit}
+
+
+_REPEAT_DIGIT_RE = re.compile(r"[0-9０-９]+")
+
+
+def _norm_repeat_line(s):
+    """跨页重复行的归一化键。
+
+    三步都必要：
+      1. 数字归一成 # —— 页码、期号、日期每页都在变，不归一对不上；
+      2. 去掉所有标点与符号 —— 扫描件的文字层是 OCR 结果，同一句页眉
+        在每页会认成「&004钱从哪里来」「-^钱从哪里来」「£钱从哪里来」，
+        符号一保留就永远统计不到重复；
+      3. 转小写 —— 英文页眉大小写不固定。
+    """
+    s = _REPEAT_DIGIT_RE.sub("#", str(s).replace("\u3000", " "))
+    s = re.sub(r"[^\w#]+", "", s, flags=re.UNICODE)
+    s = re.sub(r"#+", "#", s)
+    return s.lower()
+
+
+def _span_is_light(sp):
+    """浅色/半透明文字：典型水印画法（浅灰、半透明）。"""
+    try:
+        # alpha 在 PyMuPDF 里是 0~255，255 为完全不透明
+        if float(sp.get("alpha", 255) or 0) < 140:
+            return True
+    except Exception:
+        pass
+    try:
+        c = int(sp.get("color") or 0)
+    except Exception:
+        return False
+    r, g, b = (c >> 16) & 255, (c >> 8) & 255, c & 255
+    # 纯白/浅灰：三通道都高且接近（彩色正文、白底黑字都不算）
+    return min(r, g, b) >= 185 and (max(r, g, b) - min(r, g, b)) < 60
+
+
+def _line_is_oblique(ln):
+    """斜向文字（既不是水平也不是竖排）：水印最常见的形态。"""
+    d = ln.get("dir") or (1.0, 0.0)
+    try:
+        dx, dy = abs(float(d[0])), abs(float(d[1]))
+    except Exception:
+        return False
+    return dx > 0.15 and dy > 0.15
+
+
+def pdf_repeated_text_marks(doc, max_pages=400):
+    """找出几乎每页都出现、位置固定的文字行，作为「水印/页眉页脚」名单。
+
+    返回 None（这本书干净）或:
+      {"marks": {(归一化文本, y 桶)}, "oblique": set(文本), "light": set(文本),
+       "pages": 采样页数, "threshold": 判定阈值}
+
+    判定口径（三条任一）：
+      1. 同一文本 + 同一高度位置（0.5% 页高为桶）出现在 ≥45% 的页；
+      2. 斜向文字出现在 ≥20% 的页（横排书里正常没有斜字）；
+      3. 浅色/半透明文字出现在 ≥20% 的页。
+
+    只读文字层，扫描件（图片里的水印）不适用。
+    """
+    try:
+        total = len(doc)
+    except Exception:
+        return None
+    if total < 4:
+        return None
+    if total <= max_pages:
+        idxs = list(range(total))
+    else:
+        step = total / float(max_pages)
+        idxs = sorted({min(total - 1, int(k * step)) for k in range(max_pages)})
+    counts, obl, light = {}, {}, {}
+    for i in idxs:
+        page = doc[i]
+        try:
+            h = float(page.rect.height) or 1.0
+            dd = page.get_text("dict")
+        except Exception:
+            continue
+        seen = set()
+        for b in dd.get("blocks", []):
+            if b.get("type", 0) != 0:
+                continue
+            for ln in b.get("lines", []):
+                spans = ln.get("spans") or []
+                txt = "".join(sp.get("text", "") for sp in spans)
+                k = _norm_repeat_line(txt)
+                if not k:
+                    continue
+                bb = ln.get("bbox") or (0, 0, 0, 0)
+                yb = int(round(((float(bb[1]) + float(bb[3])) / 2.0) / h * 200))
+                key = (k, yb)
+                if key in seen:
+                    continue
+                seen.add(key)
+                counts[key] = counts.get(key, 0) + 1
+                if _line_is_oblique(ln):
+                    obl[k] = obl.get(k, 0) + 1
+                if spans and all(_span_is_light(sp) for sp in spans):
+                    light[k] = light.get(k, 0) + 1
+    n = len(idxs)
+    if n < 4:
+        return None
+    thr = max(3, int(round(n * 0.45)))
+    othr = max(2, int(round(n * 0.2)))
+    cand = set()
+    for (k, yb), c in counts.items():
+        if c < thr:
+            continue
+        # 纯数字行（页码、期号）：只认页边位置。正文/表格中间每页同位置
+        # 出现同一个数字的概率低，但一旦误判就是整页正文被删，宁可保守。
+        if not k.strip("#") and 24 <= yb <= 176:
+            continue
+        cand.add((k, yb))
+    # 同一句话在同一页出现在 4 个以上不同高度 → 那是「每页结构相同的正文」
+    # （杂志栏目、诗歌、表格模板），不是水印。真水印只占固定的一两行。
+    spread = {}
+    for k, yb in cand:
+        spread.setdefault(k, set()).add(yb)
+    marks = {kk for kk in cand if len(spread[kk[0]]) <= 3}
+    oblique = {k for k, c in obl.items() if c >= othr}
+    lights = {k for k, c in light.items() if c >= othr}
+    if not marks and not oblique and not lights:
+        return None
+    return {"marks": marks, "oblique": oblique, "light": lights,
+            "pages": n, "threshold": thr}
+
+
+def _watermark_hit_level(ln, spans, txt, marks, page_h):
+    """判定一行的水印可信度：0 不是水印，1 仅位置重复，2 强特征。
+
+    强特征（斜向 / 浅色半透明 / 贴页边）是水印的固有画法，几乎不会误判；
+    仅「位置重复」的弱特征可能是每页同款正文，交给调用方限量使用。
+    """
+    if not marks:
+        return 0
+    k = _norm_repeat_line(txt)
+    if not k:
+        return 0
+    if k in marks["oblique"] and _line_is_oblique(ln):
+        return 2
+    if k in marks["light"] and spans and all(_span_is_light(sp) for sp in spans):
+        return 2
+    bb = ln.get("bbox") or (0, 0, 0, 0)
+    h = page_h or 1.0
+    yb = int(round(((float(bb[1]) + float(bb[3])) / 2.0) / h * 200))
+    # 不同页同一页眉的行高会差 1~2 pt，位置桶允许上下两格
+    for dy in (0, -1, 1, -2, 2):
+        if (k, yb + dy) in marks["marks"]:
+            rel = ((float(bb[1]) + float(bb[3])) / 2.0) / h
+            return 2 if (rel < 0.12 or rel > 0.88) else 1
+    return 0
+
+
+def page_text_blocks(page, marks=None):
+    """页面文字块 → [(x0, y0, x1, y1, 文本)]，可选剔除跨页重复的水印行。
+
+    marks 为空时与 page.get_text("blocks") 完全等价（绝大多数书走这条路径，
+    行为不变）。有 marks 时改走 dict 行级结构，才能把块内的水印行单独抽掉，
+    同时保留「块」这个粒度供分栏/表格排序使用。
+
+    保护：一页里被判定为水印的行超过 40%，说明判定不可信（可能整页是同款
+    表格或诗歌），这一页放弃过滤，宁可留着重复，也不能删正文。
+    """
+    blocks = page.get_text("blocks")
+    plain = [(b[0], b[1], b[2], b[3], b[4].strip())
+             for b in blocks if len(b) >= 5 and isinstance(b[4], str) and b[4].strip()]
+    if not marks:
+        return plain
+    try:
+        dd = page.get_text("dict")
+    except Exception:
+        return plain
+    try:
+        h = float(page.rect.height) or 1.0
+    except Exception:
+        h = 1.0
+    rows = []   # [(块号, 行文本, 命中等级)]
+    block_bbox = {}
+    for bi, b in enumerate(dd.get("blocks", [])):
+        if b.get("type", 0) != 0:
+            continue
+        block_bbox[bi] = b.get("bbox") or (0, 0, 0, 0)
+        for ln in b.get("lines", []):
+            spans = ln.get("spans") or []
+            txt = "".join(sp.get("text", "") for sp in spans)
+            if not txt.strip():
+                continue
+            rows.append((bi, txt, _watermark_hit_level(ln, spans, txt, marks, h)))
+    weak = sum(1 for _bi, _t, lv in rows if lv >= 1)
+    strong = sum(1 for _bi, _t, lv in rows if lv >= 2)
+    # 一页里要删的行超过 3 行，说明「位置重复」判定不可信（每页同款正文），
+    # 只删有强特征（斜向/浅色/贴边）的；水印本来也就一两行。
+    allow_level = 2 if weak > 3 else 1
+    if rows and strong > len(rows) * 0.4:
+        return plain        # 整页几乎全是候选 → 判定失效，宁可留着
+    out = []
+    cur_bi = None
+    keep = []
+    for bi, txt, lv in rows:
+        if cur_bi is not None and bi != cur_bi:
+            if keep:
+                bb = block_bbox.get(cur_bi) or (0, 0, 0, 0)
+                out.append((bb[0], bb[1], bb[2], bb[3], "\n".join(keep).strip()))
+            keep = []
+        cur_bi = bi
+        if lv >= allow_level:
+            continue
+        keep.append(txt)
+    if keep:
+        bb = block_bbox.get(cur_bi) or (0, 0, 0, 0)
+        out.append((bb[0], bb[1], bb[2], bb[3], "\n".join(keep).strip()))
+    return out
 
 
 def pdf_page_images(doc, page, min_side=24.0, min_ratio=0.0015,
@@ -1766,16 +1982,15 @@ def pdf_page_images(doc, page, min_side=24.0, min_ratio=0.0015,
     return out
 
 
-def extract_pdf_text_layer_elements(doc, page, skip_xrefs=None):
+def extract_pdf_text_layer_elements(doc, page, skip_xrefs=None, marks=None):
     """文字层页面 → 图文元素序列 [("text", 文本), ("img", (key, 字节, 扩展名))]。
 
     与 OCR 路径同一套版面排序，图片因此回到原文位置；页面没有插图时返回空
     元素列表，调用方仍走原来的纯文字路径，行为不变。
+    marks: pdf_repeated_text_marks() 的结果，用于剔除水印/页眉页脚。
     返回 (元素列表, 该页纯文本)。
     """
-    blocks = page.get_text("blocks")
-    blocks = [b for b in blocks if len(b) >= 5 and isinstance(b[4], str) and b[4].strip()]
-    items = [(b[0], b[1], b[2], b[3], b[4].strip()) for b in blocks]
+    items = page_text_blocks(page, marks)
     imgs = pdf_page_images(doc, page, skip_xrefs=skip_xrefs, text_blocks=len(items))
     tables = detect_page_tables(page)
     if not imgs:
@@ -2236,6 +2451,14 @@ def html_fragment_elements(frag, lookup):
     except ImportError:
         return [("text", re.sub(r"<[^>]+>", "", str(frag)))]
     MARK = "\ue000MI\ue000"
+    # 注意：frag 常是 bytes（ebooklib 的 get_content 返回 bytes）。
+    # str(bytes) 会得到 "b'\\xe6\\x8e...'" 这种字面量，整本转出来全是乱码，
+    # 必须先按 UTF-8 解码再交给解析器。
+    if isinstance(frag, (bytes, bytearray)):
+        try:
+            frag = bytes(frag).decode("utf-8")
+        except UnicodeDecodeError:
+            frag = bytes(frag).decode("utf-8", "ignore")
     soup = BeautifulSoup(str(frag), "html.parser")
     for t in soup(["script", "style", "head"]):
         t.decompose()
@@ -3397,6 +3620,314 @@ def _chapter_spans(elements, min_chapters=3):
     return spans
 
 
+# ---------------- EPUB 源自检与清洗重建 ----------------
+# 第三方工具（PDF→EPUB）常留下这些痕迹，苹果旁白读到会重复念、卡住不往下走：
+#   ① 一页一个 XHTML 文件，每页末尾塞「返回目录」，链接还是无效锚点；
+#   ② 每页重复刊头（栏目名、出版日期、责编/设计/校对）；
+#   ③ 纯页码、扫码提示、中转站水印。
+# 这些都不是 EPUB 规范要求的内容，属于转换残留，清掉不影响正文一个字。
+# 出现在任何位置都算残留（正文里不会这么写）
+_EPUB_JUNK_ANY = [
+    r"^返回目录$", r"^返回书目$", r"^返\s*回\s*目\s*录$", r"^回目录$", r"^回到目录$",
+    r"^(责编|编辑|设计|校对|美编|排版|视觉|监制|统筹)\s*[：:].{0,60}$",
+    r"^(扫码|扫一扫|扫描二维码).{0,24}$",
+]
+# 只在文件首尾才当页眉页脚：正文里单独一行的「1」「2025年1月6日」可能是
+# 列表项、数据表、正文日期，绝不能一刀切删掉（实测会误杀《思考的维度》17 行）。
+_EPUB_JUNK_EDGE = [
+    r"^[-—–\s]*\d{1,3}[-—–\s]*$",                       # 纯页码
+    r"^第?\s*\d{1,3}\s*页$",
+    r"^\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日$",       # 出版日期
+    r"^第\s*\d+\s*期$",
+    r"^[\u4e00-\u9fa5]{2,8}\s*[（(]\s*\d{4}\s*年?\s*第?\s*\d+\s*期?[)）]$",
+]
+_EPUB_JUNK_ANY_RE = re.compile("|".join("(?:%s)" % p for p in _EPUB_JUNK_ANY), re.I)
+_EPUB_JUNK_EDGE_RE = re.compile("|".join("(?:%s)" % p for p in _EPUB_JUNK_EDGE), re.I)
+_EPUB_SPAM_RE = re.compile(
+    r"(此电子书|本书|本电子书|本资源).{0,24}(制作|整理|提供|搜集).{0,120}(微信|公众号|QQ|qq|网址|群)",
+    re.S)
+
+
+def epub_junk_line(s, edge=False):
+    """这一行是不是转换工具留下的页脚套话。
+
+    edge=True 表示该行位于文件开头或结尾（页眉/页脚位置），此时纯页码、
+    出版日期、刊名期号才算残留；正文中间的同类行一律当正文保留。
+    """
+    s = " ".join(str(s).split())
+    if not s:
+        return False
+    if _EPUB_JUNK_ANY_RE.match(s):
+        return True
+    if edge and _EPUB_JUNK_EDGE_RE.match(s):
+        return True
+    if len(s) < 200 and _EPUB_SPAM_RE.search(s):
+        return True
+    return False
+
+
+def epub_health(path):
+    """EPUB 体检，只看结构不解图片，几十毫秒。
+
+    返回 (issues, info)：
+      issues  [{"key","title","count"}]，空列表 = 结构正常
+      info    {"docs","junk_lines","junk_chars","median","bad_links","fixed","toc_docs"}
+    """
+    import zipfile
+
+    issues = []
+    info = {"docs": 0, "junk_lines": 0, "junk_chars": 0, "median": 0,
+            "bad_links": 0, "fixed": False, "toc_docs": 0, "images": 0}
+    try:
+        z = zipfile.ZipFile(str(path))
+    except Exception as e:
+        return [], info
+    names = z.namelist()
+    opfs = [n for n in names if n.lower().endswith(".opf")]
+    if not opfs:
+        z.close()
+        return [], info
+    opf = z.read(opfs[0]).decode("utf-8", "ignore")
+    base = opfs[0].rsplit("/", 1)[0] if "/" in opfs[0] else ""
+    info["fixed"] = bool(re.search(
+        r"(rendition:layout[^>]*pre-paginated|pre-paginated[^>]*rendition:layout)", opf, re.I))
+
+    man = {}
+    for m in re.finditer(r"<item\s[^>]*>", opf):
+        tag = m.group(0)
+        i = re.search(r'id="([^"]+)"', tag)
+        h = re.search(r'href="([^"]+)"', tag)
+        t = re.search(r'media-type="([^"]+)"', tag)
+        if i and h:
+            mt = (t.group(1) if t else "").lower()
+            man[i.group(1)] = (h.group(1), mt)
+            if mt.startswith("image/"):
+                info["images"] += 1
+    docs = []
+    for m in re.finditer(r"<itemref\s[^>]*>", opf):
+        i = re.search(r'idref="([^"]+)"', m.group(0))
+        if not i:
+            continue
+        href, mt = man.get(i.group(1), (None, ""))
+        if not href:
+            continue
+        if not href.startswith(base + "/") and base:
+            href = base + "/" + href.lstrip("/")
+        docs.append(href.lstrip("/"))
+    docs = [d for d in docs if d in names]
+    info["docs"] = len(docs)
+
+    sizes = []
+    for d in docs:
+        try:
+            raw = z.read(d)
+        except Exception:
+            continue
+        sizes.append(len(raw))
+        txt = raw.decode("utf-8", "ignore")
+        body = re.sub(r"<(head|script|style)[^>]*>.*?</\1>", "", txt, flags=re.S | re.I)
+        body = re.sub(r"</(p|div|h[1-6]|li|tr)>", "\n", body, flags=re.I)
+        body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
+        plain = re.sub(r"<[^>]+>", "\n", body)
+        plain = plain.replace("&nbsp;", " ").replace("&amp;", "&")
+        _lines = [" ".join(x.split()) for x in plain.split("\n")]
+        _lines = [x for x in _lines if x]
+        for _i, s in enumerate(_lines):
+            if epub_junk_line(s, edge=(_i < 2 or _i >= len(_lines) - 2)):
+                info["junk_lines"] += 1
+                info["junk_chars"] += len(s)
+        info["bad_links"] += len(re.findall(r'href="#[^"]*\.xhtml[^"]*"', txt, re.I))
+        if re.search(r"<title[^>]*>[^<]*目录", txt, re.I) or "toc" in d.lower():
+            info["toc_docs"] += 1
+    z.close()
+    if sizes:
+        info["median"] = sorted(sizes)[len(sizes) // 2]
+
+    if info["junk_lines"] >= 10 or info["junk_chars"] >= 200:
+        issues.append({"key": "junk", "title": "页脚/刊头套话",
+                       "count": info["junk_lines"]})
+    if info["bad_links"] >= 5:
+        issues.append({"key": "bad_link", "title": "无效的「返回目录」链接",
+                       "count": info["bad_links"]})
+    # 注意：文件数多、单个文件小，本身不是病 —— 按章/按篇拆分的书都这样。
+    # 只有同时存在页脚套话或无效「返回目录」链接时，才说明是「一页一文件」的
+    # PDF 转换残留，这时把它作为附加说明挂到问题时上（见 GUI 文案）。
+    if info["fixed"]:
+        issues.append({"key": "fixed", "title": "固定版式排版（旁白只能逐页翻）", "count": 1})
+    return issues, info
+
+
+def epub_repair(src, out, progress=None):
+    """EPUB 源清洗重建：去掉页脚套话、按原文章边界分文件、图片一张不丢。
+
+    用于「同一本 EPUB 转 EPUB」时，把第三方工具留下的结构毛病修掉。
+    返回 (out_path, warnings)。
+    """
+    import html as htmlmod
+    import posixpath
+    try:
+        import ebooklib
+        from ebooklib import epub as _epub
+    except ImportError:
+        return None, ["缺少 ebooklib，无法重建 EPUB"]
+
+    warns = []
+    try:
+        book = _epub.read_epub(str(src))
+    except Exception as e:
+        return None, ["EPUB 解析失败：%s" % e]
+
+    img_map = {}
+    for item in book.get_items():
+        try:
+            if item.get_type() != ebooklib.ITEM_IMAGE:
+                continue
+            name = (item.get_name() or "").lstrip("./")
+            data = item.get_content()
+            img_map[name] = (data, _img_ext_of(name, "", data))
+        except Exception:
+            continue
+
+    docs = []
+    for entry in (book.spine or []):
+        idref = entry[0] if isinstance(entry, (tuple, list)) else entry
+        it = book.get_item_with_id(idref)
+        if it is not None and it.get_type() == ebooklib.ITEM_DOCUMENT:
+            docs.append(it)
+    if not docs:
+        docs = [i for i in book.get_items() if i.get_type() == ebooklib.ITEM_DOCUMENT]
+
+    junk_lines = junk_chars = 0
+    chapters = []
+    for it in docs:
+        try:
+            content = it.get_content()
+        except Exception:
+            continue
+        name = (it.get_name() or "").lstrip("./")
+        raw = content.decode("utf-8", "ignore") if isinstance(content, (bytes, bytearray)) else str(content)
+        # 书自带的目录页：整页都是链接，旁白会顺着念一长串标题，跳过
+        if len(re.findall(r"<a\s[^>]*>", raw, re.I)) >= 8 and len(re.sub(r"<[^>]+>", "", raw)) < 600:
+            warns.append("跳过原书目录页 1 个")
+            continue
+        base = posixpath.dirname(name)
+
+        def lookup(s, _b=base):
+            if not s:
+                return None
+            k = _normalize_img_src(s)
+            for cand in (k, k.lstrip("./"),
+                         posixpath.normpath(posixpath.join(_b, k)) if _b else k,
+                         posixpath.basename(k)):
+                cand = (cand or "").lstrip("./")
+                if cand in img_map:
+                    data, ext = img_map[cand]
+                    return ("img", data, ext)
+            return None
+
+        title = ""
+        m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.S | re.I)
+        if m:
+            s = " ".join(re.sub(r"<[^>]+>", "", m.group(1)).split())
+            if 2 <= len(s) <= 60:
+                title = s
+        if not title:
+            m = re.search(r"<h[1-3][^>]*>(.*?)</h[1-3]>", raw, re.S | re.I)
+            if m:
+                s = " ".join(re.sub(r"<[^>]+>", "", m.group(1)).split())
+                if 2 <= len(s) <= 60:
+                    title = s
+
+        parts = html_fragment_elements(content, lookup)
+        els = []
+        blank = 0
+        for kind, val in parts:
+            if kind == "img":
+                els.append(("img", val))
+                continue
+            kept = []
+            _src_lines = [" ".join(ln.split()) for ln in str(val).replace("\xa0", " ").split("\n")]
+            _nz = [x for x in _src_lines if x]
+            for _pos, s in enumerate(_nz):
+                edge = (_pos < 2 or _pos >= len(_nz) - 2)
+                if epub_junk_line(s, edge=edge):
+                    junk_lines += 1
+                    junk_chars += len(s)
+                    continue
+                kept.append(s)
+            t = "\n".join(kept).strip()
+            if t:
+                els.append(("text", t))
+        ntext = sum(len(str(v)) for k, v in els if k == "text")
+        nimg = sum(1 for k, _ in els if k == "img")
+        if ntext < 10 and nimg == 0:
+            continue
+        chapters.append((title or ("第%d篇" % (len(chapters) + 1)), els))
+
+    if not chapters:
+        return None, ["清洗后没有内容"]
+
+    title_all = os.path.splitext(os.path.basename(str(src)))[0]
+    bk = _epub.EpubBook()
+    bk.set_identifier("moxiang-fix-" + re.sub(r"[^0-9A-Za-z]", "", title_all)[:18]
+                      + str(abs(hash(str(src))) % 10 ** 8))
+    bk.set_title(title_all)
+    bk.set_language("zh-CN")
+    css = ('@charset "utf-8";'
+           'body{font-family:"PingFang SC","Microsoft YaHei",serif;line-height:1.75;margin:0 5%;}'
+           'p{margin:0.5em 0;text-indent:0;}'
+           'h1{text-align:center;margin:0.9em 0;font-size:1.35em;}'
+           'div.mx-img{text-align:center;margin:1em 0;}'
+           'div.mx-img img{max-width:100%;height:auto;}')
+    bk.add_item(_epub.EpubItem(uid="style", file_name="style/main.css",
+                               media_type="text/css", content=css.encode("utf-8")))
+
+    items = []
+    gimg = 0
+    for idx, (ct, els) in enumerate(chapters, 1):
+        body = ["<h1>%s</h1>" % htmlmod.escape(ct)] if ct else []
+        for kind, val in els:
+            if kind == "text":
+                for para in str(val).split("\n"):
+                    s = para.strip()
+                    if s:
+                        body.append("<p>%s</p>" % htmlmod.escape(s))
+                continue
+            _key, data, ext = val
+            data, ext = apple_safe_image(data, ext)
+            ext = "jpg" if ext in ("jpg", "jpeg") else ext
+            if ext not in ("png", "jpg", "gif", "svg"):
+                ext = "png"
+            mime = {"png": "image/png", "jpg": "image/jpeg",
+                    "gif": "image/gif", "svg": "image/svg+xml"}[ext]
+            gimg += 1
+            fn = "images/fig%04d.%s" % (gimg, ext)
+            bk.add_item(_epub.EpubItem(uid="img%d" % gimg, file_name=fn,
+                                       media_type=mime, content=data))
+            body.append('<div class="mx-img"><img src="%s" alt="插图%d"/></div>' % (fn, gimg))
+        c = _epub.EpubHtml(title=ct or ("第%d篇" % idx),
+                           file_name="chap%04d.xhtml" % idx, lang="zh-CN")
+        c.content = ('<?xml version="1.0" encoding="utf-8"?>\n'
+                     '<html xmlns="http://www.w3.org/1999/xhtml" '
+                     'xmlns:epub="http://www.idpf.org/2007/ops"><head>'
+                     "<link rel='stylesheet' href='style/main.css'/></head><body>"
+                     + "".join(body) + "</body></html>")
+        bk.add_item(c)
+        items.append(c)
+
+    bk.toc = tuple(items)
+    bk.add_item(_epub.EpubNcx())
+    bk.add_item(_epub.EpubNav())
+    bk.spine = ["nav"] + items
+    try:
+        _epub.write_epub(str(out), bk)
+    except Exception as e:
+        return None, ["写出 EPUB 失败：%s" % e]
+    warns.append("已清洗 EPUB：去掉页脚/刊头套话 %d 行 %d 字，按 %d 篇重排，图片 %d 张"
+                 % (junk_lines, junk_chars, len(chapters), gimg))
+    return str(out), warns
+
+
 def write_epub_elements(elements, images, out_path, title="转换结果", cover=None):
     """生成带"原位置插图"的 EPUB，兼容苹果图书（EPUB 3.3）。
 
@@ -3987,11 +4518,13 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
 # ---------------------------------------------------------------------------
 def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None,
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
-            out_name=None):
+            out_name=None, repair_epub=False):
     """转换单个文件，返回 ConvertResult。
     threads: 引擎内推理线程数（主要提速手段）；workers: 进程数（仅内存富余时有用）。
     pause_ctrl: PauseController 实例，用于暂停/继续/停止当前转换。
     out_name: 指定输出文件名（不含扩展名）；批量时用于避免同名格式互相覆盖。
+    repair_epub: EPUB 转 EPUB 时是否清洗重建（去页脚套话/返回目录死链、按篇重排）。
+                 默认 False，保持「原样复制」的旧行为。
     """
     start = time.time()
     src = str(src)
@@ -4160,18 +4693,32 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             progress("保留原位置插图：正在提取文字层页面图片", 0.01)
         if want_img_pages:
             skip_img_xrefs = pdf_repeated_xrefs(doc)
+        # 跨页重复的水印/页眉页脚：全书统计一次，逐页剔除。
+        # 不做这一步，读屏会把每页同一句水印、刊名、页码念一遍（听感上是
+        # 「一直在原地重复」），300 页的书里就多念几千次。
+        wm_marks = None
+        if len(text_idx) >= 4:
+            try:
+                wm_marks = pdf_repeated_text_marks(doc)
+            except Exception:
+                wm_marks = None
+            if wm_marks:
+                warnings.append(
+                    "已滤除每页重复的水印/页眉页脚 %d 类（读屏不会再逐页重复）"
+                    % (len(wm_marks["marks"]) + len(wm_marks["oblique"]) + len(wm_marks["light"])))
         for i in text_idx:
             if not checkpoint():
                 doc.close()
                 return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                      time.time()-start, ["任务已停止"])
             if want_img_pages:
-                els, txt = extract_pdf_text_layer_elements(doc, doc[i], skip_img_xrefs)
+                els, txt = extract_pdf_text_layer_elements(
+                    doc, doc[i], skip_img_xrefs, marks=wm_marks)
                 parts[i] = txt
                 if els:
                     page_elements[i] = els
             else:
-                parts[i] = extract_pdf_text_layer(doc, doc[i])
+                parts[i] = extract_pdf_text_layer(doc, doc[i], marks=wm_marks)
             if progress and i % 5 == 0:
                 progress(f"提取文字层 第 {i+1}/{pages} 页", (i+1)/pages)
 
@@ -4377,7 +4924,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if (keep_images and orig_ext == ".epub"
                 and str(src_for_read) == str(src)
                 and fmt in (("epub",) + tuple(CALIBRE_OUTPUT_KEYS))):
-            epub_passthrough = True
+            # 用户选了「修复」时，EPUB→EPUB 不走原样复制，改走清洗重建
+            epub_passthrough = not (repair_epub and str(fmt).lower() == "epub")
     elif ext in (".txt",):
         raw, err = read_txt(src)
         if err:
@@ -4405,7 +4953,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
 
     raw = raw or ""
     text, fixed, suspicious = repair_text(raw)
-    if suspicious:
+    # EPUB→EPUB 清洗重建时正文由 epub_repair 重新解析，主流程这条 text 用不上，
+    # 报「疑似缺字」只会误导用户（正文其实好好的）
+    if suspicious and not (repair_epub and str(fmt).lower() == "epub" and ext == ".epub"):
         warnings.append(f"发现 {suspicious} 处疑似缺字，已用□标记供核对")
 
     # 非 PDF 源要输出 PDF（图文重排 / 原版式）时，必须先把原书的图文元素
@@ -4441,6 +4991,13 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 os.remove(calibre_epub)   # 清理临时文件
             except Exception:
                 pass
+        elif orig_ext == ".epub" and str(fmt).lower() == "epub" and repair_epub:
+            # 清洗重建：去掉第三方工具留下的页脚套话与「返回目录」死链，
+            # 按原文章边界重新分文件，图片逐张搬运
+            if progress:
+                progress("正在清洗并重建 EPUB…", 0.97)
+            ret, rwarns = epub_repair(src, str(out))
+            warnings.extend(rwarns or [])
         elif epub_passthrough:
             import shutil
             try:

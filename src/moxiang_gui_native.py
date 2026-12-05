@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香电子书转换工坊 - Windows 原生控件界面（菜单栏 + 选项卡 + 任务队列）。
 
 全部控件均为 Windows 原生控件（SysTabControl32 / ListBox / Button / ComboBox /
@@ -2533,6 +2533,58 @@ class NativeApp:
         self.set_status("整队列输出格式已设为 %s。" % dict(zip(FORMAT_KEYS, FORMAT_ITEMS))[fmt],
                         announce=True)
 
+    # ---------------- EPUB 自检 ----------------
+    def _confirm_epub_repair(self, fmt):
+        """EPUB 转 EPUB 前体检：查出影响旁白朗读的结构问题就问用户是否修复。
+
+        返回 False 只用于「用户点了取消」；其余情况一律继续转换。
+        批量时只看第一本，避免几十本书逐个体检把界面卡住；文案里说明
+        本次队列会统一按这个选择处理。
+        """
+        self.manager.epub_repair = False
+        if str(fmt).lower() != "epub":
+            return True
+        same = [t for t in self.manager.tasks
+                if str(t.fmt).lower() == "epub" and t.status == "pending"
+                and Path(t.source).suffix.lower() == ".epub"]
+        if not same:
+            return True
+        first = same[0]
+        try:
+            issues, info = core.epub_health(first.source)
+        except Exception:
+            return True
+        if not issues:
+            self.log_msg("[自检] %s 结构正常，按原书原样复制。" % Path(first.source).name)
+            return True
+
+        lines = ["检测到这本书有影响旁白朗读的结构问题：", "",
+                 "《%s》" % Path(first.source).stem, ""]
+        for it in issues:
+            if it["key"] == "junk":
+                lines.append("· 页脚/刊头套话 %d 行（约 %d 字）：每页都念「返回目录」、栏目名、出版日期、责编"
+                             % (info["junk_lines"], info["junk_chars"]))
+            elif it["key"] == "bad_link":
+                lines.append("· 失效的「返回目录」链接 %d 处：旁白读到页尾点不动，会回头重读本页"
+                             % it["count"])
+            elif it["key"] == "fixed":
+                lines.append("· 固定版式排版：旁白只能一页一页手动翻，不会连续读")
+        lines += ["", "修复后会：",
+                  "· 套话和死链全部去掉，读到页尾不会再重复",
+                  "· 按文章重新分文件，生成目录，旁白能一路读下去、能跳章",
+                  "· 图片一张不丢（这本 %d 张），正文一个字不少" % info["images"],
+                  "", "代价：原书的精细版式（字号、分栏位置）不再保留，改成标准可重排排版。"]
+        if len(same) > 1:
+            lines += ["", "本次队列共 %d 本同类 EPUB，都按你的选择处理。" % len(same)]
+        lines += ["", "点「是」：修复后再转换。", "点「否」：保持原样复制，问题仍然存在。"]
+
+        ans = win32gui.MessageBox(self.hwnd, "\n".join(lines),
+                                  "EPUB 自检", win32con.MB_YESNO | win32con.MB_ICONQUESTION)
+        self.manager.epub_repair = (ans == win32con.IDYES)
+        self.log_msg("[自检] %s：%s（%d 本按此处理）" % (
+            Path(first.source).name, "修复" if ans == win32con.IDYES else "原样复制", len(same)))
+        return True
+
     # ---------------- 队列控制 ----------------
     def start_queue(self, retry_only=False):
         if self.executor.running:
@@ -2549,6 +2601,10 @@ class NativeApp:
         st = self.manager.stats()
         if not (st.get("pending", 0) + st.get("encrypted", 0)) and not retry_only:
             self.set_status("列表中没有待处理的任务。", announce=True)
+            return
+        # EPUB 转 EPUB：先体检，有问题就问是否修复（批量只问一次）
+        if not retry_only and not self._confirm_epub_repair(fmt):
+            self.set_status("已取消：未开始转换。", announce=True)
             return
         self._last_done_desc = ""
         set_text(self.hwnds[ID["pct"]], "0%")
