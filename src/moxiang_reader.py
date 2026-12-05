@@ -330,7 +330,8 @@ MID_VIEW_FINDNEXT  = 5015   # 查找下一个（工具栏按钮的 Alt 菜单入
 MID_VIEW_STOP      = 5016   # 停止后台 OCR（大部头乱码书）
 MID_VIEW_TOC       = 5017   # 查看 → 目录（F5）
 MID_VIEW_TOC_CUR   = 5018   # 查看 → 回到当前章（F6）
-MID_VIEW_FAITHFUL = 5019   # 查看 → 原版方式查看（保留原书排版）
+MID_VIEW_FAITHFUL = 5019   # 查看 → 页内连续（保留原书排版，连续滚动）
+MID_VIEW_PAGED    = 5025   # 查看 → 书页翻页（视觉分页，读屏仍可连读）
 MID_BM_ADD         = 5020
 MID_BM_MANAGE      = 5021
 MID_LIB_OPEN       = 5030
@@ -1217,8 +1218,11 @@ class ReaderApp:
         vm = pop()
         item(vm, MID_VIEW_FONTUP, "增大字号(&I)\tCtrl+=")
         item(vm, MID_VIEW_FONTDOWN, "减小字号(&D)\tCtrl+-")
-        item(vm, MID_VIEW_FAITHFUL, "原版方式查看(&O)",
-             checked=bool(self.settings.get("faithful_view", False)))
+        # 显示方式两项互斥单选：页内连续（默认，读屏一路连读）／书页翻页。
+        # 旧的「纯文本流」显示已移除，页内连续就是它的替代，只是多了原书排版。
+        _paged = str(self.settings.get("page_view", "flow")) == "page"
+        item(vm, MID_VIEW_FAITHFUL, "页内连续(&C)", checked=not _paged)
+        item(vm, MID_VIEW_PAGED, "书页翻页(&P)", checked=_paged)
         sep(vm)
         item(vm, MID_VIEW_TOP, "跳到开头(&T)\tCtrl+Home")
         item(vm, MID_VIEW_BOTTOM, "跳到结尾(&E)\tCtrl+End")
@@ -2073,6 +2077,31 @@ class ReaderApp:
             _log_exception("confirm_exit_export")
             return True
 
+    def _page_metrics(self):
+        """书页翻页的版面估算：每页行数（固定页高）＋每行字数（按控件宽度）。
+
+        行数按 12 磅时一页 34 行折算，字号变大则行数减少，页高基本稳定。
+        这只影响「页界画在哪儿」，正文文字、朗读顺序都与页内连续完全一致。
+        """
+        try:
+            _l, _t, r, _b = win32gui.GetClientRect(self.hwnds[ID["rich"]])
+            width_px = max(200, int(r - _l))
+        except Exception:
+            width_px = 800
+        try:
+            dpi = int(ctypes.windll.user32.GetDpiForWindow(self.hwnd))
+        except Exception:
+            dpi = 96
+        if not dpi:
+            dpi = 96
+        pt = max(6.0, self.font_size / 2.0)
+        char_px = max(6.0, pt * dpi / 72.0)
+        # 扣掉书页左右留白（各 1.6 字宽）与竖向滚动条
+        avail = max(160, width_px - int(char_px * 3.2) - 24)
+        cols = max(10, int(avail / char_px))
+        rows = max(10, int(round(34 * 24.0 / float(self.font_size))))
+        return rows, cols
+
     def open_document(self, path, jump=None):
         if self.loading:
             return
@@ -2130,6 +2159,10 @@ class ReaderApp:
         win32gui.SendMessage(rich, EM_SETREADONLY, 0, 0)
         if self._stream_on:
             win32gui.SetWindowText(rich, "")
+        # 显示方式与分页参数在主线程算好（读控件尺寸不需要跨线程），
+        # 书页翻页的每页行数只影响视觉分页，不影响正文文字。
+        _paged = str(self.settings.get("page_view", "flow")) == "page"
+        _p_rows, _p_cols = self._page_metrics()
 
         def on_text(s):
             if not s:
@@ -2179,7 +2212,9 @@ class ReaderApp:
                     repair_garbled=bool(self.settings.get("repair_garbled", True)),
                     ocr_page_limit=int(self.settings.get("ocr_page_limit", 0) or 0),
                     should_stop=(lambda: self._cancel_loading),
-                    faithful=bool(self.settings.get("faithful_view", False)))
+                    faithful=True,
+                    page_mode=_paged,
+                    page_rows=_p_rows, page_cols=_p_cols)
                 if rtf is None and isinstance(meta, dict) and "error" not in meta:
                     meta["error"] = "读取失败"
                 self._pending = (rtf, meta)
@@ -2443,35 +2478,40 @@ class ReaderApp:
             win32gui.SendMessage(rich, EM_SCROLLCARET, 0, 0)
         self._status("字号已调整：%d 磅" % (self.font_size // 2))
 
-    def toggle_faithful_view(self):
-        """视图 → 原版方式查看：保留原书排版显示，朗读与键盘操作完全不变。
+    def set_page_view(self, mode):
+        """显示方式：flow = 页内连续（原书排版，读屏一路连读）；page = 书页翻页。
 
-        只改变显示（标题层级、居中、缩进、粗斜体、插图原位），正文文字
-        与普通模式一模一样，因此读屏朗读顺序、字数、书签与导出都不受影响。
+        两种方式正文文字逐字相同，只差显示：页内连续不分页；书页翻页在正文里
+        插入页界分隔行与左右留白。文字始终连续存放在同一个 RichEdit 里，因此
+        读屏连续朗读、查找、书签、全选、导出都不受影响，翻页只是视觉与滚动。
         """
-        on = not bool(self.settings.get("faithful_view", False))
-        self.settings["faithful_view"] = on
+        mode = "page" if str(mode) == "page" else "flow"
+        if str(self.settings.get("page_view", "flow")) == mode:
+            self._say("已经是%s。" % ("书页翻页" if mode == "page" else "页内连续"))
+            return
+        self.settings["page_view"] = mode
         try:
             data.save_settings(self.settings)
         except Exception:
-            _log_exception("save_faithful")
+            _log_exception("save_page_view")
         self._refresh_menus()
-        if on:
-            msg = "原版方式查看：开。按原书排版显示，朗读内容与快捷键不变。"
+        if mode == "page":
+            msg = ("书页翻页：开。正文按页分栏，PageDown、PageUp 或滚轮翻页；"
+                   "文字仍连续，读屏可照常连读。")
         else:
-            msg = "原版方式查看：关。恢复为统一排版的阅读视图。"
+            msg = "页内连续：开。按原书排版连续显示，方向键一路连读，不再分页。"
         self._say(msg)
         path = getattr(self, "current_path", "")
         if path and os.path.isfile(str(path)):
             if self._export is not None:
-                self._status(msg + "（本书正在转换，排版在下次打开时生效）")
+                self._status(msg + "（本书正在转换，显示方式在下次打开时生效）")
                 return
             try:
                 rich = self.hwnds[ID["rich"]]
                 pos = rich_get_sel(rich)[0]
             except Exception:
                 pos = None
-            # 重新按新排版渲染；阅读位置沿用当前光标位置，不会跳回开头
+            # 重新按新显示方式渲染；阅读位置沿用当前光标位置，不会跳回开头
             self.open_document(path, jump=pos)
 
     def find_next(self):
@@ -2535,7 +2575,9 @@ class ReaderApp:
         elif cid == MID_VIEW_FONTDOWN:
             self.change_font(-2)
         elif cid == MID_VIEW_FAITHFUL:
-            self.toggle_faithful_view()
+            self.set_page_view("flow")
+        elif cid == MID_VIEW_PAGED:
+            self.set_page_view("page")
         elif cid == MID_VIEW_TOP:
             self.goto_position(0)
         elif cid == MID_VIEW_BOTTOM:

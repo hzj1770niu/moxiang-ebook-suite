@@ -17,6 +17,7 @@ import sys
 import io
 import re
 import time
+import math
 import struct
 import base64
 import traceback
@@ -162,10 +163,27 @@ def _pict(hexdata, width_px, height_px, tag="pngblip"):
 class RtfBuilder:
     """累积正文段落与内联图片，产出完整 RTF 文档。"""
 
-    def __init__(self, title="", font_size=24, on_text=None):
+    def __init__(self, title="", font_size=24, on_text=None,
+                 page_mode=False, page_rows=0, page_cols=0, space_indent=True):
         self.parts = []
         self.font_size = font_size  # 半点，24 = 12pt
         self.title = title or ""
+        # ---- 书页翻页（视觉分页）----
+        # 只在正文里插入页界分隔行、给段落加左右留白，**不切碎正文**：
+        # 整篇文字仍连续存放在同一个 RichEdit 里，所以读屏可以一路连读，
+        # 查找、书签、全选、导出、朗读都不受影响；翻页只是视觉与滚动位置。
+        self.page_mode = bool(page_mode) and int(page_rows or 0) > 0
+        self.page_rows = max(4, int(page_rows or 0))
+        self.page_cols = max(8, int(page_cols or 0) or 38)
+        self.page_no = 1
+        self._rows_used = 0
+        self.page_marks = []      # [(页码, 纯文本偏移)]，供「上一页 / 下一页」精确跳转
+        # 书页左右留白（twips）：每种字号约 1.6 个字宽，版心收窄，像书的内页
+        self.page_pad = int(self.font_size * 10 * 1.6)
+        # 首行缩进：RichEdit 解析 RTF 时忽略 i（实测同段首行与第二行左边缘
+        # 完全对齐），所以改用两个全角空格把首行“顶”进去。缩进字符只计入
+        # 控件字符偏移，不进 on_text 流——导出文本、字数统计、朗读都不含它。
+        self.space_indent = bool(space_indent)
         self._blank_run = 0  # 连续空行计数，用于压缩多余空段落
         # on_text(纯文本片段)：供阅读器在解析过程中「边识别边读」增量显示。
         # 回调在后台解析线程触发，实现方需自行做线程同步。
@@ -179,6 +197,40 @@ class RtfBuilder:
         """记下当前插入点对应的「位置标记」（如页号、文件序号）。"""
         self.marks.setdefault(name, []).append((value, self.plain_len))
 
+    # ---------------- 书页分页 ----------------
+    def _rows_of(self, text, size=None):
+        """估算一段文字在当前版面占几行：中文按全角、西文按半角累计宽度。"""
+        cols = self.page_cols
+        if size and self.font_size and int(size) != int(self.font_size):
+            cols = max(6, int(round(cols * float(self.font_size) / float(size))))
+        rows = 0
+        for line in str(text).split("\n"):
+            w = 0.0
+            for ch in line:
+                w += 1.0 if ord(ch) > 0x2E7F else 0.55
+            rows += max(1, int(math.ceil(w / cols))) if w else 1
+        return rows
+
+    def _place(self, rows):
+        """写一段之前先登记行数；本页装不下就先换页。"""
+        rows = max(1, int(rows))
+        if self.page_mode and self._rows_used + rows > self.page_rows:
+            self._new_page()
+        self._rows_used += rows
+
+    def _new_page(self):
+        self.page_no += 1
+        label = "第 %d 页" % self.page_no
+        # 页界：一条带下边框（横线）的居中页码行，视觉上就是翻页线。
+        # 只计入字符偏移（书签/目录定位仍准），**不进 on_text 流**，
+        # 因此导出文本、字数统计、增量朗读里都不会混进页码。
+        self.parts.append(
+            "{\\pard\\qc\\sb240\\brdrb\\brdrs\\brdrw6\\brsp80\\sa240\\fs%d %s\\par}"
+            % (max(16, self.font_size - 4), rtf_escape(label)))
+        self.plain_len += len(label) + 1
+        self.page_marks.append((self.page_no, self.plain_len))
+        self._rows_used = 2
+
     def _emit(self, s):
         if s:
             self.plain_len += len(s)
@@ -189,6 +241,7 @@ class RtfBuilder:
                 pass
 
     def heading(self, text):
+        self._place(self._rows_of(text, self.font_size + 6) + 1)
         self._emit(str(text) + "\n")
         self.parts.append(
             "{\\pard\\qc\\b\\fs%d\\sa240 %s\\par}" % (self.font_size + 6, rtf_escape(text)))
@@ -207,14 +260,18 @@ class RtfBuilder:
                 if self._blank_run >= 1:
                     continue
                 self._blank_run += 1
+                self._place(1)
                 self._emit("\n")
                 self.parts.append("{\\pard\\fi0\\sa60 \\par}")
             else:
                 self._blank_run = 0
+                self._place(self._rows_of(line, self.font_size))
                 self._emit(line + "\n")
+                pad = ("\\li%d\\ri%d" % (self.page_pad, self.page_pad)
+                       if self.page_mode else "")
                 self.parts.append(
-                    "{\\pard\\fi%d\\sa80\\fs%d %s\\par}"
-                    % (self.font_size * 2, self.font_size, rtf_escape(line)))
+                    "{\\pard%s\\sa80\\fs%d %s\\par}"
+                    % (pad, self.font_size, rtf_escape(line)))
 
     def styled(self, runs, align="left", indent=0.0, first=0.0,
                size=None, bold=False, italic=False):
@@ -225,25 +282,40 @@ class RtfBuilder:
         """
         plain = "".join(t for t, _b, _i in runs)
         plain = plain.replace("\xa0", " ")
+        fs = int(size or self.font_size)
         if not plain.strip():
             if self._blank_run >= 1:
                 return
             self._blank_run += 1
+            self._place(1)
             self._emit("\n")
             self.parts.append("{\\pard\\fi0\\sa60 \\par}")
             return
         self._blank_run = 0
+        self._place(self._rows_of(plain, fs))
+        pad = ""
+        # 居中 / 靠右的段落不缩进：前置空格会被算进居中计算，文字整体偏右
+        if first and self.space_indent and align not in ("center", "right"):
+            pad = "\u3000" * max(1, int(round(first)))
+            self.plain_len += len(pad)   # 控件里确实多了缩进字符，书签/跳转要对得上
         self._emit(plain + "\n")
         props = ["\\pard"]
-        props.append({"center": "\\qc", "right": "\\qr"}.get(align, "\\ql"))
-        fs = int(size or self.font_size)
+        props.append({"center": "\\qc", "right": "\\qr",
+                      "justify": "\\qj"}.get(align, "\\ql"))
         # RTF 的 li/fi 单位是 twips；font_size 是半点，1 个字号 ≈ font_size*10 twips
-        if indent:
-            props.append("\\li%d" % int(self.font_size * 10 * indent))
-        if first:
-            props.append("\\fi%d" % int(self.font_size * 10 * first))
+        li = int(self.font_size * 10 * indent) if indent else 0
+        if self.page_mode:          # 书页左右留白，正文块窄一点更像内页
+            li += self.page_pad
+        # 顺序必须是 \li → \ri → \fi：RichEdit 解析 RTF 时若 \ri 出现在
+        # \li 之前，会把后面跟的 \fi（首行缩进）一并丢掉（实测）。
+        if li:
+            props.append("\\li%d" % li)
+        if self.page_mode:
+            props.append("\\ri%d" % self.page_pad)
         props.append("\\sa80\\fs%d" % fs)
         body = []
+        if pad:
+            body.append(rtf_escape(pad))
         for t, b, i in runs:
             seg = "\\line ".join(rtf_escape(x) for x in str(t).split("\n"))
             if not seg:
@@ -274,6 +346,10 @@ class RtfBuilder:
             ratio = max_w / float(width_px)
             height_px = int(height_px * ratio)
             width_px = max_w
+        if self.page_mode:
+            # 图片按高度折成行数，避免一整页图被页界切成两半
+            rows = max(2, int(round(height_px * 15.0 / (self.font_size * 12.0))) + 1)
+            self._place(rows)
         self._emit("[插图]\n")
         self.parts.append(
             "{\\pard\\qc\\sa160 %s\\par}" % _pict(hexdata, width_px, height_px, tag))
@@ -379,7 +455,7 @@ def _render_html(builder, html_str, lookup, meta, img_counter=None):
 _HEAD_SIZE = {"h1": 8, "h2": 6, "h3": 4, "h4": 2, "h5": 1, "h6": 1}
 _FLOW_BLOCK = ("p", "div", "section", "article", "blockquote", "pre", "li",
                "dd", "dt", "td", "th", "tr", "table", "ul", "ol", "figure",
-               "h1", "h2", "h3", "h4", "h5", "h6")
+               "h1", "h2", "h3", "h4", "h5", "h6", "center")
 
 
 def _tag_img_bytes(tag, lookup):
@@ -399,7 +475,7 @@ def _tag_img_bytes(tag, lookup):
     return got
 
 
-def html_flow(html_str, lookup):
+def html_flow(html_str, lookup, css_text=""):
     """HTML → 原书排版元素流：段落(带对齐/缩进/字号/粗斜体) 与 原位图片。
 
     与 _split_html 的关系：文字内容完全一致，只是额外保留原书的排版线索，
@@ -412,6 +488,24 @@ def html_flow(html_str, lookup):
     # 传入的可能是字节（EPUB 里的 XHTML 原始内容）：直接交给 BeautifulSoup
     # 让它按 <meta charset> / BOM 自行判定编码，避免变成 "b'\\xe6\\x8e...'" 乱码。
     soup = BeautifulSoup(html_str, "html.parser")
+    # 先从 <style> 里收集「.类名 { text-align: center }」这类简单对齐规则，
+    # 很多 EPUB 的把居中写在 CSS 类里（题记、诗句、图注），只看标签会漏掉。
+    css_align = {}
+
+    def _eat_css(txt):
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", txt or ""):
+            m = re.search(r"text-align\s*:\s*([a-zA-Z]+)", body)
+            if not m:
+                continue
+            val = m.group(1).lower()
+            for one in sel.split(","):
+                one = one.strip().lstrip(".").strip().lower()
+                if one:
+                    css_align[one] = val
+
+    _eat_css(css_text)          # EPUB 自带样式表（.c{text-align:center}）
+    for st_tag in soup.find_all("style"):
+        _eat_css(st_tag.string or st_tag.get_text() or "")   # 文档内联样式
     for t in soup(["script", "style", "head"]):
         t.decompose()
     out = []
@@ -422,18 +516,44 @@ def html_flow(html_str, lookup):
         if runs:
             out.append(("p", dict(props), runs))
 
-    def props_for(name, base):
+    def _align_of(tag, base):
+        """元素的横向对齐：<center> / style="text-align:..." / CSS 类。"""
+        a = str(base.get("align") or "left")
+        nm = (getattr(tag, "name", "") or "").lower()
+        if nm == "center":
+            a = "center"
+        stl = (getattr(tag, "style", "") or "").lower()
+        m = re.search(r"text-align\s*:\s*([a-z]+)", stl)
+        if m:
+            a = m.group(1)
+        elif tag.get("class"):
+            cls = tag.get("class")
+            if isinstance(cls, str):
+                cls = cls.split()
+            for c in cls:
+                v = css_align.get(str(c).lower())
+                if v:
+                    a = v
+                    break
+        return {"center": "center", "right": "right",
+                "justify": "justify"}.get(a, "left")
+
+    def props_for(name, base, tag=None):
         p = dict(base)
+        if tag is not None:
+            p["align"] = _align_of(tag, p)
         if name in _HEAD_SIZE:
-            p.update(align="center", bold=True,
-                     size_delta=_HEAD_SIZE[name], indent=0.0, first=0.0)
+            # 标题默认居中，但作者显式写了左对齐/靠右时要尊重
+            if tag is None or p.get("align", "left") == "left":
+                p["align"] = "center"
+            p.update(bold=True, size_delta=_HEAD_SIZE[name], indent=0.0, first=0.0)
         elif name in ("li",):
             p.update(indent=1.0, first=0.0, bullet=True)
         elif name in ("dd",):
             p.update(indent=1.5, first=0.0)
         elif name in ("blockquote",):
             p.update(indent=1.5, first=0.0)
-        elif name in ("p", "div", "section", "article", "pre"):
+        elif name in ("p", "div", "section", "article", "pre", "center"):
             if "first" not in p:
                 p["first"] = 2.0
             p.setdefault("indent", 0.0)
@@ -462,8 +582,11 @@ def html_flow(html_str, lookup):
             if name in _FLOW_BLOCK:
                 emit(buf, props)
                 del buf[:]
-                walk(ch, props_for(name, props), bold or name in ("th",), italic, buf)
-                emit(buf, props)
+                sub = props_for(name, props, ch)
+                walk(ch, sub, bold or name in ("th",), italic, buf)
+                # 收尾必须用子级的排版属性：用父级 props 会把标题的居中、
+                # 字号、li 的缩进全部抹掉（1.4.6 的标题其实一直是左对齐）。
+                emit(buf, sub)
                 del buf[:]
             else:
                 nb = bold or name in ("b", "strong", "th")
@@ -478,9 +601,10 @@ def html_flow(html_str, lookup):
     return out
 
 
-def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None):
+def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None,
+                          css_text=""):
     """按原书排版把 HTML 灌入 RTF（对齐、缩进、字号、粗斜体、原位插图）。"""
-    for item in html_flow(html_str, lookup):
+    for item in html_flow(html_str, lookup, css_text):
         if item[0] == "p":
             _k, props, runs = item
             builder.styled(
@@ -540,6 +664,36 @@ def _load_epub(path, builder, meta, faithful=False):
             docs = [i for i in book.get_items()
                     if i.get_type() == ebooklib.ITEM_DOCUMENT]
 
+        # 跳过 EPUB 导航页（nav）：很多书把 nav 也放进 spine，正文开头就会
+        # 冒出「书名 / 第1章 / 第2章…」一整页目录，读屏用户要一路翻过去。
+        # 只认 properties 里的 nav 标记与 nav.xhtml/nav.html 这种文件名，
+        # 避免把真正叫 toc.xhtml 的正文目录章误删；过滤后为空则保留原样。
+        def _is_nav_item(it):
+            try:
+                if any(str(p).lower() == "nav" for p in (it.properties or [])):
+                    return True
+            except Exception:
+                pass
+            nm = (it.get_name() or "").lstrip("./").lower()
+            return nm.endswith(("nav.xhtml", "nav.html", "nav.htm"))
+
+        _kept = [d for d in docs if not _is_nav_item(d)]
+        if _kept:
+            docs = _kept
+
+        # 收集 EPUB 自带的样式表：很多书的句子居中、题记缩进都写在 CSS 类里
+        _css_chunks = []
+        try:
+            for _it in book.get_items():
+                if _it.get_type() == ebooklib.ITEM_STYLE:
+                    _raw = _it.get_content()
+                    if isinstance(_raw, bytes):
+                        _raw = _raw.decode("utf-8", "ignore")
+                    _css_chunks.append(_raw)
+        except Exception:
+            pass
+        css_text = "\n".join(_css_chunks)
+
         counter = [0]
         has_text = False
         # 逐个 spine 文件就地渲染，并记下它在正文中的起始字符位置：
@@ -551,10 +705,11 @@ def _load_epub(path, builder, meta, faithful=False):
             except Exception:
                 continue
             if faithful:
-                # 原版方式查看：保留原书标题层级、对齐、缩进与粗斜体
+                # 统一走原书排版：保留标题层级、对齐、缩进、粗斜体与插图原位
                 builder.mark("spine", name)
                 before = meta["chars"]
-                _render_html_faithful(builder, content, lookup, meta, counter)
+                _render_html_faithful(builder, content, lookup, meta, counter,
+                                      css_text)
                 if meta["chars"] > before:
                     has_text = True
                 continue
@@ -589,21 +744,25 @@ def _load_epub(path, builder, meta, faithful=False):
 # ---------------------------------------------------------------------------
 def load_document(path, progress=None, font_size=24, on_text=None,
                   repair_garbled=True, ocr_page_limit=0, should_stop=None,
-                  faithful=False):
+                  faithful=True, page_mode=False, page_rows=0, page_cols=0):
     """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
     后台线程调用，实现方需自行做线程同步；最终仍返回完整 RTF（含插图）。
 
     repair_garbled：自动检测损坏的老式中文 PDF 文字层并改用 OCR 重新识别。
     ocr_page_limit：单次最多 OCR 的页数，0 = 不限（整本）。
     should_stop：可选回调，返回 True 时提前结束识别并保留已产出内容。
-    faithful：原版方式查看——保留原书标题层级、对齐、缩进、粗斜体与插图原位；
-              文字内容与普通模式完全一致，关闭时行为不变。
+    faithful：保留原书排版（标题层级、对齐、缩进、粗斜体、插图原位）。
+              1.4.7 起统一走这条路径，旧的纯文本流显示已移除；参数仅为兼容。
+    page_mode / page_rows / page_cols：书页翻页（视觉分页）。只在正文里插入
+              页界分隔行与左右留白，整篇文字仍连续存放在控件里，读屏不受影响。
     """
+    faithful = True
     path = str(path)
     ext = os.path.splitext(path)[1].lower()
-    b = RtfBuilder(title=Path(path).stem, font_size=font_size, on_text=on_text)
+    b = RtfBuilder(title=Path(path).stem, font_size=font_size, on_text=on_text,
+                   page_mode=page_mode, page_rows=page_rows, page_cols=page_cols)
     meta = {"path": path, "ext": ext, "pages": 0, "chars": 0,
-            "images": 0, "mode": "", "warnings": []}
+            "images": 0, "mode": "", "warnings": [], "page_marks": []}
 
     def say(msg, ratio=None):
         if progress:
@@ -633,7 +792,9 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             ok, err = _load_epub(path, b, meta, faithful=faithful)
             if not ok:
                 # 回退：至少保证文字能读
-                b2 = RtfBuilder(title=Path(path).stem, font_size=font_size)
+                b2 = RtfBuilder(title=Path(path).stem, font_size=font_size,
+                                page_mode=page_mode, page_rows=page_rows,
+                                page_cols=page_cols)
                 b2.heading(Path(path).name)
                 text, terr = core.read_epub_text(path)
                 if text is None:
@@ -677,6 +838,8 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 return None, meta.get("error", "该格式读取失败")
 
         rtf = b.build()
+        meta["page_marks"] = list(b.page_marks)
+        meta["page_count"] = b.page_no if b.page_mode else 0
         return rtf, meta
     except Exception as e:
         return None, "%s\n%s" % (e, traceback.format_exc(limit=3))

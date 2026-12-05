@@ -7,24 +7,35 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.6",
+        "version": "1.4.7",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.6/ebook-reader-setup-v1.4.6-x64.exe",
-        "size": 454766796,
-        "sha256": "10511c6a25a28cb3659b3b34cd034770b5d2f7b0bdf496da1eabdcc616516f4a",
+        "file": "电子书阅读器_安装包_v1.4.7.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.7/ebook-reader-setup-v1.4.7-x64.exe",
+        "size": 454771139,
+        "sha256": "25d1492f415e75e8f474935654206323e72045c79c7dc8a73f14bebefc3f7d61",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.6",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.7",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.6.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.6/ebook-reader-patch-v1.4.6.zip",
-          "size": 422878,
-          "sha256": "c62dd8c3850c8f940bccb1485df3c64040bb7c2e8b7d857a3d23061470ce3c79",
+          "file": "电子书阅读器_补丁包_v1.4.7.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.7/ebook-reader-patch-v1.4.7.zip",
+          "size": 427190,
+          "sha256": "45d287bc466adcc1e872479500d4937561499b5566d8d658cdabcf25167ea98e",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.7",
+          "date": "2026-12-05",
+          "notes": [
+            "视图菜单改为两项互斥的「页内连续」与「书页翻页」：页内连续（默认）原书排版连续滚动，书页翻页按页排版并带页码，翻页用 PageDown / PageUp 或滚轮。",
+            "移除旧的「原版方式查看」开关与纯文本显示，原书排版成为默认排版。",
+            "修复：章节标题的居中、加粗、大字号此前未真正生效；EPUB 导航页不再被当成正文塞在开头。",
+            "改进：识别样式表里的对齐（居中题记、靠右落款、center 标签）。",
+            "无障碍：正文文字逐字不变，朗读、查找、书签、目录、导出与快捷键照旧；切换后控件清单与阅读位置不变。"
+          ]
+        },
         {
           "version": "1.4.6",
           "date": "2026-12-05",
