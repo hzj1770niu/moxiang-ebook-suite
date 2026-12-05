@@ -63,7 +63,7 @@ _MIRROR_PREFIXES = (
 )
 
 _TIMEOUT = 12
-_READ_TIMEOUT = 8          # 下载连接与读取超时：镜像卡住时尽快断开重连
+_READ_TIMEOUT = 4          # 下载连接与读取超时：镜像卡住时尽快断开重连
 _SAME_SOURCE_TRIES = 2     # 同一来源续传重试次数（长连接被挂死时重连常常能取完）
 _CHUNK = 64 * 1024
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MoxiangUpdater/1.0"
@@ -315,6 +315,15 @@ def download(release, dest, progress=None, status=None, cancel=None):
             if done <= 0:
                 errors.append(host + " -> 空文件")
                 break
+            if base_total and done < base_total and attempt < _SAME_SOURCE_TRIES:
+                # 连接被对端掐断时 read 会正常返回 EOF、不抛异常，此时绝不能
+                # 直接进校验（校验必然失败、丢弃 .part、换源从头重下）。
+                # 先在同一来源重连续传，把缺的尾巴取回来。
+                if status:
+                    status("文件不完整（已收到 %d%%），正在用同一来源续传…"
+                           % (done * 100 // base_total))
+                time.sleep(0.6)
+                continue
             if expected:
                 if status:
                     status("下载完成，正在校验文件完整性…")

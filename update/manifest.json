@@ -7,24 +7,31 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.9",
+        "version": "1.4.10",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.9.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.9/ebook-reader-setup-v1.4.9-x64.exe",
-        "size": 454775155,
-        "sha256": "477f62f116b2c45704bb4a21c32c56f175e8ab45d597ec4375b1b89b171ec50e",
+        "file": "电子书阅读器_安装包_v1.4.10.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.10/ebook-reader-setup-v1.4.10-x64.exe",
+        "size": 454775452,
+        "sha256": "ae8e812aea01ca81f6847f4fc1a072cfb5b8867691d7591fd6ca54818ded13c1",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.9",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.10",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.9.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.9/ebook-reader-patch-v1.4.9.zip",
-          "size": 430764,
-          "sha256": "b65a37689e79cafcbf3a4ff22df06524fe041b5383fdfe1c192c0b9ce14ecaec",
+          "file": "电子书阅读器_补丁包_v1.4.10.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.10/ebook-reader-patch-v1.4.10.zip",
+          "size": 430919,
+          "sha256": "dd9e6c661ec6b4dce11616504551a5d59b2058a5f672f89742e46c89eb8842d8",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.10",
+          "date": "2026-12-05",
+          "notes": [
+            "修复补丁包下载到 90% 多后仍长时间停住：镜像正常掐断连接时旧逻辑会先校验、失败后丢包换源从头重下，实测再等 50 多秒；现在字节不足立即同源续传，读取超时缩到 4 秒，同样场景降到 1~2 秒。"
+          ]
+        },
         {
           "version": "1.4.9",
           "date": "2026-12-05",
@@ -386,24 +393,31 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.25",
+        "version": "2.0.26",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.25.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.25/moxiang-converter-setup-v2.0.25-x64.exe",
-        "size": 448988248,
-        "sha256": "ed8d09915d6c1dd9f142324c3b69c2ccc2996e5893ef64e033d660c878715ac1",
+        "file": "墨香电子书转换工坊_安装包_v2.0.26.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.26/moxiang-converter-setup-v2.0.26-x64.exe",
+        "size": 448988486,
+        "sha256": "448aaa82525a7982a50b2e7f4c2ffb37e7751f6c7df0dddd46e68fb0462895f2",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.25",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.26",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.25.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.25/moxiang-converter-patch-v2.0.25.zip",
-          "size": 430790,
-          "sha256": "b4349c2efeec8ce2f0cd60bdfeecb58b3d0bb2cde5a7f312b5cca3b0fa8d4fe9",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.26.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.26/moxiang-converter-patch-v2.0.26.zip",
+          "size": 430942,
+          "sha256": "56e19c5eabfb7680168dde4520653d304bff43ba3074e282a53624fe540e3e0b",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.26",
+          "date": "2026-12-05",
+          "notes": [
+            "同步更新程序的同源续传修复（补丁包被掐断时不再丢包重下、读取超时 4 秒），与阅读器 1.4.10 相同。"
+          ]
+        },
         {
           "version": "2.0.25",
           "date": "2026-12-05",
