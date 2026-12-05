@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.29"
+APP_VERSION = "2.0.30"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2121,6 +2121,22 @@ def load_ocr_engine(threads=None):
         return eng, "PP-OCRv3"
     except Exception:
         return None, None
+
+
+def _ensure_mp_executable():
+    """GUI 用 pythonw 启动时，多进程子解释器没有标准流（stdout/stderr 为 None），
+    OCR 子进程会静默失败——每页返回空串，最后输出一本空白书。
+    实测：改用同目录的 python.exe 作为子进程解释器后恢复正常。
+    """
+    try:
+        import multiprocessing as _mp
+        exe = sys.executable or ""
+        if exe.lower().endswith("pythonw.exe"):
+            cand = os.path.join(os.path.dirname(exe), "python.exe")
+            if os.path.exists(cand):
+                _mp.set_executable(cand)
+    except Exception:
+        pass
 
 
 _OCR_WORKER = None   # 每个子进程内缓存一个引擎实例
@@ -4764,6 +4780,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 progress(f"本地识别 第 {done}/{total} 页（{n} 进程）", ratio)
 
             try:
+                _ensure_mp_executable()
                 with ProcessPoolExecutor(max_workers=n) as ex:
                     # 逐页提交，暂停时不再投递新任务，减少处理器占用
                     futs = {}
@@ -4866,6 +4883,56 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         parts[i] = ocr_pdf_page(doc[i], ocr_engine, dpi)
                     if progress:
                         progress(f"OCR 第 {i+1}/{pages} 页", (i+1)/pages)
+
+        # 2.5) 兜底：并行识别出空页时（子进程被杀、pythonw 无控制台等）必须重识别，
+        # 否则会静默交出一本空白书——用户看到的是「转换成功、打开全空」。
+        if ocr_idx and ocr_engine:
+            empty_pages = [i for i in ocr_idx if not (parts[i] or "").strip()]
+            if empty_pages:
+                warnings.append("并行识别有 %d 页未返回文字，已改用单进程重新识别"
+                                % len(empty_pages))
+                for k, i in enumerate(empty_pages):
+                    if not checkpoint():
+                        doc.close()
+                        return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
+                                             time.time()-start, ["任务已停止"])
+                    if want_imgs:
+                        pix = doc[i].get_pixmap(dpi=dpi)
+                        import numpy as np
+                        im = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
+                            pix.height, pix.width, pix.n)
+                        if pix.n == 4:
+                            im = im[:, :, :3]
+                        lines = _ocr_result_to_lines(run_ocr(ocr_engine, im))
+                        scale = pix.width / float(doc[i].rect.width or 1)
+                        tables = detect_page_tables(doc[i], scale=scale, img=im)
+                        boxes = detect_image_regions(im)
+                        imgs = {}
+                        deco = []
+                        for j, b in enumerate(boxes):
+                            key = f"p{i}_{j}"
+                            png = crop_image_region(im, b)
+                            if png:
+                                imgs[key] = png
+                                deco.append((key, b))
+                        els = layout_order_lines(lines, width=pix.width,
+                                                 images=[b + (k,) for k, b in deco],
+                                                 tables=tables, return_elements=True)
+                        pe = []
+                        for kk, v in els:
+                            pe.append(("text", v) if kk == "text"
+                                      else ("img", (v[4], imgs.get(v[4]))))
+                        page_elements[i] = pe
+                        parts[i] = "\n".join(v for kk, v in pe if kk == "text")
+                    elif want_layout:
+                        text_i, items = _layout_page_items(doc[i], ocr_engine, dpi)
+                        parts[i] = text_i
+                        layout_pages[i] = items
+                    else:
+                        parts[i] = ocr_pdf_page(doc[i], ocr_engine, dpi)
+                    if progress:
+                        progress(f"单进程重识别 第 {k+1}/{len(empty_pages)} 页",
+                                 0.02 + 0.94 * max(0, k) / max(1, len(empty_pages)))
 
         # 3) 混合模式生成保留插图的 EPUB / 图文重排 PDF 时，补齐文字层页的文本元素
         if page_elements and want_img_pages:

@@ -414,24 +414,33 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.29",
+        "version": "2.0.30",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.29.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.29/moxiang-converter-setup-v2.0.29-x64.exe",
-        "size": 449002789,
-        "sha256": "09d062a86d2e82f62067a7bfcdee4bc51e25bb196211931355f82dbf833537a1",
+        "file": "墨香电子书转换工坊_安装包_v2.0.30.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.30/moxiang-converter-setup-v2.0.30-x64.exe",
+        "size": 449003223,
+        "sha256": "a8b633c908410792192c2287886b2eab60a15077fc4eb9f53950d6be57a3aa1f",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.29",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.30",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.29.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.29/moxiang-converter-patch-v2.0.29.zip",
-          "size": 446823,
-          "sha256": "4eb10c384f819fb7b1c9310ca499db8a1540ca6d8576da9768a850bc19f308f0",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.30.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.30/moxiang-converter-patch-v2.0.30.zip",
+          "size": 447483,
+          "sha256": "984101de0cc737838fb66adf8d0a2d0e294521988ccc5a998fee8790b46ad2fa",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.30",
+          "date": "2026-12-05",
+          "notes": [
+            "修复：扫描版 PDF（纯图片、没有文字层）在图形界面里转换会得到一本空白书——进度几秒跑完、提示成功，打开却一个字都没有。原因是图形界面无控制台运行时，OCR 子进程拿不到输出流，整批识别静默失败；现改用同目录带控制台的子解释器启动识别进程。",
+            "兜底：识别进程若仍被系统终止，出空页的页面会自动改用单进程重新识别一遍，不会再交空白书。",
+            "说明：各格式转换参数、界面布局、快捷键与 2.0.29 完全一致。"
+          ]
+        },
         {
           "version": "2.0.29",
           "date": "2026-12-05",
