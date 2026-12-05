@@ -1151,9 +1151,12 @@ class NativeApp:
                     checked=True, group_first=True)
         self._radio("按文件分章", 740, 328, 130, I["split_file"], P)
         self.set_acc(I["split_rule"], name="章节划分：按内置规则识别章节",
-                     help_text="从正文里识别「第一章」「第1卷」等标题来分章")
+                     help_text="先把全部文件按列表顺序合并成一整篇，再统一识别"
+                               "「第一章」「第1卷」等标题来分章；"
+                               "同一章被拆在两个文件里也不会被切断")
         self.set_acc(I["split_file"], name="章节划分：按文件分章",
-                     help_text="每个文件成一章，章名是序号加文件名，例如 01 风起")
+                     help_text="每个文件成一章，章名是序号加文件名，例如 01 风起；"
+                               "章节顺序与列表当前顺序一致，含鼠标拖拽和上移下移后的顺序")
 
         # ---- 书名 / 作者（写入电子书的元数据）
         self._label("书名：", 24, 380, 60, page=P, cid=I["title_lab"])
@@ -2201,11 +2204,11 @@ class NativeApp:
     # ---------------- 合并参数 ----------------
     def _on_split_changed(self, kind):
         if kind == "file":
-            self.set_status("章节划分：按文件分章，每个文件成一章，章名是序号加文件名。"
-                            , announce=True)
+            self.set_status("章节划分：按文件分章，每个文件成一章，章名是序号加文件名，"
+                            "顺序与列表一致，读一个文件写一章。", announce=True)
         else:
-            self.set_status("章节划分：按内置规则识别章节，从正文里找「第一章」等标题。"
-                            , announce=True)
+            self.set_status("章节划分：按内置规则识别章节，先把全部文件合并成一整篇，"
+                            "再统一识别「第一章」等标题分章。", announce=True)
 
     def _on_cover_changed(self, kind):
         if kind == "image":

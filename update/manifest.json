@@ -393,24 +393,33 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.26",
+        "version": "2.0.27",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.26.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.26/moxiang-converter-setup-v2.0.26-x64.exe",
-        "size": 448988486,
-        "sha256": "448aaa82525a7982a50b2e7f4c2ffb37e7751f6c7df0dddd46e68fb0462895f2",
+        "file": "墨香电子书转换工坊_安装包_v2.0.27.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.27/moxiang-converter-setup-v2.0.27-x64.exe",
+        "size": 448989680,
+        "sha256": "c84df349f561512f432e8ab04d9c0af93c861f02eb987165fcfec1d625544308",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.26",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.27",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.26.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.26/moxiang-converter-patch-v2.0.26.zip",
-          "size": 430942,
-          "sha256": "56e19c5eabfb7680168dde4520653d304bff43ba3074e282a53624fe540e3e0b",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.27.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.27/moxiang-converter-patch-v2.0.27.zip",
+          "size": 431820,
+          "sha256": "d33ae7fd72061700078bddde32b77e8aaac95828a012eb40cccd3aa60da40c28",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.27",
+          "date": "2026-12-05",
+          "notes": [
+            "修复：合并输出选「按内置规则识别章节」时，原来是每个文件各自分章再拼接，同一章被拆在两个文件里会被切断、上一册末尾延续到下一册的内容被分成两段。现在先把全部文件按列表顺序合并成一整篇，再统一识别章节；「按文件分章」保持读一个写一个，顺序与列表一致（含拖拽与上移下移后的顺序）。",
+            "修复：正文整理会把章节标题并进后面的正文（标题变成「第一章 开端正文内容」），目录名与按规则分章都受影响；章节标题现在独占一段。",
+            "修正：帮助文档里封面比例笔误，实际为 2:3。"
+          ]
+        },
         {
           "version": "2.0.26",
           "date": "2026-12-05",

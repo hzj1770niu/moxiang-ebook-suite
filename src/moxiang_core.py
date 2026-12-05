@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.26"
+APP_VERSION = "2.0.27"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -298,6 +298,13 @@ def repair_text(text: str):
             buf = ln
             continue
         prev = buf[-1]
+        # 章节标题必须独占一段：既不能把标题并进上一段，也不能把下一行
+        # 并进标题（否则「第一章 开端」会变成「第一章 开端正文…」，
+        # 标题被污染、按规则分章也跟着错）
+        if _is_chapter_line(buf) or _is_chapter_line(ln):
+            merged.append(buf)
+            buf = ln
+            continue
         # 上一行以续接字符结尾，或既非句末也非标题，则合并
         if prev in CONTINUE_CHARS or (prev not in END_CHARS and len(ln) > 0):
             buf += ln

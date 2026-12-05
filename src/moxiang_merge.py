@@ -4,6 +4,12 @@
 把文件列表里的多个 TXT 合成一本书：书名、作者、章节划分方式（内置规则 /
 按文件分章）、封面（无 / 自选图片 / 正文首页），再按选定格式输出。
 
+章节划分两条路径互不混用：
+  · 按文件分章（SPLIT_FILE）：列表顺序即章节顺序，读一个文件写一章，
+    可以边读边写，章名是「序号 + 文件名」；
+  · 按内置规则（SPLIT_RULE）：必须先把全部文件按列表顺序合并成整篇，
+    再统一识别「第一章」等标题分章，跨文件的同一章不会被切断。
+
 调用关系：工坊队列（moxiang_queue）→ free_books()；旧命令行合并参数也映射到
 这里的合并输出方式，保持老用户结果不变。
 """
@@ -216,29 +222,38 @@ def render_first_page(chapters, size=COVER_SIZE):
 
 
 # ---------------------------------------------------------------- 分章
-def chapters_for(path, text, index, width, split_mode):
-    """单个源文件 -> [(章节名, 正文)]。
-
-    index 是它在列表中的位置（从 0 起），按文件分章时用它生成序号前缀；
-    内置规则识别不到章节时，回落为「文件名」一章。
-    """
+def file_stem(path, index):
+    """列表里第 index 个文件的「干净文件名」：去掉自带的序号前缀。"""
     raw_stem = Path(str(path)).stem or ("第%d个文件" % (index + 1))
-    # 文件名常自带序号（01 风起），列表序号前缀要由我们统一生成，
-    # 先剥掉旧的，避免出现「01 01 风起」这种重复。
     stem = re.sub(r"^\s*\d{1,4}\s*[、.．_\-\s]\s*", "", raw_stem).strip()
-    if not stem:
-        stem = raw_stem
-    if split_mode == SPLIT_FILE:
-        return [("%0*d %s" % (width, index + 1, stem), text)]
-    chs = core.split_chapters(text)
-    if len(chs) <= 1:
-        return [(stem, text)]
-    out = []
-    for title, body in chs:
-        if title == "序" and index > 0:
-            title = stem + " 序"
-        out.append((title, body))
-    return out
+    return stem or raw_stem
+
+
+def chapters_by_file(path, text, index, width):
+    """按文件分章：一个文件正好一章，章名是「序号 + 文件名」。
+
+    这条路径不依赖其它文件，读一个就能写一章，可以边读边写。
+    """
+    return [("%0*d %s" % (width, index + 1, file_stem(path, index)), text)]
+
+
+def chapters_by_rule(joined_text):
+    """按内置规则分章：输入必须是「全部文件合并后的整篇正文」。
+
+    整篇识别才能跨文件接续（上一册末尾的章节延续到下一册、同一章被拆在
+    两个文件里都不会被切断）。识别不到章节结构时返回单章。
+    """
+    return core.split_chapters(joined_text)
+
+
+def _join_texts(texts):
+    """把各文件正文按列表顺序拼成一篇；用空行分段，保留文件间边界。"""
+    return "\n\n".join(text for _i, _p, text in texts)
+
+
+def chapters_for(path, text, index, width, split_mode):
+    """兼容旧调用：只按文件分章，规则分章请用 chapters_by_rule。"""
+    return chapters_by_file(path, text, index, width)
 
 
 # ---------------------------------------------------------------- EPUB
@@ -363,9 +378,30 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
         detail = "；".join("%s（%s）" % (n, r) for n, r in res.failed[:5])
         raise RuntimeError("所有文件都读取失败：%s" % detail)
 
+    # ---- 分章：两条完全独立的路径（输出 TXT 没有章节概念，直接跳过）
     chapters = []
-    for idx, p, text in texts:
-        chapters.extend(chapters_for(p, text, idx, width, split_mode))
+    if fmt == "txt":
+        chapters = [("正文", _join_texts(texts))]
+    elif split_mode == SPLIT_FILE:
+        # 按文件分章：读一个文件写一章，不依赖后面的文件，可以边读边写
+        for idx, p, text in texts:
+            chapters.extend(chapters_by_file(p, text, idx, width))
+    else:
+        # 按内置规则分章：必须先把全部文件合并成整篇，再统一识别章节，
+        # 这样跨文件的同一章不会被切断、章节序号也不会错乱。
+        if progress:
+            progress("正在合并全文并识别章节", 0.55)
+        joined = _join_texts(texts)
+        chapters = chapters_by_rule(joined)
+        if len(chapters) <= 1:
+            # 整篇里没有章节结构（例如一堆各自独立的短篇）：退回按文件分章，
+            # 至少保证每个文件都在书里，并明确告知用户
+            chapters = []
+            for idx, p, text in texts:
+                chapters.extend(chapters_by_file(p, text, idx, width))
+            res.warnings.append("全文未识别到章节标题，已按文件分章输出")
+            if progress:
+                progress("未识别到章节标题，已按文件分章", 0.58)
     if not chapters:
         raise RuntimeError("没有可输出的章节")
 
