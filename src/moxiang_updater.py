@@ -6,9 +6,10 @@
    多个 CDN / 镜像自动回退，任一可用即可完成检查。
 2. 安装包下载走 GitHub Release + 多个国内可直连的转发镜像，
    支持断点续传、逐块进度回调、SHA256 校验。
-3. 进度条跑满即下载完成，随后自动拉起安装程序；安装完成后自动清除
-   本程序下载的安装包与续传缓存，避免反复更新积累多个安装包。
-4. 下载失败时保留「发布页」按钮，随时可用浏览器手动下载。
+3. 默认只下载「补丁包」（仅程序代码，约几百 KB）：下载后校验每个文件的
+   SHA256，备份原文件再逐个替换，失败自动回滚；完整安装包只作为兜底。
+4. 「下载完整包」按钮直接打开发布页，由用户自己点下载，防止补丁失败后
+   无法恢复；补丁失败也会提示走这条路。
 5. 更新对话框全部使用 Win32 原生控件，键盘全程可操作，
    焦点与状态变化主动通知读屏软件（NVDA / 争渡 / 讲述人等）。
 
@@ -299,6 +300,101 @@ def download(release, dest, progress=None, status=None, cancel=None):
                        % (len(urls), "\n".join(errors)))
 
 
+def patch_of(release):
+    """取出补丁包信息；没有或标记 pending 时返回 None。"""
+    if not release:
+        return None
+    pat = release.get("patch") or {}
+    if not pat or pat.get("pending"):
+        return None
+    if not (pat.get("url") or "").strip():
+        return None
+    return pat
+
+
+def apply_patch(zip_path, target_dir, progress=None):
+    """把补丁包里的文件替换进程序目录，任何一步失败整体回滚。
+
+    补丁包内必须带 patch.json：
+      {"version": "...", "files": [{"name": "moxiang_core.py",
+                                    "size": 1234, "sha256": "..."}]}
+    只接受纯文件名，禁止子目录与路径穿越；每个文件单独校验 SHA256。
+    被替换的原文件先备份到 _patch_backup_<版本> 目录，失败时逐份还原。
+    """
+    import zipfile
+    import shutil
+
+    base = os.path.abspath(target_dir)
+    if not os.path.isdir(base):
+        raise RuntimeError("找不到程序目录：%s" % base)
+
+    with zipfile.ZipFile(zip_path) as z:
+        names = z.namelist()
+        if "patch.json" not in names:
+            raise RuntimeError("补丁包不完整：缺少 patch.json")
+        meta = json.loads(z.read("patch.json").decode("utf-8"))
+        files = meta.get("files") or []
+        if not files:
+            raise RuntimeError("补丁包里没有要更新的文件")
+        ver = str(meta.get("version") or "new")
+        backup_dir = os.path.join(base, "_patch_backup_" + ver)
+        try:
+            os.makedirs(backup_dir, exist_ok=True)
+        except Exception:
+            backup_dir = os.path.join(tempfile.gettempdir(),
+                                      "moxiang_patch_backup_" + ver)
+            os.makedirs(backup_dir, exist_ok=True)
+
+        done = []
+        total = len(files)
+        try:
+            for i, item in enumerate(files):
+                name = str(item.get("name") or "")
+                # 只允许 src 目录下的纯文件名，杜绝 "../" 之类的路径穿越
+                if (not name or os.path.basename(name) != name
+                        or name.startswith(".") or ":" in name):
+                    raise RuntimeError("补丁包内含非法文件名：%s" % name)
+                if name not in names:
+                    raise RuntimeError("补丁包缺少文件：%s" % name)
+                data = z.read(name)
+                want = str(item.get("sha256") or "").lower()
+                if want and hashlib.sha256(data).hexdigest().lower() != want:
+                    raise RuntimeError("补丁文件校验失败：%s" % name)
+                dst = os.path.join(base, name)
+                if os.path.isfile(dst):
+                    shutil.copy2(dst, os.path.join(backup_dir, name))
+                tmp = dst + ".new"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, dst)
+                done.append(name)
+                if progress:
+                    progress(i + 1, total, name)
+        except Exception:
+            # 回滚：把已经替换掉的文件逐个还原
+            for name in done:
+                bak = os.path.join(backup_dir, name)
+                try:
+                    if os.path.isfile(bak):
+                        shutil.copy2(bak, os.path.join(base, name))
+                except Exception:
+                    pass
+            raise
+
+    # 删掉旧的字节码缓存，免得重启后仍加载改动前的 .pyc
+    try:
+        cache = os.path.join(base, "__pycache__")
+        for f in os.listdir(cache):
+            if f.startswith("moxiang_"):
+                try:
+                    os.remove(os.path.join(cache, f))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return len(files)
+
+
 def open_link(url):
     """用系统默认浏览器打开链接。"""
     try:
@@ -351,7 +447,9 @@ def launch_installer(path):
 # 本程序下载目录里可能出现的文件名前缀；只清理这些确切名字，不碰其他文件。
 _CLEAN_PREFIXES = (
     "ebook-reader-setup-", "ebook-converter-setup-",
+    "ebook-reader-patch-", "ebook-converter-patch-",
     "电子书阅读器_安装包_v", "墨香电子书转换工坊_安装包_v",
+    "电子书阅读器_补丁包_v", "墨香电子书转换工坊_补丁包_v",
 )
 
 
@@ -386,12 +484,15 @@ _notify.argtypes = [wintypes.DWORD, wintypes.HWND,
                     ctypes.c_long, ctypes.c_long]
 EVENT_OBJECT_FOCUS = 0x8005
 EVENT_OBJECT_NAMECHANGE = 0x800C
-EVENT_OBJECT_VALUECHANGE = 0x8005   # 进度条值变化（0x800E 是 OBJECT_SHOW，不能混用）
+# 进度条值变化的标准事件号是 0x800E；以前错写 0x8005（＝获得焦点），
+# 读屏收不到值变化，所以既不朗读百分比也没有随进度升高的提示音。
+EVENT_OBJECT_VALUECHANGE = 0x800E
 OBJID_CLIENT = 0xFFFFFFFC
 
 WM_APP_PROGRESS = 0x8000 + 11
 WM_APP_STATUS = 0x8000 + 12
 WM_APP_DONE = 0x8000 + 13
+WM_APP_PATCH_DONE = 0x8000 + 16
 WM_APP_DLGMODAL = 0x8000 + 14
 WM_APP_CLEANED = 0x8000 + 15
 PBM_SETRANGE = 0x0401
@@ -488,6 +589,10 @@ class UpdateDialog:
         self.dest = ""
         self._font = 0
         self._last_speak_pct = -1
+        self._last_bar_pct = -1
+        self._last_bar_time = 0.0
+        self._use_patch = False
+        self._bar_name = "下载进度"
 
         r = win32gui.GetWindowRect(parent)
         px, py = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
@@ -555,7 +660,8 @@ class UpdateDialog:
         _annotate(h, "更新日志",
                   "只读编辑框：列出每个版本的更新内容，使用方向键与翻页键阅读。")
         # 状态文本
-        h = self._ctl("Static", "就绪", 16, 292, 620, 24, CID_STATE,
+        h = self._ctl("Static", "正在检查更新：连接更新服务器…",
+                      16, 292, 620, 24, CID_STATE,
                       win32con.SS_LEFT, tab=False)
         _annotate(h, "下载状态", "显示当前进度与提示信息，状态变化会主动朗读。")
         # 原生进度条
@@ -563,27 +669,33 @@ class UpdateDialog:
                       0, 0, tab=False)
         win32gui.SendMessage(h, PBM_SETRANGE, 0, 100 << 16)
         win32gui.SendMessage(h, PBM_SETPOS, 0, 0)
-        _annotate(h, "下载进度",
-                  "进度条：显示下载百分比，进度变化会主动朗读。")
+        _annotate(h, "检查进度",
+                  "进度条：先显示检查更新的阶段进度，下载时显示下载百分比；"
+                  "数值变化会发标准事件，读屏会朗读百分比并发出随进度升高的提示音。")
+        # 进度条一开始就显示：检查阶段按「连接、读取清单、解析」分段推进，
+        # 读屏能听到 20%、55%、90% 与逐渐升高的提示音，不至于面对 0% 干等。
+        win32gui.ShowWindow(h, win32con.SW_SHOW)
         # 按钮行
         y = 360
-        self._ctl("Button", "下载更新(&D)", 16, y, 140, 34, CID_UPDATE,
+        self._ctl("Button", "下载更新(&D)", 16, y, 150, 34, CID_UPDATE,
                   win32con.BS_DEFPUSHBUTTON)
         _annotate(self.hwnds[CID_UPDATE], "下载更新",
-                  "按钮：下载新版本，进度条跑满后自动打开安装程序。")
-        self._ctl("Button", "取消更新(&C)", 166, y, 140, 34, CID_CANCEL)
+                  "按钮：优先只下载补丁包（几百 KB），校验后自动替换程序文件；"
+                  "没有补丁包时才下载完整安装包。")
+        self._ctl("Button", "下载完整包(&F)", 176, y, 150, 34, CID_RELEASE)
+        _annotate(self.hwnds[CID_RELEASE], "下载完整包",
+                  "按钮：用浏览器打开发布页，由你自己点下载完整安装包；"
+                  "补丁下载或安装失败时走这条最稳。")
+        self._ctl("Button", "取消更新(&C)", 336, y, 120, 34, CID_CANCEL)
         _annotate(self.hwnds[CID_CANCEL], "取消更新",
                   "按钮：不更新，关闭本窗口；下载过程中按它会中止下载。")
-        self._ctl("Button", "发布页(&R)", 316, y, 120, 34, CID_RELEASE)
-        _annotate(self.hwnds[CID_RELEASE], "发布页",
-                  "按钮：打开 GitHub 发布页手动下载；下载失败时同样可用。")
-        self._ctl("Button", "项目主页(&H)", 446, y, 120, 34, CID_HOME)
+        self._ctl("Button", "项目主页(&H)", 466, y, 120, 34, CID_HOME)
         _annotate(self.hwnds[CID_HOME], "项目主页",
                   "按钮：用浏览器打开 GitHub 项目主页。")
         # 说明
         h = self._ctl("Static",
-                      "提示：检查与下载均支持国内直连，无需梯子；"
-                      "安装完成后自动清除安装包。",
+                      "提示：默认只下载补丁包（仅程序代码，几百 KB），不再下 400 多 MB 的完整包；"
+                      "补丁失败可点「下载完整包」到发布页手动下载。",
                       16, 410, 620, 44, 2099, win32con.SS_LEFT, tab=False)
         _annotate(h, "更新说明", "说明更新通道与安装流程。")
 
@@ -603,8 +715,10 @@ class UpdateDialog:
                 self._set(CID_STATE, "已在浏览器中打开项目主页。", True)
                 return 0
             if cid == CID_RELEASE:
-                open_link(RELEASES_URL)
-                self._set(CID_STATE, "已在浏览器中打开发布页，可手动下载安装包。", True)
+                url = (self.release or {}).get("page") or RELEASES_URL
+                open_link(url)
+                self._set(CID_STATE,
+                          "已在浏览器中打开发布页，请点页面里的完整安装包下载。", True)
                 return 0
             if cid == CID_CANCEL:
                 if self._downloading:
@@ -621,6 +735,13 @@ class UpdateDialog:
         elif msg == WM_APP_PROGRESS:
             pct = wparam & 0xFFFF
             h = self.hwnds.get(CID_BAR)
+            if pct == 0xFFFF:
+                # 总大小未知：进度条没有意义，藏起来，只更新文字状态
+                if h and win32gui.IsWindowVisible(h):
+                    win32gui.ShowWindow(h, win32con.SW_HIDE)
+                self._set(CID_STATE, self._progress_text, False)
+                _notify_win(self.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
+                return 0
             if h:
                 # 先设值再发标准值变化事件：读屏据此播报百分比或发出
                 # 随进度升高的提示音；系统进度条本身不会主动发这个事件。
@@ -635,6 +756,9 @@ class UpdateDialog:
             return 0
         elif msg == WM_APP_DONE:
             self._on_done(wparam == 1)
+            return 0
+        elif msg == WM_APP_PATCH_DONE:
+            self._on_patch_done(wparam == 1, lparam)
             return 0
         elif msg == WM_APP_CLEANED:
             self._set(CID_STATE,
@@ -654,17 +778,46 @@ class UpdateDialog:
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
     # ------------------------------------------------------------ 流程
+    def _bar(self, pct, name=None, force=False):
+        """设置进度条数值并发标准值变化事件（带节流）。
+
+        读屏据此朗读百分比、发出随进度升高的提示音；节流是为了不刷屏。
+        """
+        h = self.hwnds.get(CID_BAR)
+        if not h:
+            return
+        pct = max(0, min(100, int(pct)))
+        now = time.monotonic()
+        if not force:
+            if pct == self._last_bar_pct:
+                return
+            if now - self._last_bar_time < 0.25 and pct - self._last_bar_pct < 5:
+                return
+        self._last_bar_pct = pct
+        self._last_bar_time = now
+        if name and name != self._bar_name:
+            self._bar_name = name
+            _annotate(h, name, "进度条：数值变化会主动朗读，并发出升高的提示音。")
+        win32gui.SendMessage(h, PBM_SETPOS, pct, 0)
+        _notify_win(h, EVENT_OBJECT_VALUECHANGE)
+
     def check(self):
         """后台拉取清单并回填 UI。"""
+        self._bar(4, "检查进度", force=True)
+
         def worker():
             try:
+                self._bar(20, "检查进度", force=True)
                 m, src = fetch_manifest()
+                self._bar(70, "检查进度", force=True)
                 self.manifest = m
                 rel = app_release(m, self.app_id)
                 self.release = rel
                 self.notes = collect_notes(m, self.app_id, self.current_ver)
+                self._bar(90, "检查进度", force=True)
                 if not rel:
                     self._post_status("清单中未找到本软件的发布信息。")
+                    self._bar(100, "检查进度", force=True)
                     return
                 latest = rel.get("version", "?")
                 if not is_newer(latest, self.current_ver):
@@ -678,7 +831,10 @@ class UpdateDialog:
                         format_notes(self.notes) or
                         "当前已是最新版本，暂无新的更新内容。")
                     self._set_enabled(CID_UPDATE, False)
+                    self._set_enabled(CID_RELEASE, True)
+                    self._bar(100, "检查进度", force=True)
                     return
+                self._bar(100, "检查进度", force=True)
                 win32gui.SendMessage(
                     self.hwnds[CID_INFO], win32con.WM_SETTEXT, 0,
                     "当前版本：%s    发现新版本：%s（%s）"
@@ -713,11 +869,26 @@ class UpdateDialog:
                     self._set_enabled(CID_UPDATE, False)
                     _notify_win(self.hwnds[CID_INFO], EVENT_OBJECT_NAMECHANGE)
                     return
-                size = int(rel.get("size") or 0)
-                sz = ("约 %.1f MB" % (size / 1048576.0)) if size else ""
-                self._post_status(
-                    "发现新版本 %s%s，点「下载更新」开始下载。"
-                    % (latest, ("（" + sz + "）") if sz else ""))
+                pat = patch_of(rel)
+                try:
+                    # 有补丁时按钮直接说明只下补丁，没有就下完整安装包
+                    win32gui.SetWindowText(
+                        self.hwnds[CID_UPDATE],
+                        ("下载补丁更新(&D)" if pat else "下载安装包(&D)"))
+                except Exception:
+                    pass
+                if pat:
+                    psz = int(pat.get("size") or 0)
+                    sz = ("，补丁包约 %.2f MB" % (psz / 1048576.0)) if psz else ""
+                    self._post_status(
+                        "发现新版本 %s，可用补丁包更新%s，点「下载更新」开始下载；"
+                        "完整包请点「下载完整包」到发布页。" % (latest, sz))
+                else:
+                    size = int(rel.get("size") or 0)
+                    sz = ("（约 %.1f MB）" % (size / 1048576.0)) if size else ""
+                    self._post_status(
+                        "发现新版本 %s%s，点「下载更新」开始下载。"
+                        % (latest, sz))
                 _notify_win(self.hwnds[CID_INFO], EVENT_OBJECT_NAMECHANGE)
             except Exception as e:
                 self._post_status("检查更新失败：%s" % str(e)[:160])
@@ -758,9 +929,13 @@ class UpdateDialog:
         self._downloading = True
         self.cancel.clear()
         self._set_enabled(CID_UPDATE, False)
-        fname = self.release.get("file") or ("%s_安装包_v%s.exe"
-                                             % (self.app_name,
-                                                self.release.get("version", "")))
+        pat = patch_of(self.release)
+        self._use_patch = bool(pat)
+        target = pat or self.release
+        fname = target.get("file") or ("%s_%s_v%s.exe"
+                                       % (self.app_name,
+                                          "补丁包" if pat else "安装包",
+                                          self.release.get("version", "")))
         self.dest = os.path.join(tempfile.gettempdir(), fname)
         # 先把历史遗留的本程序安装包/续传缓存清掉，只保留本次要用的目标文件，
         # 避免反复更新在临时目录里堆出十几个安装包。
@@ -769,28 +944,80 @@ class UpdateDialog:
 
         def progress(done, total, pct):
             mb = done / 1048576.0
-            tmb = (total / 1048576.0) if total else 0
-            self._progress_text = ("正在下载：%.1f MB / %.1f MB   %d%%"
-                                   % (mb, tmb, pct))
-            try:
+            if total:
+                tmb = total / 1048576.0
+                self._progress_text = ("正在下载：%.1f MB / %.1f MB   %d%%"
+                                       % (mb, tmb, pct))
                 win32gui.PostMessage(self.hwnd, WM_APP_PROGRESS, pct, 0)
-            except Exception:
-                pass
+            else:
+                # 镜像没给总长度时，历史上会一直报 0%，看起来像卡死。
+                # 这里改成只说已下载多少，并让进度条隐藏，不让读屏读 0%。
+                self._progress_text = ("正在下载：已下载 %.1f MB（"
+                                       "下载源没提供总大小，不显示百分比）" % mb)
+                win32gui.PostMessage(self.hwnd, WM_APP_PROGRESS, 0xFFFF, 0)
 
         def status(text):
             self._post_status(text)
 
         def worker():
             try:
-                download(rel, self.dest, progress=progress,
+                download(target, self.dest, progress=progress,
                          status=status, cancel=self.cancel)
+                if self._use_patch:
+                    self._apply_patch_now()
+                    return
                 win32gui.PostMessage(self.hwnd, WM_APP_DONE, 1, 0)
             except Exception as e:
                 self._err = str(e)[:400]
                 win32gui.PostMessage(self.hwnd, WM_APP_DONE, 0, 0)
 
-        self._set(CID_STATE, "开始下载…", True)
+        self._last_bar_pct = -1
+        self._bar(0, "下载进度", force=True)
+        if self._use_patch:
+            self._set(CID_STATE, "开始下载补丁包（只含程序代码）…", True)
+        else:
+            self._set(CID_STATE, "开始下载完整安装包…", True)
         threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_patch_now(self):
+        """下载完成后立刻把补丁替换进程序目录；失败给出完整包入口。"""
+        self._post_status("补丁包下载完成，正在校验并替换程序文件…")
+        try:
+            n = apply_patch(self.dest, os.path.dirname(os.path.abspath(__file__)))
+            win32gui.PostMessage(self.hwnd, WM_APP_PATCH_DONE, 1, n)
+        except Exception as e:
+            self._err = str(e)[:300]
+            win32gui.PostMessage(self.hwnd, WM_APP_PATCH_DONE, 0, 0)
+
+    def _on_patch_done(self, ok, count=0):
+        self._downloading = False
+        self._set_enabled(CID_UPDATE, True)
+        self._set_enabled(CID_RELEASE, True)
+        if not ok:
+            err = getattr(self, "_err", "未知错误")
+            self._set(CID_STATE,
+                      "补丁更新失败：%s。请点「下载完整包」到发布页手动下载。" % err,
+                      True)
+            self._set(CID_NOTES,
+                      "补丁更新没有完成，程序文件已保持原样（替换前都做了备份，"
+                      "失败会自动还原）。\r\n\r\n"
+                      "建议点「下载完整包」：会在浏览器里打开发布页，"
+                      "由你手动下载完整安装包，装上后一切照旧。\r\n\r\n"
+                      "失败原因：%s" % err)
+            return
+        self._bar(100, "下载进度", force=True)
+        self._set(CID_STATE,
+                  "补丁已替换 %d 个文件。请关闭本窗口，再重新打开软件即完成更新。"
+                  % count, True)
+        self._set(CID_NOTES,
+                  "更新完成：已替换 %d 个程序文件，原文件备份在程序目录的 "
+                  "_patch_backup_%s 里，确认新版本正常后可自行删除。\r\n\r\n"
+                  "接下来请关闭本窗口，重新打开软件即可使用新版本；"
+                  "如果打开后版本号没有变化，点「下载完整包」重装一次完整安装包。"
+                  % (count, self.release.get("version", "")))
+        # 补丁已经落盘：清理下载缓存，不让临时目录堆积 zip
+        cleanup_downloads()
+        self.result = "patched"
 
     def _on_done(self, ok):
         self._downloading = False
@@ -804,6 +1031,10 @@ class UpdateDialog:
                       "「发布页」按钮始终保留，可在浏览器中手动下载安装包；"
                       "网络恢复后也可再次点「下载更新」续传。" % err)
             return
+        bar = self.hwnds.get(CID_BAR)
+        if bar:
+            win32gui.SendMessage(bar, PBM_SETPOS, 100, 0)
+            _notify_win(bar, EVENT_OBJECT_VALUECHANGE)
         self._set(CID_STATE, "下载完成（100%），正在打开安装程序…", True)
         self._set(CID_NOTES,
                   "下载已完成。\r\n\r\n"

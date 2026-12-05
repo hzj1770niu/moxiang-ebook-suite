@@ -1,22 +1,39 @@
 {
   "schema": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-05",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.2",
-        "date": "2026-12-04",
-        "file": "电子书阅读器_安装包_v1.4.2.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.2/ebook-reader-setup-v1.4.2-x64.exe",
-        "size": 454475300,
-        "sha256": "022491e6f15755a86374ec0cd76b73c488ccc2938e2f1724def8be1824508ea0",
+        "version": "1.4.4",
+        "date": "2026-12-05",
+        "file": "电子书阅读器_安装包_v1.4.4.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.4/ebook-reader-setup-v1.4.4-x64.exe",
+        "size": 454501953,
+        "sha256": "553683669a7dc454c632e38d9a9dac85a76fd0b011ccd9f396bd64b5563249c5",
         "pending": false,
-        "mirrors": []
+        "mirrors": [],
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.4",
+        "patch": {
+          "file": "电子书阅读器_补丁包_v1.4.4.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.4/ebook-reader-patch-v1.4.4.zip",
+          "size": 413291,
+          "sha256": "e5020e1cebefb6ccd1c50f37cac01b780e43e9b1c4d4bf76138225e584e7f187",
+          "pending": false
+        }
       },
       "releases": [
+        {
+          "version": "1.4.4",
+          "date": "2026-12-05",
+          "notes": [
+            "修复：帮助 → 检查更新 时进度条不朗读、没有随进度升高的提示音。进度条值变化事件号写错（0x8005 是获得焦点），已改为标准值变化事件；检查阶段改为分段进度，读屏能听到百分比和升高的提示音。",
+            "新增：更新默认只下载补丁包（约 0.4 MB，只含程序代码），不再整包 450 MB；补丁逐文件校验、备份原文件，失败自动回滚。",
+            "新增：「下载完整包」按钮直接打开发布页，由你自己点下载完整安装包，补丁失败时可兜底。"
+          ]
+        },
         {
           "version": "1.4.2",
           "date": "2026-12-04",
@@ -322,16 +339,36 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.16",
-        "date": "2026-12-04",
-        "file": "墨香电子书转换工坊_安装包_v2.0.16.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.16/moxiang-converter-setup-v2.0.16-x64.exe",
-        "size": 448685733,
-        "sha256": "6384f558ac384f0e3188f4e8c130b8cd1a22f50d70a0132ebc469f057b2530ad",
+        "version": "2.0.20",
+        "date": "2026-12-05",
+        "file": "墨香电子书转换工坊_安装包_v2.0.20.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.20/ebook-converter-setup-v2.0.20-x64.exe",
+        "size": 448715441,
+        "sha256": "904f5b8672a89263d1a936424339efb281321d54e094cbc647600fb2c36bd45a",
         "pending": false,
-        "mirrors": []
+        "mirrors": [],
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.20",
+        "patch": {
+          "file": "墨香电子书转换工坊_补丁包_v2.0.20.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.20/ebook-converter-patch-v2.0.20.zip",
+          "size": 413318,
+          "sha256": "9bfe3e751974355c96c85afb5626efeba36df5bd685f1cace7d60a2f9a41334b",
+          "pending": false
+        }
       },
       "releases": [
+        {
+          "version": "2.0.20",
+          "date": "2026-12-05",
+          "notes": [
+            "新增：更新时默认只下载「补丁包」（约 0.4 MB，只含程序代码），不再每次下 400 多 MB 的完整包。补丁下载后逐个文件校验并备份原文件，失败自动回滚，程序不会装坏。",
+            "新增：「下载完整包」按钮，一点就用浏览器打开发布页，由你自己点下载完整安装包；补丁失败时也有这条兜底。",
+            "修复：检查更新与下载时进度条读屏不朗读、也没有随进度升高的提示音。原因是进度条的值变化事件号写错（0x8005 是获得焦点），已改正；检查阶段改为分段进度（连接、读取清单、解析），读屏能听到百分比与逐渐升高的提示音。",
+            "改进：窗口可以缩放，屏幕不够高时会纵向滚动，不再出现窗口比屏幕高、只看到半截内容的情况。",
+            "改进：界面按系统缩放比例渲染（125%、150%、200%），文字清晰不发虚；窗口有最小尺寸，缩到再小也不会把按钮挤没。",
+            "改进：TXT 输出时书名、作者、章节、封面整组隐藏、Tab 切不到；合并模式输出文件名可改，默认第一个文件名加「合并」。"
+          ]
+        },
         {
           "version": "2.0.16",
           "date": "2026-12-04",

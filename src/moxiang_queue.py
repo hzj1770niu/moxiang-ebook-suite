@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Callable, Optional
 
 import moxiang_core as core
+import moxiang_merge as merge
 
 # ---------------------------------------------------------------------------
 # 路径：所有输出与状态文件一律写入 D 盘既有工作区
@@ -52,6 +53,7 @@ DEFAULT_SETTINGS = {
     "font_scale": 1.0,
     "recursive": True,
     "auto_check_update": True,   # 启动时自动检查更新
+    "toast": True,               # 每个任务完成/失败时发 Windows 系统通知
 }
 
 
@@ -123,10 +125,12 @@ class Task:
         valid = set(Task.__dataclass_fields__)
         return Task(**{k: v for k, v in d.items() if k in valid})
 
-    def label(self, index: int) -> str:
-        name = Path(self.source).name if self.kind == "convert" else (self.title or Path(self.source).name)
-        return "%03d  %s  ｜ %s ｜ %s" % (
-            index, name, FORMAT_TEXT.get(self.fmt, self.fmt.upper()),
+    def label(self, index: int, note: str = "") -> str:
+        """列表行文字：序号 + 文件名（note 用于「该格式暂不支持合并」等提示）。"""
+        name = (Path(self.source).name if self.kind == "convert"
+                else (self.title or Path(self.source).name))
+        return "%03d  %s%s  ｜ %s ｜ %s" % (
+            index, name, note, FORMAT_TEXT.get(self.fmt, self.fmt.upper()),
             STATUS_TEXT.get(self.status, self.status))
 
 
@@ -153,6 +157,22 @@ class QueueManager:
                 self.batch_mode = ("转换文件" if mode in ("单文件转换", "批量转换")
                                    else mode)
                 self._seq = int(d.get("seq", 0))
+                # 旧版「TXT 合并」以文件夹为任务；现在统一为一份文件列表，
+                # 旧任务展开成单个文件任务，未开始的书不丢。
+                if any(t.kind == "merge" for t in self.tasks):
+                    migrated = []
+                    for t in self.tasks:
+                        if t.kind != "merge":
+                            migrated.append(t)
+                            continue
+                        src = Path(t.source)
+                        if not src.is_dir():
+                            continue
+                        for p in core.discover_books(src):
+                            self._seq += 1
+                            migrated.append(Task(tid=self._seq, source=str(p),
+                                                 fmt=t.fmt or "txt", kind="convert"))
+                    self.tasks = migrated
                 # 上次退出时正在处理的任务恢复为待处理，保证未完成任务清单不丢
                 for t in self.tasks:
                     if t.status == "running":
@@ -191,6 +211,17 @@ class QueueManager:
                 out.append(p)
         return out
 
+    @staticmethod
+    def default_order(files):
+        """本次加入的一批文件按默认顺序排列。
+
+        规则与资源管理器一致：文件名中的数字串按数值由小到大
+        （0001、0009、0010、0019、0020、0029……），无数字的按字符序；
+        不同目录先按目录名排。已加入列表的旧项不受影响，只有本次新加入
+        的这一批排序——用户在列表里手工拖好的顺序不会被下次添加打乱。
+        """
+        return core.sort_paths(list(files))
+
     def add_paths(self, paths, fmt: Optional[str] = None,
                   kind: str = "convert", title: str = "",
                   recursive: bool = True) -> dict:
@@ -201,6 +232,10 @@ class QueueManager:
         files = (self._expand(paths, recursive=recursive) if kind == "convert"
                  else [Path(str(p)) if Path(str(p)).is_dir() else Path(str(p)).parent
                        for p in paths])
+        # 本次加入的一批按默认顺序（数字由小到大、无数字按字母）排列，
+        # 列表里已排好的旧项保持不动，用户可随时再手工拖动调整。
+        if kind == "convert":
+            files = self.default_order(files)
         added, dup, unsupported, encrypted = [], 0, 0, []
         with self.lock:
             existing = {os.path.normcase(os.path.abspath(t.source)) for t in self.tasks}
@@ -281,6 +316,61 @@ class QueueManager:
             self._seq = 0
         self.save()
 
+    # ---------- 排序（上移/下移按钮与鼠标拖拽共用） ----------
+    def move(self, from_idx: int, to_idx: int) -> bool:
+        """把第 from_idx 项移到 to_idx 位置；索引无效时不动。"""
+        with self.lock:
+            n = len(self.tasks)
+            if not (0 <= from_idx < n) or not (0 <= to_idx < n) or from_idx == to_idx:
+                return False
+            if self.tasks[from_idx].status == "running":
+                return False
+            t = self.tasks.pop(from_idx)
+            self.tasks.insert(to_idx, t)
+        self.save()
+        return True
+
+    def move_many(self, indices, delta: int):
+        """多选整体上移 / 下移一格；返回移动后的新索引列表。
+
+        连续块会保持内部顺序；到顶或到底时原样返回。
+        """
+        idxs = sorted(set(int(i) for i in indices))
+        if not idxs:
+            return []
+        with self.lock:
+            n = len(self.tasks)
+            if any(0 <= i < n and self.tasks[i].status == "running" for i in idxs):
+                return idxs
+            if delta < 0:
+                if idxs[0] <= 0:
+                    return idxs
+                for i in idxs:
+                    self.tasks[i - 1], self.tasks[i] = self.tasks[i], self.tasks[i - 1]
+                idxs = [i - 1 for i in idxs]
+            elif delta > 0:
+                if idxs[-1] >= n - 1:
+                    return idxs
+                for i in reversed(idxs):
+                    self.tasks[i + 1], self.tasks[i] = self.tasks[i], self.tasks[i + 1]
+                idxs = [i + 1 for i in idxs]
+        self.save()
+        return idxs
+
+    def merge_sources(self):
+        """合并输出的源文件：按列表顺序，只取可合并的格式。"""
+        with self.lock:
+            return [t.source for t in self.tasks if merge.is_mergeable(t.source)]
+
+    def unmergeable_count(self):
+        with self.lock:
+            return sum(1 for t in self.tasks if not merge.is_mergeable(t.source))
+
+    def mergeable_count(self):
+        """列表中可参与合并的文件数（合并模式至少要两个）。"""
+        with self.lock:
+            return sum(1 for t in self.tasks if merge.is_mergeable(t.source))
+
     def set_out_dir(self, path):
         self.settings["out_dir"] = str(path)
         save_settings(self.settings)
@@ -341,6 +431,7 @@ class QueueExecutor:
         self.pause_ctrl: Optional[core.PauseController] = None
         self._stop_all = threading.Event()
         self.conflict_policy: Optional[str] = None
+        self.merge_job: Optional[dict] = None
         self.cursor = 0
         self.retry_tids: Optional[set] = None
         self.success = 0
@@ -375,6 +466,64 @@ class QueueExecutor:
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
         return True
+
+    def start_merge(self, spec: dict) -> bool:
+        """合并输出：把列表里的多个文件合成一本，只跑一条任务。
+
+        spec 包含 sources / out_path / fmt / title / author / split_mode /
+        cover_mode / cover_path，全部由界面按当前选择组装。
+        """
+        with self.lock:
+            if self.running:
+                return False
+            self.running = True
+            self._stop_all.clear()
+            self.success = self.failed = self._processed = 0
+            self.retry_tids = None
+            self.merge_job = dict(spec)
+        self.thread = threading.Thread(target=self._run_merge, daemon=True)
+        self.thread.start()
+        return True
+
+    def _run_merge(self):
+        job = self.merge_job or {}
+        pc = core.PauseController()
+        self.pause_ctrl = pc
+        res = None
+        ok = False
+        err = ""
+        try:
+            self.emit("merge_begin",
+                      total=len(job.get("sources") or []),
+                      title=job.get("title") or "")
+            res = merge.merge_books(
+                job.get("sources") or [], job.get("out_path") or "",
+                fmt=job.get("fmt") or "epub",
+                title=job.get("title") or merge.DEFAULT_TITLE,
+                author=job.get("author") or "",
+                split_mode=job.get("split_mode") or merge.SPLIT_RULE,
+                cover_mode=job.get("cover_mode") or merge.COVER_NONE,
+                cover_path=job.get("cover_path") or "",
+                progress=self._progress, pause_ctrl=pc)
+            self.success = 1
+            ok = True
+        except core.TaskStopped:
+            err = "已停止"
+        except Exception as e:
+            self.failed = 1
+            err = str(e)
+            self.emit("log", text="[合并失败] " + err)
+        finally:
+            with self.lock:
+                self.running = False
+                self.pause_ctrl = None
+                self.merge_job = None
+            self.emit("merge_done", result=res, ok=ok, error=err,
+                      out_path=job.get("out_path") or "",
+                      stopped=self._stop_all.is_set())
+            self.emit("queue_done", success=self.success, failed=self.failed,
+                      out_dir=str(self.m.out_dir()),
+                      stopped=self._stop_all.is_set(), merge=True)
 
     def pause(self):
         pc = self.pause_ctrl

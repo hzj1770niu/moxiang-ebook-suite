@@ -30,6 +30,7 @@ import win32api
 sys.path.insert(0, str(Path(__file__).parent))
 import moxiang_core as core
 import moxiang_queue as mq
+import moxiang_merge as merge
 import moxiang_speech as speech
 import moxiang_a11y as a11y
 from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
@@ -50,6 +51,11 @@ u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
                              wintypes.WPARAM, wintypes.LPARAM]
 u32.SendMessageW.restype = ctypes.c_ssize_t
 
+# 需要传结构体指针时用这个原型：上面的 LPARAM 是整数类型，传 byref 会报错
+_sendmsg_ptr = ctypes.WINFUNCTYPE(
+    ctypes.c_ssize_t, wintypes.HWND, ctypes.c_uint,
+    ctypes.c_size_t, ctypes.c_void_p)(("SendMessageW", ctypes.windll.user32))
+
 # ---------------- 常量 ----------------
 OBJID_CLIENT = 0xFFFFFFFC
 EVENT_OBJECT_FOCUS = 0x8005
@@ -67,8 +73,35 @@ WM_EXITMENULOOP = 0x0212
 WM_APP_UPDATE = 0x8000 + 21   # 启动时自动检查更新，发现新版本后提示
 SC_KEYMENU = 0xF100
 
+NM_CUSTOMDRAW = 0xFFFFFFF4
+WM_VSCROLL_MSG = 0x0115
+WM_MOUSEWHEEL_MSG = 0x020A
+SB_VERT = 1
+SB_LINEUP_, SB_LINEDOWN_ = 0, 1
+SB_PAGEUP_, SB_PAGEDOWN_ = 2, 3
+SB_THUMBTRACK_, SB_THUMBPOSITION_ = 5, 4
+SB_TOP_, SB_BOTTOM_ = 6, 7
+SIF_RANGE, SIF_PAGE, SIF_POS, SIF_TRACKPOS = 0x1, 0x2, 0x4, 0x10
+
+
+class SCROLLINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("fMask", ctypes.c_uint),
+                ("nMin", ctypes.c_int), ("nMax", ctypes.c_int),
+                ("nPage", ctypes.c_uint), ("nPos", ctypes.c_int),
+                ("nTrackPos", ctypes.c_int)]
+CDDS_PREPAINT = 0x00000001
+CDDS_ITEM = 0x00010000
+CDDS_ITEMPREPAINT = CDDS_ITEM | 0x00000001
+CDDS_ITEMPOSTPAINT = CDDS_ITEM | 0x00000002
+CDRF_DODEFAULT = 0x00000000
+CDRF_NEWFONT = 0x00000002
+CDRF_NOTIFYPOSTPAINT = 0x00000010
+CDRF_NOTIFYITEMDRAW = 0x00000020
+ACCENT = 0x00C0630F          # COLORREF：标签选中时的强调蓝
+
 TCM_INSERTITEMW = 0x133E
 TCM_GETCURSEL = 0x130B
+TCM_GETITEMRECT = 0x130A
 TCM_SETCURSEL = 0x130C
 TCIF_TEXT = 0x0001
 TCN_SELCHANGE = -551
@@ -82,8 +115,33 @@ LB_GETTEXTLEN = 0x018A
 LB_GETCOUNT = 0x018B
 LB_GETSELCOUNT = 0x0190
 LB_GETSELITEMS = 0x0191
+LB_ITEMFROMPOINT = 0x01A9
 LBN_SELCHANGE = 1
 LBN_DBLCLK = 2
+
+# 列表拖拽排序：原生 ListBox 不支持，子类化后自行处理鼠标消息
+GWLP_WNDPROC = -4
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+WM_MOUSEMOVE = 0x0200
+LB_SETCARETINDEX = 0x019E
+STM_SETIMAGE = 0x0172
+LRESULT = ctypes.c_ssize_t
+WNDPROCTYPE = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT,
+                                 wintypes.WPARAM, wintypes.LPARAM)
+u32.CallWindowProcW.restype = LRESULT
+u32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT,
+                                wintypes.WPARAM, wintypes.LPARAM]
+u32.SetWindowLongPtrW.restype = ctypes.c_void_p
+u32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+u32.SetWindowLongW.restype = ctypes.c_long
+u32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+u32.GetWindowLongW.restype = ctypes.c_long
+u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+u32.LoadImageW.restype = ctypes.c_void_p
+u32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
+                          wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                          wintypes.UINT]
 
 BM_GETCHECK = 0x00F0
 BM_SETCHECK = 0x00F1
@@ -108,7 +166,9 @@ OFN_HIDEREADONLY = 0x00000004
 
 PAGE_NAMES = ["任务队列", "转换日志"]
 # 单文件与批量共用一条转换入口：加入几条文件就生成几条任务。
-MODE_KEYS = {ord("1"): "转换文件", ord("3"): "TXT 文件合并"}
+# Ctrl+1 回到「逐个文件转换」，Ctrl+3 切换到「合并为一个文件后转换」；
+# 两者只是同一份文件列表的两种输出方式，切换时不清空列表。
+MODE_KEYS = {ord("1"): "files", ord("3"): "merge"}
 # 输出格式与阅读器「导出为」共用核心表，两端始终一致
 FORMAT_ITEMS = list(core.OUTPUT_LABELS)
 FORMAT_KEYS = list(core.OUTPUT_KEYS)
@@ -125,6 +185,22 @@ ID = {
     "speech": 1105, "recursive": 1106,
     "fontup": 1107, "fontdown": 1108,
     "log": 1201, "clearlog": 1202,
+    # ---- 列表排序
+    "up": 1030, "down": 1031,
+    # ---- 输出方式（单选）
+    "mode_box": 1040, "mode_files": 1041, "mode_merge": 1042,
+    # ---- 章节划分（单选）
+    "split_box": 1050, "split_rule": 1051, "split_file": 1052,
+    # ---- 封面（单选）+ 图片
+    "cover_box": 1060, "cover_none": 1061, "cover_image": 1062,
+    "cover_first": 1063, "coverpath": 1064, "pickcover": 1065,
+    "coverprev": 1066, "coverlab": 1067,
+    # ---- 合并元数据与提示
+    "title": 1070, "author": 1071, "tip": 1072,
+    "merge_name": 1073, "name_lab": 1074,
+    "fmt_lab": 1075, "out_lab": 1076,
+    "author_lab": 1077, "coverpath_lab": 1078, "cover_hint": 1079,
+    "name_hint": 1080, "title_lab": 1081, "tabbar": 1090,
 }
 
 MID = {
@@ -135,6 +211,7 @@ MID = {
     "task_remove": 5026, "task_clear": 5027,
     "task_fmt_txt": 5028, "task_fmt_epub": 5029, "task_fmt_pdf": 5030,
     "task_fmt_sel": 5031,
+    "task_up": 5032, "task_down": 5033,
     # 全格式菜单项：基址 + 格式序号（预留 20 个，足够后续扩展）
     "task_fmt_base": 5200,
     "view_queue": 5040, "view_settings": 5041, "view_log": 5042,
@@ -149,13 +226,15 @@ MID = {
 
 HELP_KEYS_TEXT = (
     "Alt 或 F10 激活菜单栏；方向键遍历菜单项；回车执行；Esc 退出菜单。\n"
-    "Ctrl+1 转换文件　Ctrl+3 TXT 文件合并\n"
+    "Ctrl+1 逐个文件转换　Ctrl+3 合并为一个文件后转换\n"
     "Ctrl+O 添加文件　Ctrl+V 粘贴文件路径（任务列表获得焦点时）\n"
     "Ctrl+A 全选任务　Delete 移除选中任务　Ctrl+S 开始队列\n"
     "Tab / Shift+Tab 顺次遍历当前选项卡内控件；Ctrl+Tab / Ctrl+Shift+Tab 切换选项卡。\n"
     "焦点在选项卡标题上时，左右光标可连续切换标签，焦点不会跳进编辑框。\n"
     "F1 打开帮助文档。\n"
     "任务列表：上下方向键浏览，Shift 连选，Ctrl 点选，Ctrl+A 全选。\n"
+    "任务列表：Alt+向上 / Alt+向下 上移、下移选中项；也可以直接用鼠标拖拽，"
+    "列表序号会随顺序同步更新。\n"
     "帮助文档窗口：方向键、PageUp、PageDown 滚动，Esc 关闭。"
 )
 
@@ -183,11 +262,13 @@ def notify_a11y(hwnd, event=EVENT_OBJECT_NAMECHANGE):
         pass
 
 
-def make_font(size, bold=False):
+def make_font(size, bold=False, face="Microsoft YaHei UI"):
     gdi = ctypes.windll.gdi32
     gdi.CreateFontW.restype = ctypes.c_void_p
+    # 返回值高 32 位会被符号扩展成 0xFFFFFFFF，必须只保留低 32 位，
+    # 否则 WM_SETFONT 拿着无效句柄静默失败，字体根本不生效。
     return gdi.CreateFontW(-size, 0, 0, 0, 700 if bold else 400,
-                           0, 0, 0, 0x86, 0, 0, 2, 0, "Microsoft YaHei")
+                           0, 0, 0, 0x86, 0, 0, 2, 0, face) & 0xFFFFFFFF
 
 
 def system_high_contrast():
@@ -207,6 +288,50 @@ HC = system_high_contrast()
 BASE_SIZE = 13 if HC else 12
 
 
+def enable_dpi_awareness():
+    """声明进程 DPI 感知，避免 125%/150% 缩放下整窗被位图拉伸发虚。
+
+    优先 Per-Monitor V2（Win10 1703+），退而求其次 Per-Monitor，
+    再不行用系统级 DPI 感知；都不支持也不影响运行。
+    """
+    # 只做「系统级 DPI 感知」：界面按主屏比例一次算好，不会在窗口移动时
+    # 反复收到 WM_DPICHANGED 导致尺寸被重复放大。高 DPI 下文字清晰不模糊；
+    # 拖到缩放比例不同的第二块屏时，由 Windows 的「修复应用缩放」兜底。
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+        return "system"
+    except Exception:
+        return "none"
+
+
+def system_dpi():
+    """取系统 DPI；拿不到时按 96 处理（100%）。"""
+    try:
+        d = ctypes.windll.user32.GetDpiForSystem()
+        if 72 <= d <= 480:
+            return int(d)
+    except Exception:
+        pass
+    try:
+        dc = ctypes.windll.user32.GetDC(0)
+        d = ctypes.windll.gdi32.GetDeviceCaps(dc, 88)      # LOGPIXELSX
+        ctypes.windll.user32.ReleaseDC(0, dc)
+        if 72 <= d <= 480:
+            return int(d)
+    except Exception:
+        pass
+    return 96
+
+# ---- 现代浅色外观：整窗白底、单线边框。高对比度开启时全部交还系统绘制。
+UI_BG = 0x00FFFFFF           # COLORREF（BGR）：纯白
+UI_TEXT = 0x00343434         # #343434
+UI_TEXT_OFF = 0x009B9B9B     # 禁用文字灰
+WM_CTLCOLOREDIT_MSG = 0x0133
+WM_CTLCOLORLISTBOX_MSG = 0x0134
+WM_CTLCOLORSTATIC_MSG = 0x0138
+WM_CTLCOLORBTN_MSG = 0x0139
+
+
 def set_text(hwnd, text):
     try:
         win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, str(text))
@@ -215,6 +340,20 @@ def set_text(hwnd, text):
 
 
 def get_text(hwnd):
+    """读取控件文字。
+
+    Edit 等控件没有窗口标题缓存，必须发 WM_GETTEXT 取编辑内容；
+    这里直接用缓冲区读，避免部分情况下 GetWindowText 返回空串。
+    """
+    try:
+        n = int(u32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0))
+        if n > 0:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.SendMessageW(hwnd, win32con.WM_GETTEXT, n + 1,
+                             ctypes.addressof(buf))
+            return buf.value
+    except Exception:
+        pass
     try:
         return win32gui.GetWindowText(hwnd)
     except Exception:
@@ -231,6 +370,26 @@ class TCITEMW(ctypes.Structure):
 class NMHDR(ctypes.Structure):
     _fields_ = [("hwndFrom", wintypes.HWND),
                 ("idFrom", ctypes.c_size_t), ("code", ctypes.c_uint)]
+
+
+class RECT(ctypes.Structure):
+    _fields_ = [("l", wintypes.LONG), ("t", wintypes.LONG),
+                ("r", wintypes.LONG), ("b", wintypes.LONG)]
+
+
+class NMCUSTOMDRAW(ctypes.Structure):
+    _fields_ = [("hdr", NMHDR), ("hdc", ctypes.c_void_p), ("rc", RECT),
+                ("dwItemSpec", ctypes.c_size_t),
+                ("uItemState", ctypes.c_uint),
+                ("lItemlParam", ctypes.c_ssize_t)]
+
+
+class NMTBCUSTOMDRAW(ctypes.Structure):
+    _fields_ = [("nmcd", NMCUSTOMDRAW),
+                ("clrText", wintypes.COLORREF),
+                ("clrTextBk", wintypes.COLORREF),
+                ("clrFace", wintypes.COLORREF),
+                ("iItem", ctypes.c_int)]
 
 
 class MSGSTRUCT(ctypes.Structure):
@@ -299,8 +458,41 @@ def _auto_id():
 
 class NativeApp:
     WIN_W, WIN_H = 1040, 880
+    TXT_HIDE_SHIFT = 134         # TXT 时书名行 + 封面组整块消失，下方行上移这么多
 
     def __init__(self):
+        # 高对比度开启时不接管颜色，全部交还系统；否则用浅色现代外观。
+        self._hc = system_high_contrast()
+        _gdi = ctypes.windll.gdi32
+        _gdi.CreateSolidBrush.restype = ctypes.c_void_p
+        _gdi.CreateSolidBrush.argtypes = [ctypes.c_uint32]
+        _gdi.SetBkColor.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        _gdi.SetBkColor.restype = ctypes.c_uint32
+        _gdi.SetTextColor.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        _gdi.SetTextColor.restype = ctypes.c_uint32
+        # 页面底色取系统按钮面颜色：原生单选、组框自带这个底色，
+        # 用它当窗口背景能消除灰白色块；输入框另用纯白区分。
+        self._bg_color = u32.GetSysColor(15) if not self._hc else 0
+        self._br_bg = (_gdi.CreateSolidBrush(self._bg_color) & 0xFFFFFFFF
+                       ) if not self._hc else 0
+        self._br_white = (_gdi.CreateSolidBrush(0x00FFFFFF) & 0xFFFFFFFF
+                          ) if not self._hc else 0
+        self._br_accent = (_gdi.CreateSolidBrush(ACCENT) & 0xFFFFFFFF
+                           ) if not self._hc else 0
+        # DPI 缩放：布局按 96 DPI 的设计坐标写，实际像素按比例放大，
+        # 这样 125%/150%/200% 下字体与控件一起变大，不会模糊也不会挤在一起。
+        self._dpi_scale = system_dpi() / 96.0
+        self._yoff = self._s(8)   # 标签条改窄后页面整体下移的像素
+        self._geom = {}           # cid -> 设计坐标 (x, y, w, h)
+        self._grow_w = set()      # 窗口变宽时跟着变宽的控件
+        self._grow_h = set()      # 窗口变高时跟着变高的控件
+        self._right_x = set()     # 右对齐：窗口变宽时整体右移
+        self._anchor_b = set()    # 底部吸附：窗口变高时整体下移
+        self._shift_ids = set()   # 输出 TXT / 合并模式下需要整行上移的控件
+        self._base_client = (0, 0)
+        self._syncing = False
+        self._scroll_y = 0       # 纵向滚动偏移（像素）
+        self._content_h = 0
         self.hwnds = {}
         self.q = queue.Queue()
         self.manager = mq.QueueManager()
@@ -322,7 +514,13 @@ class NativeApp:
         self._busy_dialog = False
         self._menu_active = False
         self._last_progress_say = 0.0
+        self._last_progress_msg = ""
+        self._name_edited = False
+        self._name_setting = False
+        self._row_shift = 0
+        self._merge_running = False
         self.f_base = self.f_big = self.f_small = self.f_log = 0
+        self.f_tab_bold = 0
         self.font_scale = float(self.manager.settings.get("font_scale", 1.0))
         self._build_window()
         self._build_fonts()
@@ -330,6 +528,8 @@ class NativeApp:
         self._refresh_menus()
         self._menuh = u32.GetSystemMetrics(15)   # SM_CYMENU
         self._build_controls()
+        self._reflow()
+        self._restore_merge_ui()
         self._apply_page(0)
         self.refresh_list()
         self._sync_controls()
@@ -348,25 +548,104 @@ class NativeApp:
         wc.hInstance = hInst
         wc.lpszClassName = "MoxiangToolNativeGUI"
         wc.lpfnWndProc = self.wnd_proc
-        wc.hbrBackground = win32con.COLOR_BTNFACE + 1
+        wc.hbrBackground = (self._br_bg or (win32con.COLOR_WINDOW + 1))
         wc.hCursor = win32gui.LoadCursor(0, win32con.IDC_ARROW)
         wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
         try:
             win32gui.RegisterClass(wc)
         except win32gui.error:
             pass
+        w = self._s(self.WIN_W)
+        h = self._s(self.WIN_H)
+        x, y = self._s(100), self._s(50)
+        # 上次的窗口位置只在「尺寸仍是设计尺寸、且还在屏幕里」时沿用：
+        # 缩放比例变过、换过显示器时旧的像素尺寸会不合适，一律回到设计尺寸，
+        # 保证一打开就是完整界面，不会只剩半截。
+        saved = self.manager.settings.get("window_rect")
+        if isinstance(saved, (list, tuple)) and len(saved) == 4:
+            try:
+                sx, sy, sw, sh = (int(v) for v in saved)
+                if (self._rect_visible(sx, sy, sw, sh)
+                        and sw >= self._s(self.WIN_W) * 0.95
+                        and sh >= self._s(self.WIN_H) * 0.95):
+                    x, y = sx, sy
+            except Exception:
+                pass
+        # 屏幕比设计尺寸小时不能整窗超出去，否则底部按钮与状态栏会被切掉
+        wa = self._work_area()
+        limit = None
+        if wa:
+            cw = min(w, max(self._s(820), wa[2] - self._s(24)))
+            chh = min(h, max(self._s(600), wa[3] - self._s(48)))
+            cx = max(wa[0] + self._s(8), min(x, wa[0] + wa[2] - cw - self._s(8)))
+            cy = max(wa[1] + self._s(4), min(y, wa[1] + wa[3] - chh - self._s(8)))
+            if (cw, chh) != (w, h):
+                limit = (cx, cy, cw, chh)
         self.hwnd = win32gui.CreateWindowEx(
             win32con.WS_EX_CONTROLPARENT, "MoxiangToolNativeGUI",
             "%s v%s" % (core.APP_NAME, core.APP_VERSION),
-            win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VISIBLE,
-            100, 50, self.WIN_W, self.WIN_H, 0, 0, hInst, None)
+            win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VSCROLL |
+            win32con.WS_VISIBLE,
+            x, y, w, h, 0, 0, hInst, None)
+        # 记录「设计尺寸」下的客户区，之后窗口怎么缩放都以它为基准算增量。
+        # 必须先取基准再缩小窗口，否则小屏幕上增量永远是 0，底部会被切掉。
+        cr = win32gui.GetClientRect(self.hwnd)
+        self._base_client = (cr[2] - cr[0], cr[3] - cr[1])
+        if limit:
+            win32gui.SetWindowPos(self.hwnd, 0, limit[0], limit[1],
+                                  limit[2], limit[3],
+                                  win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
+
+    def _s(self, v):
+        """设计坐标（96 DPI）换算成当前 DPI 的像素。"""
+        return int(round(float(v) * self._dpi_scale))
+
+    @staticmethod
+    def _work_area():
+        """主显示器工作区（去掉任务栏），失败返回 None。"""
+        try:
+            class R(ctypes.Structure):
+                _fields_ = [("l", ctypes.c_long), ("t", ctypes.c_long),
+                            ("r", ctypes.c_long), ("b", ctypes.c_long)]
+            r = R()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0,
+                                                          ctypes.byref(r), 0):
+                return (r.l, r.t, r.r - r.l, r.b - r.t)
+        except Exception:
+            pass
+        try:
+            return (0, 0, u32.GetSystemMetrics(0), u32.GetSystemMetrics(1))
+        except Exception:
+            return None
+
+    def _rect_visible(self, x, y, w, h):
+        """上次的窗口矩形是否还落在某块屏幕里（换显示器后不至于跑到屏幕外）。"""
+        try:
+            m = u32.MonitorFromRect(
+                ctypes.byref(RECT(int(x), int(y), int(x + w), int(y + h))), 2)
+            return bool(m)
+        except Exception:
+            return True
 
     def _build_fonts(self):
-        size = max(9, int(BASE_SIZE * self.font_scale))
+        size = max(9, int(round(BASE_SIZE * self.font_scale * self._dpi_scale)))
         self.f_base = make_font(size)
         self.f_big = make_font(size + 2, True)
         self.f_small = make_font(max(9, size - 1))
         self.f_log = make_font(max(9, size - 1))
+        self.f_tab_bold = make_font(size, True)
+
+    def _apply_font_all_reflow(self):
+        """DPI 变化：重建字体、重设字体、再按新比例重排一遍。"""
+        try:
+            for cid, h in self.hwnds.items():
+                f = self.f_log if cid == ID["log"] else (
+                    self.f_big if cid in (ID["go"], ID["pause"], ID["resume"],
+                                          ID["stop"]) else self.f_base)
+                win32gui.SendMessage(h, win32con.WM_SETFONT, int(f), 1)
+        except Exception:
+            pass
+        self._reflow()
 
     def _apply_font_all(self):
         self._build_fonts()
@@ -387,8 +666,10 @@ class NativeApp:
         base = win32con.WS_CHILD | win32con.WS_VISIBLE
         if tabstop and cls != "Static":
             base |= win32con.WS_TABSTOP
+        self._geom[cid] = (x, y, w, h)
         hwnd = win32gui.CreateWindowEx(
-            ex, cls, text, base | style, x, y + self._menuh, w, h,
+            ex, cls, text, base | style, self._s(x),
+            self._s(y) + self._menuh + self._yoff, self._s(w), self._s(h),
             self.hwnd, cid, win32gui.GetModuleHandle(None), None)
         self.hwnds[cid] = hwnd
         try:
@@ -426,6 +707,62 @@ class NativeApp:
             win32gui.SendMessage(c, CB_ADDSTRING, 0, it)
         win32gui.SendMessage(c, CB_SETCURSEL, selected, 0)
         return c
+
+    def _groupbox(self, text, x, y, w, h, cid, page=None):
+        """原生分组框：读屏把组名与组内单选一起朗读。"""
+        return self._ctl("Button", text, x, y, w, h, cid,
+                         win32con.BS_GROUPBOX, page=page, tabstop=False)
+
+    def _radio(self, text, x, y, w, cid, page=None, checked=False,
+               group_first=False):
+        """原生单选按钮。
+
+        group_first=True 的项带 WS_GROUP，表示一组从这里开始；对话框管理器
+        按组处理方向键，读屏可读出「第几项 / 共几项」与当前是否选中。
+        """
+        # WS_GROUP 与 WS_TABSTOP 在 Win32 里同为 0x00010000：组的第一项
+        # 带这一位表示「组从这里开始」，组内后续项必须不带，方向键才会
+        # 在同组单选之间切换（Tab 也只在该组停一次）。
+        style = win32con.BS_AUTORADIOBUTTON
+        if group_first:
+            style |= win32con.WS_TABSTOP
+        h = self._ctl("Button", text, x, y, w, 22, cid, style,
+                      font=self.f_base, page=page, tabstop=group_first)
+        win32gui.SendMessage(h, BM_SETCHECK, 1 if checked else 0, 0)
+        return h
+
+    def _fix_radio_group(self, first_cid, other_cids):
+        """校正一组单选的组边界位（WS_GROUP/TABSTOP 同为 0x10000）。
+
+        组首项带这一位，组内后续项必须清掉；否则 Tab 会在每个选项上多停
+        一次，方向键也不会在同组内切换。
+        """
+        GWL_STYLE = -16
+        try:
+            for cid, on in [(first_cid, True)] + [(c, False) for c in other_cids]:
+                h = self.hwnds.get(cid)
+                if not h:
+                    continue
+                st = u32.GetWindowLongW(h, GWL_STYLE) & 0xFFFFFFFF
+                want = (st | 0x00010000) if on else (st & ~0x00010000)
+                if want != st:
+                    u32.SetWindowLongW(h, GWL_STYLE, want)
+        except Exception:
+            self._crash_log("[radio] 组样式校正失败：" + traceback.format_exc())
+
+    def _radio_checked(self, cid):
+        try:
+            return win32gui.SendMessage(self.hwnds[cid], BM_GETCHECK, 0, 0) == 1
+        except Exception:
+            return False
+
+    def _set_radio(self, cid, on):
+        try:
+            win32gui.SendMessage(self.hwnds[cid], BM_SETCHECK, 1 if on else 0, 0)
+            if on:
+                notify_a11y(self.hwnds[cid], EVENT_OBJECT_STATECHANGE)
+        except Exception:
+            pass
 
     def is_checked(self, cid):
         return win32gui.SendMessage(self.hwnds[cid], BM_GETCHECK, 0, 0) == 1
@@ -522,7 +859,13 @@ class NativeApp:
 
     # ---------------- 选项卡 ----------------
     def _build_tab(self):
-        t = self._ctl("SysTabControl32", "", 12, 8, 1000, 790, ID["tab"])
+        # 标签条只留一行高度（原来的大灰框会显得老旧），页面控件放在窗口上
+        t = self._ctl("SysTabControl32", "", 12, 0, 1000, 36, ID["tab"])
+        # 纯装饰：选中标签下方的强调条，不参与 Tab、不朗读、模型外不占位
+        # WS_DISABLED：读屏会跳过禁用且无文字的静态控件，避免多出一个空白项
+        self._ctl("Static", "", 22, 60, 100, 3, ID["tabbar"],
+                  win32con.SS_LEFT | win32con.WS_DISABLED, 0,
+                  tabstop=False, page=None)
         for i, name in enumerate(PAGE_NAMES):
             buf = ctypes.create_unicode_buffer(name)
             self._tab_text_bufs.append(buf)
@@ -535,6 +878,49 @@ class NativeApp:
         self.set_acc(ID["tab"], name="功能选项卡",
                      help_text="焦点在此处时左右光标可连续切换标签；"
                                "Ctrl+Tab 或 Ctrl+Shift+Tab 也可切换，或在视图菜单中选择")
+
+    def _tab_custom_draw(self, lparam):
+        """标签条只用自绘做强调色与下划线：控件仍是系统原生选项卡，
+        朗读角色、Tab 停靠、方向键切换一律不变。高对比度时不接管。"""
+        if self._hc or not self._br_accent:
+            return win32gui.DefWindowProc(self.hwnd, WM_NOTIFY, 0, lparam)
+        try:
+            cdr = ctypes.cast(lparam, ctypes.POINTER(NMTBCUSTOMDRAW)).contents
+            stage = int(cdr.nmcd.dwDrawStage)
+            tab = self.hwnds.get(ID["tab"])
+            if stage == CDDS_PREPAINT:
+                return CDRF_NOTIFYITEMDRAW
+            if not tab:
+                return CDRF_DODEFAULT
+            cur = int(u32.SendMessageW(tab, TCM_GETCURSEL, 0, 0))
+            hdc = cdr.nmcd.hdc
+            if stage == CDDS_ITEMPREPAINT:
+                if int(cdr.iItem) == cur and self.f_tab_bold:
+                    # 主题绘制会忽略自定义文字颜色，但会用 HDC 里选的字体，
+                    # 所以选中项用粗体区分，效果稳定。
+                    try:
+                        ctypes.windll.gdi32.SelectObject(
+                            ctypes.c_void_p(hdc), ctypes.c_void_p(self.f_tab_bold))
+                    except Exception:
+                        pass
+                    return CDRF_NEWFONT | CDRF_NOTIFYPOSTPAINT
+                return CDRF_DODEFAULT
+            if stage == CDDS_ITEMPOSTPAINT and int(cdr.iItem) == cur:
+                r = cdr.nmcd.rc
+                bar = RECT(r.l + 6, r.b - 3, r.r - 6, r.b)
+                try:
+                    _u = ctypes.windll.user32
+                    _u.FillRect.argtypes = [ctypes.c_void_p,
+                                            ctypes.POINTER(RECT),
+                                            ctypes.c_void_p]
+                    _u.FillRect(ctypes.c_void_p(hdc), ctypes.byref(bar),
+                                ctypes.c_void_p(self._br_accent))
+                except Exception:
+                    pass
+                return CDRF_DODEFAULT
+        except Exception:
+            pass
+        return CDRF_DODEFAULT
 
     def _apply_page(self, idx, keep_tab_focus=None):
         """切换选项卡。
@@ -553,8 +939,16 @@ class NativeApp:
             for h in handles:
                 on = (i == idx)
                 win32gui.ShowWindow(h, win32con.SW_SHOW if on else win32con.SW_HIDE)
+        # 回到任务页时按当前输出格式重新隐藏不支持的入口；之后再发可见性事件，
+        # 免得读屏先念一遍又被隐藏的控件。
+        if idx == 0:
+            self._layout_meta_visibility()
+        for i, handles in enumerate(self.pages):
+            for h in handles:
+                on = (i == idx and bool(win32gui.IsWindowVisible(h)))
                 notify_a11y(h, EVENT_OBJECT_SHOW if on else EVENT_OBJECT_HIDE)
         u32.SendMessageW(tab, TCM_SETCURSEL, idx, 0)
+        self._place_tab_bar(idx)
         notify_a11y(tab, EVENT_OBJECT_SELECTION)
         if keep_tab_focus:
             # 焦点本来就在选项卡标题上，保持不动，允许左右键连续切换标签。
@@ -565,6 +959,142 @@ class NativeApp:
         elif idx == 1:
             self._focus(ID["log"])
 
+    def _reflow(self):
+        """按窗口大小重排：横向铺开、纵向够高时列表变高、不够时纵向滚动。
+
+        只改位置与尺寸，不动控件类型、顺序、Tab 停靠与朗读名称。
+        """
+        if self._syncing or not getattr(self, "hwnd", 0):
+            return
+        self._syncing = True
+        try:
+            cr = win32gui.GetClientRect(self.hwnd)
+            cw, ch = cr[2] - cr[0], cr[3] - cr[1]
+            dw = cw - self._base_client[0]
+            dh = ch - self._base_client[1]
+            top = self._menuh + self._yoff
+            min_list = self._s(64)
+            # 列表高度可变：窗口高就长高，窗口矮就压到最小高度为止；
+            # 列表以下的整段随列表实际高度一起上下移动，间距永远保持原样。
+            base_list = self._s(self._list_h)
+            delta = max(int(dh), min_list - base_list)
+            shift = self._s(getattr(self, "_row_shift", 0))
+            bottom = 0
+            for cid, (x, y, w, h) in list(self._geom.items()):
+                hwnd = self.hwnds.get(cid)
+                if not hwnd:
+                    continue
+                X, Y, W, H = self._s(x), self._s(y), self._s(w), self._s(h)
+                if cid in self._grow_w:
+                    # 右边界统一留 12 像素余量，窗口变窄时不会顶出客户区
+                    W = max(self._s(40),
+                            min(W + dw, cw - X - self._s(12)))
+                if cid in self._grow_h:
+                    H = max(min_list, H + delta)
+                if cid in self._right_x:
+                    X += dw
+                if cid in self._anchor_b:
+                    Y += delta
+                if cid in self._shift_ids:
+                    Y -= shift
+                bottom = max(bottom, Y + H)
+                Y += top - self._scroll_y
+                try:
+                    win32gui.MoveWindow(hwnd, X, Y, W, H, True)
+                except Exception:
+                    pass
+            self._content_h = bottom + top + self._s(12)
+            self._sync_scrollbar(ch - top)
+            self._place_tab_bar(self._cur_page if self._cur_page >= 0 else 0)
+        finally:
+            self._syncing = False
+
+    def _sync_scrollbar(self, view_h):
+        """内容比可视区高就出现纵向滚动条，够高就隐藏。"""
+        si = SCROLLINFO()
+        si.cbSize = ctypes.sizeof(si)
+        si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS
+        si.nMin = 0
+        si.nMax = max(0, self._content_h - 1)
+        si.nPage = max(1, view_h)
+        need = self._content_h > view_h + 1
+        maxpos = max(0, self._content_h - view_h)
+        if self._scroll_y > maxpos:
+            self._scroll_y = maxpos
+        si.nPos = self._scroll_y
+        try:
+            u32.SetScrollInfo(self.hwnd, SB_VERT, ctypes.byref(si), True)
+            win32gui.ShowScrollBar(self.hwnd, SB_VERT, need)
+        except Exception:
+            pass
+
+    def _scroll_to(self, pos):
+        """滚动到指定位置（自动夹在合法范围），并重排可见控件。"""
+        cr = win32gui.GetClientRect(self.hwnd)
+        view_h = (cr[3] - cr[1]) - (self._menuh + self._yoff)
+        maxpos = max(0, self._content_h - view_h)
+        pos = max(0, min(int(pos), maxpos))
+        if pos == self._scroll_y:
+            return
+        self._scroll_y = pos
+        self._reflow()
+        try:
+            win32gui.InvalidateRect(self.hwnd, None, True)
+        except Exception:
+            pass
+
+    def _ensure_focus_visible(self):
+        """焦点控件被滚出视野时自动滚回来，键盘操作不会「看不见焦点」。"""
+        cid = getattr(self, "_focus_cid", 0)
+        hwnd = self.hwnds.get(cid)
+        if not hwnd:
+            return
+        try:
+            r = win32gui.GetWindowRect(hwnd)
+            p = win32gui.ScreenToClient(self.hwnd, (r[0], r[1]))
+            top = self._menuh + self._yoff
+            view_h = win32gui.GetClientRect(self.hwnd)[3] - top
+            y0 = p[1] - top
+            h = r[3] - r[1]
+            if y0 < 0:
+                self._scroll_to(self._scroll_y + y0 - self._s(6))
+            elif y0 + h > view_h:
+                self._scroll_to(self._scroll_y + (y0 + h - view_h) + self._s(6))
+        except Exception:
+            pass
+
+    def _on_resize(self):
+        """窗口尺寸变化：重排并记住新尺寸（下次启动原样恢复）。"""
+        self._reflow()
+        try:
+            r = win32gui.GetWindowRect(self.hwnd)
+            self.manager.settings["window_rect"] = list(r)
+        except Exception:
+            pass
+
+    def _place_tab_bar(self, idx):
+        """把强调条移到选中标签下方。纯装饰，失败不影响功能。"""
+        bar = self.hwnds.get(ID["tabbar"])
+        tab = self.hwnds.get(ID["tab"])
+        if not bar or not tab:
+            return
+        if self._hc:
+            win32gui.ShowWindow(bar, win32con.SW_HIDE)
+            return
+        try:
+            r = RECT()
+            _sendmsg_ptr(tab, TCM_GETITEMRECT, idx, ctypes.byref(r))
+            tw = win32gui.GetWindowRect(tab)
+            left = win32gui.ScreenToClient(self.hwnd, (tw[0], tw[1]))[0]
+            top = win32gui.ScreenToClient(self.hwnd, (tw[0], tw[1]))[1]
+            x = left + r.l + 6
+            w = max(12, (r.r - r.l) - 12)
+            y = top + r.b - 3
+            win32gui.MoveWindow(bar, x, y, w, 3, True)
+            win32gui.ShowWindow(bar, win32con.SW_SHOW)
+        except Exception:
+            pass
+
     # ---------------- 控件布局 ----------------
     def _build_controls(self):
         I = ID
@@ -572,52 +1102,144 @@ class NativeApp:
 
         # ===== 第 0 页：任务队列 =====
         P = 0
-        self._label("任务队列：", 24, 38, 160, page=P)
-        lb = self._ctl("ListBox", "", 24, 60, 980, 230, I["queue"],
+        self._label("任务列表（可鼠标拖拽，或用「上移 / 下移」调整顺序，序号随顺序同步更新）：",
+                    24, 36, 980, page=P)
+        lb = self._ctl("ListBox", "", 24, 58, 980, 196, I["queue"],
                        win32con.LBS_NOTIFY | win32con.LBS_HASSTRINGS |
                        win32con.LBS_EXTENDEDSEL | win32con.WS_VSCROLL |
                        win32con.WS_HSCROLL | win32con.WS_BORDER,
-                       win32con.WS_EX_CLIENTEDGE, page=P)
-        self.set_acc(I["queue"], name="任务队列",
-                     help_text="任务列表。上下方向键浏览，Shift 连选，Ctrl 点选，Ctrl+A 全选，Delete 移除。",
+                       0, page=P)
+        self.set_acc(I["queue"], name="任务列表",
+                     help_text="文件列表。同一份列表：一条文件就是单文件转换，多条文件就是批量。"
+                               "默认按文件名里的数字由小到大排列，没有数字的按字母排列；"
+                               "可鼠标拖拽调整顺序，或用「上移」「下移」按钮。"
+                               "上下方向键浏览，Shift 连选，Ctrl 点选，Ctrl+A 全选，Delete 移除。",
                      shortcut="Ctrl+V 粘贴，Ctrl+A 全选，Delete 移除")
+        self._subclass_queue(lb)
 
-        self._button("添加文件…", 24, 300, 140, I["add_files"], P)
-        self._button("添加文件夹…", 172, 300, 140, I["add_folder"], P)
-        # 输出目录与「浏览」按钮直接在转换页：选好文件后按 Tab 即到当前
-        # 输出目录，再按 Tab 到浏览按钮，可像常规转换工具那样改换文件夹。
-        self._label("输出目录：", 324, 306, 90, page=P)
+        self._button("添加文件…", 24, 262, 130, I["add_files"], P, h=30)
+        self._button("添加文件夹…", 162, 262, 130, I["add_folder"], P, h=30)
+        self._button("移除选中项", 300, 262, 120, I["remove"], P, h=30)
+        self._button("清空列表", 428, 262, 100, I["clear"], P, h=30)
+        self._button("↑ 上移", 536, 262, 96, I["up"], P, h=30)
+        self._button("↓ 下移", 640, 262, 96, I["down"], P, h=30)
+        self.set_acc(I["add_files"], help_text="打开多选文件对话框，加入任务列表", shortcut="Ctrl+O")
+        self.set_acc(I["add_folder"], help_text="选择文件夹，把其中的电子书加入任务列表")
+        self.set_acc(I["remove"], help_text="移除任务列表中选中的任务", shortcut="Delete")
+        self.set_acc(I["clear"], help_text="清空整个任务列表")
+        self.set_acc(I["up"], name="上移",
+                     help_text="把选中的任务整体上移一格，合并时按这个顺序连贯排列",
+                     shortcut="Alt+向上")
+        self.set_acc(I["down"], name="下移",
+                     help_text="把选中的任务整体下移一格",
+                     shortcut="Alt+向下")
+
+        # ---- 输出方式：三组原生单选中的第一组
+        self._groupbox("输出方式", 24, 306, 470, 60, I["mode_box"], page=P)
+        self._radio("逐个文件转换", 40, 328, 150, I["mode_files"], P,
+                    checked=True, group_first=True)
+        self._radio("合并为一个文件后转换", 220, 328, 240, I["mode_merge"], P)
+        self.set_acc(I["mode_files"], name="输出方式：逐个文件转换",
+                     help_text="每个文件单独输出一个结果文件，多个文件就是批量转换")
+        self.set_acc(I["mode_merge"], name="输出方式：合并为一个文件后转换",
+                     help_text="把列表中的多个 TXT 按当前顺序合成一本书再输出；"
+                               "至少需要两个 TXT 文件")
+
+        # ---- 章节划分：第二组
+        self._groupbox("章节划分", 504, 306, 500, 60, I["split_box"], page=P)
+        self._radio("按内置规则识别章节", 520, 328, 200, I["split_rule"], P,
+                    checked=True, group_first=True)
+        self._radio("按文件分章", 740, 328, 130, I["split_file"], P)
+        self.set_acc(I["split_rule"], name="章节划分：按内置规则识别章节",
+                     help_text="从正文里识别「第一章」「第1卷」等标题来分章")
+        self.set_acc(I["split_file"], name="章节划分：按文件分章",
+                     help_text="每个文件成一章，章名是序号加文件名，例如 01 风起")
+
+        # ---- 书名 / 作者（写入电子书的元数据）
+        self._label("书名：", 24, 380, 60, page=P, cid=I["title_lab"])
+        self._ctl("Edit", merge.DEFAULT_TITLE, 88, 376, 380, 26, I["title"],
+                  win32con.ES_AUTOHSCROLL, win32con.WS_EX_STATICEDGE, page=P)
+        self._label("作者：", 504, 380, 60, page=P, cid=I["author_lab"])
+        self._ctl("Edit", "", 568, 376, 430, 26, I["author"],
+                  win32con.ES_AUTOHSCROLL, win32con.WS_EX_STATICEDGE, page=P)
+        self.set_acc(I["title"], name="书名",
+                     help_text="合并后这本书的标题，会写进电子书的书名元数据；不能为空",
+                     shortcut="")
+        self.set_acc(I["author"], name="作者",
+                     help_text="可留空；多人用顿号或逗号分隔，会写进作者元数据")
+
+        # ---- 封面：第三组单选 + 图片选择与缩略预览
+        self._groupbox("封面", 24, 414, 980, 96, I["cover_box"], page=P)
+        self._radio("无封面", 40, 436, 100, I["cover_none"], P,
+                    checked=True, group_first=True)
+        self._radio("使用图片作为封面", 160, 436, 160, I["cover_image"], P)
+        self._radio("使用首页作为封面", 340, 436, 160, I["cover_first"], P)
+        self._label("封面图片：", 40, 472, 80, page=P, cid=I["coverpath_lab"])
+        self._ctl("Edit", "", 124, 468, 360, 26, I["coverpath"],
+                  win32con.ES_AUTOHSCROLL, win32con.WS_EX_STATICEDGE, page=P)
+        self._button("浏览…", 492, 467, 80, I["pickcover"], P, h=28)
+        prev = self._ctl("Static", "", 600, 434, 64, 70, I["coverprev"],
+                         win32con.SS_BITMAP | win32con.SS_CENTERIMAGE |
+                         win32con.SS_SUNKEN, page=P, tabstop=False)
+        self._label("jpg、png、webp、bmp；短边≥300 像素，≤20 MB。",
+                    672, 474, 320, 18, page=P, cid=I["cover_hint"])
+        self.set_acc(I["cover_none"], name="封面：无封面",
+                     help_text="不写入封面")
+        self.set_acc(I["cover_image"], name="封面：使用图片作为封面",
+                     help_text="选择一张本地图片作为封面，等比缩放并居中裁切")
+        self.set_acc(I["cover_first"], name="封面：使用首页作为封面",
+                     help_text="把正文第一页排版成封面图")
+        self.set_acc(I["coverpath"], name="封面图片路径",
+                     help_text="可直接键入图片路径，或按 Tab 到浏览按钮选择")
+        self.set_acc(I["pickcover"], name="浏览封面图片",
+                     help_text="打开文件对话框选择封面图片")
+        self.set_acc(I["coverprev"], name="封面预览",
+                     help_text="选中封面图片后在此显示缩略图，并给出文件名、像素与长宽比")
+
+        # 系统对 AUTORADIOBUTTON 的样式有内部处理，创建后再显式校正一次
+        self._fix_radio_group(I["mode_files"], (I["mode_merge"],))
+        self._fix_radio_group(I["split_rule"], (I["split_file"],))
+        self._fix_radio_group(I["cover_none"],
+                              (I["cover_image"], I["cover_first"]))
+
+        # ---- 输出文件名：合并时使用，任何输出格式都可自行改名
+        self._label("输出文件名：", 24, 520, 96, page=P, cid=I["name_lab"])
+        self._ctl("Edit", "", 124, 516, 420, 26, I["merge_name"],
+                  win32con.ES_AUTOHSCROLL, win32con.WS_EX_STATICEDGE, page=P)
+        self._label("默认是第一个文件名加「合并」，可删除改写；扩展名按格式自动加。",
+                    556, 520, 448, 18, page=P, cid=I["name_hint"])
+        self.set_acc(I["merge_name"], name="输出文件名",
+                     help_text="合并结果的磁盘文件名，不含扩展名；"
+                               "默认取列表第一个文件名加「合并」，可直接删除改写")
+
+        self._label("", 24, 550, 980, 18, page=P, cid=I["tip"])
+
+        # ---- 输出格式 / 输出目录
+        self._label("输出格式：", 24, 580, 80, page=P, cid=I["fmt_lab"])
+        _def_fmt = self.manager.settings.get("format", "txt")
+        self._combo(FORMAT_ITEMS, 108, 574, 200, I["fmt"], P,
+                    FORMAT_KEYS.index(_def_fmt) if _def_fmt in FORMAT_KEYS else 0)
+        self.set_acc(I["fmt"], name="输出格式",
+                     help_text="共 %d 种输出格式，用上下方向键切换；" % len(FORMAT_KEYS) +
+                               "切换后自动应用到整条队列")
+        self._label("输出目录：", 336, 580, 80, page=P, cid=I["out_lab"])
         self._ctl("Edit", self.manager.settings.get("out_dir", str(mq.DEFAULT_OUT_DIR)),
-                  414, 296, 380, 26, I["out"], win32con.ES_AUTOHSCROLL,
-                  win32con.WS_EX_CLIENTEDGE, page=P)
-        self._button("浏览…", 804, 295, 140, I["pickout"], P, h=30)
-        self.set_acc(I["add_files"], help_text="打开多选文件对话框，添加为独立任务", shortcut="Ctrl+O")
-        self.set_acc(I["add_folder"], help_text="选择文件夹，将其中的电子书加入队列")
+                  420, 574, 420, 26, I["out"], win32con.ES_AUTOHSCROLL,
+                  win32con.WS_EX_STATICEDGE, page=P)
+        self._button("浏览…", 848, 573, 80, I["pickout"], P, h=28)
         self.set_acc(I["out"], name="输出目录",
                      help_text="转换结果写入此目录；可直接键入路径，或按 Tab 后选择浏览按钮")
         self.set_acc(I["pickout"], name="浏览输出目录",
                      help_text="打开文件夹选择窗口，更换输出目录")
 
-        self._button("移除选中项", 24, 340, 140, I["remove"], P)
-        self._button("清空队列", 172, 340, 120, I["clear"], P)
-        self._label("输出格式：", 320, 344, 90, page=P)
-        _def_fmt = self.manager.settings.get("format", "txt")
-        self._combo(FORMAT_ITEMS, 414, 336, 180, I["fmt"], P,
-                    FORMAT_KEYS.index(_def_fmt) if _def_fmt in FORMAT_KEYS else 0)
-        self.set_acc(I["remove"], help_text="移除任务列表中选中的任务", shortcut="Delete")
-        self.set_acc(I["clear"], help_text="清空全部任务")
-        self.set_acc(I["fmt"], name="输出格式",
-                     help_text="共 %d 种输出格式，用上下方向键切换；" % len(FORMAT_KEYS) +
-                               "切换后自动应用到整条队列")
-
-        y = 380
+        y = 612
         self._button("开始转换", 24, y, 130, I["go"], P, h=34, big=True)
         self._button("暂停", 162, y, 100, I["pause"], P, h=34, big=True)
         self._button("继续", 270, y, 100, I["resume"], P, h=34, big=True)
         self._button("停止", 378, y, 100, I["stop"], P, h=34, big=True)
         self._button("取消", 486, y, 100, I["cancel"], P, h=34, big=True)
         self._button("重试失败项", 594, y, 140, I["retry"], P, h=34)
-        for cid, htxt in ((I["go"], "按当前输出格式开始执行队列中的任务", ),
+        for cid, htxt in ((I["go"], "按当前输出格式开始执行列表中的任务", ),
                           (I["pause"], "暂停当前任务"),
                           (I["resume"], "继续当前任务"),
                           (I["stop"], "停止当前任务并取消尚未开始的任务"),
@@ -625,31 +1247,33 @@ class NativeApp:
                           (I["retry"], "仅重新执行失败的任务")):
             self.set_acc(cid, help_text=htxt)
 
-        self._ctl("msctls_progress32", "", 24, 426, 800, 20, I["progress"],
-                  ex=win32con.WS_EX_CLIENTEDGE, tabstop=False, page=P)
+        self._ctl("msctls_progress32", "", 24, 656, 800, 20, I["progress"],
+                  ex=win32con.WS_EX_STATICEDGE, tabstop=False, page=P)
         try:
             import commctrl as _cc
             u32.SendMessageW(self.hwnds[I["progress"]], _cc.PBM_SETRANGE32, 0, 100)
         except Exception:
             pass
-        self._label("0%", 834, 426, 80, page=P, cid=I["pct"])
-        self._label("总计 -- 页｜已用 --:--｜剩余 --:--", 24, 452, 980,
+        self._label("0%", 834, 656, 80, page=P, cid=I["pct"])
+        self._label("总计 -- 页｜已用 --:--｜剩余 --:--", 24, 684, 980,
                     page=P, cid=I["detail"])
-        # 进度条、百分比、详情行原本没有任何无障碍注解，读屏既读不到
-        # 进度条角色，也读不到更新的百分比；补上与阅读器一致的说明。
         self.set_acc(I["progress"], name="转换进度",
                      help_text="进度条：显示当前任务处理进度百分比。")
         self.set_acc(I["pct"], name="进度百分比",
                      help_text="只读文本：显示当前完成百分比。")
         self.set_acc(I["detail"], name="任务详情",
                      help_text="只读文本：显示总页数、已用时间与剩余时间。")
-        # 状态提示改为不可聚焦的 Static：只读文本本就不该占用 Tab 焦点，
-        # 否则 Tab 遍历很容易停在这里，读屏用户要离开窗口再回来才能继续操作。
-        self._ctl("Static", "", 24, 480, 980, 62, I["status"],
-                  win32con.SS_LEFT, win32con.WS_EX_CLIENTEDGE,
+        self._ctl("Static", "", 24, 710, 980, 58, I["status"],
+                  win32con.SS_LEFT, win32con.WS_EX_STATICEDGE,
                   font=self.f_small, tabstop=False, page=P)
         self.set_acc(I["status"], name="状态提示",
                      help_text="只读状态栏，显示当前操作与执行结果；不占用 Tab 焦点")
+        # 卡片组内的静态提示（可合并数量、置灰原因）也给出可读名称
+        self.set_acc(I["tip"], name="合并提示",
+                     help_text="只读提示：说明当前合并条件是否满足、哪些设置已置灰")
+        # 记下封面组以下各行的基准位置，供 TXT 模式隐藏封面后整体上移
+        self._record_shift_rows()
+
 
         # ===== 第 1 页：转换日志 =====
         # 原「设置」选项卡已取消：输出目录/浏览按钮放进任务页，其余设置项
@@ -660,11 +1284,56 @@ class NativeApp:
                   win32con.ES_MULTILINE | win32con.ES_READONLY |
                   win32con.ES_AUTOVSCROLL | win32con.WS_VSCROLL |
                   win32con.ES_AUTOHSCROLL | win32con.WS_HSCROLL,
-                  win32con.WS_EX_CLIENTEDGE, font=self.f_log, page=P)
+                  win32con.WS_EX_STATICEDGE, font=self.f_log, page=P)
         self._button("清空日志", 24, 572, 140, I["clearlog"], P)
         self.set_acc(I["log"], name="转换日志",
                      help_text="只读日志，使用方向键与翻页键浏览")
         self.set_acc(I["clearlog"], help_text="清空转换日志")
+
+    def _restore_merge_ui(self):
+        """恢复上次的输出方式与合并参数（队列与界面保持一致）。"""
+        st = self.manager.settings
+        mode = st.get("output_mode", "files")
+        merge_on = (mode == "merge" and self.manager.mergeable_count() >= 2)
+        self._set_radio(ID["mode_files"], not merge_on)
+        self._set_radio(ID["mode_merge"], merge_on)
+        set_text(self.hwnds[ID["title"]], st.get("merge_title") or merge.DEFAULT_TITLE)
+        set_text(self.hwnds[ID["author"]], st.get("merge_author", ""))
+        self._name_edited = bool(st.get("merge_name_edited", False))
+        self._name_setting = True
+        try:
+            set_text(self.hwnds[ID["merge_name"]],
+                     st.get("merge_name") or self._default_merge_name())
+        finally:
+            self._name_setting = False
+        split = st.get("merge_split", merge.SPLIT_RULE)
+        self._set_radio(ID["split_rule"], split != merge.SPLIT_FILE)
+        self._set_radio(ID["split_file"], split == merge.SPLIT_FILE)
+        cover = st.get("merge_cover", merge.COVER_NONE)
+        self._set_radio(ID["cover_none"], cover == merge.COVER_NONE)
+        self._set_radio(ID["cover_image"], cover == merge.COVER_IMAGE)
+        self._set_radio(ID["cover_first"], cover == merge.COVER_FIRST)
+        cp = st.get("merge_cover_path", "")
+        set_text(self.hwnds[ID["coverpath"]], cp)
+        if cover == merge.COVER_IMAGE and cp and Path(cp).is_file():
+            self._update_cover_preview(cp, announce=False)
+        # 选中项会改变系统对单选组 Tab 停靠的处理，恢复设置后再校正一次
+        self._fix_radio_group(ID["mode_files"], (ID["mode_merge"],))
+        self._fix_radio_group(ID["split_rule"], (ID["split_file"],))
+        self._fix_radio_group(ID["cover_none"],
+                              (ID["cover_image"], ID["cover_first"]))
+
+    def _save_merge_settings(self):
+        st = self.manager.settings
+        st["output_mode"] = "merge" if self._merge_checked() else "files"
+        st["merge_title"] = get_text(self.hwnds[ID["title"]]).strip() or merge.DEFAULT_TITLE
+        st["merge_author"] = get_text(self.hwnds[ID["author"]]).strip()
+        st["merge_name"] = get_text(self.hwnds[ID["merge_name"]]).strip()
+        st["merge_name_edited"] = bool(getattr(self, "_name_edited", False))
+        st["merge_split"] = self._split_mode()
+        st["merge_cover"] = self._cover_mode()
+        st["merge_cover_path"] = get_text(self.hwnds[ID["coverpath"]]).strip()
+        mq.save_settings(st)
 
     def _worker_labels(self):
         maxth = max(2, core.HW["threads"])
@@ -732,8 +1401,10 @@ class NativeApp:
 
         # 转换(&C)
         cm = pop()
-        item(cm, MID["conv_files"], "转换文件(&F)…\tCtrl+1")
-        item(cm, MID["conv_merge"], "TXT 文件合并(&M)…\tCtrl+3")
+        item(cm, MID["conv_files"], "逐个文件转换(&F)\tCtrl+1",
+             checked=self._radio_checked(ID["mode_files"]) if hasattr(self, "hwnds") and ID["mode_files"] in self.hwnds else False)
+        item(cm, MID["conv_merge"], "合并为一个文件后转换(&M)\tCtrl+3",
+             checked=self._radio_checked(ID["mode_merge"]) if hasattr(self, "hwnds") and ID["mode_merge"] in self.hwnds else False)
         submenu(m, cm, "转换(&C)")
 
         # 任务(&T)
@@ -752,7 +1423,11 @@ class NativeApp:
              grayed=running or failed == 0)
         sep(tm)
         item(tm, MID["task_remove"], "移除选中项(&M)\tDelete", grayed=not has)
-        item(tm, MID["task_clear"], "清空队列(&L)", grayed=not has)
+        item(tm, MID["task_clear"], "清空列表(&L)", grayed=not has)
+        item(tm, MID["task_up"], "选中项上移(&U)\tAlt+向上",
+             grayed=not has or running)
+        item(tm, MID["task_down"], "选中项下移(&N)\tAlt+向下",
+             grayed=not has or running)
         sep(tm)
         fmtm = pop()
         # 与「设置 → 默认输出格式」的子项加前缀区分，避免两个菜单里
@@ -808,6 +1483,30 @@ class NativeApp:
     # ---------------- 窗口过程 ----------------
     def wnd_proc(self, hwnd, msg, wparam, lparam):
         try:
+            if msg in (WM_CTLCOLORSTATIC_MSG, WM_CTLCOLORBTN_MSG,
+                       WM_CTLCOLOREDIT_MSG, WM_CTLCOLORLISTBOX_MSG):
+                # 高对比度下不接管配色，交还系统；否则统一白底深字，
+                # 禁用控件用灰字，保留「不可用」的视觉提示。
+                if self._hc or not self._br_bg:
+                    return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+                ctl = lparam
+                if not ctl:
+                    return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+                try:
+                    gdi = ctypes.windll.gdi32
+                    if win32gui.GetDlgCtrlID(ctl) == ID["tabbar"]:
+                        gdi.SetBkColor(wparam, ACCENT)
+                        gdi.SetTextColor(wparam, ACCENT)
+                        return self._br_accent
+                    white = (msg in (WM_CTLCOLOREDIT_MSG, WM_CTLCOLORLISTBOX_MSG)
+                             or win32gui.GetDlgCtrlID(ctl) == ID["status"])
+                    brush = self._br_white if white else self._br_bg
+                    gdi.SetBkColor(wparam, 0x00FFFFFF if white else self._bg_color)
+                    gdi.SetTextColor(
+                        wparam, UI_TEXT if u32.IsWindowEnabled(ctl) else UI_TEXT_OFF)
+                    return brush
+                except Exception:
+                    return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
             if msg == win32con.WM_COMMAND:
                 cid = win32api.LOWORD(wparam)
                 code = win32api.HIWORD(wparam)
@@ -819,6 +1518,8 @@ class NativeApp:
             if msg == WM_NOTIFY:
                 try:
                     nh = ctypes.cast(lparam, ctypes.POINTER(NMHDR)).contents
+                    if int(nh.code) == (NM_CUSTOMDRAW & 0xFFFFFFFF):
+                        return self._tab_custom_draw(lparam)
                     if int(nh.code) == (TCN_SELCHANGE & 0xFFFFFFFF):
                         cur = u32.SendMessageW(self.hwnds[ID["tab"]],
                                                TCM_GETCURSEL, 0, 0)
@@ -858,6 +1559,69 @@ class NativeApp:
                 # 系统高对比度 / 字体缩放等设置变化：交由系统颜色与字体响应
                 notify_a11y(hwnd, EVENT_OBJECT_STATECHANGE)
                 return 0
+            if msg == WM_VSCROLL_MSG:
+                # 滚动条、滚轮、键盘翻页都走这里；只滚画面，不动控件属性
+                code = wparam & 0xFFFF
+                cr = win32gui.GetClientRect(self.hwnd)
+                view_h = (cr[3] - cr[1]) - (self._menuh + self._yoff)
+                step = self._s(48)
+                pos = self._scroll_y
+                if code == SB_LINEUP_:
+                    pos -= step
+                elif code == SB_LINEDOWN_:
+                    pos += step
+                elif code == SB_PAGEUP_:
+                    pos -= view_h
+                elif code == SB_PAGEDOWN_:
+                    pos += view_h
+                elif code == SB_TOP_:
+                    pos = 0
+                elif code == SB_BOTTOM_:
+                    pos = self._content_h
+                elif code in (SB_THUMBTRACK_, SB_THUMBPOSITION_):
+                    si = SCROLLINFO()
+                    si.cbSize = ctypes.sizeof(si)
+                    si.fMask = SIF_TRACKPOS
+                    u32.GetScrollInfo(self.hwnd, SB_VERT, ctypes.byref(si))
+                    pos = si.nTrackPos
+                self._scroll_to(pos)
+                return 0
+            if msg == WM_MOUSEWHEEL_MSG:
+                delta = ctypes.c_short(wparam >> 16).value
+                self._scroll_to(self._scroll_y - delta // 120 * self._s(60))
+                return 0
+            if msg == win32con.WM_SIZE:
+                self._on_resize()
+                return 0
+            if msg == win32con.WM_GETMINMAXINFO:
+                # 最小尺寸：再小就把列表、按钮挤在一起，限制一个可用下限
+                try:
+                    mmi = ctypes.cast(lparam, ctypes.POINTER(
+                        ctypes.c_long * 5)).contents
+                    wa = self._work_area()
+                    mw, mh = self._s(820), self._s(600)
+                    if wa:      # 屏幕本身比最小尺寸还小时，不能把窗口定得比屏幕大
+                        mw = min(mw, wa[2])
+                        mh = min(mh, wa[3])
+                    mmi[3] = mw                    # ptMinTrackSize.x
+                    mmi[4] = mh                    # ptMinTrackSize.y
+                    return 0
+                except Exception:
+                    pass
+            if msg == win32con.WM_DPICHANGED:
+                # 拖到另一块不同缩放比例的显示器：按系统建议的矩形重建布局
+                try:
+                    self._dpi_scale = (wparam & 0xFFFF) / 96.0
+                    self._yoff = self._s(8)
+                    r = ctypes.cast(lparam, ctypes.POINTER(RECT)).contents
+                    win32gui.SetWindowPos(
+                        hwnd, 0, r.l, r.t, r.r - r.l, r.b - r.t,
+                        win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
+                    self._build_fonts()
+                    self._apply_font_all_reflow()
+                except Exception:
+                    self._crash_log(traceback.format_exc())
+                return 0
             if msg == win32con.WM_DESTROY:
                 # 保存队列等清理异常也不能挡住 WM_QUIT，否则进程残留后台
                 try:
@@ -890,6 +1654,13 @@ class NativeApp:
             for t in self.manager.tasks:
                 if t.status == "running":
                     t.status = "pending"
+        # 关窗时把合并参数（含用户改过的输出文件名）与窗口大小一并落盘
+        try:
+            self.manager.settings["window_rect"] = list(
+                win32gui.GetWindowRect(self.hwnd))
+        except Exception:
+            pass
+        self._save_merge_settings()
         self.manager.save()
         self.speech.shutdown()
 
@@ -912,6 +1683,16 @@ class NativeApp:
             I["retry"]: lambda: self.retry_failed(),
             I["pickout"]: lambda: self.pick_out(),
             I["clearlog"]: lambda: set_text(self.hwnds[I["log"]], ""),
+            I["up"]: lambda: self.move_selected(-1),
+            I["down"]: lambda: self.move_selected(1),
+            I["mode_files"]: lambda: self.choose_mode("files"),
+            I["mode_merge"]: lambda: self.choose_mode("merge"),
+            I["split_rule"]: lambda: self._on_split_changed("rule"),
+            I["split_file"]: lambda: self._on_split_changed("file"),
+            I["cover_none"]: lambda: self._on_cover_changed("none"),
+            I["cover_image"]: lambda: self._on_cover_changed("image"),
+            I["cover_first"]: lambda: self._on_cover_changed("first"),
+            I["pickcover"]: lambda: self.pick_cover(),
         }
         if cid in buttons:
             if code in (win32con.BN_CLICKED, 0):
@@ -929,10 +1710,17 @@ class NativeApp:
             if h:
                 self.manager.set_out_dir(get_text(h))
             return
+        if cid == I["merge_name"] and code == win32con.EN_CHANGE:
+            h = lparam or self.hwnds.get(I["merge_name"])
+            if h:
+                self._on_name_changed(h)
+            return
         if cid == I["fmt"] and code == win32con.CBN_SELCHANGE:
             # 下拉是输出格式的唯一入口：切换后自动应用到整条队列，
             # 无需单独的「应用」按钮。
             self.apply_format_all()
+            # 输出 TXT 时章节划分与封面没有意义，按需求整组置灰并说明原因
+            self._sync_merge_controls()
             return
 
     def _check_focus(self):
@@ -959,6 +1747,8 @@ class NativeApp:
             try:
                 win32gui.SetFocus(h)
                 self._focus_cid = cid
+                # 焦点落在被滚出视野的控件上时自动滚回来
+                self._ensure_focus_visible()
             except Exception:
                 pass
 
@@ -1014,14 +1804,168 @@ class NativeApp:
             pass
 
     # ---------------- 任务列表 ----------------
+    def _subclass_queue(self, hwnd):
+        """接管列表的鼠标消息，实现拖拽排序（按钮上移下移仍是主路径）。"""
+        self._lb_oldproc = 0
+        self._drag_from = None
+        self._drag_to = None
+        self._drag_active = False
+        self._drag_down = False
+        self._drag_x0 = self._drag_y0 = 0
+        self._lb_proc = WNDPROCTYPE(self._lb_proc_impl)
+        try:
+            old = u32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+                                        ctypes.cast(self._lb_proc, ctypes.c_void_p))
+            self._lb_oldproc = int(old or 0)
+        except Exception:
+            self._lb_oldproc = 0
+        if not self._lb_oldproc:
+            # 极端情况下取不到原过程就直接放弃拖拽，按钮上移下移仍可用
+            self._lb_proc = None
+
+    @staticmethod
+    def _pt_from_lparam(lp):
+        v = int(lp)
+        return (v & 0xFFFF, (v >> 16) & 0xFFFF)
+
+    def _item_from_point(self, lp):
+        """把客户区坐标换算成列表项序号；落在空白处取最后一项。"""
+        h = self.hwnds.get(ID["queue"])
+        if not h:
+            return -1
+        n = int(win32gui.SendMessage(h, LB_GETCOUNT, 0, 0))
+        if n <= 0:
+            return -1
+        res = int(u32.SendMessageW(h, LB_ITEMFROMPOINT, 0, lp))
+        idx, outside = res & 0xFFFF, (res >> 16) & 0xFFFF
+        if outside or idx >= n:
+            return n - 1
+        return idx
+
+    def _lb_proc_impl(self, hwnd, msg, wp, lp):
+        try:
+            if msg == WM_LBUTTONDOWN:
+                self._drag_x0, self._drag_y0 = self._pt_from_lparam(lp)
+                self._drag_down = True
+                self._drag_from = self._item_from_point(lp)
+                self._drag_to = self._drag_from
+                self._drag_active = False
+            elif msg == WM_MOUSEMOVE:
+                if (self._drag_from is not None
+                        and (self._drag_down
+                             or (win32api.GetKeyState(0x01) & 0x8000))):
+                    x, y = self._pt_from_lparam(lp)
+                    if not self._drag_active:
+                        # 真正移动一段距离才进入拖拽，普通单击不受影响
+                        if abs(x - self._drag_x0) + abs(y - self._drag_y0) < 8:
+                            return u32.CallWindowProcW(self._lb_oldproc, hwnd,
+                                                       msg, wp, lp)
+                        self._drag_active = True
+                    tgt = self._item_from_point(lp)
+                    if tgt >= 0 and tgt != self._drag_to:
+                        self._drag_to = tgt
+                        set_text(self.hwnds[ID["status"]],
+                                 "正在拖动：第 %d 项 → 第 %d 项的位置，松开鼠标即生效。"
+                                 % (self._drag_from + 1, tgt + 1))
+                    # 吞掉移动消息，避免原生列表跟着做框选，读屏被刷屏
+                    return 0
+            elif msg == WM_LBUTTONUP:
+                if self._drag_active and self._drag_from is not None:
+                    f = self._drag_from
+                    tgt = self._item_from_point(lp)
+                    self._drag_active = False
+                    self._drag_down = False
+                    self._drag_from = None
+                    self._move_one(f, tgt)
+                    return 0
+                self._drag_from = None
+                self._drag_active = False
+                self._drag_down = False
+        except Exception:
+            self._crash_log("[drag] " + traceback.format_exc())
+        if self._lb_oldproc:
+            return u32.CallWindowProcW(self._lb_oldproc, hwnd, msg, wp, lp)
+        return 0
+
+    def _move_one(self, from_idx, to_idx):
+        """拖拽落点：把 from_idx 移到 to_idx 处并同步序号。"""
+        if from_idx < 0 or to_idx < 0 or from_idx == to_idx:
+            self._refresh_status_idle()
+            return
+        if self.manager.move(from_idx, to_idx):
+            self.refresh_list()
+            self._select_only(to_idx)
+            text = ("已把第 %d 项拖到第 %d 位，当前共 %d 个文件。"
+                    % (from_idx + 1, to_idx + 1, self.manager.count()))
+            self.set_status(text, announce=True)
+            self.log_msg("[顺序] " + text)
+        else:
+            self.set_status("当前顺序无法调整（正在执行，或位置没有变化）。",
+                            announce=True)
+
+    def _restore_drag_display(self):
+        """拖拽结束后把状态栏恢复成队列概况，别停在一句拖拽提示上。"""
+        try:
+            self._refresh_status_idle()
+        except Exception:
+            pass
+
+    def _refresh_status_idle(self):
+        n = self.manager.count()
+        if self.executor.running:
+            return
+        self.set_status("共 %d 个文件。输出方式：%s。" % (
+            n, "合并为一个文件" if self._merge_checked() else "逐个文件转换"))
+
+    def _select_only(self, idx):
+        h = self.hwnds[ID["queue"]]
+        n = int(win32gui.SendMessage(h, LB_GETCOUNT, 0, 0))
+        win32gui.SendMessage(h, LB_SETSEL, 0, -1)
+        if 0 <= idx < n:
+            win32gui.SendMessage(h, LB_SETSEL, 1, idx)
+            win32gui.SendMessage(h, LB_SETCARETINDEX, idx, 0)
+
+    def _announce_order(self, idx, text):
+        self.set_status(text + " 当前共 %d 个文件。" % self.manager.count(),
+                        announce=True)
+        self.log_msg("[顺序] " + text)
+
+    def move_selected(self, delta):
+        """上移 / 下移按钮：多选时整块移动，序号随之更新。"""
+        idxs = self._selected_indices()
+        if not idxs:
+            self.set_status("请先选择要移动的文件。", announce=True)
+            return
+        new = self.manager.move_many(idxs, delta)
+        if new == idxs:
+            self.set_status("已经到%s，无法继续移动。" % ("最前" if delta < 0 else "最后"),
+                            announce=True)
+            return
+        self.refresh_list()
+        h = self.hwnds[ID["queue"]]
+        win32gui.SendMessage(h, LB_SETSEL, 0, -1)
+        for i in new:
+            win32gui.SendMessage(h, LB_SETSEL, 1, i)
+        word = "上移" if delta < 0 else "下移"
+        self._announce_order(new[0], "已%s %d 项，现在位于第 %d 到第 %d 位。"
+                             % (word, len(new), new[0] + 1, new[-1] + 1)
+                             if len(new) > 1 else
+                             "已%s，现为第 %d 位。" % (word, new[0] + 1))
+
     def refresh_list(self):
         h = self.hwnds[ID["queue"]]
         win32gui.SendMessage(h, LB_RESETCONTENT, 0, 0)
+        merge_mode = self._merge_checked()
         for i, t in enumerate(self.manager.snapshot()):
-            win32gui.SendMessage(h, LB_ADDSTRING, 0, t.label(i + 1))
+            note = ""
+            # 合并只接受 TXT：其他格式在行内直接标注，用户不用试了才知道
+            if merge_mode and not merge.is_mergeable(t.source):
+                note = "  （不参与合并）"
+            win32gui.SendMessage(h, LB_ADDSTRING, 0, t.label(i + 1, note))
         # 只发一次事件：以前同时发 VALUECHANGE 与 NAMECHANGE，读屏会
         # 把刷新后的列表重复朗读两遍。
         notify_a11y(h, EVENT_OBJECT_VALUECHANGE)
+        self._auto_fill_merge_name()
 
     def _selected_indices(self):
         h = self.hwnds[ID["queue"]]
@@ -1047,6 +1991,31 @@ class NativeApp:
         win32gui.SendMessage(h, LB_GETTEXT, sel, buf)
         set_text(self.hwnds[ID["status"]], "已选中：" + buf.value)
         notify_a11y(self.hwnds[ID["status"]], EVENT_OBJECT_NAMECHANGE)
+
+    def _enable(self, cid, on):
+        """按条件置灰/恢复控件，并把状态变化通知读屏（读屏会读「不可用」）。"""
+        h = self.hwnds.get(cid)
+        if not h:
+            return
+        try:
+            if bool(win32gui.IsWindowEnabled(h)) != bool(on):
+                win32gui.EnableWindow(h, 1 if on else 0)
+                notify_a11y(h, EVENT_OBJECT_STATECHANGE)
+        except Exception:
+            pass
+
+    def _merge_checked(self):
+        return self._radio_checked(ID["mode_merge"])
+
+    def _split_mode(self):
+        return merge.SPLIT_FILE if self._radio_checked(ID["split_file"]) else merge.SPLIT_RULE
+
+    def _cover_mode(self):
+        if self._radio_checked(ID["cover_image"]):
+            return merge.COVER_IMAGE
+        if self._radio_checked(ID["cover_first"]):
+            return merge.COVER_FIRST
+        return merge.COVER_NONE
 
     def _sync_controls(self):
         has = self.manager.count() > 0
@@ -1080,9 +2049,313 @@ class NativeApp:
                 notify_a11y(self.hwnds[cid], EVENT_OBJECT_STATECHANGE)
             except Exception:
                 pass
+
+        # 转换中禁止改动列表与参数：这些控件一并置灰，避免中途改顺序
+        # 或改书名，导致输出与界面显示不一致。
+        editable = not running
+        for cid in (ID["queue"], ID["up"], ID["down"], ID["add_files"],
+                    ID["add_folder"], ID["remove"], ID["clear"],
+                    ID["mode_files"], ID["mode_merge"], ID["out"],
+                    ID["pickout"], ID["fmt"]):
+            self._enable(cid, editable)
+
+        # 合并至少要有两个可合并的 TXT：不足时把合并选项置灰并切回逐个转换
+        ready = self.manager.mergeable_count()
+        can_merge = ready >= 2
+        self._enable(ID["mode_merge"], can_merge and editable)
+        if not can_merge and self._merge_checked():
+            self._set_radio(ID["mode_files"], True)
+            self._set_radio(ID["mode_merge"], False)
+            self.set_status("可合并的 TXT 不足两个，已切回逐个文件转换。",
+                            announce=True)
+
+        merge_on = self._merge_checked()
+        set_text(self.hwnds[ID["go"]], "开始合并" if merge_on else "开始转换")
+        self._sync_merge_controls()
         # 菜单项的灰化状态与按钮行同步，避免菜单可执行但界面按钮不可执行。
         if not getattr(self, "_menu_active", False):
             self._refresh_menus()
+
+    def _record_shift_rows(self):
+        """登记「整行上移」涉及的控件。位置由 _reflow 统一按设计坐标算。"""
+        self._shift_ids = {
+            ID["name_lab"], ID["merge_name"], ID["name_hint"], ID["tip"],
+            ID["fmt_lab"], ID["fmt"], ID["out_lab"], ID["out"],
+            ID["pickout"], ID["go"], ID["pause"], ID["resume"],
+            ID["stop"], ID["cancel"], ID["retry"],
+            ID["progress"], ID["pct"], ID["detail"], ID["status"]}
+        # 能拉伸的控件与右对齐、底部吸附：窗口放大时内容跟着铺开，
+        # 不再出现「控件挤在左上角、右下角一大片空白」的老式固定界面。
+        self._grow_w = {ID["tab"], ID["queue"], ID["tip"], ID["out"],
+                        ID["progress"], ID["detail"], ID["status"],
+                        ID["log"]}
+        self._grow_h = {ID["queue"], ID["log"]}
+        self._list_h = (self._geom.get(ID["queue"]) or (0, 0, 0, 196))[3]
+        self._right_x = {ID["pickout"], ID["pct"]}
+        # 列表以下的整段（按钮行、三组单选、书名作者、封面、格式、进度、状态）
+        # 一起做「底部吸附」：窗口变矮时它们整体上移，只压缩上面的列表，
+        # 顺序与间距保持不变。只把进度和状态吸附会出现进度跑到按钮上方。
+        self._anchor_b = {cid for cid, (x, y, w, h) in self._geom.items()
+                          if y >= 256 and cid not in (ID["log"],)}
+
+    def _layout_meta_visibility(self, txt=None, merge_on=None):
+        """按输出格式与输出方式决定参数入口是否存在。
+
+        TXT 没有作者、章节和封面，这些入口整块隐藏，Tab 也切不到；
+        EPUB、AZW3、MOBI 等支持封面的格式切换回来后自动恢复。
+        输出文件名只在合并模式有意义，逐个文件转换时隐藏。
+        """
+        if not getattr(self, "_shift_ids", None):
+            return
+        if txt is None:
+            txt = (self._combo_key(ID["fmt"]) == "txt")
+        if merge_on is None:
+            merge_on = self._merge_checked()
+        hide = set()
+        if txt:
+            hide.update((ID["title_lab"], ID["title"],
+                         ID["author_lab"], ID["author"],
+                         ID["split_box"], ID["split_rule"], ID["split_file"],
+                         ID["cover_box"], ID["cover_none"], ID["cover_image"],
+                         ID["cover_first"], ID["coverpath_lab"],
+                         ID["coverpath"], ID["pickcover"], ID["coverprev"],
+                         ID["cover_hint"]))
+        if not merge_on:
+            hide.update((ID["name_lab"], ID["merge_name"], ID["name_hint"]))
+        if self._cur_page != 0:
+            return
+        hidden_hwnds = []
+        for cid in (ID["title_lab"], ID["title"],
+                    ID["author_lab"], ID["author"], ID["split_box"],
+                    ID["split_rule"], ID["split_file"], ID["cover_box"],
+                    ID["cover_none"], ID["cover_image"], ID["cover_first"],
+                    ID["coverpath_lab"], ID["coverpath"], ID["pickcover"],
+                    ID["coverprev"], ID["cover_hint"],
+                    ID["name_lab"], ID["merge_name"], ID["name_hint"]):
+            h = self.hwnds.get(cid)
+            if not h:
+                continue
+            want = cid not in hide
+            if bool(win32gui.IsWindowVisible(h)) != want:
+                win32gui.ShowWindow(h, win32con.SW_SHOW if want else win32con.SW_HIDE)
+            if not want:
+                hidden_hwnds.append(h)
+        # 焦点若停在刚隐藏的控件上，按 Tab 顺序前移到输出格式下拉。
+        try:
+            if win32gui.GetFocus() in hidden_hwnds:
+                self._focus(ID["fmt"])
+        except Exception:
+            pass
+        # TXT 时整块封面不存在，把下面的行整体上移，避免大片空白。
+        shift = self.TXT_HIDE_SHIFT if txt else 0
+        if getattr(self, "_row_shift", 0) != shift:
+            self._row_shift = shift
+            self._reflow()
+
+    def _sync_merge_controls(self):
+        """合并参数区的可用性与可见性：不支持的入口整块隐藏，不参与的置灰。"""
+        merge_on = self._merge_checked()
+        running = self.executor.running
+        fmt = self._combo_key(ID["fmt"])
+        txt = (fmt == "txt")
+        meta_on = merge_on and not running
+        split_on = meta_on and not txt
+        cover_on = meta_on and not txt
+        self._layout_meta_visibility(txt=txt, merge_on=merge_on)
+        self._enable(ID["title"], meta_on)
+        self._enable(ID["author"], meta_on)
+        for cid in (ID["split_rule"], ID["split_file"]):
+            self._enable(cid, split_on)
+        for cid in (ID["cover_none"], ID["cover_image"], ID["cover_first"]):
+            self._enable(cid, cover_on)
+        img = cover_on and self._radio_checked(ID["cover_image"])
+        self._enable(ID["coverpath"], img)
+        self._enable(ID["pickcover"], img)
+        self._enable(ID["merge_name"], meta_on)
+
+        ready = self.manager.mergeable_count()
+        total = self.manager.count()
+        skip = total - ready
+        if not merge_on:
+            tip = ("当前为逐个文件转换：每个文件输出一个结果，文件名沿用各自的原名；"
+                   "要合并成一本书，请选「合并为一个文件后转换」。")
+        elif total < 2:
+            tip = "合并至少需要两个 TXT 文件，当前不足，合并选项已置灰。"
+        elif txt:
+            tip = ("输出 TXT 没有书名、作者、章节和封面，这些入口已隐藏；"
+                   "可合并 %d 个 TXT" % ready + ("，另有 %d 个非 TXT 文件会被跳过。" % skip
+                                                 if skip else "。"))
+        else:
+            tip = ("可合并 %d 个 TXT" % ready
+                   + ("，另有 %d 个非 TXT 文件会被跳过。" % skip if skip else "。")
+                   + " 按列表当前顺序合并，可用拖拽或上移下移调整。")
+        if get_text(self.hwnds[ID["tip"]]) != tip:
+            set_text(self.hwnds[ID["tip"]], tip)
+            notify_a11y(self.hwnds[ID["tip"]], EVENT_OBJECT_NAMECHANGE)
+        # 组的可用状态会影响系统对 Tab 停靠的处理，这里顺手校正组边界位
+        self._fix_radio_group(ID["mode_files"], (ID["mode_merge"],))
+        self._fix_radio_group(ID["split_rule"], (ID["split_file"],))
+        self._fix_radio_group(ID["cover_none"],
+                              (ID["cover_image"], ID["cover_first"]))
+
+    # ---------------- 合并参数 ----------------
+    def _on_split_changed(self, kind):
+        if kind == "file":
+            self.set_status("章节划分：按文件分章，每个文件成一章，章名是序号加文件名。"
+                            , announce=True)
+        else:
+            self.set_status("章节划分：按内置规则识别章节，从正文里找「第一章」等标题。"
+                            , announce=True)
+
+    def _on_cover_changed(self, kind):
+        if kind == "image":
+            path = get_text(self.hwnds[ID["coverpath"]]).strip()
+            if not path or not Path(path).is_file():
+                path = self.pick_cover()
+                if not path:
+                    # 取消选择时回到「无封面」，不让单选停在一个空选项上
+                    self._set_radio(ID["cover_none"], True)
+                    self._set_radio(ID["cover_image"], False)
+                    self.set_status("未选择封面图片，封面为无封面。", announce=True)
+            else:
+                self._update_cover_preview(path)
+        elif kind == "first":
+            self._clear_cover_preview()
+            self.set_status("封面：使用正文首页。", announce=True)
+        else:
+            self._clear_cover_preview()
+            self.set_status("封面：无封面。", announce=True)
+        self._sync_merge_controls()
+
+    def _get_open_image(self, title):
+        """单选图片文件（封面）。"""
+        filt = ("图片文件\0*.jpg;*.jpeg;*.png;*.webp;*.bmp\0"
+                "所有文件\0*.*\0\0")
+        ofn = self._openfilename(title, filt)
+        if ofn is None:
+            return ""
+        return ofn
+
+    def pick_cover(self, silent=False):
+        path = self._get_open_image("选择封面图片")
+        if not path:
+            return ""
+        set_text(self.hwnds[ID["coverpath"]], path)
+        self._set_radio(ID["cover_none"], False)
+        self._set_radio(ID["cover_image"], True)
+        self._set_radio(ID["cover_first"], False)
+        self._update_cover_preview(path)
+        self._sync_merge_controls()
+        return path
+
+    def _clear_cover_preview(self):
+        h = self.hwnds.get(ID["coverprev"])
+        if not h:
+            return
+        try:
+            old = u32.SendMessageW(h, STM_SETIMAGE, 0, 0)
+            if old:
+                ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+        except Exception:
+            pass
+
+    def _update_cover_preview(self, path, announce=True):
+        """校验封面并显示缩略图；不合格时说明原因并按无封面处理。"""
+        try:
+            im = merge.load_cover(path)
+        except merge.CoverError as e:
+            self._clear_cover_preview()
+            self._set_radio(ID["cover_none"], True)
+            self._set_radio(ID["cover_image"], False)
+            self.set_status("封面不可用：%s。将按无封面输出。" % e, announce=True)
+            self.log_msg("[封面] 不可用：%s（%s）" % (e, Path(path).name))
+            return False
+        except Exception as e:
+            self._clear_cover_preview()
+            self.set_status("封面处理失败：%s。将按无封面输出。" % str(e)[:80],
+                            announce=True)
+            return False
+        desc = merge.describe_cover(path, im)
+        try:
+            from PIL import Image
+            tw, th = 64, 66
+            thumb = im.convert("RGB")
+            thumb.thumbnail((tw, th))
+            bg = Image.new("RGB", (tw, th), "white")
+            bg.paste(thumb, ((tw - thumb.width) // 2, (th - thumb.height) // 2))
+            # LoadImage 只认 BMP/ICO，PNG 会返回空句柄，缩略图存 BMP
+            out = mq.DATA_DIR / "cover_thumb.bmp"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            bg.save(str(out), "BMP")
+            hbmp = u32.LoadImageW(None, str(out), 0, tw, th, 0x10)
+            if not hbmp:
+                self._crash_log("[cover preview] LoadImage 失败：%s" % out)
+            h = self.hwnds[ID["coverprev"]]
+            old = u32.SendMessageW(h, STM_SETIMAGE, 0, hbmp or 0)
+            if old:
+                ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+        except Exception as e:
+            self._crash_log("[cover preview] " + traceback.format_exc())
+        # 缩略图旁边必须给出可读的文字描述：文件名、像素、长宽比
+        self.set_acc(ID["coverprev"], name=desc, help_text=desc + "，缩略预览")
+        notify_a11y(self.hwnds[ID["coverprev"]], EVENT_OBJECT_NAMECHANGE)
+        if announce:
+            self.set_status(desc + "，已设为封面。", announce=True)
+        return True
+
+    # ---------------- Windows 系统通知 ----------------
+    def _toast(self, title, body):
+        """发一条 Windows 系统通知（Toast）。
+
+        通知进入发送队列，由单个后台线程顺序送出：批量转换时每个任务都通知，
+        但不会同时拉起十几个进程；积压时优先保留失败通知，成功通知只留最近几条。
+        """
+        try:
+            if not self.manager.settings.get("toast", True):
+                return
+            ps = Path(__file__).parent / "show_toast.ps1"
+            if not ps.is_file():
+                return
+            if not hasattr(self, "_toast_q"):
+                import collections
+                self._toast_q = collections.deque()
+                self._toast_cv = threading.Condition()
+                self._toast_proc = ps
+                threading.Thread(target=self._toast_worker, daemon=True).start()
+            title = str(title)[:80]
+            body = str(body)[:240]
+            self.log_msg("[通知] %s：%s" % (title, body))
+            with self._toast_cv:
+                self._toast_q.append((title, body))
+                # 积压超过 6 条时丢掉最早的一条成功通知，失败通知尽量保留
+                while len(self._toast_q) > 6:
+                    for i, (t, _b) in enumerate(self._toast_q):
+                        if "失败" not in t:
+                            del self._toast_q[i]
+                            break
+                    else:
+                        break
+                self._toast_cv.notify()
+        except Exception:
+            pass
+
+    def _toast_worker(self):
+        import subprocess
+        while True:
+            try:
+                with self._toast_cv:
+                    while not self._toast_q:
+                        self._toast_cv.wait()
+                    title, body = self._toast_q.popleft()
+                subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive",
+                     "-ExecutionPolicy", "Bypass", "-File", str(self._toast_proc),
+                     "-Title", title, "-Body", body],
+                    timeout=20, creationflags=0x08000000,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception as e:
+                self._crash_log("[toast] %s" % e)
+                time.sleep(0.5)
 
     # ---------------- 添加任务 ----------------
     def add_files(self):
@@ -1134,36 +2407,27 @@ class NativeApp:
         return []
 
     def _add(self, paths):
-        mode = self.manager.batch_mode
         recursive = bool(self.manager.settings.get("recursive", True))
-        if mode == "TXT 文件合并":
-            folders = []
-            for p in paths:
-                pp = Path(str(p))
-                folders.append(pp if pp.is_dir() else pp.parent)
-            res = self.manager.add_paths(folders, fmt="txt", kind="merge")
-        else:
-            res = self.manager.add_paths(
-                paths, fmt=self._combo_key(ID["fmt"]), kind="convert",
-                recursive=recursive)
+        res = self.manager.add_paths(
+            paths, fmt=self._combo_key(ID["fmt"]), kind="convert",
+            recursive=recursive)
         self.refresh_list()
         self._sync_controls()
-        parts = ["新增 %d 条任务" % len(res["added"])]
+        parts = ["新增 %d 个文件" % len(res["added"])]
         if res["duplicate"]:
-            parts.append("重复路径已略过 %d 条" % res["duplicate"])
+            parts.append("重复路径已略过 %d 个" % res["duplicate"])
         if res["unsupported"]:
-            parts.append("不支持的格式 %d 条" % res["unsupported"])
+            parts.append("不支持的格式 %d 个" % res["unsupported"])
         if res["encrypted"]:
-            parts.append("需要密码 %d 条" % len(res["encrypted"]))
-        msg = "；".join(parts) + "。当前队列共 %d 条。" % self.manager.count()
+            parts.append("需要密码 %d 个" % len(res["encrypted"]))
+        msg = "；".join(parts) + "。列表共 %d 个文件。" % self.manager.count()
+        if len(res["added"]) > 1:
+            msg += "已按文件名中的数字由小到大排列，可拖拽或上移下移调整。"
         self.set_status(msg, announce=True)
-        self.log_msg("[队列] " + msg)
+        self.log_msg("[列表] " + msg)
         if res["encrypted"]:
             names = "、".join(Path(t.source).name for t in res["encrypted"][:3])
             self.uia_notify("以下文件需要密码，已单独标记：" + names)
-        if mode == "TXT 文件合并":
-            self.manager.settings["recursive"] = recursive
-            mq.save_settings(self.manager.settings)
 
     def remove_selected(self):
         idxs = self._selected_indices()
@@ -1185,21 +2449,34 @@ class NativeApp:
         self.set_status("队列已清空。", announce=True)
 
     def choose_mode(self, mode):
+        """切换输出方式（files / merge）。不改变列表内容。"""
         if self.executor.running:
-            self.set_status("队列正在执行，请先停止后再选择转换功能。", announce=True)
+            self.set_status("正在执行，请先停止后再切换输出方式。", announce=True)
             return
-        self.manager.set_batch_mode(mode)
+        merge_on = (mode == "merge")
+        ready = self.manager.mergeable_count()
+        if merge_on and ready < 2:
+            self.set_status("合并至少需要两个 TXT 文件，当前只有 %d 个可合并文件。"
+                            % ready, announce=True)
+            self._set_radio(ID["mode_files"], True)
+            self._set_radio(ID["mode_merge"], False)
+            merge_on = False
+        else:
+            self._set_radio(ID["mode_files"], not merge_on)
+            self._set_radio(ID["mode_merge"], merge_on)
+        self.manager.settings["output_mode"] = "merge" if merge_on else "files"
+        mq.save_settings(self.manager.settings)
         self._apply_page(0, keep_tab_focus=False)
         self.refresh_list()
         self._sync_controls()
         self._last_done_desc = ""
-        if mode == "转换文件":
-            self.set_status("已选择转换文件。任务列表为空，请添加文件；"
-                            "加入一条生成一条任务，多条依次排队执行。", announce=True)
+        if merge_on:
+            self.set_status("已切换为合并输出：把列表中的 %d 个 TXT 按当前顺序合成一本，"
+                            "书名、作者与封面见下方设置。" % ready, announce=True)
         else:
-            self.set_status("已选择%s。任务列表为空，请添加文件夹或 TXT 文件。"
-                            % mode, announce=True)
-        self.log_msg("[功能] " + mode)
+            self.set_status("已切换为逐个文件转换：每个文件输出一个结果，"
+                            "多条文件依次执行。", announce=True)
+        self.log_msg("[输出方式] " + ("合并为一个文件" if merge_on else "逐个文件转换"))
 
     # ---------------- 输出格式 ----------------
     def apply_format_all(self):
@@ -1257,13 +2534,18 @@ class NativeApp:
     def start_queue(self, retry_only=False):
         if self.executor.running:
             return
+        self._apply_page(0, keep_tab_focus=False)
+        self._merge_running = False
+        if self._merge_checked() and not retry_only:
+            self.start_merge()
+            return
         fmt = self._combo_key(ID["fmt"])
         if any(t.fmt != fmt for t in self.manager.tasks):
             self.manager.set_all_format(fmt)
             self.refresh_list()
         st = self.manager.stats()
         if not (st.get("pending", 0) + st.get("encrypted", 0)) and not retry_only:
-            self.set_status("队列中没有待处理任务。", announce=True)
+            self.set_status("列表中没有待处理的任务。", announce=True)
             return
         self._last_done_desc = ""
         set_text(self.hwnds[ID["pct"]], "0%")
@@ -1273,8 +2555,123 @@ class NativeApp:
         except Exception:
             pass
         if self.executor.start(retry_only=retry_only):
-            self.set_status("队列已开始执行。", announce=True)
-            self.log_msg("[队列] 开始执行，共 %d 条任务。" % self.manager.count())
+            self.set_status("已开始逐个转换，共 %d 个文件。" % self.manager.count(),
+                            announce=True)
+            self.log_msg("[队列] 开始逐个转换，共 %d 个文件。" % self.manager.count())
+            self._sync_controls()
+
+    # ---------------- 合并输出 ----------------
+    def _merge_title(self):
+        t = get_text(self.hwnds[ID["title"]]).strip()
+        if not t:
+            # 书名不允许为空：留空时恢复默认值并提示，不闷着用空标题
+            t = merge.DEFAULT_TITLE
+            set_text(self.hwnds[ID["title"]], t)
+            self.set_status("书名为空，已恢复为「%s」。" % t, announce=True)
+        return t
+
+    def _default_merge_name(self):
+        """合并输出的默认文件名：列表第一个来源文件名 + 「合并」。"""
+        srcs = self.manager.merge_sources()
+        if srcs:
+            return merge.safe_filename(Path(srcs[0]).stem + "合并")
+        return merge.DEFAULT_TITLE
+
+    def _auto_fill_merge_name(self, force=False):
+        """列表变化后刷新默认文件名；用户手动改过就不再覆盖。"""
+        h = self.hwnds.get(ID["merge_name"])
+        if not h:
+            return
+        if not force and getattr(self, "_name_edited", False):
+            return
+        name = self._default_merge_name()
+        if get_text(h).strip() == name:
+            return
+        self._name_setting = True
+        try:
+            set_text(h, name)
+        finally:
+            self._name_setting = False
+
+    def _on_name_changed(self, h):
+        """输出文件名被用户改动：记住，不再自动回填默认名。
+
+        输入过程中不改写文本：中文输入法组字期间改写会把组字串打断。
+        非法字符在执行前统一清洗，并把清洗后的名字写回框里。
+        """
+        if getattr(self, "_name_setting", False):
+            return
+        self._name_edited = True
+        self.manager.settings["merge_name"] = get_text(h).strip()
+        self.manager.settings["merge_name_edited"] = True
+
+    def _merge_filename(self):
+        h = self.hwnds.get(ID["merge_name"])
+        raw = get_text(h).strip() if h else ""
+        return merge.safe_filename(raw or self._default_merge_name())
+
+    def _merge_spec(self):
+        sources = self.manager.merge_sources()
+        fmt = self._combo_key(ID["fmt"])
+        title = self._merge_title()
+        out_dir = self.manager.out_dir()
+        out_path = Path(out_dir) / (self._merge_filename() + "." + fmt)
+        return {
+            "sources": sources,
+            "out_path": str(out_path),
+            "fmt": fmt,
+            "title": title,
+            "author": get_text(self.hwnds[ID["author"]]).strip(),
+            "split_mode": self._split_mode(),
+            "cover_mode": self._cover_mode(),
+            "cover_path": get_text(self.hwnds[ID["coverpath"]]).strip(),
+        }
+
+    def start_merge(self):
+        sources = self.manager.merge_sources()
+        if len(sources) < 2:
+            self.set_status("合并至少需要两个 TXT 文件，当前只有 %d 个。"
+                            % len(sources), announce=True)
+            self._sync_controls()
+            return
+        # 文件名留空时回填默认名；有非法字符时清洗后写回，
+        # 保证界面显示与实际输出的文件一致。
+        if not get_text(self.hwnds[ID["merge_name"]]).strip():
+            self._name_edited = False
+            self._auto_fill_merge_name(force=True)
+        clean_name = self._merge_filename()
+        if get_text(self.hwnds[ID["merge_name"]]).strip() != clean_name:
+            self._name_setting = True
+            try:
+                set_text(self.hwnds[ID["merge_name"]], clean_name)
+            finally:
+                self._name_setting = False
+        spec = self._merge_spec()
+        self._save_merge_settings()
+        target = Path(spec["out_path"])
+        if target.exists():
+            ans = win32gui.MessageBox(
+                self.hwnd, "输出文件已存在：\n%s\n\n是否覆盖？" % target.name,
+                "合并输出", win32con.MB_YESNO | win32con.MB_ICONQUESTION)
+            if ans != win32con.IDYES:
+                self.set_status("已取消合并：目标文件已存在，未覆盖。", announce=True)
+                return
+        skipped = self.manager.unmergeable_count()
+        self._last_done_desc = ""
+        set_text(self.hwnds[ID["pct"]], "0%")
+        set_text(self.hwnds[ID["detail"]], "总计 -- 页｜已用 --:--｜剩余 --:--")
+        try:
+            a11y.set_progress(self.hwnds[ID["progress"]], 0)
+        except Exception:
+            pass
+        if self.executor.start_merge(spec):
+            msg = "已开始合并 %d 个文件为《%s》" % (len(sources), spec["title"])
+            if skipped:
+                msg += "，%d 个非 TXT 文件跳过" % skipped
+            # 真正的「开跑」播报交给 merge_begin 事件，这里只写状态栏，
+            # 否则同一句开场白会连读两遍。
+            self.set_status(msg + "。", announce=False)
+            self.log_msg("[合并] " + msg)
             self._sync_controls()
 
     def pause_queue(self):
@@ -1347,7 +2744,8 @@ class NativeApp:
             self.manager.set_out_dir(path)
             self.set_status("输出目录：" + path, announce=True)
 
-    def _get_open_files(self, title):
+    def _openfilename(self, title, filt, multi=False):
+        """调用系统文件对话框；multi=True 返回路径列表，否则返回单个路径。"""
         class OPENFILENAMEW(ctypes.Structure):
             _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND),
                         ("hInstance", wintypes.HINSTANCE), ("lpstrFilter", wintypes.LPCWSTR),
@@ -1362,8 +2760,6 @@ class NativeApp:
                         ("pvReserved", ctypes.c_void_p), ("dwReserved", wintypes.DWORD),
                         ("FlagsEx", wintypes.DWORD)]
         buf = ctypes.create_unicode_buffer(65536)
-        filt = ("电子书\0" + ";".join("*" + e for e in core.INPUT_EXTS) + "\0"
-                "所有文件\0*.*\0\0")
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
         ofn.hwndOwner = self.hwnd
@@ -1371,20 +2767,29 @@ class NativeApp:
         ofn.lpstrFile = ctypes.cast(buf, ctypes.c_void_p)
         ofn.nMaxFile = 65536
         ofn.lpstrTitle = title
-        ofn.Flags = (OFN_ALLOWMULTISELECT | OFN_EXPLORER |
-                     OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY)
+        ofn.Flags = (OFN_EXPLORER | OFN_FILEMUSTEXIST |
+                     OFN_PATHMUSTEXIST | OFN_HIDEREADONLY)
+        if multi:
+            ofn.Flags |= OFN_ALLOWMULTISELECT
         if not ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
-            return []
+            return [] if multi else None
         # c_wchar_Array 没有 .raw 属性；用 string_at 读取整块缓冲区，
         # 并在双 NUL 结束符处截断，避免读到未初始化的残留内容。
         raw = ctypes.string_at(ctypes.cast(buf, ctypes.c_void_p),
                                65536 * ctypes.sizeof(ctypes.c_wchar))
         raw = raw.decode("utf-16-le", errors="ignore").split("\x00\x00", 1)[0]
         parts = [p for p in raw.split("\x00") if p]
+        if not multi:
+            return parts[0] if parts else None
         if len(parts) <= 1:
             return parts
         folder = parts[0]
         return [str(Path(folder) / p) for p in parts[1:]]
+
+    def _get_open_files(self, title):
+        filt = ("电子书\0" + ";".join("*" + e for e in core.INPUT_EXTS) + "\0"
+                "所有文件\0*.*\0\0")
+        return self._openfilename(title, filt, multi=True)
 
     def _get_folder(self, title):
         try:
@@ -1471,9 +2876,9 @@ class NativeApp:
         elif cid == M["file_exit"]:
             win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
         elif cid == M["conv_files"]:
-            self.choose_mode("转换文件")
+            self.choose_mode("files")
         elif cid == M["conv_merge"]:
-            self.choose_mode("TXT 文件合并")
+            self.choose_mode("merge")
         elif cid == M["task_start"]:
             self.start_queue()
         elif cid == M["task_pause"]:
@@ -1490,6 +2895,10 @@ class NativeApp:
             self.remove_selected()
         elif cid == M["task_clear"]:
             self.clear_queue()
+        elif cid == M["task_up"]:
+            self.move_selected(-1)
+        elif cid == M["task_down"]:
+            self.move_selected(1)
         elif M["task_fmt_base"] <= cid < M["task_fmt_base"] + len(FORMAT_KEYS):
             self.set_queue_format(FORMAT_KEYS[cid - M["task_fmt_base"]])
         elif cid == M["task_fmt_sel"]:
@@ -1639,11 +3048,27 @@ class NativeApp:
         elif kind == "progress":
             ratio = max(0.0, min(1.0, float(p.get("ratio") or 0)))
             pr = int(ratio * 100)
-            # 标准进度条事件：读屏据此播报百分比或发出随进度升高的提示音。
-            a11y.set_progress(self.hwnds[ID["progress"]], pr)
+            merging = bool(self._merge_running)
+            step = pr // 20
+            milestone = merging and step > getattr(self, "_merge_step", -1)
+            if merging and not milestone:
+                # 合并时多数进度只更新画面，不发无障碍事件：
+                # 否则读屏会每几秒念一次百分比，几千个文件一路念下来很吵。
+                u32.SendMessageW(self.hwnds[ID["progress"]], 0x0402, pr, 0)
+            else:
+                # 标准进度条事件：读屏据此播报百分比或发出随进度升高的提示音。
+                a11y.set_progress(self.hwnds[ID["progress"]], pr)
             set_text(self.hwnds[ID["pct"]], "%d%%" % pr)
+            now = time.monotonic()
+            if merging:
+                if milestone:
+                    self._merge_step = step
+                    self._last_progress_say = now
+                    if 0 < step < 5:
+                        self.uia_notify("正在合并，已完成 %d%%" % (step * 20))
+                return
             # 百分比文本变化也发标准事件；与播报同频节流，避免逐帧刷屏。
-            if time.monotonic() - self._last_progress_say > 4.0:
+            if now - self._last_progress_say > 4.0:
                 notify_a11y(self.hwnds[ID["pct"]], EVENT_OBJECT_NAMECHANGE)
             st = p.get("stats") or {}
             if st:
@@ -1653,12 +3078,30 @@ class NativeApp:
                           core.fmt_duration(st.get("elapsed")),
                           core.fmt_duration(st.get("remaining"))))
                 notify_a11y(self.hwnds[ID["detail"]], EVENT_OBJECT_NAMECHANGE)
-            now = time.monotonic()
-            if now - self._last_progress_say > 4.0:
+            msg = str(p.get("msg") or "")
+            # 文本换了（例如「正在读取第 3/8 个文件」）就尽快报一次，
+            # 同一句话持续刷新时仍按 4 秒节流，避免逐帧刷屏。
+            gap = 1.6 if (msg and msg != self._last_progress_msg) else 4.0
+            self._last_progress_msg = msg
+            if now - self._last_progress_say > gap:
                 self._last_progress_say = now
-                self.uia_notify("进度 %d%%。%s" % (pr, p.get("msg", "")))
+                self.uia_notify("进度 %d%%。%s" % (pr, msg))
         elif kind == "task_done":
             self._handle_task_done(p)
+        elif kind == "merge_begin":
+            total = p.get("total", 0)
+            title = p.get("title") or ""
+            self._merge_step = -1
+            # 用界面侧标志而不是 executor.merge_job 判断：合并很快时进度事件
+            # 会在 merge_job 清空后才被处理，误判成逐个模式而逐文件朗读。
+            self._merge_running = True
+            self.refresh_list()
+            self._sync_controls()
+            self.set_status("开始合并：%d 个文件合成《%s》。" % (total, title),
+                            announce=True)
+            self.log_msg("[合并] 开始，共 %d 个文件，书名《%s》" % (total, title))
+        elif kind == "merge_done":
+            self._handle_merge_done(p)
         elif kind == "queue_done":
             self._handle_queue_done(p)
 
@@ -1700,9 +3143,92 @@ class NativeApp:
         if self.speech.external_reader:
             self.uia_notify(text, msaa=False)
         self.log_msg("[结果] " + state)
+        # 每一条任务结束（成功、失败、跳过、取消、需要密码）都发系统通知；
+        # 中途完成的每一条单独通知，不必等到整条队列结束。
+        self._notify_task(t, idx)
+        self._sync_controls()
+
+    def _notify_task(self, t, idx):
+        # 合并模式可能一次吞掉上千个文件，逐文件弹通知会刷屏、拖慢合并；
+        # 合并只在 merge_done 里统一通知一次，这里直接跳过。
+        if self._merge_running:
+            return
+        name = Path(t.source).name
+        total = self.manager.count()
+        head = "第 %d/%d 个" % (idx + 1, total)
+        status = t.status
+        if status == "done":
+            title = "转换完成"
+            body = "%s %s → %s" % (head, name,
+                                   Path(t.output).name if t.output else "已输出")
+        elif status == "skipped":
+            title = "已跳过"
+            body = "%s %s：输出文件已存在，按跳过处理" % (head, name)
+        elif status == "cancelled":
+            title = "转换已取消"
+            body = "%s %s 已取消" % (head, name)
+        else:
+            title = "转换失败"
+            body = "%s %s：%s" % (head, name, t.error or "未知原因")
+        self._toast(title, body)
+        # 有读屏时系统通知已会被朗读，这里再发一次无障碍通知会读两遍；
+        # 没有读屏时补一条通知事件，保证「系统通知 + 无障碍播报」两条通道。
+        if not self.speech.external_reader:
+            try:
+                self.uia_notify("%s：%s" % (title, body), msaa=False)
+            except Exception:
+                pass
+
+    def _handle_merge_done(self, p):
+        """合并结束：播报输出路径、章节数、封面情况与失败文件。"""
+        self._merge_running = False
+        res = p.get("result")
+        ok = bool(p.get("ok"))
+        err = p.get("error") or ""
+        stopped = bool(p.get("stopped"))
+        a11y.set_progress(self.hwnds[ID["progress"]], 100)
+        set_text(self.hwnds[ID["pct"]], "100%")
+        if ok and res is not None:
+            text = merge.report_text(res)
+            self.speech.say(text)
+            self.set_status(text, announce=not self.speech.external_reader)
+            if self.speech.external_reader:
+                self.uia_notify(text, msaa=False)
+            self.log_msg("[合并结果] " + text)
+            for name, why in (res.failed or []):
+                self.log_msg("[跳过] %s：%s" % (name, why))
+            for w in (res.warnings or [])[:8]:
+                self.log_msg("[提示] " + w)
+            book = get_text(self.hwnds[ID["title"]]).strip() or merge.DEFAULT_TITLE
+            body = "《%s》共 %d 章 → %s" % (
+                book, res.chapters,
+                Path(res.output).name if res.output else "已输出")
+            if res.failed:
+                body += "；跳过 %d 个文件" % len(res.failed)
+            self._toast("合并完成", body)
+        elif stopped:
+            text = "合并已停止，未生成输出文件。"
+            self.speech.say(text)
+            self.set_status(text, announce=True)
+            self.log_msg("[合并] " + text)
+            self._toast("合并已停止", "未生成输出文件")
+        else:
+            text = "合并失败：%s" % (err or "未知原因")
+            self.speech.say(text)
+            self.set_status(text, announce=True)
+            self.log_msg("[合并失败] " + text)
+            self._toast("合并失败", text)
+        self.refresh_list()
         self._sync_controls()
 
     def _handle_queue_done(self, p):
+        if p.get("merge"):
+            self._merge_running = False
+            # 合并的结束报告已在 merge_done 里播完，这里只收尾控件状态，
+            # 不再重复朗读一遍「成功 1 个任务」。
+            self.refresh_list()
+            self._sync_controls()
+            return
         self.refresh_list()
         self._sync_controls()
         try:
@@ -1711,6 +3237,8 @@ class NativeApp:
             pass
         set_text(self.hwnds[ID["pct"]], "100%")
         msg = speech.compose_summary_speech(p["success"], p["failed"], p["out_dir"])
+        if self.manager.count() > 1:
+            self._toast("全部任务结束" if not p.get("stopped") else "队列已停止", msg)
         if p.get("stopped"):
             msg = "队列已停止。" + msg
         self.speech.say(msg)
@@ -1753,6 +3281,11 @@ def _handle_hotkey(app, msg):
             # 因此与 Ctrl+V / Ctrl+A 一样限定只在任务列表有焦点时生效。
             app.choose_mode(MODE_KEYS[key])
             return True
+    alt = bool(win32api.GetKeyState(win32con.VK_MENU) & 0x8000)
+    if alt and on_list and key in (win32con.VK_UP, win32con.VK_DOWN):
+        # Alt+向上 / Alt+向下：与「上移」「下移」按钮等效，纯键盘也能排序
+        app.move_selected(-1 if key == win32con.VK_UP else 1)
+        return True
     if key == win32con.VK_DELETE and on_list and not ctrl:
         app.remove_selected()
         return True
@@ -1791,6 +3324,7 @@ def _check_os_support():
 def main():
     if not _check_os_support():
         return
+    enable_dpi_awareness()
     app = NativeApp()
     # 资源管理器右键「通过电子书阅读器转换」会把文件路径作为命令行参数传入，
     # 启动时直接加入任务队列，无需用户再手动添加。
