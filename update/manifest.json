@@ -7,24 +7,35 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.10",
+        "version": "1.4.11",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.10.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.10/ebook-reader-setup-v1.4.10-x64.exe",
-        "size": 454775452,
-        "sha256": "ae8e812aea01ca81f6847f4fc1a072cfb5b8867691d7591fd6ca54818ded13c1",
+        "file": "电子书阅读器_安装包_v1.4.11.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.11/ebook-reader-setup-v1.4.11-x64.exe",
+        "size": 454781213,
+        "sha256": "d6c06238d06ac216bc635ca023a2ee12b04e3772e29a5bc4ca76230034673ae5",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.10",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.11",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.10.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.10/ebook-reader-patch-v1.4.10.zip",
-          "size": 430919,
-          "sha256": "dd9e6c661ec6b4dce11616504551a5d59b2058a5f672f89742e46c89eb8842d8",
+          "file": "电子书阅读器_补丁包_v1.4.11.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.11/ebook-reader-patch-v1.4.11.zip",
+          "size": 437793,
+          "sha256": "33509c5080eb96e232c3439006bedb28028a39a43fd1927f89cece06be2f5546",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.11",
+          "date": "2026-12-05",
+          "notes": [
+            "同步转换工坊 2.0.28 的导出改进：导出 EPUB 按章节拆成多个文件并生成目录、带封面，几十万字的书在 iPhone、iPad 自带图书里不再卡，也能直接翻章。",
+            "新增：导出的 PDF 带目录书签，苹果图书里能按章跳转。",
+            "修复：导出 EPUB 时 PDF 内嵌的 JPEG2000（jpx）等格式图片在苹果设备上显示不出来，现在统一转成 PNG。",
+            "修复：导出的 EPUB 整页挤成一大段、只有第一行缩进；现在按自然段落排版。",
+            "阅读、朗读、目录、书签、快捷键与 1.4.10 完全相同，本次只改导出的书。"
+          ]
+        },
         {
           "version": "1.4.10",
           "date": "2026-12-05",
@@ -393,24 +404,37 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.27",
+        "version": "2.0.28",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.27.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.27/moxiang-converter-setup-v2.0.27-x64.exe",
-        "size": 448989680,
-        "sha256": "c84df349f561512f432e8ab04d9c0af93c861f02eb987165fcfec1d625544308",
+        "file": "墨香电子书转换工坊_安装包_v2.0.28.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.28/moxiang-converter-setup-v2.0.28-x64.exe",
+        "size": 448995164,
+        "sha256": "9ee2dca967319195c89d03caffb6a9c38a1a9ba8a97137c65744bc1e2cdb13a0",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.27",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.28",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.27.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.27/moxiang-converter-patch-v2.0.27.zip",
-          "size": 431820,
-          "sha256": "d33ae7fd72061700078bddde32b77e8aaac95828a012eb40cccd3aa60da40c28",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.28.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.28/moxiang-converter-patch-v2.0.28.zip",
+          "size": 437819,
+          "sha256": "bc8aed2ff0abb8ad123f4d0650fa7bb0bb9d00c69c2369ba6fd3c891621ae67c",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.28",
+          "date": "2026-12-05",
+          "notes": [
+            "新增：导出 EPUB 按章节拆成多个文件并生成完整目录，iPhone、iPad 自带图书里可以直接翻章；整本书塞一个文件时，几十万字的书打开会明显卡。",
+            "新增：导出的 EPUB 带封面（取原书首页），苹果图书书架里显示书影，不再是灰底书名块。",
+            "新增：导出的 PDF 带目录书签，苹果图书里能按章跳转。",
+            "修复：PDF 内嵌的 JPEG2000（jpx）等少见图片格式被当成 PNG 写进 EPUB，苹果设备上显示为空白图；现在统一转成 PNG。",
+            "修复：文字版 PDF 一个文字块常含整页文字，导出的 EPUB 整页挤成一大段、只在第一行缩进；现在按自然段拆开。",
+            "改进：章节识别补充「一、」「（二）」「上部」等中文分节写法；书籍自带目录页不再被当成正文分章（以前会把正文挤进上一章）。",
+            "兼容性：EPUB 符合 EPUB 3.3 规范，PDF 字体全部嵌入、不加密、带文字层；实测《本巴》8.28 万字 EPUB 与 TXT 逐字一致、24 章可跳转。"
+          ]
+        },
         {
           "version": "2.0.27",
           "date": "2026-12-05",

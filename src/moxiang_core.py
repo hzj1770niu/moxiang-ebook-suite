@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.27"
+APP_VERSION = "2.0.28"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -302,6 +302,13 @@ def repair_text(text: str):
         # 并进标题（否则「第一章 开端」会变成「第一章 开端正文…」，
         # 标题被污染、按规则分章也跟着错）
         if _is_chapter_line(buf) or _is_chapter_line(ln):
+            merged.append(buf)
+            buf = ln
+            continue
+        # 短行且没有句末标点：标题、署名、图注、栏目标记、期号栏。
+        # 这类行不能与下一行合并，否则杂志会读成「日映荷花别□本刊记者
+        # 王耕 臧捷1998年，世界信息产业…」这种标题粘正文（实测）。
+        if _is_heading_like(buf) or _is_heading_like(ln):
             merged.append(buf)
             buf = ln
             continue
@@ -651,14 +658,20 @@ def _line_center(ln):
     return (ln[0] + ln[2]) / 2
 
 
-def _split_line_at_gaps(ln, bounds, gaps):
+def _split_line_at_gaps(ln, bounds, gaps, med_h=None):
     """把一个跨栏的 OCR 文本框按栏边界切开，避免两栏文字被拼成一行。
 
     报纸/杂志的 OCR 检测框有时会同时罩住相邻两栏的文字。原样输出会把
     两栏内容接到一起（串栏）。这里按各栏内的可见宽度比例切分文本。
     真正通栏的标题/图片由调用方提前识别，不进入此函数。
+
+    med_h 给出时，行高明显大于正文（标题、大字）的行一律不切：
+    标题本身是完整语义单元，按字符切开会变成「第一章 双栏排」「版测试」，
+    读屏与导出都会前后错位（实测三栏/双栏样本必现）。
     """
     x0, y0, x1, y1, text = ln
+    if med_h and (float(y1) - float(y0)) > med_h * 1.25:
+        return [ln]
     total = max(1.0, x1 - x0)
     crossed = False
     for g0, g1 in gaps:
@@ -1014,6 +1027,10 @@ def detect_page_tables(page, scale=1.0, img=None):
     """
     out = []
     try:
+        words_raw = page.get_text("words") or []
+    except Exception:
+        words_raw = []
+    try:
         found = page.find_tables()
         for tb in (found.tables or []):
             x0, y0, x1, y1 = [float(v) * scale for v in tb.bbox]
@@ -1032,8 +1049,23 @@ def detect_page_tables(page, scale=1.0, img=None):
                 extract = [[str(c or "") for c in row] for row in (tb.extract() or [])]
             except Exception:
                 extract = []
+            # 词级坐标：上层传进来的是文本「块」，一块可能横跨多个单元格，
+            # 只按块归格会把整行塞进第一格并重复补出第二格（实测）。
+            b0, b1, b2, b3 = [float(v) for v in tb.bbox]
+            tw = []
+            for w in words_raw:
+                try:
+                    wx0, wy0, wx1, wy1, wt = w[0], w[1], w[2], w[3], w[4]
+                except Exception:
+                    continue
+                cw = (float(wx0) + float(wx1)) / 2.0
+                ch = (float(wy0) + float(wy1)) / 2.0
+                if b0 - 2 <= cw <= b2 + 2 and b1 - 2 <= ch <= b3 + 2:
+                    tw.append((float(wx0) * scale, float(wy0) * scale,
+                               float(wx1) * scale, float(wy1) * scale, str(wt)))
             out.append({"bbox": (x0, y0, x1, y1), "cells": cells,
-                        "rows": rows, "cols": cols, "extract": extract})
+                        "rows": rows, "cols": cols, "extract": extract,
+                        "words": tw})
     except Exception:
         pass
     if img is not None:
@@ -1053,27 +1085,54 @@ def detect_page_tables(page, scale=1.0, img=None):
 
 
 def _table_lines_to_text(lines, table):
-    """把落在表格内的 OCR 行按单元格、再按行还原为可朗读文本。"""
+    """把表格内文字按单元格、再按行还原为可朗读文本。
+
+    优先用词级坐标（table["words"]）：上层给的文本行是「块」，一个块常
+    横跨相邻两格，只按块归格会出现「T11 T12，T12」这种重复与缺行。
+    没有词级数据时（纯扫描页 OCR）回落到行级归格。
+    """
     cells = table.get("cells") or []
     if not cells:
         return ""
     grid = [["" for _ in row] for row in cells]
-    # OCR 行按中心点归入单元格；同格多行按阅读顺序拼接
-    for ln in lines:
-        cx = (float(ln[0]) + float(ln[2])) / 2.0
-        cy = (float(ln[1]) + float(ln[3])) / 2.0
-        for r, row in enumerate(cells):
-            placed = False
-            for c, rect in enumerate(row):
-                if (rect[0] - 3 <= cx <= rect[2] + 3
-                        and rect[1] - 3 <= cy <= rect[3] + 3):
-                    part = str(ln[4]).strip()
-                    if part:
-                        grid[r][c] = (grid[r][c] + " " + part).strip()
-                    placed = True
+    words = table.get("words") or []
+    if words:
+        buckets = [[[] for _ in row] for row in cells]
+        for wx0, wy0, wx1, wy1, wtxt in words:
+            cx = (float(wx0) + float(wx1)) / 2.0
+            cy = (float(wy0) + float(wy1)) / 2.0
+            hit = False
+            for r, row in enumerate(cells):
+                for c, rect in enumerate(row):
+                    if (rect[0] - 3 <= cx <= rect[2] + 3
+                            and rect[1] - 3 <= cy <= rect[3] + 3):
+                        buckets[r][c].append((float(wy0), float(wx0), wtxt))
+                        hit = True
+                        break
+                if hit:
                     break
-            if placed:
-                break
+        for r, row in enumerate(cells):
+            for c in range(len(row)):
+                items = sorted(buckets[r][c])
+                if items:
+                    grid[r][c] = _join_fragments([t for _, _, t in items])
+    else:
+        # 行级兜底（OCR）：按中心点归入单元格；同一格多行按阅读顺序拼接
+        for ln in lines:
+            cx = (float(ln[0]) + float(ln[2])) / 2.0
+            cy = (float(ln[1]) + float(ln[3])) / 2.0
+            for r, row in enumerate(cells):
+                placed = False
+                for c, rect in enumerate(row):
+                    if (rect[0] - 3 <= cx <= rect[2] + 3
+                            and rect[1] - 3 <= cy <= rect[3] + 3):
+                        part = str(ln[4]).strip()
+                        if part:
+                            grid[r][c] = (grid[r][c] + " " + part).strip()
+                        placed = True
+                        break
+                if placed:
+                    break
     # OCR 没读到内容的格子再补文字层提取值，避免同一格重复两遍
     for r, row in enumerate(table.get("extract") or []):
         for c, val in enumerate(row):
@@ -1091,24 +1150,48 @@ def _table_lines_to_text(lines, table):
 
 
 def _split_horizontal_bands(lines, width, med_h, h):
-    """按大垂直空白把页面切成「通栏段」：先分段，段内再聚栏。
+    """按横贯整页的大垂直空白把页面切成「通栏段」：先分段，段内再聚栏。
 
     有些页面上半部单栏、下半部双栏（或反之），整页一次性找栏间隙必然
     串栏。只有各段的栏数不同才启用分段，避免把普通段落间距切成碎段。
+
+    关键：空白必须**横贯整页**才算分带。旧实现只看相邻两行的纵向间距，
+    双栏页左右栏段落疏密不同（左栏三段、右栏两段），左栏行与右栏下一行
+    之间就会出现「假空白」，把连续的双栏页切成上下两段；段内只剩两三行
+    便退化按 y 横排，左栏后半段被排到右栏之后（实测双栏带表格样本必现）。
     """
-    items = sorted(lines, key=lambda ln: (float(ln[1]) + float(ln[3])) / 2.0)
-    bands, cur, last_cy = [], [], None
+    items = sorted(lines, key=lambda ln: (float(ln[1]), float(ln[3])))
+    # 1. 把所有行的纵向占用区间合并成「有内容的 y 区间」
+    spans = []
+    for ln in items:
+        try:
+            y0, y1 = float(ln[1]), float(ln[3])
+        except Exception:
+            continue
+        if y1 < y0:
+            y0, y1 = y1, y0
+        spans.append((y0, y1))
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + med_h * 0.8:
+            if b > merged[-1][1]:
+                merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    # 2. 相邻内容区间之间的空隙足够大，且横贯整页 → 分带
+    thr = max(med_h * 3.2, h * 0.035)
+    cuts = []
+    for k in range(len(merged) - 1):
+        if merged[k + 1][0] - merged[k][1] >= thr:
+            cuts.append((merged[k][1] + merged[k + 1][0]) / 2.0)
+    if not cuts:
+        return []
+    bands = [[] for _ in range(len(cuts) + 1)]
     for ln in items:
         cy = (float(ln[1]) + float(ln[3])) / 2.0
-        if last_cy is not None and cy - last_cy > max(med_h * 3.2, h * 0.035):
-            if cur:
-                bands.append(cur)
-            cur = []
-        cur.append(ln)
-        last_cy = cy
-    if cur:
-        bands.append(cur)
-    # 单行的通栏块（表格、大标题）也要保留；否则会把表格整块丢掉。
+        idx = sum(1 for c in cuts if cy > c)
+        bands[idx].append(ln)
+    bands = [b for b in bands if b]
     if len(bands) < 2 or max(len(b) for b in bands) < 2:
         return []
     sigs = []
@@ -1206,9 +1289,11 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
                             len(grid), max((len(r) for r in grid), default=0),
                             "\n".join(rows))
             if text:
-                ty0, ty1 = table["bbox"][1], table["bbox"][3]
-                # 全宽伪行：保证作为跨栏块按 Y 插入，绝不被切成两栏文字
-                body_lines.append((0, ty0, w, ty1, text))
+                bx0, ty0, bx1, ty1 = [float(v) for v in table["bbox"]]
+                # 用表格真实的横向范围：单栏内的表格归到所在栏，横跨两栏
+                # 的宽表格才当跨栏块。旧实现一律写成全宽 (0..w)，同页的
+                # 栏间隙识别会失效，整页退化成单栏、左右栏串读（实测）。
+                body_lines.append((bx0, ty0, bx1, ty1, text))
         lines = body_lines
         if len(lines) <= 3:
             seq = [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
@@ -1232,18 +1317,48 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
 
     # --- 1. 过滤阅读器工具栏/页脚（页面顶部或底部的极窄居中文字组）---
     ui_words = ("读览天下", "目录", "缩小", "放大", "双页", "搜索", "工具")
+    # 页眉页脚判定只在「内容基本铺满整页」时启用。用内容范围当页高，
+    # 内容只占上半页的页面（样本 E：标题+两段）会把后半页当成页脚，
+    # 正常正文被整段删掉。
+    top_y = min(float(ln[1]) for ln in lines)
+    bot_y = max(float(ln[3]) for ln in lines)
+    span_y = max(1.0, bot_y - top_y)
+    full_page = span_y >= med_h * 30
     body = []
     for ln in lines:
         x0, y0, x1, y1, text = ln
         t = text.strip()
-        is_top = y0 < h * 0.02
-        is_bottom = y0 > h * 0.965
+        lw = float(x1) - float(x0)
         # 用「行高中位数」而非整页高度判定极窄行：扫描页页高很大时，
         # h*0.012 会远大于真实页眉/页码的行高，导致它们完全漏过滤。
         tiny = (y1 - y0) < med_h * 0.72
+        is_top = y0 < h * 0.02
+        is_bottom = y0 > h * 0.965
         ui_hit = any(u in t for u in ui_words) and len(t) <= 12
         if (is_top or is_bottom) and tiny and (ui_hit or len(t) <= 6):
             continue
+        # 严格边缘带：页眉刊名、期号、页码。杂志页脚（"电脑爱好者 1998.1."）
+        # 的行高和正文几乎相同（OCR 框 11 pt vs 正文 10.4 pt），靠「窄行」
+        # 判不出来，只能按「贴边 + 不太长」判。正文跨页续读的首行一般在
+        # 顶部 5% 以外，不会被误删。
+        if full_page:
+            rel_t = (float(y0) - top_y) / span_y
+            rel_b = (float(y1) - top_y) / span_y
+            if (rel_t < 0.035 or rel_b > 0.962) and len(t) <= 20:
+                continue
+            # 杂志的刊名 + 期号页眉常跨栏整宽、字号小于正文，位置只是
+            # "靠近"边缘而进不了上面那条死区间。不过滤就会被读成
+            # 「尚未形成较大规模的市 电脑爱好者 1998.1. 场」这种插句。
+            if (rel_t < 0.075 or rel_b > 0.925) and tiny and (lw > w * 0.55 or len(t) <= 6):
+                continue
+        # 页码：纯数字、极短、水平居中。有些电子书转出的 PDF 把页码放在
+        # 页面上部 9% 处，行高与正文相同（"7" 高 19.4 pt vs 正文 15 pt），
+        # 边缘带和窄行两条规则都抓不到，会被当成正文念出来（实测）。
+        bare = t.replace(" ", "").replace("．", "").replace(".", "")
+        if bare.isdigit() and len(bare) <= 4:
+            cx = (float(x0) + float(x1)) / 2.0
+            if abs(cx - w / 2.0) < w * 0.08:
+                continue
         body.append(ln)
     if not body:
         body = lines
@@ -1296,7 +1411,7 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
             continue
         # OCR 检测框可能横跨栏间隙，先把文字按栏切开，再按左边缘归栏。
         # 这样即使检测框粘住相邻两栏，也不会把两栏文字拼成一句。
-        for part in _split_line_at_gaps(ln, bounds, gaps):
+        for part in _split_line_at_gaps(ln, bounds, gaps, med_h):
             lx = part[0]
             # OCR 行的左边缘常落在栏间隙里（例如 421 落在 402~442 的间隙中），
             # 此时改用行中心归栏，避免被分到左边一栏造成串栏。
@@ -2914,6 +3029,12 @@ CHAPTER_PATTERNS = [
     re.compile(r"^\s*(?:Chapter|Chaper|PART|Part|VOL|Vol)\s*[0-9IVXLC]+\b[^\n]{0,40}$", re.I),
     # 序章/楔子/尾声/番外/后记/自序/引子 等独立成行
     re.compile(r"^\s*(?:序章|序言|自序|楔子|引子|尾声|后记|番外|终章|结语|引言|前言|楔子[一二三四五六七八九十]?)\s*[^\n]{0,20}$"),
+    # 中文数字序号：一、童年 / 三．出发（中文书最常见的分节写法）
+    re.compile(r"^\s*[零〇一二三四五六七八九十百]{1,3}\s*[、.．]\s*(?![零〇一二三四五六七八九十百两])\s*[^\n]{1,40}$"),
+    # 括号序号：（二）归途 / (三)出发
+    re.compile(r"^\s*[（(][零〇一二三四五六七八九十百]{1,3}[)）]\s*[^\n]{1,40}$"),
+    # 上部 / 中部 / 下部 这类卷册标题
+    re.compile(r"^\s*[上中下]部\s*[^\n]{0,30}$"),
 ]
 
 
@@ -2926,6 +3047,42 @@ def _is_chapter_line(line):
         if pat.match(s):
             return True
     return False
+
+
+STRONG_CHAPTER_PATTERNS = [
+    CHAPTER_PATTERNS[0],   # 第X章 / 回 / 节 / 卷 / 部 / 篇 / 集
+    CHAPTER_PATTERNS[1],   # 卷X
+    CHAPTER_PATTERNS[3],   # Chapter / Part N
+    CHAPTER_PATTERNS[4],   # 序章 / 楔子 / 尾声 / 番外 / 后记
+]
+
+
+def _is_strong_chapter_line(line):
+    """只要「第X章/回/卷」「Chapter N」「序章/尾声」这类硬章节标题。
+
+    PDF 目录书签用这一档：普通「1.」列表项也算章节的话，一本散文集
+    会生成上百条大纲，iPhone 图书里翻目录反而更难用。
+    """
+    s = (line or "").strip()
+    if not s or len(s) > 45:
+        return False
+    return any(pat.match(s) for pat in STRONG_CHAPTER_PATTERNS)
+
+
+def _is_heading_like(line):
+    """短行且无句末标点：标题、署名、图注、栏目标记、期号栏。
+
+    只用于 repair_text 的断行合并保护（这类行必须独占一段），
+    不参与按规则分章，避免把正文短句误当成章节。
+    """
+    s = (line or "").strip()
+    if not s or len(s) > 14:
+        return False
+    if s[-1] in END_CHARS or s[-1] in CONTINUE_CHARS:
+        return False
+    if s[0] in "，。、；：）”’》】":
+        return False
+    return True
 
 
 def _norm_chapter_title(title):
@@ -2942,12 +3099,11 @@ def split_chapters(text, min_chapter=3):
     若识别到的章节数 < min_chapter，则视为无章节结构，返回单章。
     """
     lines = text.splitlines()
-    marks = []   # (行号, 标题)
-    for i, line in enumerate(lines):
-        if _is_chapter_line(line):
-            marks.append((i, line.strip()))
-
-    if len(marks) < min_chapter:
+    # 与 EPUB / PDF 目录同一套口径：优先「第X章」级硬标题，没有才退数字序号，
+    # 命中过多（编号列表）视为噪声不分章，避免目录里塞满「2.367%…」这种句子
+    picked, _strict = pick_chapter_marks(lines, min_chapter)
+    marks = [(i, lines[i].strip()) for i in picked]   # (行号, 标题)
+    if not marks:
         return [("正文", text)]
 
     # 合并相邻重复标题：标题归一化相同 且 前者正文为空 → 用前者标题名，正文起点用后者
@@ -2960,9 +3116,35 @@ def split_chapters(text, min_chapter=3):
                _norm_chapter_title(marks[i + 1][1]) == _norm_chapter_title(title) and
                marks[i + 1][0] - start <= 3):
             i += 1
-        merged.append((start, title))
+        # 重复标题取后者：目录页的「第二章」后面紧跟正文的「第二章」，
+        # 正文起点必须用后者，否则该章正文为空、整章被当成空页丢掉
+        merged.append((marks[i][0], title))
         i += 1
     marks = merged
+
+    # 书籍自己的目录页：连续多个标题之间几乎没有正文，是目录条目而不是正文分章。
+    # 整批丢弃（不是留到最后一条），交给正文里的真标题去分章，
+    # 否则「第二章」会被目录里的条目占掉、正文挤进上一章（实测「引子」吞掉整本）。
+    drop = set()
+    k = 0
+    while k < len(marks):
+        j = k
+        while j + 1 < len(marks):
+            gap = "\n".join(lines[marks[j][0] + 1:marks[j + 1][0]]).strip()
+            if len(gap) < 15:
+                j += 1
+            else:
+                break
+        if j - k >= 2:
+            drop.update(range(k, j + 1))
+            k = j + 1
+        else:
+            k += 1
+    if drop and len(marks) - len(drop) >= min_chapter:
+        marks = [m for i, m in enumerate(marks) if i not in drop]
+
+    if len(marks) < min_chapter:
+        return [("正文", text)]
 
     chapters = []
     head = "\n".join(lines[:marks[0][0]]).strip()
@@ -2979,10 +3161,15 @@ def split_chapters(text, min_chapter=3):
         body = "\n".join(blines).strip()
         chapters.append((title, body))
 
+    # 目录页里的「第一章 xxx」与正文标题会形成只有标题没有正文的空章，
+    # 丢掉这些空章，EPUB 里才不会出现一串空页面（正文一个字都不少）
+    kept = [(t, b) for t, b in chapters if b.strip()]
+    if kept:
+        chapters = kept
     return chapters
 
 
-def write_epub_chapters(chapters, out_path, title="转换结果"):
+def write_epub_chapters(chapters, out_path, title="转换结果", cover=None):
     """按章节列表生成带目录的 EPUB"""
     try:
         from ebooklib import epub
@@ -3001,6 +3188,10 @@ h1 { text-align:center; font-size:1.4em; margin:1.2em 0 0.8em; }
     style = epub.EpubItem(uid="style", file_name="style/main.css",
                           media_type="text/css", content=css.encode("utf-8"))
     book.add_item(style)
+
+    if cover and isinstance(cover, tuple) and isinstance(cover[0], (bytes, bytearray)):
+        cdata, cext = apple_safe_image(cover[0], cover[1] if len(cover) > 1 else "png")
+        book.set_cover("images/cover." + cext, cdata, create_page=False)
 
     chap_items = []
     for idx, (ctitle, cbody) in enumerate(chapters):
@@ -3108,11 +3299,110 @@ def rtf_to_elements(rtf, max_images=300):
     return out
 
 
-def write_epub_elements(elements, images, out_path, title="转换结果"):
-    """生成带"原位置插图"的 EPUB，兼容苹果图书。
+# Apple Books（iPhone / iPad 自带图书）只稳定支持 JPEG / PNG / GIF / SVG。
+# PDF 内嵌图常见 JPEG2000（jpx）、TIFF、BMP，网页源常见 WebP、AVIF，
+# 原样打包会在苹果设备上变成空白图，必须统一转 PNG。
+_APPLE_IMG_EXT = ("png", "jpg", "jpeg", "gif", "svg")
 
-    elements: [("text", 文本), ("img", key), ...] —— 按阅读顺序，图片在原位置
-    images:   {key: png_bytes} —— 图片资源
+
+def apple_safe_image(data, ext):
+    """把苹果图书不支持的图片格式转成 PNG，返回 (字节, 扩展名)。"""
+    ext = (ext or "png").lower().lstrip(".")
+    if ext == "jpe":
+        ext = "jpg"
+    if ext in _APPLE_IMG_EXT:
+        return data, ext
+    try:
+        from PIL import Image
+        import io as _io
+        im = Image.open(_io.BytesIO(data))
+        im.load()
+        if im.mode in ("P", "LA", "PA"):
+            im = im.convert("RGBA")
+        elif im.mode not in ("RGB", "RGBA", "L"):
+            im = im.convert("RGB")
+        buf = _io.BytesIO()
+        im.save(buf, "PNG", optimize=True)
+        return buf.getvalue(), "png"
+    except Exception:
+        pass
+    try:
+        import fitz
+        pix = fitz.Pixmap(data)
+        if pix.colorspace is not None and pix.colorspace.n not in (1, 3):
+            pix = fitz.Pixmap(fitz.csRGB, pix)
+        return pix.tobytes("png"), "png"
+    except Exception:
+        pass
+    # 实在解不开就退回 PNG 声明（宁可一张图出错，不让整本损坏）
+    return data, "png"
+
+
+def pdf_cover_candidate(doc, max_chars=200):
+    """PDF 首页像封面（文字很少）时渲染成 JPEG，供 EPUB 书影用。
+
+    Apple Books 书架按 cover-image 显示书影，没封面就是灰底文字块。
+    首页文字多的（正文/目录直接从第一页开始）不当作封面，避免张冠李戴。
+    """
+    try:
+        if doc is None or len(doc) < 1:
+            return None
+        page = doc[0]
+        if len((page.get_text() or "").strip()) > max_chars:
+            return None
+        pix = page.get_pixmap(dpi=150)
+        return pix.tobytes("jpg", jpg_quality=85), "jpeg"
+    except Exception:
+        return None
+
+
+MAX_CHAPTERS = 80
+
+
+def pick_chapter_marks(lines, min_chapters=3, max_chapters=MAX_CHAPTERS):
+    """从行/段落列表里挑章节标题下标。
+
+    优先「第X章 / 第X回 / 卷X / Chapter N」这类硬标题；一本书没有硬标题时
+    才退到「一、」「1.」这种宽规则。宽规则命中过多（一本散文集的编号列表
+    能命中一百多条）视为列表噪声，宁可不分章，也不给用户一堆假章节。
+    """
+    items = [str(x) for x in lines]
+    strong = [i for i, t in enumerate(items) if _is_strong_chapter_line(t)]
+    if min_chapters <= len(strong) <= max_chapters:
+        return strong, True
+    loose = [i for i, t in enumerate(items) if _is_chapter_line(t)]
+    if min_chapters <= len(loose) <= max_chapters:
+        return loose, False
+    return [], False
+
+
+def _chapter_spans(elements, min_chapters=3):
+    """在图文元素流里找章节标题，返回 [(起, 止, 标题)]。
+
+    苹果图书里整本书塞进一个 XHTML 会明显变慢，而且没有目录无法跳章。
+    识别不到 min_chapters 个标题就当无章节结构，整本一章。
+    """
+    texts = [str(v) if k == "text" else "" for k, v in elements]
+    marks, _strict = pick_chapter_marks(texts, min_chapters)
+    if not marks:
+        return [(0, len(elements), "正文")]
+    spans = []
+    if marks[0] > 0:
+        head = "".join(str(elements[i][1]) for i in range(marks[0]) if elements[i][0] == "text")
+        if len(head.strip()) > 20:
+            spans.append((0, marks[0], "序"))
+    for k, idx in enumerate(marks):
+        end = marks[k + 1] if k + 1 < len(marks) else len(elements)
+        spans.append((idx, end, str(elements[idx][1]).strip()))
+    return spans
+
+
+def write_epub_elements(elements, images, out_path, title="转换结果", cover=None):
+    """生成带"原位置插图"的 EPUB，兼容苹果图书（EPUB 3.3）。
+
+    elements: [("text", 文本), ("img", (key, bytes, ext)), ...] —— 按阅读顺序
+    images:   {key: png_bytes} —— 图片资源（旧式调用）
+    cover:    (bytes, ext) 或 None —— 封面图，写入 properties="cover-image"
     """
     try:
         from ebooklib import epub
@@ -3129,6 +3419,9 @@ def write_epub_elements(elements, images, out_path, title="转换结果"):
 body { font-family: "PingFang SC", "Microsoft YaHei", "SimSun", serif;
        font-size: 1em; line-height: 1.75; margin: 0 5%; }
 p { text-indent: 2em; margin: 0.4em 0; }
+h1 { text-align: center; font-size: 1.35em; margin: 1.4em 0 1em; text-indent: 0;
+     page-break-before: always; }
+h1.first { page-break-before: avoid; }
 div.mx-img { text-align: center; margin: 1em 0; text-indent: 0; }
 div.mx-img img { max-width: 100%; height: auto; }
 """
@@ -3136,48 +3429,82 @@ div.mx-img img { max-width: 100%; height: auto; }
                           media_type="text/css", content=css.encode("utf-8"))
     book.add_item(style)
 
-    body_parts = []
-    img_no = 0
-    used = set()
-    for kind, val in elements:
-        if kind == "text":
-            safe = htmlmod.escape(str(val)).replace("\n", "<br/>")
-            body_parts.append(f"<p>{safe}</p>")
-        elif kind == "img":
-            # val 是 (key, 图片字节[, 扩展名])，或旧式的 key（从 images 字典取）
-            ext = "png"
-            if isinstance(val, tuple) and len(val) >= 2 and isinstance(val[1], (bytes, bytearray)):
-                png = val[1]
-                if len(val) > 2 and val[2]:
-                    ext = str(val[2]).lower().lstrip(".")
-            else:
-                png = images.get(val)
-            if not png:
-                continue
-            img_no += 1
-            mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-                    "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp",
-                    "tif": "image/tiff", "tiff": "image/tiff"}.get(ext, "image/png")
-            if ext not in ("png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"):
-                ext, mime = "png", "image/png"
-            fname = f"images/fig{img_no:03d}.{ext}"
-            item = epub.EpubItem(uid=f"img{img_no}", file_name=fname,
-                                 media_type=mime, content=png)
-            book.add_item(item)
-            used.add(fname)
-            body_parts.append(
-                f'<div class="mx-img"><img src="{fname}" alt="插图{img_no}"/></div>')
+    # 封面：Apple Books 书架用它显示书影
+    if cover and isinstance(cover, tuple) and isinstance(cover[0], (bytes, bytearray)):
+        cdata, cext = apple_safe_image(cover[0], cover[1] if len(cover) > 1 else "png")
+        cmime = "image/jpeg" if cext in ("jpg", "jpeg") else (
+            "image/gif" if cext == "gif" else "image/png")
+        cname = "images/cover." + cext
+        book.set_cover(cname, cdata, create_page=False)
 
-    c1 = epub.EpubHtml(title="正文", file_name="chap01.xhtml", lang="zh-CN")
-    c1.content = ("<html><head><link rel='stylesheet' href='style/main.css'/>"
-                  "</head><body>" + "".join(body_parts) + "</body></html>")
-    book.add_item(c1)
-    book.toc = (c1,)
+    img_no = 0
+    chapters = []       # [(标题, html 片段列表)]
+    for start, end, ctitle in _chapter_spans(elements):
+        parts = []
+        first = True
+        for kind, val in elements[start:end]:
+            if kind == "text":
+                txt = str(val)
+                esc = htmlmod.escape(txt).replace("\n", "<br/>")
+                if first and _is_chapter_line(txt):
+                    parts.append(f'<h1 class="first">{esc}</h1>')
+                else:
+                    parts.append(f"<p>{esc}</p>")
+                first = False
+            elif kind == "img":
+                ext = "png"
+                if isinstance(val, tuple) and len(val) >= 2 and isinstance(val[1], (bytes, bytearray)):
+                    raw = val[1]
+                    if len(val) > 2 and val[2]:
+                        ext = str(val[2]).lower().lstrip(".")
+                else:
+                    raw = images.get(val)
+                if not raw:
+                    continue
+                data, ext = apple_safe_image(raw, ext)
+                img_no += 1
+                mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                        "gif": "image/gif", "svg": "image/svg+xml"}.get(ext, "image/png")
+                fname = f"images/fig{img_no:03d}.{ext}"
+                book.add_item(epub.EpubItem(uid=f"img{img_no}", file_name=fname,
+                                            media_type=mime, content=data))
+                parts.append(
+                    f'<div class="mx-img"><img src="{fname}" alt="插图{img_no}"/></div>')
+        if parts:
+            chapters.append((ctitle, parts))
+
+    if not chapters:
+        chapters = [("正文", ["<p></p>"])]
+
+    items = []
+    for n, (ctitle, parts) in enumerate(chapters, 1):
+        c = epub.EpubHtml(title=ctitle or ("第 %d 节" % n),
+                          file_name="chap%04d.xhtml" % n, lang="zh-CN")
+        c.content = ("<html><head><title>%s</title>"
+                     "<link rel='stylesheet' href='style/main.css'/></head>"
+                     "<body>%s</body></html>" % (htmlmod.escape(ctitle or "正文"), "".join(parts)))
+        book.add_item(c)
+        items.append(c)
+
+    book.toc = tuple(items)
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
-    book.spine = ["nav", c1]
+    book.spine = ["nav"] + items
     epub.write_epub(str(out_path), book)
     return out_path, None
+
+
+def _pdf_outline(c, title, seq):
+    """给 PDF 加一条一级目录书签：Apple Books / 预览 / Adobe 都能按章跳转。
+
+    PDF 没有 outline 时，iPhone 的图书只给页码缩略图，长书基本没法翻章。
+    """
+    try:
+        key = "mxch%04d" % seq
+        c.bookmarkPage(key)
+        c.addOutlineEntry(str(title).strip()[:80], key, 0, 0)
+    except Exception:
+        pass
 
 
 def write_pdf(text, out_path):
@@ -3204,9 +3531,17 @@ def write_pdf(text, out_path):
     c = canvas.Canvas(str(out_path), pagesize=(595, 842))
     c.setFont(font, 11)
     width, height, y = 595, 842, 800
+    outline_no = 0
+    _heads = [p.strip().split("\n")[0] for p in text.split("\n\n") if p.strip()]
+    _marks, _strict = pick_chapter_marks(_heads)
+    _is_ch = (_is_strong_chapter_line if _strict else _is_chapter_line) if _marks else (lambda _s: False)
     for para in text.split("\n\n"):
         if not para.strip():
             continue
+        head = para.strip().split("\n")[0]
+        if head and _is_ch(head):
+            outline_no += 1
+            _pdf_outline(c, head, outline_no)
         # 简单折行：按可见宽度切分
         line = ""
         for ch in para:
@@ -3277,6 +3612,11 @@ def write_pdf_elements(elements, images, out_path, title=None, progress=None):
         return ph - margin
 
     c.setFont(font, fs)
+    outline_no = 0
+    # 目录口径与 EPUB 一致：有「第X章」级标题就用严格档，否则退到数字/中文序号
+    _lines = [ln.strip() for k, v in elements if k == "text" for ln in str(v).split("\n")]
+    _marks, _strict = pick_chapter_marks(_lines)
+    _is_ch = (_is_strong_chapter_line if _strict else _is_chapter_line) if _marks else (lambda _s: False)
     for kind, val in elements:
         if kind == "text":
             for para in str(val).split("\n"):
@@ -3284,6 +3624,11 @@ def write_pdf_elements(elements, images, out_path, title=None, progress=None):
                 if not para.strip():
                     y -= fs * 0.6
                     continue
+                if _is_ch(para):
+                    outline_no += 1
+                    if y < margin + leading:
+                        y = new_page()
+                    _pdf_outline(c, para, outline_no)
                 line = ""
                 for ch in para:
                     test = line + ch
@@ -3303,12 +3648,18 @@ def write_pdf_elements(elements, images, out_path, title=None, progress=None):
                 y -= 2
         elif kind == "img":
             png = None
+            iext = "png"
             if isinstance(val, tuple) and len(val) >= 2 and isinstance(val[1], (bytes, bytearray)):
                 png = val[1]
+                if len(val) > 2 and val[2]:
+                    iext = str(val[2])
             elif isinstance(val, str):
                 png = (images or {}).get(val)
             if not png:
                 continue
+            # reportlab 只认 PNG / JPEG；PDF 内嵌的 JPEG2000、TIFF 等先转 PNG
+            if iext.lower().lstrip(".") not in ("png", "jpg", "jpeg"):
+                png, iext = apple_safe_image(png, iext)
             try:
                 img = ImageReader(io.BytesIO(png))
                 iw, ih = img.getSize()
@@ -3620,6 +3971,10 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
         if has_img:
             return write_epub_elements(elements, {}, out_path,
                                        title or out_path.stem)
+        # 阅读器导出也是给手机图书看的：有章节就拆文件，别整本塞一页
+        chapters = split_chapters(text)
+        if 1 < len(chapters) <= MAX_CHAPTERS:
+            return write_epub_chapters(chapters, out_path, title or out_path.stem)
         return write_epub(text, out_path, title or out_path.stem)
     if has_img:
         return _via_calibre(lambda p: write_epub_elements(
@@ -3643,6 +3998,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     calibre_epub = None  # Kindle 格式经 Calibre 转出的、保留插图的 EPUB
+    cover_img = None     # EPUB 封面（PDF 首页含字少时作为书影）
     epub_passthrough = False  # EPUB 源直接沿用（图片、分章、目录原样带出）
 
     def cleanup_calibre_temp():
@@ -3971,6 +4327,11 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     continue          # 已由文字层插图提取填好（图文元素齐全）
                 if parts[i].strip():
                     page_elements[i] = [("text", parts[i])]
+        if doc is not None and str(fmt).lower() == "epub":
+            try:
+                cover_img = pdf_cover_candidate(doc)
+            except Exception:
+                cover_img = None
         doc.close()
 
         # 跨页重复水印/广告/报头过滤：文字层与 OCR 两条路径统一处理
@@ -4100,10 +4461,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     t, f, s = repair_text(v)
                     fixed += f
                     suspicious += s
-                    fixed_els.append((k, t))
+                    # 一段里常含多段（PDF 一个文字块就是整页）：必须拆开，
+                    # 否则 EPUB 里整页挤成一个 <p>（首行缩进只一次）、
+                    # 章节标题混在长段里也认不出来，iPhone 图书里没有目录。
+                    for seg in t.split("\n\n"):
+                        seg = seg.strip()
+                        if seg:
+                            fixed_els.append((k, seg))
                 else:
                     fixed_els.append((k, v))
-            ret, err = write_epub_elements(fixed_els, {}, out, title or stem)
+            ret, err = write_epub_elements(fixed_els, {}, out, title or stem, cover=cover_img)
         elif html_data:
             # HTML：用原图片与标题层级生成带目录的 EPUB
             ret, err = write_epub_html(html_data, out, title or stem)
@@ -4111,12 +4478,19 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             # TXT：正则识别章节标题，生成带目录的 EPUB
             chapters = split_chapters(text)
             if len(chapters) > 1:
-                ret, err = write_epub_chapters(chapters, out, title or stem)
+                ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
                 warnings.append(f"正则识别章节 {len(chapters)} 个，已生成目录")
             else:
                 ret, err = write_epub(text, out, title or stem)
         else:
-            ret, err = write_epub(text, out, title or stem)
+            # 无插图的 PDF / Word / Kindle 等源：同样按章节拆文件，
+            # 一本书塞进一个 XHTML 在 iPhone 图书里会卡，而且没有目录跳章
+            chapters = split_chapters(text)
+            if 1 < len(chapters) <= MAX_CHAPTERS:
+                ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
+                warnings.append(f"正则识别章节 {len(chapters)} 个，已生成目录")
+            else:
+                ret, err = write_epub(text, out, title or stem)
     elif base_fmt == "pdf":
         out = out_dir / f"{safe}.pdf"
         all_els = []
@@ -4134,7 +4508,13 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     t, f, s = repair_text(v)
                     fixed += f
                     suspicious += s
-                    fixed_els.append((k, t))
+                    # 一段里常含多段（PDF 一个文字块就是整页）：必须拆开，
+                    # 否则 EPUB 里整页挤成一个 <p>（首行缩进只一次）、
+                    # 章节标题混在长段里也认不出来，iPhone 图书里没有目录。
+                    for seg in t.split("\n\n"):
+                        seg = seg.strip()
+                        if seg:
+                            fixed_els.append((k, seg))
                 else:
                     fixed_els.append((k, v))
             ret, err = write_pdf_elements(fixed_els, {}, out, title or stem, progress)
