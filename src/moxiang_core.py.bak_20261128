@@ -1,0 +1,803 @@
+# -*- coding: utf-8 -*-
+"""
+墨香电子书转换工坊 - 核心转换引擎
+功能：多格式电子书转换、文字层提取、扫描版 OCR、排版优化、缺字漏字弥补
+设计原则：全部本地处理，页面不外传，断网可用
+"""
+import os
+import re
+import sys
+import json
+import time
+import shutil
+from pathlib import Path
+from dataclasses import dataclass, asdict
+
+APP_NAME = "墨香电子书转换工坊"
+APP_VERSION = "1.0.0"
+
+# ---------------------------------------------------------------------------
+# 自适应性能调度：针对本机配置，吃满性能但不超限
+# 本机：i9-13980HX 24核32线程 / 16GB RAM / RTX 4060
+# 策略：worker 数 = min(逻辑核-2, 内存可承载数)，预留 2 核 + 2GB 给系统
+# ---------------------------------------------------------------------------
+import ctypes
+
+def detect_hardware():
+    """检测本机 CPU/内存，返回可用并行参数"""
+    try:
+        import os
+        logical = os.cpu_count() or 4
+        physical = logical // 2
+    except Exception:
+        logical, physical = 4, 2
+    try:
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong),
+                        ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        m = MEMORYSTATUSEX(); m.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        ram_gb = m.ullTotalPhys / (1024**3)
+        avail_gb = m.ullAvailPhys / (1024**3)
+    except Exception:
+        ram_gb, avail_gb = 8.0, 4.0
+    # 每个 OCR worker 约需 0.8GB 内存，预留 2GB 给系统
+    mem_workers = max(1, int((avail_gb - 2) / 0.8)) if avail_gb > 2 else 1
+    cpu_workers = max(1, logical - 2)   # 预留 2 逻辑核
+    workers = max(1, min(cpu_workers, mem_workers, 12))  # 上限 12，避免过载
+    return {"logical_cores": logical, "physical_cores": physical,
+            "ram_gb": round(ram_gb, 1), "avail_gb": round(avail_gb, 1),
+            "workers": workers}
+
+HW = detect_hardware()
+
+def hardware_text():
+    return (f"本机配置：{HW['logical_cores']} 逻辑核 / {HW['physical_cores']} 物理核，"
+            f"内存 {HW['ram_gb']} GB（可用 {HW['avail_gb']} GB），"
+            f"自适应并行数 {HW['workers']}（已预留系统资源）")
+
+# ---------------------------------------------------------------------------
+# 内置模型清单（逐项列出存储占用，透明披露）
+# ---------------------------------------------------------------------------
+MODEL_MANIFEST = [
+    {"name": "PP-OCRv6 检测 det", "size_mb": 9.5, "role": "检测页面中文字区域位置"},
+    {"name": "PP-OCRv6 识别 rec", "size_mb": 20.3, "role": "将文字区域识别为文本（最高精度）"},
+    {"name": "方向分类 cls", "size_mb": 0.6, "role": "判断文字方向，自动旋转"},
+    {"name": "版面分析（投影法）", "size_mb": 0.0, "role": "自动检测栏间隙/跨栏标题，保证阅读顺序"},
+    {"name": "识别字典", "size_mb": 0.1, "role": "字符映射字典"},
+]
+
+def model_manifest_text():
+    lines = [f"{APP_NAME} v{APP_VERSION} 内置模型与存储占用清单", "=" * 46]
+    total = 0.0
+    for m in MODEL_MANIFEST:
+        lines.append(f"  {m['name']:<24} {m['size_mb']:>6.1f} MB  {m['role']}")
+        total += m["size_mb"]
+    lines.append("-" * 46)
+    lines.append(f"  {'模型合计':<24} {total:>6.1f} MB")
+    lines.append(f"  {'程序本体与运行库':<24} {'33.0':>6} MB")
+    lines.append(f"  {'安装包(压缩后)':<24} {'约188':>6} MB")
+    lines.append("说明：全部识别在本机完成，页面不外传，断网可用。")
+    return "\n".join(lines)
+
+# ---------------------------------------------------------------------------
+# 缺字漏字弥补规则
+# ---------------------------------------------------------------------------
+# OCR 常见形近字误识别修正（保守规则：只修高置信度、低频正当字）
+OCR_CONFUSIONS = {
+    "囗": "口", "曰": "日", "氵去": "法", "丿": "撇",
+    "捌": "捌", "〇": "零",
+}
+# 断行合并：行尾若为下列字符，视为段落未结束
+CONTINUE_CHARS = set(",，、;；:：")
+# 行尾若为下列字符，视为段落结束
+END_CHARS = set("。！？!?）)】》」』”’…")
+# 疑似缺字标记（不擅自编造内容，只标记供人工核对）
+SUSPICIOUS_PATTERNS = [
+    (re.compile(r"[\u4e00-\u9fff](\s*□\s*)[\u4e00-\u9fff]"), "方框缺字"),
+    (re.compile(r"[\u4e00-\u9fff]\s{2,}[\u4e00-\u9fff]"), "异常空格"),
+]
+
+@dataclass
+class ConvertResult:
+    source: str
+    output: str
+    pages: int
+    mode: str            # text-layer / ocr / mixed
+    chars: int
+    paragraphs: int
+    repaired: int
+    suspicious: int
+    elapsed: float
+    warnings: list
+
+    def to_dict(self):
+        return asdict(self)
+
+
+# ---------------------------------------------------------------------------
+# 文本修复与排版
+# ---------------------------------------------------------------------------
+def repair_text(text: str):
+    """缺字漏字弥补 + 断行合并 + 形近字修正，返回 (修复文本, 修复数, 疑似数)"""
+    fixed = 0
+    suspicious = 0
+    for wrong, right in OCR_CONFUSIONS.items():
+        if wrong == right:
+            continue
+        n = text.count(wrong)
+        if n:
+            text = text.replace(wrong, right)
+            fixed += n
+
+    lines = [ln.strip() for ln in text.splitlines()]
+    merged = []
+    buf = ""
+    for ln in lines:
+        if not ln:
+            if buf:
+                merged.append(buf)
+                buf = ""
+            continue
+        if not buf:
+            buf = ln
+            continue
+        prev = buf[-1]
+        # 上一行以续接字符结尾，或既非句末也非标题，则合并
+        if prev in CONTINUE_CHARS or (prev not in END_CHARS and len(ln) > 0):
+            buf += ln
+        else:
+            merged.append(buf)
+            buf = ln
+    if buf:
+        merged.append(buf)
+
+    text = "\n\n".join(merged)
+
+    # 清理重复空白、行内多余空格
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+
+    for pat, _ in SUSPICIOUS_PATTERNS:
+        suspicious += len(pat.findall(text))
+
+    return text.strip(), fixed, suspicious
+
+
+def detect_columns(blocks):
+    """兼容旧接口：根据 block 横坐标分布判断分栏（新版用 layout_order_lines）"""
+    if len(blocks) < 4:
+        return sorted(blocks, key=lambda b: b[1])
+    return layout_order_lines(blocks, width=None)
+
+
+# ---------------------------------------------------------------------------
+# 版面分析：消除串栏/串版，按真实阅读顺序输出
+# ---------------------------------------------------------------------------
+def _find_column_gaps(lines, width, min_gap_ratio=0.02, valley_ratio=0.42):
+    """
+    用 X 轴覆盖投影找栏间隙，返回间隙区间列表 [(x0,x1), ...]。
+    同时支持稀疏（双栏，间隙零覆盖）和密集（三栏，间隙为局部低谷）版面：
+      - 先找低覆盖连续段（稀疏版面的间隙）
+      - 再找局部低谷（值 < 邻近窗口峰值 * valley_ratio，且宽度足够）
+    """
+    xs = [ln[2] for ln in lines] + [ln[0] for ln in lines]
+    w = width or (max(xs) - min(xs) + 1)
+    bins = 140
+    bw = max(1.0, w / bins)
+    occ = [0.0] * bins
+    for ln in lines:
+        x0, x1 = ln[0], ln[2]
+        a = max(0, int(x0 / bw))
+        b = min(bins - 1, int(x1 / bw))
+        for i in range(a, b + 1):
+            occ[i] += 1.0
+
+    gaps = []
+    # --- 策略0：行左边缘(x0)聚类 —— 多栏版面的左边缘高度一致，最可靠 ---
+    # 正文行的 x0 会在每栏起点形成密集峰值（如 100/700/1300/1900/2600）
+    x0_hist = {}
+    for ln in lines:
+        if ln[3] - ln[1] > 0:  # 有效行
+            key = int(ln[0] / (w * 0.012))  # 桶宽约1.2%页宽
+            x0_hist[key] = x0_hist.get(key, 0) + 1
+    # 找显著峰值桶（行数 >= 总量的4%）
+    peak_thr = max(2, len(lines) * 0.04)
+    peaks = sorted(k for k, v in x0_hist.items() if v >= peak_thr)
+    # 合并相邻桶
+    merged_peaks = []
+    for k in peaks:
+        if merged_peaks and k - merged_peaks[-1][-1] <= 2:
+            merged_peaks[-1].append(k)
+        else:
+            merged_peaks.append([k])
+    starts = [sum(g) / len(g) * (w * 0.012) for g in merged_peaks]
+    # 相邻栏起点间距应 > 页宽15%（排除缩进）
+    starts = [s for s in starts if s < w * 0.95]
+    filtered = []
+    for s in starts:
+        if not filtered or s - filtered[-1] > w * 0.15:
+            filtered.append(s)
+    starts = filtered
+    if len(starts) >= 2:
+        # 栏间隙 = 相邻起点中点附近的边界
+        band = w * 0.012
+        for i in range(len(starts) - 1):
+            boundary = (starts[i] + starts[i + 1]) / 2
+            gaps.append((boundary - band, boundary + band))
+        # 左边界
+        if starts[0] > w * 0.04:
+            gaps.append((0, starts[0] - band))
+        # 右边界
+        if w - starts[-1] > w * 0.08:
+            gaps.append((starts[-1] + w * 0.12, w))
+        gaps.sort()
+        return gaps
+
+    # --- 策略A：绝对低覆盖段（稀疏版面）---
+    low_thr = max(1.0, len(lines) * 0.05)
+    s = None
+    for i, v in enumerate(occ):
+        if v <= low_thr and s is None:
+            s = i
+        if v > low_thr and s is not None:
+            if (i - s) * bw >= w * min_gap_ratio:
+                gaps.append((s * bw, i * bw))
+            s = None
+    if s is not None and (bins - s) * bw >= w * min_gap_ratio:
+        gaps.append((s * bw, bins * bw))
+
+    # --- 策略B：局部低谷（密集多栏版面）---
+    peak = max(occ) if occ else 0
+    win = 6  # 左右各看6格(~130px)的峰值
+    valley_thr = peak * valley_ratio
+    s = None
+    for i in range(bins):
+        l = max(0, i - win)
+        r = min(bins, i + win + 1)
+        local_peak = max(occ[l:r]) if r > l else 0
+        is_valley = occ[i] <= valley_thr and local_peak >= peak * 0.45
+        # 排除页面边缘
+        if i * bw < w * 0.03 or i * bw > w * 0.97:
+            is_valley = False
+        if is_valley and s is None:
+            s = i
+        if not is_valley and s is not None:
+            # 放宽：局部低谷即便只有1格宽也是有效分界线（密集三栏）
+            if i > 0 and (i - s) >= 1:
+                gaps.append((s * bw, i * bw))
+            s = None
+    if s is not None and s < bins - 1:
+        gaps.append((s * bw, min(bins, s + 1) * bw))
+
+    # 合并重叠间隙，按位置排序
+    gaps.sort()
+    merged = []
+    for g in gaps:
+        if merged and g[0] <= merged[-1][1] + bw:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], g[1]))
+        else:
+            merged.append(g)
+    # 合并后宽度太小的单点间隙（密集三栏的窄低谷），单独作为分界线保留
+    # 只要它确实是局部低谷（两侧有高覆盖正文），就有效
+    final = []
+    for g in merged:
+        gw = g[1] - g[0]
+        if gw >= w * min_gap_ratio:
+            final.append(g)
+        else:
+            gi = int(((g[0] + g[1]) / 2) / bw)
+            if 0 <= gi < bins:
+                l = max(0, gi - win)
+                r = min(bins, gi + win + 1)
+                if max(occ[l:r]) >= peak * 0.45 and occ[gi] <= peak * valley_ratio:
+                    final.append(g)   # 窄但真实的分界线
+    return final
+
+
+def _line_center(ln):
+    return (ln[0] + ln[2]) / 2
+
+
+def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ratio=0.62):
+    """
+    版面分析排序：消除串栏、串版。
+    lines: 每项 (x0, y0, x1, y1, text) —— 文本行的文本框。
+    返回按阅读顺序排列的 text 列表。
+
+    策略：
+      1. 过滤页眉/页脚工具栏（居中成组、极窄、纯数字或UI词）。
+      2. X 投影找栏间隙 → 确定栏边界。
+      3. 跨栏元素（宽度 > 阈值）识别为标题/通栏图，按 Y 归入栏序列。
+      4. 每栏内按 Y 排序，同一视觉行的碎片按 X 拼接。
+      5. 从左到右依次输出各栏。
+    """
+    if not lines:
+        return []
+    if len(lines) <= 3:
+        return [ln[4] for ln in sorted(lines, key=lambda l: (l[1], l[0]))]
+
+    all_x = [ln[2] for ln in lines] + [ln[0] for ln in lines]
+    all_y = [ln[3] for ln in lines] + [ln[1] for ln in lines]
+    w = width or (max(all_x) - min(all_x) + 1)
+    h = max(all_y) - min(all_y) + 1
+    # 行高以中位数为准，避免页面高度导致的过大容差串入相邻行
+    heights = sorted(ln[3] - ln[1] for ln in lines if ln[3] > ln[1])
+    med_h = heights[len(heights) // 2] if heights else 20
+    y_tol = max(4, med_h * 0.62)
+
+    # --- 1. 过滤阅读器工具栏/页脚（页面顶部或底部的极窄居中文字组）---
+    ui_words = ("读览天下", "目录", "缩小", "放大", "双页", "搜索", "工具")
+    body = []
+    for ln in lines:
+        x0, y0, x1, y1, text = ln
+        t = text.strip()
+        is_top = y0 < h * 0.02
+        is_bottom = y0 > h * 0.965
+        tiny = (y1 - y0) < h * 0.012
+        ui_hit = any(u in t for u in ui_words) and len(t) <= 12
+        if (is_top or is_bottom) and tiny and (ui_hit or len(t) <= 6):
+            continue
+        body.append(ln)
+    if not body:
+        body = lines
+
+    # --- 2. 找栏间隙 ---
+    gaps = _find_column_gaps(body, w)
+    # 只保留页面主体范围内的间隙
+    gaps = [g for g in gaps if g[1] - g[0] >= w * 0.03]
+    if not gaps:
+        return [ln[4] for ln in sorted(body, key=lambda l: (round(l[1] / y_tol), l[0]))]
+
+    bounds = []
+    cur = 0
+    for g0, g1 in gaps:
+        mid = (g0 + g1) / 2
+        if mid > cur + w * 0.05:
+            bounds.append((cur, mid))
+        cur = g1
+    if w - cur > w * 0.05:
+        bounds.append((cur, w))
+    if len(bounds) < 2:
+        return [ln[4] for ln in sorted(body, key=lambda l: (round(l[1] / y_tol), l[0]))]
+
+    # --- 3. 分配行到栏 ---
+    columns = [[] for _ in bounds]
+    spanning = []
+    for ln in body:
+        lw = ln[2] - ln[0]
+        cx = _line_center(ln)
+        # 跨栏元素：跨越两个及以上栏边界
+        crossed = 0
+        for g0, g1 in gaps:
+            if ln[0] < g0 and ln[2] > g1:
+                crossed += 1
+        if crossed >= 1 and lw > w * full_width_ratio:
+            spanning.append(ln)
+            continue
+        # 找到所属栏
+        idx = 0
+        for i, (b0, b1) in enumerate(bounds):
+            if b0 <= cx < b1:
+                idx = i
+                break
+        else:
+            # 落在间隙里的短行，归到最近栏
+            dists = [min(abs(cx - b0), abs(cx - b1)) for b0, b1 in bounds]
+            idx = dists.index(min(dists))
+        columns[idx].append(ln)
+
+    # --- 4. 栏内按 Y 排序，同一视觉行碎片按 X 拼接，处理跨栏标题插入 ---
+    def sort_column(col):
+        col = sorted(col, key=lambda l: (l[1], l[0]))
+        out, buf, last_y = [], [], None
+        for ln in col:
+            cy = (ln[1] + ln[3]) / 2
+            if last_y is not None and abs(cy - last_y) <= y_tol:
+                buf.append(ln)
+            else:
+                if buf:
+                    buf.sort(key=lambda l: l[0])
+                    out.append({"y": last_y, "text": "".join(b[4] for b in buf)})
+                buf, last_y = [ln], cy
+        if buf:
+            buf.sort(key=lambda l: l[0])
+            out.append({"y": last_y, "text": "".join(b[4] for b in buf)})
+        return out
+
+    col_items = [sort_column(c) for c in columns]
+
+    # 跨栏标题：按 Y 插入到 "该 Y 之上最后一行" 所在的栏序列里
+    for sp in spanning:
+        sy = (sp[1] + sp[3]) / 2
+        # 找该 Y 附近正文行最多的栏
+        counts = []
+        for items in col_items:
+            counts.append(sum(1 for it in items if abs(it["y"] - sy) < h * 0.25))
+        ci = counts.index(max(counts)) if counts else 0
+        col_items[ci].append({"y": sy, "text": sp[4]})
+        col_items[ci].sort(key=lambda it: it["y"])
+
+    result = []
+    for items in col_items:
+        for it in items:
+            t = it["text"].strip()
+            if t:
+                result.append(t)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# PDF 处理
+# ---------------------------------------------------------------------------
+def pdf_has_text_layer(doc, sample=8):
+    """抽样判断 PDF 是否含文字层"""
+    total = 0
+    n = min(sample, len(doc))
+    if n == 0:
+        return False
+    for i in range(n):
+        total += len(doc[i].get_text().strip())
+    return total / n >= 50
+
+
+def extract_pdf_text_layer(doc, page, progress=None):
+    """提取文字层，按版面分栏排序（消除串栏）"""
+    blocks = page.get_text("blocks")
+    blocks = [b for b in blocks if len(b) >= 5 and isinstance(b[4], str) and b[4].strip()]
+    items = [(b[0], b[1], b[2], b[3], b[4].strip()) for b in blocks]
+    ordered = layout_order_lines(items, width=page.rect.width)
+    return "\n".join(ordered)
+
+
+def run_ocr(engine, img):
+    """统一调用 OCR 引擎，返回兼容 v3/v6 的 [(box,text,score), ...] 列表"""
+    if engine is None:
+        return []
+    out = engine(img)
+    # v6: RapidOCROutput 对象（.boxes/.txts/.scores）
+    if hasattr(out, "boxes") and hasattr(out, "txts"):
+        boxes, txts, scores = out.boxes, out.txts, out.scores
+        if boxes is None or txts is None:
+            return []
+        return list(zip(boxes, txts, scores))
+    # v3: (result, elapse) 二元组
+    if isinstance(out, tuple):
+        return out[0] or []
+    return out or []
+
+
+def _ocr_result_to_lines(result, score_threshold=0.5):
+    """把 OCR 结果（v3/v6 统一格式）转换为 (x0,y0,x1,y1,text) 行列表"""
+    lines = []
+    if result:
+        for item in result:
+            try:
+                box, text, score = item[0], item[1], float(item[2])
+                if score >= score_threshold and text.strip():
+                    x0 = min(float(p[0]) for p in box)
+                    y0 = min(float(p[1]) for p in box)
+                    x1 = max(float(p[0]) for p in box)
+                    y1 = max(float(p[1]) for p in box)
+                    lines.append((x0, y0, x1, y1, text.strip()))
+            except Exception:
+                continue
+    return lines
+
+
+def ocr_pdf_page(page, ocr_engine, dpi=200):
+    """对扫描页做本地 OCR + 版面分析（消除串栏）"""
+    pix = page.get_pixmap(dpi=dpi)
+    import numpy as np
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    if pix.n == 4:
+        img = img[:, :, :3]
+    result = run_ocr(ocr_engine, img)
+    lines = _ocr_result_to_lines(result)
+    ordered = layout_order_lines(lines, width=pix.width)
+    return "\n".join(ordered)
+
+
+# 引擎优先级：PP-OCRv6（rapidocr 3.x，本地最高精度）> PP-OCRv3（rapidocr_onnxruntime）
+V6_ENV = r"D:\墨香电子书转换工坊工作区\temp\rapidocr3env"
+
+def load_ocr_engine():
+    """加载本地 OCR 引擎：优先 PP-OCRv6，回退 PP-OCRv3。
+    返回 (engine, version) 二元组，兼容旧代码只取第一个值。
+    """
+    # 1) 尝试 PP-OCRv6（rapidocr 3.x，独立环境）
+    if os.path.isdir(V6_ENV) and V6_ENV not in sys.path:
+        sys.path.insert(0, V6_ENV)
+    try:
+        from rapidocr import RapidOCR as RapidOCR6
+        # 关键：提高检测分辨率上限。默认2000会把宽版面压缩一半，
+        # 导致相邻栏文字粘成一个框（串栏）。4000保留原始分辨率。
+        eng = RapidOCR6(params={
+            "Global.max_side_len": 4000,
+            "Global.text_score": 0.5,
+        })
+        setattr(eng, "_moxiang_version", "PP-OCRv6")
+        return eng, "PP-OCRv6"
+    except Exception as e:
+        _last_err = str(e)
+        if V6_ENV in sys.path:
+            sys.path.remove(V6_ENV)
+    # 2) 回退 PP-OCRv3
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+        eng = RapidOCR()
+        setattr(eng, "_moxiang_version", "PP-OCRv3")
+        return eng, "PP-OCRv3"
+    except Exception:
+        return None, None
+
+
+_OCR_WORKER = None   # 每个子进程内缓存一个引擎实例
+
+def _ocr_page_worker(src, page_index, dpi=200):
+    """多进程 worker：处理单页扫描 OCR（模块级函数，可被 pickle）"""
+    global _OCR_WORKER
+    if _OCR_WORKER is None:
+        loaded = load_ocr_engine()
+        _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
+        if _OCR_WORKER is None:
+            return ""
+    import fitz
+    import numpy as np
+    doc = fitz.open(src)
+    try:
+        page = doc[page_index]
+        pix = page.get_pixmap(dpi=dpi)
+        img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        if pix.n == 4:
+            img = img[:, :, :3]
+        result = run_ocr(_OCR_WORKER, img)
+        lines = _ocr_result_to_lines(result)
+        ordered = layout_order_lines(lines, width=pix.width)
+        return "\n".join(ordered)
+    finally:
+        doc.close()
+
+
+# ---------------------------------------------------------------------------
+# EPUB / TXT 处理
+# ---------------------------------------------------------------------------
+def read_epub_text(path):
+    """读取 EPUB 正文文字"""
+    try:
+        from ebooklib import epub
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return None, "缺少 ebooklib/beautifulsoup4"
+    try:
+        book = epub.read_epub(str(path))
+        parts = []
+        for item in book.get_items():
+            if item.get_type() == 9:  # DOCUMENT
+                soup = BeautifulSoup(item.get_content(), "html.parser")
+                for tag in soup(["script", "style"]):
+                    tag.decompose()
+                parts.append(soup.get_text("\n"))
+        return "\n".join(parts), None
+    except Exception as e:
+        return None, str(e)
+
+
+def read_txt(path):
+    for enc in ("utf-8", "gb18030", "utf-16"):
+        try:
+            return Path(path).read_text(encoding=enc), None
+        except Exception:
+            continue
+    return None, "无法识别文本编码"
+
+
+# ---------------------------------------------------------------------------
+# 输出
+# ---------------------------------------------------------------------------
+def write_txt(text, out_path):
+    Path(out_path).write_text(text, encoding="utf-8")
+    return out_path
+
+
+def write_epub(text, out_path, title="转换结果"):
+    """生成带中文字体声明的 EPUB，避免缺字体"""
+    try:
+        from ebooklib import epub
+    except ImportError:
+        return None, "缺少 ebooklib"
+    book = epub.EpubBook()
+    book.set_identifier("moxiang-" + str(int(time.time())))
+    book.set_title(title)
+    book.set_language("zh-CN")
+
+    css = """@charset "utf-8";
+body { font-family: "Microsoft YaHei", "SimSun", "Noto Sans CJK SC", sans-serif;
+       font-size: 1em; line-height: 1.8; }
+p { text-indent: 2em; margin: 0.4em 0; }
+"""
+    style = epub.EpubItem(uid="style", file_name="style/main.css",
+                          media_type="text/css", content=css.encode("utf-8"))
+    book.add_item(style)
+
+    paras = [p for p in text.split("\n\n") if p.strip()]
+    c1 = epub.EpubHtml(title="正文", file_name="chap01.xhtml", lang="zh-CN")
+    body = "".join(f"<p>{p.replace('&', '&amp;').replace('<', '&lt;')}</p>" for p in paras)
+    c1.content = f"<html><head><link rel='stylesheet' href='style/main.css'/></head><body>{body}</body></html>"
+    book.add_item(c1)
+    book.toc = (c1,)
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav", c1]
+    epub.write_epub(str(out_path), book)
+    return out_path, None
+
+
+def write_pdf(text, out_path):
+    """生成带嵌入中文字体的 PDF（使用系统中文字体，避免缺字）"""
+    try:
+        from reportlab.pdfgen import canvas
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+    except ImportError:
+        return None, "缺少 reportlab"
+    font = "Helvetica"
+    for fp in [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simsun.ttc",
+               r"C:\Windows\Fonts\msyhbd.ttc"]:
+        if os.path.exists(fp):
+            try:
+                pdfmetrics.registerFont(TTFont("CN", fp))
+                font = "CN"
+                break
+            except Exception:
+                continue
+    c = canvas.Canvas(str(out_path), pagesize=(595, 842))
+    c.setFont(font, 11)
+    width, height, y = 595, 842, 800
+    for para in text.split("\n\n"):
+        if not para.strip():
+            continue
+        # 简单折行：按可见宽度切分
+        line = ""
+        for ch in para:
+            test = line + ch
+            if pdfmetrics.stringWidth(test, font, 11) > width - 80:
+                if line:
+                    if y < 60:
+                        c.showPage(); c.setFont(font, 11); y = 800
+                    c.drawString(40, y, line)
+                    y -= 18
+                line = ch
+            else:
+                line = test
+        if line:
+            if y < 60:
+                c.showPage(); c.setFont(font, 11); y = 800
+            c.drawString(40, y, line)
+            y -= 18
+        y -= 6
+    c.save()
+    return out_path, None
+
+
+# ---------------------------------------------------------------------------
+# 主转换流程
+# ---------------------------------------------------------------------------
+def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None):
+    """转换单个文件，返回 ConvertResult"""
+    start = time.time()
+    src = str(src)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    warnings = []
+    pages = 0
+    mode = "unknown"
+    raw = ""
+
+    ext = Path(src).suffix.lower()
+
+    if ext in (".pdf",):
+        import fitz
+        doc = fitz.open(src)
+        pages = len(doc)
+        has_layer = pdf_has_text_layer(doc)
+        mode = "text-layer" if has_layer else "ocr"
+        if not has_layer and not ocr:
+            warnings.append("扫描版且未启用OCR，输出可能为空")
+        parts = [""] * pages
+        loaded = load_ocr_engine() if (not has_layer and ocr) else None
+        ocr_engine, ocr_version = (loaded if isinstance(loaded, tuple) else (loaded, None))
+        if not has_layer and ocr and ocr_engine is None:
+            warnings.append("本地OCR引擎不可用，请检查 rapidocr 安装")
+        elif ocr_version:
+            warnings.append(f"OCR引擎：{ocr_version}")
+            if progress:
+                progress(f"使用本地引擎 {ocr_version}", 0.01)
+
+        if has_layer:
+            # 文字层：极快，直接顺序提取（避免多进程开销）
+            for i in range(pages):
+                parts[i] = extract_pdf_text_layer(doc, doc[i])
+                if progress and i % 5 == 0:
+                    progress(f"提取文字层 第 {i+1}/{pages} 页", (i+1)/pages)
+        elif ocr_engine:
+            # 扫描版：多进程并行 OCR，吃满多核但留系统余量
+            from concurrent.futures import ProcessPoolExecutor, as_completed
+            n = min(HW["workers"], max(1, pages))
+            if progress:
+                progress(f"扫描版并行OCR：{n} 个进程处理 {pages} 页", 0.02)
+            try:
+                with ProcessPoolExecutor(max_workers=n) as ex:
+                    futs = {ex.submit(_ocr_page_worker, src, i, dpi): i for i in range(pages)}
+                    done = 0
+                    for fut in as_completed(futs):
+                        i = futs[fut]
+                        try:
+                            parts[i] = fut.result()
+                        except Exception as e:
+                            warnings.append(f"第{i+1}页OCR失败: {e}")
+                        done += 1
+                        if progress:
+                            progress(f"并行OCR 第 {done}/{pages} 页（{n} 进程）", done/pages)
+            except Exception as e:
+                # 多进程不可用时回退单进程
+                warnings.append(f"并行失败，回退单进程：{e}")
+                for i in range(pages):
+                    parts[i] = ocr_pdf_page(doc[i], ocr_engine, dpi)
+                    if progress:
+                        progress(f"OCR 第 {i+1}/{pages} 页", (i+1)/pages)
+        raw = "\n".join(parts)
+        doc.close()
+    elif ext in (".epub",):
+        raw, err = read_epub_text(src)
+        if err:
+            warnings.append(err)
+        mode = "text-layer"
+    elif ext in (".txt",):
+        raw, err = read_txt(src)
+        if err:
+            warnings.append(err)
+        mode = "text-layer"
+    else:
+        return ConvertResult(src, "", 0, "unsupported", 0, 0, 0, 0,
+                             time.time()-start, [f"暂不支持格式: {ext}"])
+
+    raw = raw or ""
+    text, fixed, suspicious = repair_text(raw)
+    if suspicious:
+        warnings.append(f"发现 {suspicious} 处疑似缺字，已用□标记供核对")
+
+    stem = Path(src).stem
+    safe = re.sub(r'[\\/:*?"<>|]', "_", stem)
+    if fmt == "txt":
+        out = out_dir / f"{safe}.txt"
+        ret, err = write_txt(text, out), None
+    elif fmt == "epub":
+        out = out_dir / f"{safe}.epub"
+        ret, err = write_epub(text, out, title or stem)
+    elif fmt == "pdf":
+        out = out_dir / f"{safe}.pdf"
+        ret, err = write_pdf(text, out)
+    else:
+        return ConvertResult(src, "", pages, mode, len(text), 0, fixed, suspicious,
+                             time.time()-start, [f"不支持输出格式: {fmt}"])
+    if err:
+        warnings.append(err)
+
+    return ConvertResult(
+        source=src, output=str(ret) if ret else "", pages=pages, mode=mode,
+        chars=len(text), paragraphs=len([p for p in text.split("\n\n") if p.strip()]),
+        repaired=fixed, suspicious=suspicious, elapsed=round(time.time()-start, 2),
+        warnings=warnings,
+    )
+
+
+if __name__ == "__main__":
+    print(model_manifest_text())

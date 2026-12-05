@@ -7,24 +7,32 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.4",
+        "version": "1.4.5",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.4.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.4/ebook-reader-setup-v1.4.4-x64.exe",
-        "size": 454501953,
-        "sha256": "553683669a7dc454c632e38d9a9dac85a76fd0b011ccd9f396bd64b5563249c5",
+        "file": "电子书阅读器_安装包_v1.4.5.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.5/ebook-reader-setup-v1.4.5-x64.exe",
+        "size": 454757986,
+        "sha256": "e91437d4d6c98a349648b150ae3a1c6308e3f15aeac00bde836b080dd7542a8e",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.4",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.5",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.4.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.4/ebook-reader-patch-v1.4.4.zip",
-          "size": 413291,
-          "sha256": "e5020e1cebefb6ccd1c50f37cac01b780e43e9b1c4d4bf76138225e584e7f187",
+          "file": "电子书阅读器_补丁包_v1.4.5.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.5/ebook-reader-patch-v1.4.5.zip",
+          "size": 413286,
+          "sha256": "637b3b0b81d3255bb09125c9edd1e61a23602b3ea8ce4680e830e91d6a276b32",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.5",
+          "date": "2026-12-05",
+          "notes": [
+            "只补正帮助文档：文档开头的版本号此前停在 1.4.1，与程序实际版本不一致，现已改为随版本同步，更新日志也补齐到当前版本。",
+            "程序功能与 1.4.4 完全相同；已装 1.4.4 的用户不必为此更新，继续用 1.4.4 也不会缺任何功能。"
+          ]
+        },
         {
           "version": "1.4.4",
           "date": "2026-12-05",
@@ -339,24 +347,32 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.20",
+        "version": "2.0.21",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.20.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.20/ebook-converter-setup-v2.0.20-x64.exe",
-        "size": 448715441,
-        "sha256": "904f5b8672a89263d1a936424339efb281321d54e094cbc647600fb2c36bd45a",
+        "file": "墨香电子书转换工坊_安装包_v2.0.21.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.21/ebook-converter-setup-v2.0.21-x64.exe",
+        "size": 448971498,
+        "sha256": "46433862113c7ada9fb9c5ef5b2a02a1eaf289e17a1e729d7dcdc31a9cc2b9a9",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.20",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.21",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.20.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.20/ebook-converter-patch-v2.0.20.zip",
-          "size": 413318,
-          "sha256": "9bfe3e751974355c96c85afb5626efeba36df5bd685f1cace7d60a2f9a41334b",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.21.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.21/ebook-converter-patch-v2.0.21.zip",
+          "size": 413312,
+          "sha256": "7a168c27112fabc54460d5671682829dc35beca2f468259755d16cf1b94d9a56",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.21",
+          "date": "2026-12-05",
+          "notes": [
+            "只补正帮助文档：文档开头的版本号此前停在 2.0.14，与程序实际版本不一致，现已改为随版本同步，更新日志也补齐到当前版本。",
+            "程序功能与 2.0.20 完全相同；已装 2.0.20 的用户不必为此更新，继续用 2.0.20 也不会缺任何功能。"
+          ]
+        },
         {
           "version": "2.0.20",
           "date": "2026-12-05",

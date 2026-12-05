@@ -1,0 +1,941 @@
+# -*- coding: utf-8 -*-
+"""电子书阅读器 - 原生对话框：选项卡设置、书签列表、书库。
+
+全部使用 Win32 原生控件（SysTabControl32 / ListBox / Button / Edit / Static），
+由 IsDialogMessageW 处理 Tab 轮转与默认按钮，MSAA/UIA 无障碍树天然可读，
+任何读屏软件都能逐项朗读。设置页用真正的「选项卡」形式切换。
+"""
+import os
+import sys
+import ctypes
+from ctypes import wintypes
+from pathlib import Path
+
+import win32gui
+import win32con
+import win32api
+
+import moxiang_reader_data as data
+
+u32 = ctypes.windll.user32
+u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                             wintypes.WPARAM, wintypes.LPARAM]
+u32.SendMessageW.restype = ctypes.c_ssize_t
+
+# 列表连选/全选/删除后主动通知读屏，否则用户只能听到状态栏的条数，
+# 不知道具体选中了哪些条目。
+_notify = u32.NotifyWinEvent
+_notify.argtypes = [wintypes.DWORD, wintypes.HWND, ctypes.c_long, ctypes.c_long]
+EVENT_OBJECT_SELECTION = 0x8006   # 0x8004 是 EVENT_OBJECT_REORDER
+EVENT_OBJECT_FOCUS = 0x8005
+OBJID_CLIENT = 0xFFFFFFFC
+
+
+def notify_a11y(hwnd, event=EVENT_OBJECT_SELECTION, child=0):
+    try:
+        _notify(event, hwnd, OBJID_CLIENT, child)
+    except Exception:
+        pass
+
+WM_NOTIFY = 0x004E
+WM_APP_QUIT = 0x8001
+TCM_INSERTITEMW = 0x133E
+TCM_GETCURSEL = 0x130B
+TCM_SETCURSEL = 0x130C
+TCIF_TEXT = 0x0001
+TCN_SELCHANGE = -551
+LBN_DBLCLK = 2
+LBN_SELCHANGE = 1
+LB_SETTOPINDEX = 0x0197
+BM_GETCHECK = 0x00F0
+BM_SETCHECK = 0x00F1
+LB_ADDSTRING = 0x0180
+LB_GETCURSEL = 0x0188
+LB_GETTEXT = 0x0189
+LB_GETTEXTLEN = 0x018A
+LB_DELETESTRING = 0x0182
+LB_GETCOUNT = 0x018B
+LB_SETCURSEL = 0x0186
+LB_SETSEL = 0x0185
+LB_GETSEL = 0x0187
+LB_GETSELCOUNT = 0x0190
+LB_GETSELITEMS = 0x0191
+WM_CONTEXTMENU = 0x007B
+WM_KEYDOWN = 0x0100
+WM_SYSKEYDOWN = 0x0104
+MF_STRING = 0x00000000
+MF_GRAYED = 0x00000001
+MF_SEPARATOR = 0x00000800
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+
+
+class TCITEMW(ctypes.Structure):
+    _fields_ = [("mask", wintypes.UINT),
+                ("dwState", wintypes.DWORD),
+                ("dwStateMask", wintypes.DWORD),
+                ("pszText", wintypes.LPWSTR),
+                ("cchTextMax", ctypes.c_int),
+                ("iImage", ctypes.c_int),
+                ("lParam", wintypes.LPARAM)]
+
+
+class NMHDR(ctypes.Structure):
+    _fields_ = [("hwndFrom", wintypes.HWND),
+                ("idFrom", ctypes.c_size_t),
+                ("code", ctypes.c_uint)]
+
+
+class MSGSTRUCT(ctypes.Structure):
+    # Windows x64 的 MSG 共 48 字节，末尾 lPrivate 不能漏
+    _fields_ = [("hwnd", wintypes.HWND), ("message", wintypes.UINT),
+                ("wParam", wintypes.WPARAM), ("lParam", wintypes.LPARAM),
+                ("time", wintypes.DWORD), ("pt", wintypes.POINT),
+                ("lPrivate", wintypes.DWORD)]
+
+
+_DLG_BY_HWND = {}
+_CLASS_REGISTERED = []
+
+
+def _dlg_wndproc(hwnd, msg, wparam, lparam):
+    obj = _DLG_BY_HWND.get(hwnd)
+    if obj is not None:
+        try:
+            return obj.on_msg(hwnd, msg, wparam, lparam)
+        except Exception:
+            import traceback
+            try:
+                with open(r"D:\墨香电子书转换工坊工作区\output\_reader_crash.log",
+                          "a", encoding="utf-8") as f:
+                    f.write("[dlg] " + traceback.format_exc() + "\n")
+            except Exception:
+                pass
+    return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+
+def _register_class():
+    if _CLASS_REGISTERED:
+        return
+    wc = win32gui.WNDCLASS()
+    wc.lpfnWndProc = _dlg_wndproc
+    wc.hInstance = win32gui.GetModuleHandle(None)
+    wc.lpszClassName = "EbookReaderDialog"
+    wc.hbrBackground = win32con.COLOR_BTNFACE + 1
+    wc.hCursor = win32gui.LoadCursor(0, win32con.IDC_ARROW)
+    wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
+    try:
+        win32gui.RegisterClass(wc)
+    except win32gui.error:
+        pass
+    _CLASS_REGISTERED.append(True)
+
+
+class ModalDialog:
+    """模态对话框基类：禁用父窗口 + 本线程消息循环 + PostThreadMessage 退出。"""
+
+    W = 640
+    H = 500
+
+    def __init__(self, app, title):
+        _register_class()
+        self.app = app
+        self.title = title
+        self.done = False
+        self.hwnds = {}
+        self.pages = []
+        self._tab_text_bufs = []
+        self._tab = None
+        self._cur_page = -1
+
+        left, top, right, bottom = win32gui.GetWindowRect(app.hwnd)
+        px, py = (left + right) // 2, (top + bottom) // 2
+        ex = win32con.WS_EX_DLGMODALFRAME | win32con.WS_EX_CONTROLPARENT
+        style = (win32con.WS_POPUP | win32con.WS_CAPTION |
+                 win32con.WS_SYSMENU | win32con.WS_VISIBLE)
+        self.hwnd = win32gui.CreateWindowEx(
+            ex, "EbookReaderDialog", title, style,
+            px - self.W // 2, py - self.H // 2, self.W, self.H,
+            app.hwnd, 0, win32gui.GetModuleHandle(None), None)
+        _DLG_BY_HWND[self.hwnd] = self
+
+    # ---------- 控件辅助 ----------
+    def ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0, tabstop=True):
+        base = win32con.WS_CHILD | win32con.WS_VISIBLE
+        if tabstop and cls != "Static":
+            base |= win32con.WS_TABSTOP
+        hwnd = win32gui.CreateWindowEx(
+            ex, cls, text, base | style, x, y, w, h, self.hwnd, cid,
+            win32gui.GetModuleHandle(None), None)
+        self.hwnds[cid] = hwnd
+        try:
+            win32gui.SendMessage(hwnd, win32con.WM_SETFONT, int(self.app.f_base), 1)
+        except Exception:
+            pass
+        # 标准自动化属性：名称、帮助文本由系统动态注解提供
+        try:
+            import moxiang_a11y as a11y
+            nm, hp = a11y.auto_props(cls, text, style)
+            a11y.annotate(hwnd, name=nm, help_text=hp)
+        except Exception:
+            pass
+        return hwnd
+
+    def label(self, text, x, y, w, h=22, cid=None):
+        return self.ctl("Static", text, x, y, w, h, cid or _auto_id(),
+                        win32con.SS_LEFT, tabstop=False)
+
+    def checkbox(self, text, x, y, w, cid, checked=False):
+        h = self.ctl("Button", text, x, y, w, 24, cid, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(h, BM_SETCHECK, 1 if checked else 0, 0)
+        return h
+
+    def is_checked(self, cid):
+        return win32gui.SendMessage(self.hwnds[cid], BM_GETCHECK, 0, 0) == 1
+
+    def edit(self, text, x, y, w, cid, number=False):
+        st = win32con.ES_AUTOHSCROLL | (win32con.ES_NUMBER if number else 0)
+        return self.ctl("Edit", str(text), x, y, w, 26, cid, st,
+                        win32con.WS_EX_CLIENTEDGE)
+
+    def button(self, text, x, y, w, cid, default=False):
+        st = win32con.BS_DEFPUSHBUTTON if default else win32con.BS_PUSHBUTTON
+        return self.ctl("Button", text, x, y, w, 32, cid, st)
+
+    def edit_text(self, cid):
+        h = self.hwnds[cid]
+        n = win32gui.SendMessage(h, win32con.WM_GETTEXTLENGTH, 0, 0)
+        b = ctypes.create_unicode_buffer(n + 2)
+        u32.SendMessageW(h, win32con.WM_GETTEXT, n + 2, ctypes.cast(b, ctypes.c_void_p))
+        return b.value
+
+    def set_text(self, cid, text):
+        win32gui.SendMessage(self.hwnds[cid], win32con.WM_SETTEXT, 0, str(text))
+
+    # ---------- 选项卡 ----------
+    def create_tabs(self, names, x=12, y=12, w=600, h=336):
+        self._tab = self.ctl("SysTabControl32", "", x, y, w, h, 900, 0,
+                             tabstop=True)
+        for i, name in enumerate(names):
+            buf = ctypes.create_unicode_buffer(name)
+            self._tab_text_bufs.append(buf)   # 防止 GC，pszText 必须持久
+            item = TCITEMW()
+            item.mask = TCIF_TEXT
+            item.pszText = ctypes.cast(buf, wintypes.LPWSTR)
+            item.cchTextMax = len(name) + 1
+            u32.SendMessageW(self._tab, TCM_INSERTITEMW, i,
+                             ctypes.cast(ctypes.pointer(item), ctypes.c_void_p).value)
+        self.pages = [[] for _ in names]
+        self.show_page(0)
+
+    def page_ctl(self, page, *args, **kw):
+        """在指定选项卡页创建控件，创建后立即按当前页隐藏。"""
+        h = self.ctl(*args, **kw)
+        self.pages[page].append(h)
+        if page != self._cur_page:
+            win32gui.ShowWindow(h, win32con.SW_HIDE)
+        return h
+
+    def show_page(self, idx):
+        if idx == self._cur_page or idx >= len(self.pages):
+            return
+        self._cur_page = idx
+        for i, handles in enumerate(self.pages):
+            for h in handles:
+                win32gui.ShowWindow(h, win32con.SW_SHOW if i == idx else win32con.SW_HIDE)
+        if self._tab:
+            u32.SendMessageW(self._tab, TCM_SETCURSEL, idx, 0)
+
+    # ---------- 消息 ----------
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == win32con.WM_COMMAND:
+            cid = win32api.LOWORD(wparam)
+            code = win32api.HIWORD(wparam)
+            self.on_command(cid, code, lparam)
+            return 0
+        if msg == WM_NOTIFY:
+            try:
+                nh = ctypes.cast(lparam, ctypes.POINTER(NMHDR)).contents
+                if int(nh.code) == (TCN_SELCHANGE & 0xFFFFFFFF):
+                    cur = u32.SendMessageW(self._tab, TCM_GETCURSEL, 0, 0)
+                    self.show_page(cur)
+                    return 0
+            except Exception:
+                pass
+        if msg == win32con.WM_CLOSE:
+            self.close(False)
+            return 0
+        if msg == win32con.WM_KEYDOWN and wparam == win32con.VK_ESCAPE:
+            self.close(False)
+            return 0
+        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+    def on_command(self, cid, code, lparam):
+        pass
+
+    def on_key(self, hwnd, vk):
+        """对话框专用快捷键钩子；返回 True 表示消息已处理。"""
+        return False
+
+    def on_context_menu(self, hwnd, lparam):
+        """上下文菜单钩子；返回 True 表示消息已处理。"""
+        return False
+
+    def close(self, ok=True):
+        if self.done:
+            return
+        self.done = True
+        try:
+            win32gui.DestroyWindow(self.hwnd)
+        except Exception:
+            pass
+        _DLG_BY_HWND.pop(self.hwnd, None)
+        try:
+            u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
+                                   WM_APP_QUIT, 0, 0)
+        except Exception:
+            pass
+
+    def run(self):
+        """模态循环：父窗口禁用，自身用 IsDialogMessageW 保证键盘可达。"""
+        parent = self.app.hwnd
+        win32gui.EnableWindow(parent, False)
+        try:
+            win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
+            first = self._first_focus()
+            if first:
+                win32gui.SetFocus(first)
+            u = ctypes.windll.user32
+            u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
+                                      wintypes.UINT, wintypes.UINT]
+            u.GetMessageW.restype = wintypes.BOOL
+            u.IsDialogMessageW.argtypes = [wintypes.HWND, ctypes.c_void_p]
+            u.IsDialogMessageW.restype = wintypes.BOOL
+            msg = MSGSTRUCT()
+            while not self.done:
+                r = u.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if r in (0, -1):
+                    break
+                if msg.message == WM_APP_QUIT:
+                    break
+                # 快捷键与上下文菜单必须在 IsDialogMessage 之前拦截：
+                # 方向键、F10 会被对话框管理器当作导航/菜单键消费掉。
+                if (msg.message in (WM_KEYDOWN, WM_SYSKEYDOWN)
+                        and self.on_key(msg.hwnd, msg.wParam)):
+                    continue
+                if (msg.message == WM_CONTEXTMENU
+                        and self.on_context_menu(msg.hwnd, msg.lParam)):
+                    continue
+                if not u.IsDialogMessageW(self.hwnd, ctypes.byref(msg)):
+                    u.TranslateMessage(ctypes.byref(msg))
+                    u.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            win32gui.EnableWindow(parent, True)
+            # 只把键盘焦点交回正文区，不用 SetForegroundWindow：
+            # 后者经 Shell 激活窗口并涉及 COM，曾触发 0x8001010d。
+            # 尊重「打开后焦点进入正文」设置：用户关掉该项时不要把焦点
+            # 强行拽回正文，保持回到主窗口即可。
+            try:
+                rich = self.app.hwnds.get(200)
+                focus_body = getattr(self.app, "settings", {}).get("focus_body", True)
+                target = (rich if focus_body else None) or parent
+                u32.SetFocus(target)
+                notify_a11y(target, EVENT_OBJECT_FOCUS)
+            except Exception:
+                pass
+        return self.done
+
+    def _first_focus(self):
+        return None
+
+
+_AUTO_ID = [8000]
+
+
+def _auto_id():
+    _AUTO_ID[0] += 1
+    return _AUTO_ID[0]
+
+
+# ==================== 设置（选项卡） ====================
+class SettingsDialog(ModalDialog):
+    W, H = 640, 500
+
+    CID_FONT = 1101
+    CID_FOCUS_BODY = 1102
+    CID_REMEMBER = 1103
+    CID_MAX_RECENT = 1104
+    CID_RESTORE_POS = 1105
+    CID_STREAM = 1201
+    CID_REPAIR = 1202
+    CID_OCR_LIMIT = 1203
+    CID_LIB_OPEN = 1301
+    CID_LIB_CLEAR = 1302
+    CID_LIB_INFO = 1303
+    CID_CACHE_CLEAR = 1304
+    CID_CACHE_INFO = 1305
+    CID_ASSOC_REG = 1401
+    CID_ASSOC_UNREG = 1402
+    CID_ASSOC_INFO = 1403
+    CID_OK, CID_CANCEL, CID_APPLY = 1, 2, 3
+
+    def __init__(self, app):
+        super().__init__(app, data.APP_NAME + " - 设置")
+        self.s = data.load_settings()
+        self.result_message = ""
+        self._build()
+
+    def _build(self):
+        self.create_tabs(["常规", "阅读", "书库", "文件关联"])
+        X, W = 26, 566
+
+        # --- 常规 ---
+        self.page_ctl(0, "Static", "默认正文字号（磅）：", X, 56, 180, 22,
+                      _auto_id(), win32con.SS_LEFT, tabstop=False)
+        self.page_ctl(0, "Edit", str(self.s["font_size"] // 2), X + 186, 52, 70, 26,
+                      self.CID_FONT, win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
+                      win32con.WS_EX_CLIENTEDGE)
+        self.page_ctl(0, "Static", "可填 6 - 24，默认 12 磅。也可用工具栏「字号 +/-」临时调整。",
+                      X + 264, 56, 300, 22, _auto_id(), tabstop=False)
+        self.page_ctl(0, "Button", "打开电子书后，焦点自动进入正文（可直接用方向键阅读）",
+                      X, 92, W, 24, self.CID_FOCUS_BODY, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_FOCUS_BODY], BM_SETCHECK,
+                             1 if self.s.get("focus_body") else 0, 0)
+        self.page_ctl(0, "Button", "记住最近打开的书（书库）",
+                      X, 124, W, 24, self.CID_REMEMBER, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_REMEMBER], BM_SETCHECK,
+                             1 if self.s.get("remember_recent") else 0, 0)
+        self.page_ctl(0, "Button", "打开时恢复到上次阅读位置",
+                      X, 156, W, 24, self.CID_RESTORE_POS, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_RESTORE_POS], BM_SETCHECK,
+                             1 if self.s.get("restore_position") else 0, 0)
+        self.page_ctl(0, "Static", "最近记录条数：", X, 194, 110, 22,
+                      _auto_id(), tabstop=False)
+        self.page_ctl(0, "Edit", str(self.s.get("max_recent", 12)), X + 118, 190, 60, 26,
+                      self.CID_MAX_RECENT, win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
+                      win32con.WS_EX_CLIENTEDGE)
+        self.page_ctl(0, "Static", "按 Alt 键激活菜单栏：文件、视图、书签、书库、设置、帮助。",
+                      X, 232, W, 22, _auto_id(), tabstop=False)
+        self.page_ctl(0, "Static", "按 F10 也可直接跳到菜单栏，Esc 关闭菜单。",
+                      X, 258, W, 22, _auto_id(), tabstop=False)
+
+        # --- 阅读 ---
+        self.page_ctl(1, "Button", "扫描版 PDF 边识别边读（识别过程中即可开始朗读）",
+                      X, 56, W, 24, self.CID_STREAM, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_STREAM], BM_SETCHECK,
+                             1 if self.s.get("stream_preview") else 0, 0)
+        notes = [
+            "正文使用 Windows 原生 RichEdit 控件，完全依赖系统 MSAA / UIA 无障碍，",
+            "兼容 NVDA、争渡、讲述人、JAWS 等任何读屏软件，程序本身不做内置朗读。",
+            "",
+            "光标可自由移动：方向键、Home / End、PageUp / PageDown、",
+            "Ctrl+Home 到开头、Ctrl+End 到结尾、Ctrl+A 全选、Ctrl+C 复制。",
+            "图片以 RTF 内联方式保留在原文位置，图文顺序与排版不变。",
+            "Tab 在工具栏与正文间轮转；Alt 或 F10 进入菜单栏；Esc 退出菜单。",
+        ]
+        for i, line in enumerate(notes):
+            self.page_ctl(1, "Static", line, X, 96 + i * 27, W, 22,
+                          _auto_id(), tabstop=False)
+        # 老式 PDF 乱码文字层修复（必须走 page_ctl 登记进「阅读」页，
+        # 否则切换选项卡时不会隐藏，会残影压在其它页的控件上）
+        self.page_ctl(1, "Button",
+                      "自动修复老式 PDF 的乱码文字层（用 OCR 从页面图像重新识别）",
+                      X, 286, W, 24, self.CID_REPAIR, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_REPAIR], BM_SETCHECK,
+                             1 if self.s.get("repair_garbled", True) else 0, 0)
+        self.page_ctl(1, "Static", "整本识别页数上限（0 = 不限）：",
+                      X, 316, 190, 22, _auto_id(), tabstop=False)
+        self.page_ctl(1, "Edit", str(self.s.get("ocr_page_limit", 0)),
+                      X + 196, 312, 60, 26, self.CID_OCR_LIMIT,
+                      win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
+                      win32con.WS_EX_CLIENTEDGE)
+        self.page_ctl(1, "Static", "老期刊合订本上千页时，可设为 100 先看前几期。",
+                      X + 264, 316, 300, 22, _auto_id(), tabstop=False)
+
+        # --- 书库 ---
+        self.page_ctl(2, "Static", "书库数据文件夹：", X, 56, W, 22,
+                      _auto_id(), tabstop=False)
+        self.page_ctl(2, "Static", str(data.DATA_DIR), X, 80, W, 22,
+                      _auto_id(), tabstop=False)
+        self.page_ctl(2, "Static", "", X, 112, W, 46, self.CID_LIB_INFO,
+                      tabstop=False)
+        self.page_ctl(2, "Button", "打开书库文件夹", X, 168, 160, 32,
+                      self.CID_LIB_OPEN, win32con.BS_PUSHBUTTON)
+        self.page_ctl(2, "Button", "清空最近打开", X + 176, 168, 160, 32,
+                      self.CID_LIB_CLEAR, win32con.BS_PUSHBUTTON)
+        # OCR 识别缓存（断点续读）管理
+        self.page_ctl(2, "Static", "", X, 216, W, 40, self.CID_CACHE_INFO,
+                      tabstop=False)
+        self.page_ctl(2, "Button", "清除识别缓存", X, 262, 160, 32,
+                      self.CID_CACHE_CLEAR, win32con.BS_PUSHBUTTON)
+        self.page_ctl(2, "Static",
+                      "缓存保存已识别的页面文字，未完成识别的书再次打开时自动续读。",
+                      X, 300, W, 22, _auto_id(), tabstop=False)
+        self.page_ctl(2, "Static",
+                      "存在未完成识别书籍时不建议清除；清除后需重新识别并占用系统资源。",
+                      X, 322, W, 22, _auto_id(), tabstop=False)
+        self._refresh_lib_info()
+        self._refresh_cache_info()
+
+        # --- 文件关联 ---
+        self.page_ctl(3, "Static",
+                      "把「电子书阅读器」注册到 Windows 的「打开方式」列表。",
+                      X, 56, W, 22, _auto_id(), tabstop=False)
+        self.page_ctl(3, "Static", "", X, 86, W, 46, self.CID_ASSOC_INFO,
+                      tabstop=False)
+        self.page_ctl(3, "Button", "注册为打开方式", X, 142, 160, 32,
+                      self.CID_ASSOC_REG, win32con.BS_PUSHBUTTON)
+        self.page_ctl(3, "Button", "取消注册", X + 176, 142, 160, 32,
+                      self.CID_ASSOC_UNREG, win32con.BS_PUSHBUTTON)
+        t = [
+            "支持 %d 种格式：EPUB / MOBI / AZW3 / FB2 / DJVU / PDF / TXT / DOCX 等。" % len(data.ASSOC_EXTS),
+            "只写入当前用户注册表（HKCU），不需要管理员权限，也不抢系统默认程序。",
+            "注册后：右键电子书 → 打开方式 → 选择「电子书阅读器」。",
+        ]
+        for i, line in enumerate(t):
+            self.page_ctl(3, "Static", line, X, 194 + i * 27, W, 22,
+                          _auto_id(), tabstop=False)
+        self._refresh_assoc_info()
+
+        # --- 底部按钮（始终可见）---
+        self.button("确定", 356, 404, 84, self.CID_OK, default=True)
+        self.button("取消", 448, 404, 84, self.CID_CANCEL)
+        self.button("应用", 540, 404, 84, self.CID_APPLY)
+
+    def _first_focus(self):
+        return self._tab
+
+    def _refresh_lib_info(self):
+        d = data.load_library()
+        self.set_text(self.CID_LIB_INFO,
+                      "最近打开 %d 本，收藏 %d 本。可在「书库」菜单中打开或管理。"
+                      % (len(d["recent"]), len(d["favorites"])))
+
+    def _refresh_cache_info(self):
+        st = data.ocr_cache_stats()
+        if not st["books"]:
+            txt = "OCR 识别缓存：暂无。识别扫描版书籍后自动保存。"
+        else:
+            txt = "OCR 识别缓存：%d 本，约 %.1f MB" % (st["books"], st["mb"])
+            if st["pending"]:
+                txt += "，其中 %d 本尚未识别完成。" % st["pending"]
+            else:
+                txt += "，全部已识别完成。"
+        self.set_text(self.CID_CACHE_INFO, txt)
+
+    def _refresh_assoc_info(self):
+        ok = data.assoc_status()
+        self.set_text(self.CID_ASSOC_INFO,
+                      "当前状态：%s" % ("已注册" if ok else "尚未注册"))
+
+    def collect(self):
+        try:
+            pt = max(6, min(24, int(self.edit_text(self.CID_FONT) or 12)))
+        except Exception:
+            pt = 12
+        try:
+            mr = max(1, min(50, int(self.edit_text(self.CID_MAX_RECENT) or 12)))
+        except Exception:
+            mr = 12
+        try:
+            lim = max(0, min(5000, int(self.edit_text(self.CID_OCR_LIMIT) or 0)))
+        except Exception:
+            lim = 0
+        return {
+            "font_size": pt * 2,
+            "focus_body": self.is_checked(self.CID_FOCUS_BODY),
+            "remember_recent": self.is_checked(self.CID_REMEMBER),
+            "restore_position": self.is_checked(self.CID_RESTORE_POS),
+            "stream_preview": self.is_checked(self.CID_STREAM),
+            "repair_garbled": self.is_checked(self.CID_REPAIR),
+            "ocr_page_limit": lim,
+            "max_recent": mr,
+        }
+
+    def apply(self):
+        new_size = self.collect()["font_size"]
+        self.s = self.collect()
+        data.save_settings(self.s)
+        self.app.settings = self.s
+        # 把当前文档按新默认字号重排（相对增量，保留标题/正文的字号差）
+        delta = new_size - self.app.font_size
+        if delta and hasattr(self.app, "_last_rtf"):
+            self.app.change_font(delta)
+        self.app.font_size = new_size
+        if not self.result_message:
+            self.result_message = "设置已保存：默认字号 %d 磅。" % (new_size // 2)
+        return True
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OK:
+            self.apply()
+            self.close(True)
+        elif cid == self.CID_CANCEL:
+            self.close(False)
+        elif cid == self.CID_APPLY:
+            self.apply()
+        elif cid == self.CID_LIB_OPEN:
+            try:
+                data.DATA_DIR.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(data.DATA_DIR))
+            except Exception as e:
+                self.app._status("打开书库文件夹失败：" + str(e))
+        elif cid == self.CID_LIB_CLEAR:
+            data.clear_recent()
+            self._refresh_lib_info()
+            self.app._refresh_menus()
+            self.app._status("已清空最近打开的书。")
+        elif cid == self.CID_CACHE_CLEAR:
+            st = data.ocr_cache_stats()
+            if not st["books"]:
+                self.app._status("当前没有 OCR 识别缓存。")
+                return
+            if getattr(self.app, "loading", False):
+                win32gui.MessageBox(
+                    self.hwnd,
+                    "当前正在识别书籍。请先停止后台识别（「视图」菜单或 Ctrl+Q），"
+                    "再清除缓存。",
+                    "清除识别缓存",
+                    win32con.MB_OK | win32con.MB_ICONWARNING)
+                return
+            pend = "（其中 %d 本尚未完成识别）" % st["pending"] if st["pending"] else ""
+            msg = ("将删除全部 OCR 识别缓存：%d 本，约 %.1f MB%s。\n\n"
+                   "若书架中仍存在尚未完成识别的扫描版或图片型书籍，不建议清除："
+                   "清除后再次打开这些书籍时，需重新执行识别流程，"
+                   "并占用系统资源。\n\n是否继续？"
+                   % (st["books"], st["mb"], pend))
+            if win32gui.MessageBox(self.hwnd, msg, "清除识别缓存",
+                                   win32con.MB_OKCANCEL | win32con.MB_ICONWARNING
+                                   | win32con.MB_DEFBUTTON2) == win32con.IDOK:
+                data.ocr_cache_clear()
+                self._refresh_cache_info()
+                self.result_message = ("已清除 OCR 识别缓存：%d 本，约 %.1f MB。"
+                                       % (st["books"], st["mb"]))
+        elif cid == self.CID_ASSOC_REG:
+            ok, msg = data.register_assoc()
+            self._refresh_assoc_info()
+            self.app._status(msg)
+        elif cid == self.CID_ASSOC_UNREG:
+            ok, msg = data.unregister_assoc()
+            self._refresh_assoc_info()
+            self.app._status(msg)
+
+
+# ==================== 列表对话框（书签 / 书库） ====================
+class ListDialog(ModalDialog):
+    W, H = 700, 470
+    CID_LIST = 2001
+    CID_OPEN, CID_DEL, CID_CLOSE = 1, 2002, 2
+    # Shift+F10 / 右键菜单命令
+    CID_MENU_OPEN, CID_MENU_DEL, CID_MENU_ALL = 3001, 3002, 3003
+    CID_MENU_COPY, CID_MENU_CLOSE = 3004, 3005
+
+    def __init__(self, app, title, items, kind):
+        super().__init__(app, title)
+        self.items = list(items)      # (path, pos, label, time)
+        self.kind = kind              # "bookmark" | "library" | "favorite"
+        self._sel_anchor = 0          # Shift+方向键连选的锚点
+        self._build()
+
+    def _build(self):
+        self.ctl("Static",
+                 "列表（上下方向键选择，Shift+方向键连选，Ctrl+A 全选，"
+                 "回车打开，Delete 删除，Shift+F10 或右键打开操作菜单）：",
+                 16, 12, 660, 22, _auto_id(), tabstop=False)
+        lb = self.ctl("ListBox", "", 16, 40, 656, 320, self.CID_LIST,
+                      win32con.LBS_NOTIFY | win32con.LBS_HASSTRINGS |
+                      win32con.LBS_EXTENDEDSEL |
+                      win32con.WS_VSCROLL | win32con.WS_BORDER,
+                      win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(lb, name="书籍条目列表",
+                          help_text="上下方向键浏览，Shift+方向键连选，"
+                                    "Ctrl+A 全选，Delete 删除选中项，"
+                                    "Shift+F10 或右键打开操作菜单。")
+        except Exception:
+            pass
+        self._fill()
+        self.button("打开", 366, 376, 100, self.CID_OPEN, default=True)
+        if self.kind in ("bookmark", "favorite", "library"):
+            self.button("删除选中项", 476, 376, 110, self.CID_DEL)
+        self.button("关闭", 596, 376, 76, self.CID_CLOSE)
+
+    def _fill(self):
+        lb = self.hwnds[self.CID_LIST]
+        win32gui.SendMessage(lb, 0x0184, 0, 0)   # LB_RESETCONTENT
+        for p, pos, label, tm in self.items:
+            name = Path(p).name
+            if self.kind == "bookmark":
+                txt = "%s ｜ 位置 %d ｜ %s ｜ %s" % (name, pos, label[:22], tm)
+            else:
+                txt = "%s ｜ %s ｜ %s" % (name, label[:28], tm)
+            win32gui.SendMessage(lb, LB_ADDSTRING, 0, txt)
+        if self.items:
+            win32gui.SendMessage(lb, LB_SETCURSEL, 0, 0)
+            win32gui.SendMessage(lb, LB_SETSEL, 1, 0)
+
+    def _selected_indices(self):
+        """返回全部选中项索引；无多选时回退到当前项。"""
+        lb = self.hwnds[self.CID_LIST]
+        n = win32gui.SendMessage(lb, LB_GETSELCOUNT, 0, 0)
+        if n and n != -1:
+            arr = (ctypes.c_int * n)()
+            got = u32.SendMessageW(lb, LB_GETSELITEMS, n,
+                                   ctypes.cast(arr, ctypes.c_void_p).value)
+            if got and got != -1:
+                return [arr[i] for i in range(min(got, n))]
+        i = win32gui.SendMessage(lb, LB_GETCURSEL, 0, 0)
+        return [i] if 0 <= i < len(self.items) else []
+
+    def _selected(self):
+        idxs = self._selected_indices()
+        if not idxs:
+            return -1, None
+        i = idxs[0]
+        return i, self.items[i]
+
+    def select_all(self):
+        lb = self.hwnds[self.CID_LIST]
+        for i in range(len(self.items)):
+            win32gui.SendMessage(lb, LB_SETSEL, 1, i)
+        notify_a11y(lb, child=1)
+        self.app._status("已全选 %d 项。" % len(self.items))
+
+    def _move_selection(self, vk, extend=False):
+        """方向键移动当前项；按住 Shift 时以锚点为起点扩展选择。
+
+        对话框管理器会吞掉列表的方向键，因此这里自行处理，保证只读列表的
+        键盘操作与读屏朗读一致。
+        """
+        lb = self.hwnds[self.CID_LIST]
+        n = win32gui.SendMessage(lb, LB_GETCOUNT, 0, 0)
+        if n <= 0:
+            return
+        cur = win32gui.SendMessage(lb, LB_GETCURSEL, 0, 0)
+        if cur < 0:
+            cur = 0
+        nxt = cur + (-1 if vk == win32con.VK_UP else 1)
+        nxt = max(0, min(n - 1, nxt))
+        if extend:
+            anchor = min(self._sel_anchor, n - 1)
+        else:
+            anchor = nxt
+            self._sel_anchor = nxt
+        for i in range(n):
+            win32gui.SendMessage(lb, LB_SETSEL, 0, i)
+        for i in range(min(anchor, nxt), max(anchor, nxt) + 1):
+            win32gui.SendMessage(lb, LB_SETSEL, 1, i)
+        win32gui.SendMessage(lb, LB_SETCURSEL, nxt, 0)
+        win32gui.SendMessage(lb, LB_SETTOPINDEX, nxt, 0)
+        notify_a11y(lb, child=nxt + 1)
+
+    def copy_paths(self):
+        idxs = self._selected_indices()
+        if not idxs:
+            return
+        text = "\r\n".join(self.items[i][0] for i in idxs
+                           if 0 <= i < len(self.items))
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.GlobalAlloc.restype = wintypes.HGLOBAL
+            k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            k32.GlobalLock.restype = wintypes.LPVOID
+            k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            buf = text.encode("utf-16-le") + b"\x00\x00"
+            if not u32.OpenClipboard(0):
+                return
+            try:
+                u32.EmptyClipboard()
+                h = k32.GlobalAlloc(GMEM_MOVEABLE, len(buf))
+                p = k32.GlobalLock(h)
+                ctypes.memmove(p, buf, len(buf))
+                k32.GlobalUnlock(h)
+                u32.SetClipboardData(CF_UNICODETEXT, h)
+            finally:
+                u32.CloseClipboard()
+            self.app._status("已复制 %d 条路径。" % len(idxs))
+        except Exception:
+            self.app._status("复制路径失败。")
+
+    def show_context_menu(self, from_keyboard=False):
+        """Shift+F10 / 右键菜单：对选中的书签、书库或收藏条目操作。
+
+        键盘触发时菜单要落在列表上，而不是鼠标光标处——读屏用户按
+        Shift+F10 时鼠标可能停在桌面或别的窗口，菜单弹到屏幕角落会
+        让人完全找不到焦点。
+        """
+        has = bool(self._selected_indices())
+        flags = MF_STRING | (0 if has else MF_GRAYED)
+        menu = win32gui.CreatePopupMenu()
+        win32gui.AppendMenu(menu, flags, self.CID_MENU_OPEN, "打开选中项(&O)\t回车")
+        win32gui.AppendMenu(menu, flags, self.CID_MENU_DEL, "删除选中项(&D)\tDelete")
+        win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
+        win32gui.AppendMenu(menu, MF_STRING, self.CID_MENU_ALL, "全选(&A)\tCtrl+A")
+        win32gui.AppendMenu(menu, flags, self.CID_MENU_COPY, "复制完整路径(&C)")
+        win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
+        win32gui.AppendMenu(menu, MF_STRING, self.CID_MENU_CLOSE, "关闭(&X)")
+        if from_keyboard:
+            # 定位到列表左上角，键盘用户能用方向键接着往下找菜单项。
+            lb = self.hwnds.get(self.CID_LIST)
+            if lb:
+                l, t, _, _ = win32gui.GetWindowRect(lb)
+                pt = (l + 120, t + 80)
+            else:
+                l, t, _, _ = win32gui.GetWindowRect(self.hwnd)
+                pt = (l + 120, t + 80)
+        else:
+            p = wintypes.POINT()
+            u32.GetCursorPos(ctypes.byref(p))
+            pt = (p.x, p.y)
+        try:
+            win32gui.TrackPopupMenu(menu, 0x0002, pt[0], pt[1], 0,
+                                    self.hwnd, None)
+        finally:
+            win32gui.DestroyMenu(menu)
+
+    def on_key(self, hwnd, vk):
+        lb = self.hwnds.get(self.CID_LIST)
+        if hwnd not in (self.hwnd, lb):
+            return False
+        # 列表操作只在列表真正持有焦点时生效；按钮上时交由对话框管理器处理。
+        on_list = win32gui.GetFocus() == lb
+        if not on_list:
+            return False
+        ctrl = bool(win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
+        shift = bool(win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000)
+        if ctrl and vk == ord("A"):
+            self.select_all()
+            return True
+        if shift and vk == win32con.VK_F10:
+            self.show_context_menu(from_keyboard=True)
+            return True
+        if vk == win32con.VK_DELETE and not ctrl:
+            self.delete_selected()
+            return True
+        if (hwnd in (self.hwnd, lb) and not ctrl
+                and vk in (win32con.VK_UP, win32con.VK_DOWN)):
+            self._move_selection(vk, shift)
+            return True
+        return False
+
+    def on_context_menu(self, hwnd, lparam):
+        if hwnd not in (self.hwnd, self.hwnds.get(self.CID_LIST)):
+            return False
+        self.show_context_menu()
+        return True
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_LIST]
+
+    def open_selected(self):
+        i, it = self._selected()
+        if not it:
+            self.app._status("请先选择一个条目。")
+            return
+        path, pos = it[0], it[1]
+        if not os.path.isfile(path):
+            self.app._status("文件已不存在：" + path)
+            return
+        self.close(True)
+        if self.app.current_path != path:
+            self.app.open_document(path, jump=pos)
+        else:
+            self.app.goto_position(pos)
+            self.app._status("已跳转：%s ｜ 位置 %d" % (Path(path).name, pos))
+
+    def delete_selected(self):
+        idxs = self._selected_indices()
+        chosen = {i for i in idxs if 0 <= i < len(self.items)}
+        if not chosen:
+            return
+        if self.kind == "bookmark":
+            b = data.load_bookmarks()
+            pairs = {(str(self.items[i][0]), int(self.items[i][1]))
+                     for i in chosen}
+            for path, items in list(b.items()):
+                keep = [it for it in items
+                        if (str(path), int(it.get("pos", -1))) not in pairs]
+                if keep:
+                    b[str(path)] = keep
+                else:
+                    b.pop(str(path), None)
+            data.save_bookmarks(b)
+        else:
+            paths = {str(self.items[i][0]) for i in chosen}
+            d = data.load_library()
+            key = "favorites" if self.kind == "favorite" else "recent"
+            d[key] = [it for it in d.get(key, [])
+                      if str(it.get("path", "")) not in paths]
+            data.save_library(d)
+        self.items = [it for i, it in enumerate(self.items) if i not in chosen]
+        self._fill()
+        notify_a11y(self.hwnds[self.CID_LIST])
+        self.app._refresh_menus()
+        self.app._status("已删除 %d 项。" % len(chosen))
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OPEN or (cid == self.CID_LIST and code == LBN_DBLCLK):
+            self.open_selected()
+        elif cid == self.CID_LIST and code == LBN_SELCHANGE:
+            # 普通方向键改变当前项时更新连选锚点；Shift 连选期间不更新。
+            if not (win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000):
+                self._sel_anchor = win32gui.SendMessage(
+                    self.hwnds[self.CID_LIST], LB_GETCURSEL, 0, 0)
+        elif cid == self.CID_DEL:
+            self.delete_selected()
+        elif cid == self.CID_CLOSE:
+            self.close(False)
+        elif cid == self.CID_MENU_OPEN:
+            self.open_selected()
+        elif cid == self.CID_MENU_DEL:
+            self.delete_selected()
+        elif cid == self.CID_MENU_ALL:
+            self.select_all()
+        elif cid == self.CID_MENU_COPY:
+            self.copy_paths()
+        elif cid == self.CID_MENU_CLOSE:
+            self.close(False)
+
+
+# ==================== 功能介绍（纯文本，读屏友好） ====================
+class IntroDialog(ModalDialog):
+    """显示《功能介绍与开源声明》全文：原生多行只读 Edit，方向键可滚动。"""
+    W, H = 780, 640
+    CID_TEXT = 2101
+    CID_CLOSE = 2
+
+    def __init__(self, app, title, text, hint=None):
+        super().__init__(app, title)
+        self.text = text
+        self.hint = hint or "功能介绍与开源声明"
+        self._build()
+
+    def _build(self):
+        self.ctl("Static",
+                 self.hint + "（方向键 / PageUp / PageDown 滚动，Esc 关闭）：",
+                 16, 12, 740, 22, _auto_id(), tabstop=False)
+        st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+              win32con.WS_VSCROLL | win32con.WS_BORDER)
+        h = self.ctl("Edit", "", 16, 40, 740, 518, self.CID_TEXT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(h, name="文档正文",
+                          help_text="文档正文：使用方向键、PageUp、"
+                                    "PageDown 滚动，Esc 关闭。")
+        except Exception:
+            pass
+        # 放开 Edit 默认文本长度上限，保证长文档完整可读
+        win32gui.SendMessage(h, 0x00C5, 0, 200000)   # EM_LIMITTEXT
+        self.set_text(self.CID_TEXT, self.text)
+        # 光标停在开头，读屏从第一行开始朗读
+        win32gui.SendMessage(h, 0x00B1, 0, 0)        # EM_SETSEL
+        self.button("关闭", 660, 570, 100, self.CID_CLOSE, default=True)
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_TEXT]
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_CLOSE:
+            self.close(False)

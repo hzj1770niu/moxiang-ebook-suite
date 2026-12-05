@@ -1,0 +1,415 @@
+# -*- coding: utf-8 -*-
+"""墨香电子书转换工坊 - 原生控件对话框。
+
+全部为 Windows 原生控件，由 IsDialogMessageW 提供 Tab / 方向键 / 回车 /
+Esc 的标准键盘行为；任何遵循微软 UI Automation 规范的读屏软件均可读取。
+"""
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+from pathlib import Path
+
+import win32gui
+import win32con
+import win32api
+
+u32 = ctypes.windll.user32
+u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                             wintypes.WPARAM, wintypes.LPARAM]
+u32.SendMessageW.restype = ctypes.c_ssize_t
+
+WM_NOTIFY = 0x004E
+WM_APP_QUIT = 0x8001
+TCM_GETCURSEL = 0x130B
+BM_GETCHECK = 0x00F0
+BM_SETCHECK = 0x00F1
+CB_ADDSTRING = 0x0143
+CB_GETCURSEL = 0x0147
+CB_SETCURSEL = 0x014E
+CB_RESETCONTENT = 0x014B
+EM_LIMITTEXT = 0x00C5
+EM_SETSEL = 0x00B1
+_TOOLTIPS_CLASS = "tooltips_class32"
+TTS_ALWAYSTIP = 0x01
+TTS_NOPREFIX = 0x02
+TTF_IDISHWND = 0x0001
+TTF_SUBCLASS = 0x0010
+TTM_ADDTOOLW = 0x0432
+TTM_ACTIVATE = 0x0401
+TTM_SETMAXTIPWIDTH = 0x0418
+
+
+class TOOLINFOW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("uFlags", wintypes.UINT),
+                ("hwnd", wintypes.HWND), ("uId", ctypes.c_size_t),
+                ("rect", wintypes.RECT), ("hinst", wintypes.HINSTANCE),
+                ("lpszText", wintypes.LPWSTR), ("lParam", wintypes.LPARAM),
+                ("lpReserved", ctypes.c_void_p)]
+
+
+class MSGSTRUCT(ctypes.Structure):
+    # Windows x64 的 MSG 共 48 字节，末尾 lPrivate 不能漏
+    _fields_ = [("hwnd", wintypes.HWND), ("message", wintypes.UINT),
+                ("wParam", wintypes.WPARAM), ("lParam", wintypes.LPARAM),
+                ("time", wintypes.DWORD), ("pt", wintypes.POINT),
+                ("lPrivate", wintypes.DWORD)]
+
+
+class NMHDR(ctypes.Structure):
+    _fields_ = [("hwndFrom", wintypes.HWND),
+                ("idFrom", ctypes.c_size_t),
+                ("code", ctypes.c_uint)]
+
+
+_DLG_BY_HWND = {}
+_CLASS_REGISTERED = []
+_AUTO_ID = [9000]
+
+
+def _auto_id():
+    _AUTO_ID[0] += 1
+    return _AUTO_ID[0]
+
+
+def _dlg_wndproc(hwnd, msg, wparam, lparam):
+    obj = _DLG_BY_HWND.get(hwnd)
+    if obj is not None:
+        try:
+            return obj.on_msg(hwnd, msg, wparam, lparam)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+    return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+
+def _register_class():
+    if _CLASS_REGISTERED:
+        return
+    wc = win32gui.WNDCLASS()
+    wc.lpfnWndProc = _dlg_wndproc
+    wc.hInstance = win32gui.GetModuleHandle(None)
+    wc.lpszClassName = "MoxiangToolDialog"
+    wc.hbrBackground = win32con.COLOR_BTNFACE + 1
+    wc.hCursor = win32gui.LoadCursor(0, win32con.IDC_ARROW)
+    wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
+    try:
+        win32gui.RegisterClass(wc)
+    except win32gui.error:
+        pass
+    _CLASS_REGISTERED.append(True)
+
+
+class ModalDialog:
+    """模态对话框基类：禁用父窗口 + 本线程消息循环 + 退出消息。"""
+
+    def __init__(self, app, title, width=560, height=300):
+        _register_class()
+        self.app = app
+        self.title = title
+        self.W, self.H = width, height
+        self.done = False
+        self.result = None
+        self.hwnds = {}
+        self._acc_bufs = []
+        self.hwnd_tip = 0
+        self._acc_svc = None
+        left, top, right, bottom = win32gui.GetWindowRect(app.hwnd)
+        px, py = (left + right) // 2, (top + bottom) // 2
+        ex = win32con.WS_EX_DLGMODALFRAME | win32con.WS_EX_CONTROLPARENT
+        style = (win32con.WS_POPUP | win32con.WS_CAPTION |
+                 win32con.WS_SYSMENU | win32con.WS_VISIBLE)
+        self.hwnd = win32gui.CreateWindowEx(
+            ex, "MoxiangToolDialog", title, style,
+            px - width // 2, py - height // 2, width, height,
+            app.hwnd, 0, win32gui.GetModuleHandle(None), None)
+        _DLG_BY_HWND[self.hwnd] = self
+
+    # ---------- 控件 ----------
+    def ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0,
+            tabstop=True, font=None):
+        base = win32con.WS_CHILD | win32con.WS_VISIBLE
+        if tabstop and cls != "Static":
+            base |= win32con.WS_TABSTOP
+        hwnd = win32gui.CreateWindowEx(
+            ex, cls, text, base | style, x, y, w, h, self.hwnd, cid,
+            win32gui.GetModuleHandle(None), None)
+        self.hwnds[cid] = hwnd
+        try:
+            win32gui.SendMessage(hwnd, win32con.WM_SETFONT,
+                                 int(font or getattr(self.app, "f_base", 0)), 1)
+        except Exception:
+            pass
+        return hwnd
+
+    def label(self, text, x, y, w, h=22, cid=None):
+        return self.ctl("Static", text, x, y, w, h, cid or _auto_id(),
+                        win32con.SS_LEFT, tabstop=False)
+
+    def button(self, text, x, y, w, cid, default=False, h=32):
+        st = win32con.BS_DEFPUSHBUTTON if default else win32con.BS_PUSHBUTTON
+        return self.ctl("Button", text, x, y, w, h, cid, st)
+
+    def checkbox(self, text, x, y, w, cid, checked=True):
+        h = self.ctl("Button", text, x, y, w, 24, cid, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(h, BM_SETCHECK, 1 if checked else 0, 0)
+        return h
+
+    def is_checked(self, cid):
+        return win32gui.SendMessage(self.hwnds[cid], BM_GETCHECK, 0, 0) == 1
+
+    def combo(self, items, x, y, w, cid, selected=0, h=200):
+        c = self.ctl("ComboBox", "", x, y, w, h, cid,
+                     win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL)
+        for it in items:
+            win32gui.SendMessage(c, CB_ADDSTRING, 0, it)
+        win32gui.SendMessage(c, CB_SETCURSEL, selected, 0)
+        return c
+
+    def combo_index(self, cid):
+        return win32gui.SendMessage(self.hwnds[cid], CB_GETCURSEL, 0, 0)
+
+    def set_text(self, cid, text):
+        win32gui.SendMessage(self.hwnds[cid], win32con.WM_SETTEXT, 0, str(text))
+
+    # ---------- 无障碍属性 ----------
+    def _ensure_tip(self):
+        if self.hwnd_tip:
+            return self.hwnd_tip
+        try:
+            h = win32gui.CreateWindowEx(
+                0, _TOOLTIPS_CLASS, "",
+                win32con.WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                0, 0, 0, 0, self.hwnd, 0,
+                win32gui.GetModuleHandle(None), None)
+            if h:
+                u32.SendMessageW(h, TTM_ACTIVATE, 1, 0)
+                u32.SendMessageW(h, TTM_SETMAXTIPWIDTH, 0, 320)
+            self.hwnd_tip = h
+        except Exception:
+            self.hwnd_tip = 0
+        return self.hwnd_tip
+
+    def _annotate(self, hwnd, name, help_text, shortcut):
+        """微软动态注解：通过 IAccPropServices 暴露帮助文本等自动化属性。"""
+        try:
+            import pythoncom
+            pythoncom.CoInitialize()
+            from comtypes.client import GetModule, CreateObject
+            GetModule("oleacc.dll")
+            from comtypes.gen import Accessibility as A
+            from comtypes import GUID
+            if self._acc_svc is None:
+                self._acc_svc = CreateObject(A.CAccPropServices,
+                                             interface=A.IAccPropServices)
+            props = (("C831E11F-44DB-4A99-9768-CB8F978B7231", help_text),
+                     ("608D3DF8-8128-4AA7-A428-F55E49267291", name),
+                     ("7D9BCEEE-7D1E-4979-9382-5180F4172C34", shortcut))
+            for g, val in props:
+                if val:
+                    self._acc_svc.SetHwndPropStr(int(hwnd), 0xFFFFFFFC, 0,
+                                                GUID("{%s}" % g), str(val))
+        except Exception:
+            pass
+
+    def set_acc(self, hwnd, name=None, help_text=None, shortcut=None):
+        self._annotate(hwnd, name, help_text, shortcut)
+        for key, val in (("AccName", name), ("AccHelp", help_text),
+                         ("AccKeyboardShortcut", shortcut)):
+            if val:
+                buf = ctypes.create_unicode_buffer(str(val))
+                self._acc_bufs.append(buf)
+                u32.SetPropW(hwnd, key, ctypes.cast(buf, ctypes.c_void_p))
+        if help_text and self._ensure_tip():
+            try:
+                buf = ctypes.create_unicode_buffer(str(help_text))
+                self._acc_bufs.append(buf)
+                ti = TOOLINFOW()
+                ti.cbSize = ctypes.sizeof(TOOLINFOW)
+                ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS
+                ti.hwnd = self.hwnd
+                ti.uId = hwnd
+                ti.lpszText = ctypes.cast(buf, wintypes.LPWSTR)
+                u32.SendMessageW(self.hwnd_tip, TTM_ADDTOOLW, 0,
+                                 ctypes.cast(ctypes.pointer(ti),
+                                             ctypes.c_void_p).value)
+            except Exception:
+                pass
+
+    # ---------- 消息 ----------
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == win32con.WM_COMMAND:
+            cid = win32api.LOWORD(wparam)
+            code = win32api.HIWORD(wparam)
+            self.on_command(cid, code, lparam)
+            return 0
+        if msg == win32con.WM_CLOSE:
+            self.close(self.result)
+            return 0
+        if msg == win32con.WM_KEYDOWN and wparam == win32con.VK_ESCAPE:
+            self.close(self.result)
+            return 0
+        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+    def on_command(self, cid, code, lparam):
+        pass
+
+    def close(self, result=None):
+        if self.done:
+            return
+        self.done = True
+        self.result = result
+        try:
+            win32gui.DestroyWindow(self.hwnd)
+        except Exception:
+            pass
+        _DLG_BY_HWND.pop(self.hwnd, None)
+        try:
+            u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
+                                   WM_APP_QUIT, 0, 0)
+        except Exception:
+            pass
+
+    def _first_focus(self):
+        return None
+
+    def run(self):
+        parent = self.app.hwnd
+        # 记录打开对话框前的焦点控件，关闭后原位归还；统一丢给父窗口
+        # 会让读屏用户失去位置感（主窗口 hwnd 不在 hwnds 里，不会被朗读）。
+        prev_focus = win32gui.GetFocus()
+        win32gui.EnableWindow(parent, False)
+        try:
+            win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
+            first = self._first_focus()
+            if first:
+                win32gui.SetFocus(first)
+            u = ctypes.windll.user32
+            u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
+                                      wintypes.UINT, wintypes.UINT]
+            u.GetMessageW.restype = wintypes.BOOL
+            u.IsDialogMessageW.argtypes = [wintypes.HWND, ctypes.c_void_p]
+            u.IsDialogMessageW.restype = wintypes.BOOL
+            msg = MSGSTRUCT()
+            while not self.done:
+                r = u.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if r in (0, -1):
+                    break
+                if msg.message == WM_APP_QUIT:
+                    break
+                if not u.IsDialogMessageW(self.hwnd, ctypes.byref(msg)):
+                    u.TranslateMessage(ctypes.byref(msg))
+                    u.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            win32gui.EnableWindow(parent, True)
+            try:
+                target = (prev_focus if (win32gui.IsWindow(prev_focus)
+                                         and win32gui.IsWindowEnabled(prev_focus)
+                                         and win32gui.IsWindowVisible(prev_focus))
+                          else parent)
+                u32.SetFocus(target)
+            except Exception:
+                pass
+        return self.result
+
+
+# ==================== 目标文件冲突提示 ====================
+class ConflictDialog(ModalDialog):
+    CID_SKIP, CID_OVERWRITE, CID_RENAME = 1, 2, 3
+    CID_APPLY_ALL = 4
+
+    def __init__(self, app, task, targets):
+        super().__init__(app, "目标文件已存在", 620, 300)
+        self.task = task
+        self.targets = targets
+        self._build()
+
+    def _build(self):
+        names = "、".join(p.name for p in self.targets[:4])
+        self.label("以下目标文件已存在：", 20, 18, 560, 22)
+        self.label(names, 20, 44, 560, 44)
+        self.label("请选择处理方式。", 20, 96, 560, 22)
+        self.button("跳过", 20, 134, 150, self.CID_SKIP)
+        self.button("覆盖", 186, 134, 150, self.CID_OVERWRITE)
+        self.button("重命名", 352, 134, 150, self.CID_RENAME, default=True)
+        self.checkbox("对后续冲突应用同一处理", 20, 186, 400,
+                      self.CID_APPLY_ALL, True)
+        for cid, h in ((self.CID_SKIP, "跳过本条任务，不写入输出文件"),
+                       (self.CID_OVERWRITE, "覆盖已存在的目标文件"),
+                       (self.CID_RENAME, "自动改用新文件名，保留原文件"),
+                       (self.CID_APPLY_ALL, "勾选后，后续冲突不再重复提示")):
+            self.set_acc(self.hwnds[cid], help_text=h)
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_RENAME]
+
+    def on_command(self, cid, code, lparam):
+        if cid in (self.CID_SKIP, self.CID_OVERWRITE, self.CID_RENAME):
+            self.close({"decision": {self.CID_SKIP: "skip",
+                                     self.CID_OVERWRITE: "overwrite",
+                                     self.CID_RENAME: "rename"}[cid],
+                        "apply_all": self.is_checked(self.CID_APPLY_ALL)})
+
+
+# ==================== 全文阅读（帮助文档 / 功能介绍） ====================
+class TextDialog(ModalDialog):
+    CID_TEXT, CID_CLOSE = 2101, 2
+
+    def __init__(self, app, title, text):
+        super().__init__(app, title, 820, 660)
+        self.text = text
+        self._build()
+
+    def _build(self):
+        self.label("方向键 / PageUp / PageDown 滚动，Esc 关闭：",
+                   16, 12, 780, 22)
+        st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+              win32con.WS_VSCROLL | win32con.WS_BORDER)
+        h = self.ctl("Edit", "", 16, 40, 780, 546, self.CID_TEXT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        win32gui.SendMessage(h, EM_LIMITTEXT, 0, 400000)
+        self.set_text(self.CID_TEXT, self.text.replace("\r\n", "\n").replace("\n", "\r\n"))
+        win32gui.SendMessage(h, EM_SETSEL, 0, 0)
+        self.button("关闭", 700, 596, 96, self.CID_CLOSE, default=True)
+        self.set_acc(h, name="文档正文",
+                     help_text="只读全文，使用方向键或翻页键滚动浏览")
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_TEXT]
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_CLOSE:
+            self.close(True)
+
+
+# ==================== 单条任务输出格式 ====================
+class FormatDialog(ModalDialog):
+    CID_COMBO, CID_OK, CID_CANCEL = 2201, 1, 2
+
+    def __init__(self, app, current="txt", allow_pdf=True):
+        super().__init__(app, "设置选中任务输出格式", 460, 220)
+        self.items = (["TXT 纯文本", "EPUB 电子书", "PDF 文档"]
+                      if allow_pdf else ["TXT 纯文本", "EPUB 电子书"])
+        self.keys = (["txt", "epub", "pdf"]
+                     if allow_pdf else ["txt", "epub"])
+        self.current = current
+        self._build()
+
+    def _build(self):
+        self.label("输出格式：", 24, 30, 120, 22)
+        sel = self.keys.index(self.current) if self.current in self.keys else 0
+        self.combo(self.items, 24, 58, 390, self.CID_COMBO, sel)
+        self.button("确定", 214, 130, 100, self.CID_OK, default=True)
+        self.button("取消", 324, 130, 90, self.CID_CANCEL)
+        self.set_acc(self.hwnds[self.CID_COMBO], name="输出格式",
+                     help_text="使用上下方向键选择 TXT、EPUB 或 PDF")
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_COMBO]
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OK:
+            i = self.combo_index(self.CID_COMBO)
+            self.close(self.keys[max(0, i)])
+        elif cid == self.CID_CANCEL:
+            self.close(None)
