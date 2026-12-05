@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.23"
+APP_VERSION = "2.0.24"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1247,12 +1247,12 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     # 一律丢掉，否则只剩页边两个间隙 → 退化为单栏按 y 横排 → 串栏。
     # 这里只剔除极窄的噪声间隙（< 0.6% 页宽），保留 x0 聚类识别出的栏边界。
     gaps = [g for g in gaps if g[1] - g[0] >= w * 0.006]
-    # 页边距不算栏间隙；否则所有行的栏号会被整体加一
+    # 页边距不算栏间隙；否则所有行的栏号会被整体加一。
+    # 注意：页边间隙可能正好贴在页面边界上（右页边到 w、左页边从 0 起），
+    # 用「> 1% 且 < 99%」筛不掉，会把单栏页硬拆成两栏，导致中间的整宽插图
+    # 被塞进空栏、跑到页首（PDF→EPUB 实测丢位置）。这里一律只保留页内的间隙。
     sep_gaps = [g for g in gaps if g[0] > w * 0.01 and g[1] < w * 0.99]
-    # 页边间隙只用于圈定正文范围，绝不能参与栏号计算：
-    # 否则所有行的栏号整体 +1，双栏会退化为单栏按 Y 横排（A K B L …）。
-    if sep_gaps:
-        gaps = sep_gaps
+    gaps = sep_gaps
     if not gaps:
         if not return_elements:
             return _merge_visual_lines(body, y_tol, max(12.0, med_h * 1.35))
@@ -1352,13 +1352,18 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
                 elif by >= body_bottom - (body_bottom - body_top) * 0.12:
                     bottom_images.append(item)
                 else:
-                    # 中部通栏：插入到跨越位置之前那个栏的末尾
-                    ci = 0
+                    # 中部通栏：优先放到「该图之下第一个有文字的栏」之前；找不到就放
+                    # 文字最多的那一栏，绝不落到没有文字的空栏（那会把图推到页首）。
+                    ci = None
                     for i in range(len(bounds) - 1, -1, -1):
                         col_y = [it["y"] for it in col_items[i] if "text" in it]
                         if col_y and min(col_y) >= by:
                             ci = max(0, i - 1)
                             break
+                    if ci is None:
+                        counts = [sum(1 for it in items if "text" in it)
+                                  for items in col_items]
+                        ci = counts.index(max(counts)) if counts else 0
                     col_items[ci].append(item)
                     col_items[ci].sort(key=lambda it: it["y"])
             else:

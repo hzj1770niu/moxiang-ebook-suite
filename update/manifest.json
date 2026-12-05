@@ -367,24 +367,32 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.23",
+        "version": "2.0.24",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.23.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.23/ebook-converter-setup-v2.0.23-x64.exe",
-        "size": 448981104,
-        "sha256": "005a6111f4b93c1e1d95c68e391824751a089fe5f399793965189452700c616c",
+        "file": "墨香电子书转换工坊_安装包_v2.0.24.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.24/moxiang-converter-setup-v2.0.24-x64.exe",
+        "size": 448985171,
+        "sha256": "ec6b4c3c9a36ea30893fa418e567f98b80b3e824b360eac492c357137e9459fb",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.23",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.24",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.23.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.23/ebook-converter-patch-v2.0.23.zip",
-          "size": 422904,
-          "sha256": "f0d3d509df98db10372b4614720d5bd89e75ab27137ebcc0dfac446c58345ccf",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.24.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.24/moxiang-converter-patch-v2.0.24.zip",
+          "size": 427751,
+          "sha256": "ef6d8730e010bc9949ce2127ff6b4426d9097e2597b5b4afa2ce61dbe8cbd02e",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.24",
+          "date": "2026-12-05",
+          "notes": [
+            "修复：文字版 PDF 转 EPUB 等格式时，整页宽插图跑到页首、离开原位置（页边距被误判为栏间隙，单栏页被拆成两栏）。",
+            "页边距不再参与分栏，整宽图按纵向位置插回原句段之间；窄图、双栏、通栏标题的排序实测无变化。"
+          ]
+        },
         {
           "version": "2.0.23",
           "date": "2026-12-05",
