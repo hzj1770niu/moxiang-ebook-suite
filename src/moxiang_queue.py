@@ -654,7 +654,9 @@ class QueueExecutor:
                                    progress=self._progress,
                                    pause_ctrl=pc,
                                    out_name=t.out_name or None,
-                                   keep_images=(t.fmt in ("epub", "pdf")),
+                                   # MOBI/AZW3/DOCX 等由 EPUB 转出，同样要保留插图
+                                   keep_images=(t.fmt in ("epub", "pdf")
+                                                or t.fmt in core.CALIBRE_OUTPUT_KEYS),
                                    workers=workers, threads=threads)
                 output = res.output
                 if not output:

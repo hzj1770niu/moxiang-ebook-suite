@@ -7,24 +7,33 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.5",
+        "version": "1.4.6",
         "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.5.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.5/ebook-reader-setup-v1.4.5-x64.exe",
-        "size": 454757986,
-        "sha256": "e91437d4d6c98a349648b150ae3a1c6308e3f15aeac00bde836b080dd7542a8e",
+        "file": "电子书阅读器_安装包_v1.4.6.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.6/ebook-reader-setup-v1.4.6-x64.exe",
+        "size": 454766796,
+        "sha256": "10511c6a25a28cb3659b3b34cd034770b5d2f7b0bdf496da1eabdcc616516f4a",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.5",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.6",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.5.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.5/ebook-reader-patch-v1.4.5.zip",
-          "size": 413286,
-          "sha256": "637b3b0b81d3255bb09125c9edd1e61a23602b3ea8ce4680e830e91d6a276b32",
+          "file": "电子书阅读器_补丁包_v1.4.6.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.6/ebook-reader-patch-v1.4.6.zip",
+          "size": 422878,
+          "sha256": "c62dd8c3850c8f940bccb1485df3c64040bb7c2e8b7d857a3d23061470ce3c79",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "1.4.6",
+          "date": "2026-12-05",
+          "notes": [
+            "新增「视图 → 原版方式查看」（Alt 菜单栏 → 视图 → O）：按原书排版显示标题层级、居中、首行缩进、加粗斜体与插图原位；开关状态自动记住，切换后阅读位置不跳。",
+            "无障碍：只改显示样式，正文仍是真文字；实测开关前后控件清单与正文文字完全一致，朗读、查找、书签、目录与快捷键不受影响。",
+            "修复：文字版 PDF 中 24 点以上的小插图不再被当成图标略过；EPUB 内 SVG 引用的插图可正常显示。"
+          ]
+        },
         {
           "version": "1.4.5",
           "date": "2026-12-05",
@@ -347,24 +356,35 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.22",
+        "version": "2.0.23",
         "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.22.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.22/ebook-converter-setup-v2.0.22-x64.exe",
-        "size": 448973970,
-        "sha256": "ed9fe454ab84349478d4476b5139d51afae3476ec2e89a72a38fb5a5a0ed6cd1",
+        "file": "墨香电子书转换工坊_安装包_v2.0.23.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.23/ebook-converter-setup-v2.0.23-x64.exe",
+        "size": 448981104,
+        "sha256": "005a6111f4b93c1e1d95c68e391824751a089fe5f399793965189452700c616c",
         "pending": false,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.22",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.23",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.22.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.22/ebook-converter-patch-v2.0.22.zip",
-          "size": 415522,
-          "sha256": "7817f882f8df054fae25a748e115bb557c8d2b961b65017401742494f02ab00a",
+          "file": "墨香电子书转换工坊_补丁包_v2.0.23.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.23/ebook-converter-patch-v2.0.23.zip",
+          "size": 422904,
+          "sha256": "f0d3d509df98db10372b4614720d5bd89e75ab27137ebcc0dfac446c58345ccf",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "2.0.23",
+          "date": "2026-12-05",
+          "notes": [
+            "修复：EPUB/HTML/Word/MOBI/AZW3/CHM 等来源输出 PDF 图文重排时插图全丢；现按原书顺序把图放回原句段之间。",
+            "修复：上述来源输出 MOBI/AZW3/DOCX/RTF 时没有保留插图，转出无图的书；队列逐个转换同样修正。",
+            "修复：网页另存的 HTML 中网络图片被静默删除，现在自动下载内嵌，失败保留原链接并提示。",
+            "修复：文字版 PDF 中较小但真实的插图被当成图标跳过；门槛放低，只跳过装饰与逐页重复的页眉标志。",
+            "修复：纯英文 PDF 被误判为乱码文字层强制 OCR，现已按拉丁扩展乱码比例判断，英文书恢复秒开。"
+          ]
+        },
         {
           "version": "2.0.22",
           "date": "2026-12-05",

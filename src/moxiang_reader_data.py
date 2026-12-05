@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.5"
+APP_VER = "1.4.6"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -31,6 +31,7 @@ DEFAULT_SETTINGS = {
     "font_size": 24,           # 半点：24 = 12 磅
     "focus_body": True,        # 打开后焦点自动进入正文
     "stream_preview": True,    # 扫描版 PDF 边识别边读
+    "faithful_view": False,    # 原版方式查看：保留原书标题层级/对齐/缩进/粗斜体与插图原位
     "repair_garbled": True,    # 自动修复老式 PDF 损坏的中文文字层（改用 OCR）
     "ocr_page_limit": 0,       # 单次最多重新识别的页数，0 = 不限（整本）
     "restore_position": True,  # 恢复上次阅读位置

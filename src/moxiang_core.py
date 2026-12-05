@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.22"
+APP_VERSION = "2.0.23"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1510,8 +1510,9 @@ def pdf_text_is_garbled(text):
     判据互不依赖，任一命中即认为该页文字层不可信：
     1) 连续 6 个以上从 ! 开始排布的符号 —— PDFWriter 子集编码的特异特征；
     2) 符号占比异常高；
-    3) 几乎没有汉字却满是 ASCII（纯拉丁子集乱码页）。
-    对正常中文 PDF 实测零误伤。
+    3) 几乎没有汉字，却大量出现拉丁扩展区的乱码字符（子集字体无 Unicode 映射）。
+    纯英文 PDF 属于正常文字层，不会被判为乱码（英文书仍走快速文字提取）。
+    对正常中英文 PDF 实测零误伤。
     """
     if not text:
         return False
@@ -1523,10 +1524,12 @@ def pdf_text_is_garbled(text):
     if n < 30:
         return False
     han = sum(1 for c in t if 0x4E00 <= ord(c) <= 0x9FFF)
-    alnum = sum(1 for c in t if c.isascii() and c.isalnum())
+    weird = sum(1 for c in t if 0x80 <= ord(c) <= 0x024F)
     sus = sum(1 for c in t if (0x21 <= ord(c) <= 0x2F or 0x3A <= ord(c) <= 0x40
                                or 0x5B <= ord(c) <= 0x60 or 0x7B <= ord(c) <= 0x7E))
-    return (sus / float(n) > 0.12) or (han / float(n) < 0.05 and alnum / float(n) > 0.4)
+    if sus / float(n) > 0.12:
+        return True
+    return han / float(n) < 0.05 and weird / float(n) > 0.30
 
 
 def pdf_has_text_layer(doc, sample=8):
@@ -1577,7 +1580,7 @@ def pdf_repeated_xrefs(doc):
     return {x for x, c in counts.items() if c >= limit}
 
 
-def pdf_page_images(doc, page, min_side=28.0, min_ratio=0.012,
+def pdf_page_images(doc, page, min_side=24.0, min_ratio=0.0015,
                     max_ratio=0.85, skip_xrefs=None, text_blocks=0):
     """取出文字层页面上「正文级」的图片，返回 [(bbox, 原始字节, 扩展名)]。
 
@@ -1918,6 +1921,319 @@ def read_epub_text(path):
         return "\n".join(parts), None
     except Exception as e:
         return None, str(e)
+
+
+# ---------------------------------------------------------------------------
+# 图片资源解析：本地文件 / data URI / 网络链接 统一取字节
+# ---------------------------------------------------------------------------
+IMG_EXTS = ("png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg")
+_IMG_MAGIC = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"),
+              (b"BM", "bmp"), (b"II*\x00", "tif"), (b"MM\x00*", "tif"))
+
+# 单张图片上限 24MB、整本上限 400 张：防止个别站点给出无长度响应时
+# 无限下载，也防止图册把内存撑爆（与阅读器 MAX_IMAGES 保持一致）。
+IMG_HTTP_MAX_BYTES = 24 * 1024 * 1024
+IMG_TOTAL_MAX = 400
+
+
+def _img_ext_of(name="", mime="", data=b""):
+    """推断图片扩展名：先看 MIME，再看文件名，最后看字节头。"""
+    m = (mime or "").lower()
+    if "jpeg" in m or "jpg" in m:
+        return "jpg"
+    for key in ("png", "gif", "webp", "bmp", "tiff", "tif", "svg"):
+        if key in m:
+            return "tif" if key == "tiff" else key
+    ext = ""
+    try:
+        ext = Path((name or "").split("?")[0]).suffix.lower().lstrip(".")
+    except Exception:
+        ext = ""
+    if ext in ("jpeg", "jpe"):
+        ext = "jpg"
+    if ext in ("tiff",):
+        ext = "tif"
+    if ext in IMG_EXTS:
+        return ext
+    head = bytes(data[:16]) if data else b""
+    if head.lstrip().startswith(b"<svg") or b"<svg" in head:
+        return "svg"
+    for magic, e in _IMG_MAGIC:
+        if head.startswith(magic):
+            return e
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return "png"
+
+
+def _img_is_probably_image(data):
+    """粗略判断字节是不是图片，避免把 404 网页当成图片塞进书里。"""
+    if not data or len(data) < 40:
+        return False
+    head = bytes(data[:16])
+    if head.lstrip()[:1] == b"<":
+        return False            # HTML/XML（含 SVG 由调用处单独放行）
+    for magic, _e in _IMG_MAGIC:
+        if head.startswith(magic):
+            return True
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return True
+    return False
+
+
+def _http_open(url, timeout=15):
+    """打开网络资源：先直连，再退回系统代理（与更新器同一套策略）。"""
+    import urllib.request
+    errors = []
+    for handler in (urllib.request.ProxyHandler({}), None):
+        try:
+            opener = (urllib.request.build_opener(handler) if handler is not None
+                      else urllib.request.build_opener())
+            req = urllib.request.Request(url, headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                              "AppleWebKit/537.36 (KHTML, like Gecko) "
+                              "MoxiangEbookConverter/" + APP_VERSION,
+                "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
+            })
+            return opener.open(req, timeout=timeout), None
+        except Exception as e:
+            errors.append(str(e))
+    return None, (errors[-1] if errors else "网络不可用")
+
+
+def fetch_image(url, timeout=15, max_bytes=IMG_HTTP_MAX_BYTES):
+    """下载一张网络图片，返回 (字节, 扩展名, 错误信息)。
+
+    data URI 在此一并解析，调用方不用区分 http/https/data。
+    """
+    u = (url or "").strip()
+    if not u:
+        return None, "", "空链接"
+    if u[:5].lower() == "data:":
+        import base64
+        try:
+            head, _, payload = u[5:].partition(",")
+            if ";base64" in head.lower():
+                raw = base64.b64decode(payload, validate=False)
+            else:
+                from urllib.parse import unquote
+                raw = unquote(payload).encode("latin-1", "ignore")
+            return raw, _img_ext_of("", head.split(";")[0], raw), None
+        except Exception as e:
+            return None, "", "内嵌图片解码失败：%s" % e
+    if not re.match(r"(?i)^https?://", u):
+        return None, "", "不是网络链接"
+    resp, err = _http_open(u, timeout=timeout)
+    if resp is None:
+        return None, "", err or "连接失败"
+    try:
+        try:
+            length = int(resp.headers.get("Content-Length") or 0)
+        except Exception:
+            length = 0
+        if length and length > max_bytes:
+            return None, "", "图片过大（%d MB）" % (length // 1048576)
+        chunks, got = [], 0
+        while True:
+            b = resp.read(65536)
+            if not b:
+                break
+            chunks.append(b)
+            got += len(b)
+            if got > max_bytes:
+                return None, "", "图片超过 %d MB，已跳过" % (max_bytes // 1048576)
+        raw = b"".join(chunks)
+        mime = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
+        ext = _img_ext_of(u, mime, raw)
+        if ext == "svg":
+            return raw, "svg", None
+        if not _img_is_probably_image(raw):
+            return None, "", "返回内容不是图片（%s）" % (mime or "未知类型")
+        return raw, ext, None
+    except Exception as e:
+        return None, "", str(e) or "下载中断"
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
+def _normalize_img_src(src):
+    """把 HTML 里的各种写法收敛成可直接使用的形式。"""
+    s = (src or "").strip().strip("\"'")
+    s = s.replace("\\", "/")
+    if not s:
+        return ""
+    if s[:5].lower() == "data:" or re.match(r"(?i)^https?://", s):
+        return s
+    if s[:7].lower() == "file://":
+        from urllib.parse import unquote
+        s = unquote(s[7:])
+        if re.match(r"^/[A-Za-z]:", s):
+            s = s[1:]
+        return s
+    return s.split("#")[0]
+
+
+def _pick_from_srcset(srcset, base_url=""):
+    """从 srcset 里挑分辨率最高的一张。"""
+    best, best_w = "", -1
+    for part in (srcset or "").split(","):
+        p = part.strip()
+        if not p:
+            continue
+        bits = p.split()
+        url = bits[0]
+        w = 0
+        if len(bits) > 1:
+            m = re.match(r"^(\d+(?:\.\d+)?)([wx])$", bits[1])
+            if m:
+                w = float(m.group(1)) * (1 if m.group(2) == "w" else 100)
+        if w > best_w:
+            best, best_w = url, w
+    if best and base_url:
+        from urllib.parse import urljoin
+        best = urljoin(base_url, best)
+    return best
+
+
+def html_fragment_elements(frag, lookup):
+    """HTML 片段 → [("text", 文本), ("img", (名称, 字节, 扩展名))]，保持原顺序。
+
+    lookup(src) 返回 (名称, 字节, 扩展名) 或 None；返回 None 的图片不进入
+    元素流（调用方负责统计并在转换结果里提示），保证输出里没有死链。
+    """
+    try:
+        from bs4 import BeautifulSoup, NavigableString
+    except ImportError:
+        return [("text", re.sub(r"<[^>]+>", "", str(frag)))]
+    MARK = "\ue000MI\ue000"
+    soup = BeautifulSoup(str(frag), "html.parser")
+    for t in soup(["script", "style", "head"]):
+        t.decompose()
+    markers = {}
+    pid = 0
+    for img in soup.find_all(["img", "image"]):
+        src = _normalize_img_src(img.get("src") or img.get("xlink:href")
+                                 or img.get("href") or "")
+        if not src and img.get("srcset"):
+            src = _normalize_img_src(_pick_from_srcset(img.get("srcset")))
+        item = lookup(src) if lookup else None
+        if not item:
+            # 原位置保留一个占位标记，正文不会因为缺图而连成一段
+            img.decompose()
+            continue
+        markers[pid] = item
+        img.replace_with(NavigableString("%s%d%s" % (MARK, pid, MARK)))
+        pid += 1
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for tag in soup.find_all(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
+                              "li", "tr", "section", "blockquote", "pre", "td"]):
+        try:
+            tag.append("\n")
+        except Exception:
+            pass
+    text = soup.get_text("")
+    out = []
+    pat = re.compile("(%s\\d+%s)" % (MARK, MARK))
+    for part in pat.split(text):
+        if not part:
+            continue
+        m = re.fullmatch("%s(\\d+)%s" % (MARK, MARK), part)
+        if m:
+            item = markers.get(int(m.group(1)))
+            if item:
+                out.append(("img", item))
+            continue
+        if part.strip():
+            out.append(("text", part))
+    return out
+
+
+def read_epub_elements(path, max_images=IMG_TOTAL_MAX):
+    """EPUB → 按 spine 顺序的图文元素流，图片带原始字节。
+
+    返回 (elements, warnings)。用于把 EPUB 源转成「保留原位置插图」的
+    PDF / 图文重排，避免只取文字导致插图全丢。
+    """
+    try:
+        import ebooklib
+        from ebooklib import epub as _epub
+        import posixpath
+    except ImportError:
+        return [], ["缺少 ebooklib"]
+    warnings = []
+    try:
+        book = _epub.read_epub(str(path))
+    except Exception as e:
+        return [], ["EPUB 解析失败：%s" % e]
+    img_map = {}
+    for item in book.get_items():
+        try:
+            if item.get_type() != ebooklib.ITEM_IMAGE:
+                continue
+            data = item.get_content()
+            name = (item.get_name() or "").lstrip("./")
+            for k in (name, posixpath.basename(name)):
+                if k:
+                    img_map[k] = (data, _img_ext_of(name, "", data))
+        except Exception:
+            continue
+
+    docs = []
+    try:
+        for entry in (book.spine or []):
+            idref = entry[0] if isinstance(entry, (tuple, list)) else entry
+            it = book.get_item_with_id(idref)
+            if it is not None and it.get_type() == ebooklib.ITEM_DOCUMENT:
+                docs.append(it)
+    except Exception:
+        docs = []
+    if not docs:
+        docs = [i for i in book.get_items()
+                if i.get_type() == ebooklib.ITEM_DOCUMENT]
+
+    elements, counter, missing = [], 0, 0
+    miss = [0]
+    for it in docs:
+        base = posixpath.dirname((it.get_name() or "").lstrip("./"))
+        try:
+            content = it.get_content()
+        except Exception:
+            continue
+
+        def lookup(src, _base=base):
+            if not src:
+                return None
+            key = _normalize_img_src(src)
+            if key[:5].lower() == "data:":
+                raw, ext, _err = fetch_image(key)
+                return (("data", raw, ext or "png") if raw else None)
+            cand = [key, key.lstrip("./"),
+                    posixpath.normpath(posixpath.join(_base, key)) if _base else key,
+                    posixpath.basename(key)]
+            for c in cand:
+                c = (c or "").lstrip("./")
+                if c and c in img_map:
+                    data, ext = img_map[c]
+                    return ("img", data, ext)
+            miss[0] += 1
+            return None
+
+        parts = html_fragment_elements(content, lookup)
+        for kind, val in parts:
+            if kind == "text":
+                elements.append(("text", val))
+            elif counter < max_images:
+                counter += 1
+                elements.append(("img", ("e%04d" % counter, val[1], val[2])))
+    missing = miss[0]
+    if missing:
+        warnings.append("有 %d 张插图未能在 EPUB 内找到，已跳过" % missing)
+    # 读不出任何文字但确有图片（纯图册/固定版式书）同样允许输出
+    return elements, warnings
 
 
 def find_calibre():
@@ -2341,36 +2657,102 @@ def read_html(path):
 
         title = soup.title.get_text(strip=True) if soup.title else p.stem
 
-        # 收集内嵌图片（data URI）
-        images = []
-        for idx, img in enumerate(soup.find_all("img")):
-            src = img.get("src", "")
-            data = None
-            fname = None
-            if src.startswith("data:"):
-                import base64
-                m = re.match(r"data:image/(\w+);base64,(.*)", src, re.S)
-                if m:
-                    ext = m.group(1).lower().replace("jpeg", "jpg")
-                    try:
-                        data = base64.b64decode(m.group(2))
-                        fname = f"image_{idx+1:03d}.{ext}"
-                    except Exception:
-                        pass
+        # 收集全部图片：本地相对路径 / 相对 URL / data URI / 网络链接。
+        # 网络图片当场下载并内嵌，避免「另存为网页」的书插图全丢。
+        images, failed, remote_kept = [], [], []
+        cache = {}
+        base_url = ""
+        base_tag = soup.find("base", href=True)
+        if base_tag is not None:
+            base_url = base_tag.get("href") or ""
+        if not base_url:
+            base_url = ""   # 相对链接一律按 HTML 所在目录解析
+
+        def resolve(src, srcset=""):
+            """解析一个图片地址 → (文件名, 字节)；失败返回 None。"""
+            raw = _normalize_img_src(src)
+            if not raw and srcset:
+                raw = _normalize_img_src(
+                    _pick_from_srcset(srcset, base_url) if base_url
+                    else _pick_from_srcset(srcset))
+            if not raw:
+                return None
+            if raw in cache:
+                return cache[raw]
+            data, ext = None, ""
+            is_remote = bool(re.match(r"(?i)^https?://", raw))
+            if raw[:5].lower() == "data:":
+                data, ext, _e = fetch_image(raw)
+            elif is_remote:
+                data, ext, _e = fetch_image(raw)
             else:
-                ip = (p.parent / src.split("?")[0]).resolve()
-                if ip.exists() and ip.is_file():
+                from urllib.parse import unquote
+                cands = [p.parent / raw, p.parent / unquote(raw)]
+                for ip in cands:
                     try:
-                        data = ip.read_bytes()
-                        ext = ip.suffix.lower().lstrip(".") or "jpg"
-                        fname = f"image_{idx+1:03d}.{ext}"
+                        ip = ip.resolve()
                     except Exception:
-                        pass
-            if data and fname:
-                images.append((fname, data))
-                img["src"] = fname
-            else:
-                img.decompose()   # 图片找不到就移除，避免死链
+                        continue
+                    if ip.exists() and ip.is_file():
+                        try:
+                            data = ip.read_bytes()
+                            ext = _img_ext_of(ip.name, "", data)
+                        except Exception:
+                            data = None
+                        break
+                if not data and base_url:
+                    # <base href> 指定的站点 + 相对路径 → 按网络图片处理
+                    from urllib.parse import urljoin
+                    full = urljoin(base_url, raw)
+                    if re.match(r"(?i)^https?://", full):
+                        data, ext, _e = fetch_image(full)
+                        is_remote = True
+            if data:
+                ext = ext or _img_ext_of(raw, "", data)
+                if ext not in IMG_EXTS:
+                    ext = _img_ext_of(raw, "", data)
+                fname = f"image_{len(cache)+1:03d}.{ext}"
+                cache[raw] = (fname, data)
+                return cache[raw]
+            cache[raw] = None
+            if is_remote:
+                remote_kept.append(raw)
+            return None
+
+        def handle_src_tag(tag, attr="src", srcset_attr=""):
+            src = tag.get(attr) or ""
+            srcset = tag.get(srcset_attr) or "" if srcset_attr else ""
+            got = resolve(src, srcset)
+            if got:
+                images.append(got)
+                tag[attr] = got[0]
+                return True
+            if src and re.match(r"(?i)^https?://", src):
+                # 网络图下载失败：保留原链接（在线阅读器仍可显示），不删图位
+                tag[attr] = src
+                return True
+            failed.append(src or "(空链接)")
+            tag.decompose()
+            return False
+
+        for img in soup.find_all("img"):
+            handle_src_tag(img, "src", "srcset")
+        # SVG 内嵌图片（部分电子书用 <svg><image xlink:href="…"/>）
+        for node in soup.find_all(["image", "svg:image"]):
+            href = (node.get("xlink:href") or node.get("href") or "")
+            got = resolve(href)
+            if got:
+                images.append(got)
+                for a in ("xlink:href", "href"):
+                    if node.get(a):
+                        node[a] = got[0]
+            elif not (href and re.match(r"(?i)^https?://", href)):
+                try:
+                    node.decompose()
+                except Exception:
+                    pass
+            if href and not got and not re.match(r"(?i)^https?://", href):
+                failed.append(href)
 
         # 按标题标签分段形成章节
         chapters = []
@@ -2409,9 +2791,42 @@ def read_html(path):
 
         if not chapters:
             return None, "HTML 中没有可提取的正文"
-        return {"title": title, "chapters": chapters, "images": images}, None
+        notes = []
+        if images:
+            notes.append("已内嵌 %d 张插图" % len(images))
+        if remote_kept:
+            notes.append("有 %d 张网络图片下载失败，正文已保留原链接（%s）"
+                         % (len(remote_kept), os.path.basename(remote_kept[0])))
+        if failed:
+            notes.append("有 %d 张图片在本机找不到文件，已跳过（%s）"
+                         % (len(failed), failed[0][:80]))
+        return {"title": title, "chapters": chapters, "images": images,
+                "warnings": notes}, None
     except Exception as e:
         return None, f"HTML 读取失败: {e}"
+
+
+def html_elements(data):
+    """read_html 的结构化数据 → 图文元素流（供保留插图的 PDF / 图文重排用）。
+
+    章节标题作为独立文本元素，图片按正文原位置插入，与 EPUB 输出一致。
+    """
+    imgs = {fname: (fname, blob, _img_ext_of(fname, "", blob))
+            for fname, blob in (data.get("images") or [])}
+
+    def lookup(src):
+        key = _normalize_img_src(src)
+        if key in imgs:
+            return imgs[key]
+        base = os.path.basename(key)
+        return imgs.get(base)
+
+    out = []
+    for ctitle, frag in (data.get("chapters") or []):
+        if ctitle and str(ctitle).strip():
+            out.append(("text", str(ctitle).strip()))
+        out.extend(html_fragment_elements(frag, lookup))
+    return out
 
 
 def write_epub_html(data, out_path, title=None):
@@ -3283,8 +3698,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     if html_data:
                         ext = ".html"
                         src_for_read = html_path
+                        # Word 另存的 HTML 会把图片放在同名 .files 目录，
+                        # 图片字节已在 read_html 里读进内存，这里连同目录一起清掉
                         try:
                             os.remove(tmp_html)
+                        except Exception:
+                            pass
+                        try:
+                            side = Path(str(tmp_html)[:-5] + ".files")
+                            if side.is_dir():
+                                shutil.rmtree(side, ignore_errors=True)
                         except Exception:
                             pass
                     else:
@@ -3360,7 +3783,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 progress(f"使用本地引擎 {ocr_version}", 0.01)
 
         # 1) 正常文字层页：极快，顺序提取（不漏字、不串栏）
-        want_img_pages = (fmt in ("epub", "pdf") and keep_images)
+        # 需要保留插图的不只是 EPUB/PDF：MOBI/AZW3/DOCX 等先落成 EPUB 再转，
+        # 同样必须在这一步把插图带出来，否则转出来就是一本无图的书。
+        want_img_pages = (keep_images
+                          and (fmt in ("epub", "pdf") or fmt in CALIBRE_OUTPUT_KEYS))
         skip_img_xrefs = set()
         if want_img_pages and progress:
             progress("保留原位置插图：正在提取文字层页面图片", 0.01)
@@ -3387,7 +3813,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             req = workers if workers else HW["workers"]
             total = len(ocr_idx)
             n = min(int(req), HW["max_workers"], max(1, total))
-            want_imgs = (fmt in ("epub", "pdf") and keep_images)
+            want_imgs = want_img_pages
             want_layout = (fmt == "pdf_layout" and orig_ext == ".pdf")
             if want_layout:
                 worker = _ocr_page_layout_worker
@@ -3527,7 +3953,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         progress(f"OCR 第 {i+1}/{pages} 页", (i+1)/pages)
 
         # 3) 混合模式生成保留插图的 EPUB / 图文重排 PDF 时，补齐文字层页的文本元素
-        if page_elements and fmt in ("epub", "pdf") and keep_images:
+        if page_elements and want_img_pages:
             for i in text_idx:
                 if page_elements.get(i):
                     continue          # 已由文字层插图提取填好（图文元素齐全）
@@ -3590,6 +4016,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             if err:
                 warnings.append(err)
         if html_data:
+            warnings.extend(html_data.get("warnings") or [])
             raw = "\n\n".join(
                 re.sub(r"<[^>]+>", "", frag) for _, frag in (html_data.get("chapters") or [])
             )
@@ -3607,6 +4034,19 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     text, fixed, suspicious = repair_text(raw)
     if suspicious:
         warnings.append(f"发现 {suspicious} 处疑似缺字，已用□标记供核对")
+
+    # 非 PDF 源要输出 PDF（图文重排 / 原版式）时，必须先把原书的图文元素
+    # 按阅读顺序读出来；只拿文字会让 EPUB / HTML / Word / Kindle 源的插图全丢。
+    doc_elements = []
+    if fmt in ("pdf", "pdf_layout") and ext != ".pdf":
+        if html_data:
+            doc_elements = html_elements(html_data)
+        elif ext == ".epub":
+            doc_elements, ews = read_epub_elements(src_for_read)
+            warnings.extend(ews)
+        n_img = sum(1 for k, _v in doc_elements if k == "img")
+        if n_img:
+            warnings.append("已按原书位置保留 %d 张插图" % n_img)
 
     stem = Path(src).stem
     safe = re.sub(r'[\\/:*?"<>|]', "_", out_name or stem)
@@ -3667,11 +4107,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             ret, err = write_epub(text, out, title or stem)
     elif base_fmt == "pdf":
         out = out_dir / f"{safe}.pdf"
+        all_els = []
         if page_elements:
             # 图文重排：文字按阅读顺序重排，图片回到原文位置
-            all_els = []
             for i in range(pages):
                 all_els.extend(page_elements.get(i, []))
+        elif doc_elements:
+            # EPUB / HTML / Word / Kindle 源：按原书图文顺序重排，插图不丢
+            all_els = list(doc_elements)
+        if all_els:
             fixed_els = []
             for k, v in all_els:
                 if k == "text":
@@ -3705,10 +4149,12 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             except Exception as e:
                 ret, err = None, "复制原 PDF 失败：%s" % e
         else:
-            # 非 PDF 源没有原版式可保：退回图文重排，保证内容不丢
-            elements = [("text", t) for t in text.split("\n\n") if t.strip()]
+            # 非 PDF 源没有原版式可保：退回图文重排，插图仍按原位置带出
+            elements = list(doc_elements) or [("text", t)
+                                              for t in text.split("\n\n") if t.strip()]
             ret, err = write_pdf_elements(elements, {}, out, title or stem, progress)
-            warnings.append("源文件不是 PDF，无原版式可保留，已输出图文重排 PDF")
+            warnings.append("源文件不是 PDF，无原版式可保留，已输出图文重排 PDF"
+                            + ("（插图保留在原位置）" if doc_elements else ""))
     else:
         return ConvertResult(src, "", pages, mode, len(text), 0, fixed, suspicious,
                              time.time()-start, [f"不支持输出格式: {fmt}"])

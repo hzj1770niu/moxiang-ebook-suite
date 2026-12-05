@@ -330,6 +330,7 @@ MID_VIEW_FINDNEXT  = 5015   # 查找下一个（工具栏按钮的 Alt 菜单入
 MID_VIEW_STOP      = 5016   # 停止后台 OCR（大部头乱码书）
 MID_VIEW_TOC       = 5017   # 查看 → 目录（F5）
 MID_VIEW_TOC_CUR   = 5018   # 查看 → 回到当前章（F6）
+MID_VIEW_FAITHFUL = 5019   # 查看 → 原版方式查看（保留原书排版）
 MID_BM_ADD         = 5020
 MID_BM_MANAGE      = 5021
 MID_LIB_OPEN       = 5030
@@ -387,6 +388,7 @@ MF_POPUP = 0x00000010
 MF_SEPARATOR = 0x00000800
 MF_STRING = 0x00000000
 MF_GRAYED = 0x00000001
+MF_CHECKED = 0x00000008   # 菜单项前的勾选标记，读屏会念「已勾选」
 
 INPUT_EXTS = core.INPUT_EXTS
 FILE_FILTER = (
@@ -1179,9 +1181,9 @@ class ReaderApp:
         def pop():
             return win32gui.CreatePopupMenu()
 
-        def item(menu, mid, text, grayed=False):
-            win32gui.AppendMenu(menu, MF_STRING | (MF_GRAYED if grayed else 0),
-                                mid, text)
+        def item(menu, mid, text, grayed=False, checked=False):
+            flags = MF_STRING | (MF_GRAYED if grayed else 0) | (MF_CHECKED if checked else 0)
+            win32gui.AppendMenu(menu, flags, mid, text)
 
         def sep(menu):
             win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
@@ -1215,6 +1217,8 @@ class ReaderApp:
         vm = pop()
         item(vm, MID_VIEW_FONTUP, "增大字号(&I)\tCtrl+=")
         item(vm, MID_VIEW_FONTDOWN, "减小字号(&D)\tCtrl+-")
+        item(vm, MID_VIEW_FAITHFUL, "原版方式查看(&O)",
+             checked=bool(self.settings.get("faithful_view", False)))
         sep(vm)
         item(vm, MID_VIEW_TOP, "跳到开头(&T)\tCtrl+Home")
         item(vm, MID_VIEW_BOTTOM, "跳到结尾(&E)\tCtrl+End")
@@ -2174,7 +2178,8 @@ class ReaderApp:
                     on_text=on_text,
                     repair_garbled=bool(self.settings.get("repair_garbled", True)),
                     ocr_page_limit=int(self.settings.get("ocr_page_limit", 0) or 0),
-                    should_stop=(lambda: self._cancel_loading))
+                    should_stop=(lambda: self._cancel_loading),
+                    faithful=bool(self.settings.get("faithful_view", False)))
                 if rtf is None and isinstance(meta, dict) and "error" not in meta:
                     meta["error"] = "读取失败"
                 self._pending = (rtf, meta)
@@ -2438,6 +2443,37 @@ class ReaderApp:
             win32gui.SendMessage(rich, EM_SCROLLCARET, 0, 0)
         self._status("字号已调整：%d 磅" % (self.font_size // 2))
 
+    def toggle_faithful_view(self):
+        """视图 → 原版方式查看：保留原书排版显示，朗读与键盘操作完全不变。
+
+        只改变显示（标题层级、居中、缩进、粗斜体、插图原位），正文文字
+        与普通模式一模一样，因此读屏朗读顺序、字数、书签与导出都不受影响。
+        """
+        on = not bool(self.settings.get("faithful_view", False))
+        self.settings["faithful_view"] = on
+        try:
+            data.save_settings(self.settings)
+        except Exception:
+            _log_exception("save_faithful")
+        self._refresh_menus()
+        if on:
+            msg = "原版方式查看：开。按原书排版显示，朗读内容与快捷键不变。"
+        else:
+            msg = "原版方式查看：关。恢复为统一排版的阅读视图。"
+        self._say(msg)
+        path = getattr(self, "current_path", "")
+        if path and os.path.isfile(str(path)):
+            if self._export is not None:
+                self._status(msg + "（本书正在转换，排版在下次打开时生效）")
+                return
+            try:
+                rich = self.hwnds[ID["rich"]]
+                pos = rich_get_sel(rich)[0]
+            except Exception:
+                pos = None
+            # 重新按新排版渲染；阅读位置沿用当前光标位置，不会跳回开头
+            self.open_document(path, jump=pos)
+
     def find_next(self):
         rich = self.hwnds[ID["rich"]]
         term = get_text(self.hwnds[ID["findedit"]]).strip()
@@ -2498,6 +2534,8 @@ class ReaderApp:
             self.change_font(2)
         elif cid == MID_VIEW_FONTDOWN:
             self.change_font(-2)
+        elif cid == MID_VIEW_FAITHFUL:
+            self.toggle_faithful_view()
         elif cid == MID_VIEW_TOP:
             self.goto_position(0)
         elif cid == MID_VIEW_BOTTOM:

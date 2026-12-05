@@ -216,6 +216,46 @@ class RtfBuilder:
                     "{\\pard\\fi%d\\sa80\\fs%d %s\\par}"
                     % (self.font_size * 2, self.font_size, rtf_escape(line)))
 
+    def styled(self, runs, align="left", indent=0.0, first=0.0,
+               size=None, bold=False, italic=False):
+        """按原书排版输出一个段落：对齐方式、缩进、字号与粗斜体都保留。
+
+        runs: [(文本, 粗体, 斜体), ...]，纯文本内容与 text() 完全一致，
+        因此读屏朗读顺序、字数统计、朗读断句都不受影响——只是显示更像原书。
+        """
+        plain = "".join(t for t, _b, _i in runs)
+        plain = plain.replace("\xa0", " ")
+        if not plain.strip():
+            if self._blank_run >= 1:
+                return
+            self._blank_run += 1
+            self._emit("\n")
+            self.parts.append("{\\pard\\fi0\\sa60 \\par}")
+            return
+        self._blank_run = 0
+        self._emit(plain + "\n")
+        props = ["\\pard"]
+        props.append({"center": "\\qc", "right": "\\qr"}.get(align, "\\ql"))
+        fs = int(size or self.font_size)
+        # RTF 的 li/fi 单位是 twips；font_size 是半点，1 个字号 ≈ font_size*10 twips
+        if indent:
+            props.append("\\li%d" % int(self.font_size * 10 * indent))
+        if first:
+            props.append("\\fi%d" % int(self.font_size * 10 * first))
+        props.append("\\sa80\\fs%d" % fs)
+        body = []
+        for t, b, i in runs:
+            seg = "\\line ".join(rtf_escape(x) for x in str(t).split("\n"))
+            if not seg:
+                continue
+            pre = ""
+            if b or bold:
+                pre += "\\b "
+            if i or italic:
+                pre += "\\i "
+            body.append("{%s%s}" % (pre, seg) if pre else seg)
+        self.parts.append("{" + "".join(props) + " " + "".join(body) + "\\par}")
+
     def image(self, img_bytes, width_px=None, height_px=None, alt=""):
         norm = _norm_image(img_bytes)
         if not norm:
@@ -270,9 +310,12 @@ def _split_html(html_str, lookup, img_counter=None):
     for t in soup(["script", "style", "head"]):
         t.decompose()
     markers = {}
-    for idx, img in enumerate(soup.find_all("img")):
-        src = (img.get("src") or "").split("?")[0]
+    for idx, img in enumerate(soup.find_all(["img", "image"])):
+        src = (img.get("src") or img.get("xlink:href") or img.get("href") or "")
+        src = (src.split("?")[0])
         data = lookup(src) if lookup else None
+        if data is None and src:
+            data = lookup(os.path.basename(src)) if lookup else None
         if data is None:
             img.decompose()
             continue
@@ -333,7 +376,132 @@ def _render_html(builder, html_str, lookup, meta, img_counter=None):
                 meta["images"] += 1
 
 
-def _load_epub(path, builder, meta):
+_HEAD_SIZE = {"h1": 8, "h2": 6, "h3": 4, "h4": 2, "h5": 1, "h6": 1}
+_FLOW_BLOCK = ("p", "div", "section", "article", "blockquote", "pre", "li",
+               "dd", "dt", "td", "th", "tr", "table", "ul", "ol", "figure",
+               "h1", "h2", "h3", "h4", "h5", "h6")
+
+
+def _tag_img_bytes(tag, lookup):
+    """从 <img> 取图片字节（支持 src/srcset/data URI）。"""
+    if lookup is None:
+        return None
+    src = tag.get("src") or ""
+    if not src and tag.get("srcset"):
+        first = (tag.get("srcset") or "").split(",")[0].strip()
+        src = first.split(" ")[0] if first else ""
+    if not src:
+        return None
+    key = core._normalize_img_src(src)
+    got = lookup(key)
+    if got is None:
+        got = lookup(os.path.basename(key))
+    return got
+
+
+def html_flow(html_str, lookup):
+    """HTML → 原书排版元素流：段落(带对齐/缩进/字号/粗斜体) 与 原位图片。
+
+    与 _split_html 的关系：文字内容完全一致，只是额外保留原书的排版线索，
+    供「原版方式查看」使用；关闭该开关时仍走原来的纯文本路径。
+    """
+    try:
+        from bs4 import BeautifulSoup, NavigableString
+    except ImportError:
+        return [("p", {}, [(re.sub(r"<[^>]+>", "", str(html_str)), False, False)])]
+    # 传入的可能是字节（EPUB 里的 XHTML 原始内容）：直接交给 BeautifulSoup
+    # 让它按 <meta charset> / BOM 自行判定编码，避免变成 "b'\\xe6\\x8e...'" 乱码。
+    soup = BeautifulSoup(html_str, "html.parser")
+    for t in soup(["script", "style", "head"]):
+        t.decompose()
+    out = []
+
+    def emit(runs, props):
+        runs = [(re.sub(r"[ \t\r\f\v]+", " ", t), b, i)
+                for t, b, i in runs if t and t.strip()]
+        if runs:
+            out.append(("p", dict(props), runs))
+
+    def props_for(name, base):
+        p = dict(base)
+        if name in _HEAD_SIZE:
+            p.update(align="center", bold=True,
+                     size_delta=_HEAD_SIZE[name], indent=0.0, first=0.0)
+        elif name in ("li",):
+            p.update(indent=1.0, first=0.0, bullet=True)
+        elif name in ("dd",):
+            p.update(indent=1.5, first=0.0)
+        elif name in ("blockquote",):
+            p.update(indent=1.5, first=0.0)
+        elif name in ("p", "div", "section", "article", "pre"):
+            if "first" not in p:
+                p["first"] = 2.0
+            p.setdefault("indent", 0.0)
+        return p
+
+    def walk(node, props, bold, italic, buf):
+        for ch in getattr(node, "children", []):
+            if isinstance(ch, NavigableString):
+                s = str(ch)
+                if s.strip() or s == " ":
+                    buf.append((s, bold, italic))
+                continue
+            name = (getattr(ch, "name", "") or "").lower()
+            if not name or name in ("script", "style", "head"):
+                continue
+            if name == "br":
+                buf.append(("\n", False, False))
+                continue
+            if name in ("img", "image"):
+                got = _tag_img_bytes(ch, lookup)
+                if got:
+                    emit(buf, props)
+                    del buf[:]
+                    out.append(("img", got))
+                continue
+            if name in _FLOW_BLOCK:
+                emit(buf, props)
+                del buf[:]
+                walk(ch, props_for(name, props), bold or name in ("th",), italic, buf)
+                emit(buf, props)
+                del buf[:]
+            else:
+                nb = bold or name in ("b", "strong", "th")
+                ni = italic or name in ("i", "em", "cite")
+                walk(ch, props, nb, ni, buf)
+
+    body = soup.body if soup.body is not None else soup
+    buf = []
+    walk(body, {"align": "left", "indent": 0.0, "first": 2.0,
+                "size_delta": 0, "bold": False, "bullet": False}, False, False, buf)
+    emit(buf, {"align": "left", "indent": 0.0, "first": 2.0, "size_delta": 0})
+    return out
+
+
+def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None):
+    """按原书排版把 HTML 灌入 RTF（对齐、缩进、字号、粗斜体、原位插图）。"""
+    for item in html_flow(html_str, lookup):
+        if item[0] == "p":
+            _k, props, runs = item
+            builder.styled(
+                runs, align=props.get("align", "left"),
+                indent=props.get("indent", 0.0), first=props.get("first", 0.0),
+                size=builder.font_size + int(props.get("size_delta", 0) or 0),
+                bold=bool(props.get("bold")))
+            meta["chars"] += sum(len(t) for t, _b, _i in runs)
+        else:
+            data = item[1]
+            if img_counter is not None and img_counter[0] >= MAX_IMAGES:
+                continue
+            n_before = len(builder.parts)
+            builder.image(data)
+            if len(builder.parts) > n_before:
+                meta["images"] += 1
+                if img_counter is not None:
+                    img_counter[0] += 1
+
+
+def _load_epub(path, builder, meta, faithful=False):
     """EPUB：按 spine 阅读顺序渲染文字 + 原位置插图（原子写入，失败不污染 builder）。"""
     try:
         import ebooklib
@@ -379,7 +547,19 @@ def _load_epub(path, builder, meta):
         for it in docs:
             name = (it.get_name() or "").lstrip("./").lower()
             try:
-                parts = _split_html(it.get_content(), lookup, counter)
+                content = it.get_content()
+            except Exception:
+                continue
+            if faithful:
+                # 原版方式查看：保留原书标题层级、对齐、缩进与粗斜体
+                builder.mark("spine", name)
+                before = meta["chars"]
+                _render_html_faithful(builder, content, lookup, meta, counter)
+                if meta["chars"] > before:
+                    has_text = True
+                continue
+            try:
+                parts = _split_html(content, lookup, counter)
             except Exception:
                 continue
             if not parts:
@@ -408,13 +588,16 @@ def _load_epub(path, builder, meta):
 # 内容解析：返回 (rtf 文本, 元信息 dict) 或 (None, 错误说明)
 # ---------------------------------------------------------------------------
 def load_document(path, progress=None, font_size=24, on_text=None,
-                  repair_garbled=True, ocr_page_limit=0, should_stop=None):
+                  repair_garbled=True, ocr_page_limit=0, should_stop=None,
+                  faithful=False):
     """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
     后台线程调用，实现方需自行做线程同步；最终仍返回完整 RTF（含插图）。
 
     repair_garbled：自动检测损坏的老式中文 PDF 文字层并改用 OCR 重新识别。
     ocr_page_limit：单次最多 OCR 的页数，0 = 不限（整本）。
     should_stop：可选回调，返回 True 时提前结束识别并保留已产出内容。
+    faithful：原版方式查看——保留原书标题层级、对齐、缩进、粗斜体与插图原位；
+              文字内容与普通模式完全一致，关闭时行为不变。
     """
     path = str(path)
     ext = os.path.splitext(path)[1].lower()
@@ -447,7 +630,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             meta["chars"] = len(text)
         elif ext == ".epub":
             b.heading(Path(path).name)
-            ok, err = _load_epub(path, b, meta)
+            ok, err = _load_epub(path, b, meta, faithful=faithful)
             if not ok:
                 # 回退：至少保证文字能读
                 b2 = RtfBuilder(title=Path(path).stem, font_size=font_size)
@@ -474,7 +657,10 @@ def load_document(path, progress=None, font_size=24, on_text=None,
 
                 counter = [0]
                 for _title, frag in (data.get("chapters") or []):
-                    _render_html(b, frag, _lk, meta, counter)
+                    if faithful:
+                        _render_html_faithful(b, frag, _lk, meta, counter)
+                    else:
+                        _render_html(b, frag, _lk, meta, counter)
                 meta["mode"] = "html"
                 if meta["chars"] == 0:
                     return None, err or "HTML 中没有可提取的正文"
@@ -486,7 +672,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 return None, err or "HTML 读取失败"
         else:
             # Calibre 系列：先转 EPUB 再按图文解析
-            ok = _load_via_calibre(path, b, meta, say, font_size)
+            ok = _load_via_calibre(path, b, meta, say, font_size, faithful)
             if not ok:
                 return None, meta.get("error", "该格式读取失败")
 
@@ -586,8 +772,9 @@ def pdf_text_is_garbled(text):
     1) 连续 6 个以上从 ! 开始排布的符号 —— PDFWriter 子集编码的特异特征，
        正常中英文正文几乎不可能出现；
     2) 符号占比异常高；
-    3) 几乎没有汉字却满是 ASCII（纯拉丁子集乱码页）。
-    对正常中文 PDF（汉字为主、少量标点）实测零误伤。
+    3) 几乎没有汉字，却大量出现拉丁扩展区的乱码字符（子集字体无 Unicode 映射）。
+    纯英文 PDF 是正常文字层，不会被判为乱码（英文书仍走快速文字提取）。
+    对正常中英文 PDF 实测零误伤。
     """
     if not text:
         return False
@@ -599,16 +786,18 @@ def pdf_text_is_garbled(text):
     if n < 30:
         return False
     han = sum(1 for c in t if 0x4E00 <= ord(c) <= 0x9FFF)
-    alnum = sum(1 for c in t if c.isascii() and c.isalnum())
+    weird = sum(1 for c in t if 0x80 <= ord(c) <= 0x024F)
     sus = sum(1 for c in t if (0x21 <= ord(c) <= 0x2F or 0x3A <= ord(c) <= 0x40
                                or 0x5B <= ord(c) <= 0x60 or 0x7B <= ord(c) <= 0x7E))
-    return (sus / float(n) > 0.12) or (han / float(n) < 0.05 and alnum / float(n) > 0.4)
+    if sus / float(n) > 0.12:
+        return True
+    return han / float(n) < 0.05 and weird / float(n) > 0.30
 
 
 # ---------------------------------------------------------------------------
 # PDF 文字层页：文字 + 插图一起按原版面位置输出
 # ---------------------------------------------------------------------------
-_PDF_IMG_MIN_PT = 30.0     # 小于这个尺寸（pt）的多半是项目符号/装饰线/小图标
+_PDF_IMG_MIN_PT = 24.0     # 小于这个尺寸（pt）的多半是项目符号/装饰线/小图标
 
 
 def _pdf_xref_to_bytes(doc, xref):
@@ -925,7 +1114,7 @@ def _load_pdf(path, b, meta, say, font_size,
         return False
 
 
-def _load_via_calibre(path, b, meta, say, font_size):
+def _load_via_calibre(path, b, meta, say, font_size, faithful=False):
     """MOBI/AZW3/CHM/DOC/DOCX/RTF/MHT 等：转 EPUB 再按图文解析。"""
     import tempfile
     tmp = tempfile.mkdtemp(prefix="moxiang_reader_")
@@ -947,7 +1136,10 @@ def _load_via_calibre(path, b, meta, say, font_size):
 
                 counter = [0]
                 for _t, frag in (hdata.get("chapters") or []):
-                    _render_html(b, frag, _lk, meta, counter)
+                    if faithful:
+                        _render_html_faithful(b, frag, _lk, meta, counter)
+                    else:
+                        _render_html(b, frag, _lk, meta, counter)
                 meta["mode"] = "word-html"
                 if meta["chars"] > 0:
                     return True
@@ -955,7 +1147,7 @@ def _load_via_calibre(path, b, meta, say, font_size):
         return False
 
     # 转出的 EPUB 已保留插图与原位置，用图文解析路径
-    ok, e2 = _load_epub(out, b, meta)
+    ok, e2 = _load_epub(out, b, meta, faithful=faithful)
     if ok:
         meta["mode"] = "calibre-epub"
         return True
