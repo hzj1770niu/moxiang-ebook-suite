@@ -392,17 +392,22 @@ class OptionsDialog(ModalDialog):
     全部为原生控件，Tab / 方向键 / 空格 / 回车 / Esc 均可操作，读屏可读。
     """
     CID_FMT, CID_PERF, CID_SPEECH, CID_RECURSIVE = 2301, 2302, 2303, 2304
+    CID_LEX, CID_DEEP = 2305, 2306
     CID_OK, CID_CANCEL = 1, 2
 
     def __init__(self, app, fmt_items, fmt_index, perf_items, perf_index,
-                 speech, recursive, focus=None):
-        super().__init__(app, "选项", 540, 300)
+                 speech, recursive, focus=None, lex_fix=True, deep_fix=False,
+                 deep_ready=True):
+        super().__init__(app, "选项", 540, 372)
         self.fmt_items = fmt_items
         self.perf_items = perf_items
         self.fmt_index = max(0, fmt_index)
         self.perf_index = max(0, perf_index)
         self.speech = bool(speech)
         self.recursive = bool(recursive)
+        self.lex_fix = bool(lex_fix)
+        self.deep_fix = bool(deep_fix)
+        self.deep_ready = bool(deep_ready)
         self.focus = focus
         self._build()
 
@@ -414,8 +419,12 @@ class OptionsDialog(ModalDialog):
         self.checkbox("启用语音播报", 20, 100, 300, self.CID_SPEECH, self.speech)
         self.checkbox("添加文件夹时包含子文件夹", 20, 134, 440,
                       self.CID_RECURSIVE, self.recursive)
-        self.button("确定", 320, 186, 90, self.CID_OK, default=True)
-        self.button("取消", 424, 186, 90, self.CID_CANCEL)
+        self.checkbox("词库纠错：自动修正形近错字（推荐）", 20, 168, 460,
+                      self.CID_LEX, self.lex_fix)
+        hint = "深度校对：神经模型逐段复核" + ("" if self.deep_ready else "（首次需下载 120MB）")
+        self.checkbox(hint, 20, 202, 460, self.CID_DEEP, self.deep_fix)
+        self.button("确定", 320, 258, 90, self.CID_OK, default=True)
+        self.button("取消", 424, 258, 90, self.CID_CANCEL)
         for cid, name, h in (
                 (self.CID_FMT, "默认输出格式",
                  "新建任务时使用的输出格式；上下方向键选择"),
@@ -423,6 +432,10 @@ class OptionsDialog(ModalDialog):
                 (self.CID_SPEECH, "启用语音播报", "关闭后只保留界面文字提示"),
                 (self.CID_RECURSIVE, "包含子文件夹",
                  "添加文件夹时是否递归加入子文件夹中的电子书"),
+                (self.CID_LEX, "词库纠错",
+                 "按词库和上下文修形近错字，只换字不换说法；默认开启"),
+                (self.CID_DEEP, "深度校对",
+                 "用神经网络逐段复核，适合老旧模糊扫描件；速度较慢，默认关闭"),
                 (self.CID_OK, "确定", "保存设置并关闭对话框"),
                 (self.CID_CANCEL, "取消", "放弃修改并关闭对话框")):
             self.set_acc(self.hwnds[cid], name=name, help_text=h)
@@ -435,7 +448,9 @@ class OptionsDialog(ModalDialog):
             self.close({"fmt": self.combo_index(self.CID_FMT),
                         "perf": self.combo_index(self.CID_PERF),
                         "speech": self.is_checked(self.CID_SPEECH),
-                        "recursive": self.is_checked(self.CID_RECURSIVE)})
+                        "recursive": self.is_checked(self.CID_RECURSIVE),
+                        "lex_fix": self.is_checked(self.CID_LEX),
+                        "deep_fix": self.is_checked(self.CID_DEEP)})
         elif cid == self.CID_CANCEL:
             self.close(None)
 

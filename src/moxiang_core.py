@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 墨香电子书转换工坊 - 核心转换引擎
 功能：多格式电子书转换、文字层提取、扫描版 OCR、排版优化、缺字漏字弥补
@@ -240,8 +240,9 @@ def model_manifest_text():
 # ---------------------------------------------------------------------------
 # OCR 常见形近字误识别修正（保守规则：只修高置信度、低频正当字）
 OCR_CONFUSIONS = {
-    "囗": "口", "曰": "日", "氵去": "法", "丿": "撇",
+    "囗": "口", "氵去": "法", "丿": "撇",
     "捌": "捌", "〇": "零",
+    "曰本": "日本",
 }
 # 断行合并：行尾若为下列字符，视为段落未结束
 CONTINUE_CHARS = set(",，、;；:：")
@@ -284,6 +285,14 @@ def repair_text(text: str):
         if n:
             text = text.replace(wrong, right)
             fixed += n
+
+    # 「曰」被认成「日」：古籍、医书里「《素问·疟论篇》曰：」是固定写法，
+    # 前面是书名号或篇/经/传/论、后面紧跟冒号，只可能是「曰」。
+    # （早先的表里有一条「曰→日」的粗规则，把整本书的「曰」全改错了。）
+    yue = re.findall(r"([》〉」』篇经传论注疏纪略])\s*日([：:])", text)
+    if yue:
+        text = re.sub(r"([》〉」』篇经传论注疏纪略])\s*日([：:])", r"\1曰\2", text)
+        fixed += len(yue)
 
     lines = [ln.strip() for ln in text.splitlines()]
     merged = []
@@ -441,6 +450,12 @@ def detect_image_regions(img, min_band_px=160, color_thresh=25,
                     big_flat = (fill >= 0.9
                                 and (x1 - x0) * (y1 - y0) >= 0.04 * w * h)
                     if (ncol >= min_colors and tvar >= 12) or big_flat:
+                        # 细长横条（宽高比 >=5 且高度不到页高 10%）几乎都是彩色
+                        # 大标题艺术字或版面色带，裁出来就是一条拉长的字，放进
+                        # 书里像把标题又印了一遍。真正的横幅照片没这么扁。
+                        bw, bh = x1 - x0, y1 - y0
+                        if bw >= bh * 5 and bh < h * 0.10:
+                            continue
                         regions.append((int(x0), int(y0), int(x1), int(y1)))
     regions.sort(key=lambda r: (r[1], r[0]))
     return regions
@@ -460,6 +475,28 @@ def crop_image_region(img, box, max_px=1400):
         im.thumbnail((max_px, max_px), Image.LANCZOS)
     buf = io.BytesIO()
     im.convert("RGB").save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def _crop_figure_jpeg(img, box, max_w=680, quality=66):
+    """从扫描页裁出插图并存成 JPEG，返回字节。
+
+    扫描页上的照片/广告都是位图，存 PNG 一张就两三百 KB，整本几十兆，
+    苹果图书翻页时解码大图会明显卡；JPEG 质量 66 在手机屏上看不出差别。
+    """
+    import io
+    from PIL import Image
+    x0, y0, x1, y1 = [int(v) for v in box]
+    x0 = max(0, x0); y0 = max(0, y0)
+    x1 = min(img.shape[1], x1); y1 = min(img.shape[0], y1)
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return None
+    im = Image.fromarray(img[y0:y1, x0:x1]).convert("RGB")
+    if im.width > max_w:
+        im = im.resize((max_w, max(1, int(im.height * max_w / im.width))),
+                       Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=quality, optimize=True)
     return buf.getvalue()
 
 
@@ -2160,6 +2197,13 @@ def _ocr_page_worker(src, page_index, dpi=200):
             img = img[:, :, :3]
         result = run_ocr(_OCR_WORKER, img)
         lines = _ocr_result_to_lines(result)
+        try:
+            import moxiang_layout_pro as LAY
+        except Exception:
+            LAY = None
+        if LAY is not None and lines:
+            # 与 EPUB 同一套版面重建：按栏合并成自然段，读屏不再一行一顿
+            return LAY.page_text(LAY.build_page(lines, pix.width, pix.height))
         scale = pix.width / float(page.rect.width or 1)
         tables = detect_page_tables(page, scale=scale, img=img)
         ordered = layout_order_lines(lines, width=pix.width, tables=tables)
@@ -2168,10 +2212,12 @@ def _ocr_page_worker(src, page_index, dpi=200):
         doc.close()
 
 
-def _ocr_page_worker_img(src, page_index, dpi=200):
-    """EPUB 用 worker：返回 [(kind, val)]，图片为 (box, png_bytes)。
+def _ocr_page_worker_img(src, page_index, dpi=300):
+    """EPUB 用 worker：返回 [(kind, val)]，图片为 (key, jpeg_bytes, "jpg")。
 
-    与 _ocr_page_worker 分开，避免影响 TXT 快速路径。
+    走 moxiang_layout_pro 的版面重建：按「跨栏横条」切水平带、带内分栏、
+    栏内合并自然段，无线框表格按行对齐，插图只裁不含正文的块。
+    旧实现是一行一段，翻页时页尾会重复、表格价格错位，已不再使用。
     """
     global _OCR_WORKER
     if _OCR_WORKER is None:
@@ -2188,39 +2234,86 @@ def _ocr_page_worker_img(src, page_index, dpi=200):
         img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
         if pix.n == 4:
             img = img[:, :, :3]
-        result = run_ocr(_OCR_WORKER, img)
-        lines = _ocr_result_to_lines(result)
-        scale = pix.width / float(page.rect.width or 1)
-        tables = detect_page_tables(page, scale=scale, img=img)
-        boxes = detect_image_regions(img)
-        if not boxes:
+        lines = _ocr_result_to_lines(run_ocr(_OCR_WORKER, img))
+        if not lines:
+            return []
+        try:
+            import moxiang_layout_pro as LAY
+        except Exception:
+            LAY = None
+        if LAY is None:
+            # 版面模块缺失时退回旧排序，宁可排得糙也不能整页丢
+            tables = detect_page_tables(page, scale=pix.width / float(page.rect.width or 1),
+                                        img=img)
             return [("text", t) for t in layout_order_lines(
                 lines, width=pix.width, tables=tables)]
-        # key 用页码+序号，值为 (box, png_bytes)
-        imgs = {}
-        layout_boxes = []
-        for i, b in enumerate(boxes):
-            key = f"p{page_index}_{i}"
-            png = crop_image_region(img, b)
-            if png:
-                imgs[key] = png
-                layout_boxes.append((key, b))
-        # 把 (key, box) 传给版面排序，img 元素存 (x0,y0,x1,y1,key)
-        box_map = {k: b for k, b in layout_boxes}
-        decorated = [(k, b) for k, b in layout_boxes]
-        els = layout_order_lines(lines, width=pix.width,
-                                 images=[b + (k,) for k, b in decorated],
-                                 tables=tables, return_elements=True)
+        gray = img[:, :, 0] if img.ndim == 3 else img
+        try:
+            cboxes = detect_image_regions(img)
+        except Exception:
+            cboxes = []
+        els = LAY.build_page(lines, pix.width, pix.height,
+                            page_no=page_index + 1, gray=gray,
+                            img_boxes=cboxes)
         out = []
+        fig_no = 0
         for kind, val in els:
-            if kind == "text":
-                out.append(("text", val))
+            if kind == "img":
+                jpg = _crop_figure_jpeg(img, val)
+                if not jpg:
+                    continue
+                fig_no += 1
+                out.append(("img", ("p%d_f%d" % (page_index, fig_no), jpg, "jpg")))
+            elif kind == "table":
+                out.append(("table", list(val)))
             else:
-                x0, y0, x1, y1, key = val
-                out.append(("img", (key, imgs.get(key))))
+                out.append((kind, val))
         return out
     finally:
         doc.close()
+
+
+def _page_elements_inproc(doc, i, dpi, ocr_engine):
+    """单进程兜底的「一页 → 图文元素」，与 _ocr_page_worker_img 同一套版面重建。
+
+    并行 OCR 失败（内存不足最常见的表现）后如果退回旧的 layout_order_lines，
+    出来的书是一行一段、表格错位——用户看到的就是「换一种情况就差很多」。
+    两条路径必须共用 layout_pro，质量才一致。
+    """
+    import numpy as np
+    pix = doc[i].get_pixmap(dpi=max(int(dpi or 200), 300))
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    if pix.n == 4:
+        img = img[:, :, :3]
+    lines = _ocr_result_to_lines(run_ocr(ocr_engine, img))
+    if not lines:
+        return []
+    try:
+        import moxiang_layout_pro as LAY
+    except Exception:
+        LAY = None
+    if LAY is None:
+        return [("text", t) for t in layout_order_lines(lines, width=pix.width)]
+    gray = img[:, :, 0] if img.ndim == 3 else img
+    try:
+        cboxes = detect_image_regions(img)
+    except Exception:
+        cboxes = []
+    els = LAY.build_page(lines, pix.width, pix.height, page_no=i + 1,
+                         gray=gray, img_boxes=cboxes)
+    out, fig_no = [], 0
+    for kind, val in els:
+        if kind == "img":
+            jpg = _crop_figure_jpeg(img, val)
+            if not jpg:
+                continue
+            fig_no += 1
+            out.append(("img", ("p%d_f%d" % (i, fig_no), jpg, "jpg")))
+        elif kind == "table":
+            out.append(("table", list(val)))
+        else:
+            out.append((kind, val))
+    return out
 
 
 def _layout_page_items(page, engine, dpi=200):
@@ -2493,6 +2586,22 @@ def html_fragment_elements(frag, lookup):
         markers[pid] = item
         img.replace_with(NavigableString("%s%d%s" % (MARK, pid, MARK)))
         pid += 1
+    # 标题层级要留住：EPUB 的章节在 <h1>/<h2> 里，若一律压成纯文本，转 PDF
+    # 时就没有书签、转 EPUB 时也没有目录（只剩正则猜章节，猜不中就全丢）。
+    H_MARK = "\ue002MH%d\ue002"
+    for tag in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"]):
+        try:
+            lvl = int(tag.name[1])
+        except Exception:
+            lvl = 2
+        htxt = " ".join(tag.get_text(" ").split())
+        if not htxt:
+            continue
+        try:
+            tag.clear()
+            tag.append(NavigableString((H_MARK % lvl) + htxt + "\ue003"))
+        except Exception:
+            continue
     for br in soup.find_all("br"):
         br.replace_with("\n")
     for tag in soup.find_all(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -2504,6 +2613,7 @@ def html_fragment_elements(frag, lookup):
     text = soup.get_text("")
     out = []
     pat = re.compile("(%s\\d+%s)" % (MARK, MARK))
+    hpat = re.compile("\ue002MH(\\d)\ue002(.*?)\ue003", re.S)
     for part in pat.split(text):
         if not part:
             continue
@@ -2513,8 +2623,17 @@ def html_fragment_elements(frag, lookup):
             if item:
                 out.append(("img", item))
             continue
-        if part.strip():
-            out.append(("text", part))
+        # 标题标记 → ("h", 标题)；其余当正文
+        for seg in re.split("(\ue002MH\\d\ue002.*?\ue003)", part, flags=re.S):
+            if not seg:
+                continue
+            hm = hpat.fullmatch(seg)
+            if hm:
+                t = " ".join(hm.group(2).split())
+                if t:
+                    out.append(("h", t))
+            elif seg.strip():
+                out.append(("text", seg))
     return out
 
 
@@ -2592,6 +2711,8 @@ def read_epub_elements(path, max_images=IMG_TOTAL_MAX):
         for kind, val in parts:
             if kind == "text":
                 elements.append(("text", val))
+            elif kind == "h":
+                elements.append(("h", val))
             elif counter < max_images:
                 counter += 1
                 elements.append(("img", ("e%04d" % counter, val[1], val[2])))
@@ -3331,6 +3452,31 @@ def _norm_chapter_title(title):
     return s
 
 
+def chunk_chapters(text, size=9000):
+    """没有章节结构时的兜底分块：按篇幅切成若干「第 N 部分」。
+
+    单章过大是 Apple Books 翻页闪退的主因（一本书塞进一个 XHTML，
+    每次翻页都要把整章塞进排版引擎）。切分尽量落在段落边界，标题里
+    标明序号，读者仍能从目录跳转。
+    """
+    body = str(text or "")
+    if len(body) <= size:
+        return [("正文", body)]
+    out, n, pos = [], 1, 0
+    while pos < len(body):
+        end = min(pos + size, len(body))
+        if end < len(body):
+            cut = body.rfind("\n\n", pos, end)
+            if cut > pos + size // 2:
+                end = cut
+        seg = body[pos:end].strip()
+        if seg:
+            out.append(("第 %d 部分" % n, seg))
+            n += 1
+        pos = end
+    return out or [("正文", body)]
+
+
 def split_chapters(text, min_chapter=3):
     """
     用正则识别章节标题，把纯文本切分成 [(标题, 正文), ...]。
@@ -3634,6 +3780,321 @@ def _chapter_spans(elements, min_chapters=3):
         end = marks[k + 1] if k + 1 < len(marks) else len(elements)
         spans.append((idx, end, str(elements[idx][1]).strip()))
     return spans
+
+
+_SEAM_MARK_RE = re.compile(r"^(上接|下转|转|见)\s*[A-Za-z]?\s*\d+\s*版")
+
+
+def strip_running_heads(page_elements, pages):
+    """删掉每页重复的页眉页脚（书名、丛书名、栏目名）。
+
+    扫描书顶部几乎每页都印丛书名/书名。逐页识别后它混进正文：读屏每翻一页
+    先念一遍书名，正文段尾还会被粘住（「…处方以逍遥散…当归、现代著名老中医
+    名著重刊丛书」）。规则：同一文本在 3 页以上都出现在该页首个/末个文本位，
+    就当页眉页脚处理。只删这类每页复现的短行，正文一句不动。
+    """
+    heads, tails = {}, {}
+
+    def key(t):
+        return re.sub(r"\s+", "", str(t))[:40]
+
+    for i in range(pages):
+        els = page_elements.get(i) or []
+        txt = [(j, v) for j, (k, v) in enumerate(els) if k in ("p", "h", "text")]
+        if not txt:
+            continue
+        for (j, v), box in ((txt[0], heads), (txt[-1], tails)):
+            s = str(v).strip()
+            if 2 <= len(s) <= 60:
+                box.setdefault(key(s), []).append((i, j))
+    drop = set()
+    for box in (heads, tails):
+        for _k, hits in box.items():
+            if len({h[0] for h in hits}) >= 3:
+                drop |= set(hits)
+    if not drop:
+        return page_elements
+    out = {}
+    for i in range(pages):
+        els = page_elements.get(i)
+        if not els:
+            continue
+        out[i] = [e for j, e in enumerate(els) if (i, j) not in drop]
+    return out
+
+
+def repair_page_seams(elements):
+    """跨页接缝修复：页尾残句去重 + 被切成两页的段落接回去。
+
+    扫描刊是逐页独立识别的，一篇文章从上一版排到下一版时会出现两种毛病：
+
+      ① 上一页末尾留着半句（「对于这类配置来说，我优先推荐搭配」），下一
+         页又从完整一句重新排（「对于这类配置来说，我优先推荐搭配19英寸
+         的液晶显示器…」）。翻过这一页就像同一两句读了两遍。
+      ② 上一页末段没写完（结尾不是句末标点），下一页接着写后半句，中间
+         只隔着「上接B03版」，读起来像话没说完就跳了。
+
+    这里按页界统一处理：① 删掉页尾那半句（下一页有完整的，内容不丢）；
+    ② 把两截接成一段。只动重复与断裂处，一个字不加不减。
+    """
+    els = list(elements)
+    pages = [i for i, (k, _v) in enumerate(els) if k == "page"]
+    if len(pages) < 2:
+        return els
+    drop = set()
+    append = {}
+    for pi in pages:
+        prev = None
+        for j in range(pi - 1, max(-1, pi - 12), -1):
+            if els[j][0] in ("p", "text"):
+                prev = j
+                break
+            if els[j][0] == "page":
+                break
+        nxt = None
+        for j in range(pi + 1, min(len(els), pi + 8)):
+            if els[j][0] in ("p", "text"):
+                nxt = j
+                break
+            if els[j][0] == "page":
+                break
+        if prev is None or nxt is None or prev in drop or nxt in drop:
+            continue
+        a, b = str(els[prev][1]).strip(), str(els[nxt][1]).strip()
+        if not a or not b:
+            continue
+        # ① 页尾残句 = 下一页某段的开头几个字，且下一页更长 → 残句是重复的
+        if (6 <= len(a) <= 60 and a[-1] not in "。！？…”』」》"
+                and not _SEAM_MARK_RE.match(a) and a[:10] == b[:10]
+                and len(b) > len(a)):
+            drop.add(prev)
+            continue
+        # 反向：下一页那句其实是上一页的残片（更短），留上一页的完整版
+        if (6 <= len(b) <= 60 and b[-1] not in "。！？…”』」》"
+                and not _SEAM_MARK_RE.match(b) and b[:10] == a[:10]
+                and len(a) > len(b) + 6):
+            drop.add(nxt)
+            continue
+        # ② 页尾段没写完，下一页正文接着写 → 接成一段
+        if (len(a) >= 25 and a[-1] not in "。！？…”』」》"
+                and not _SEAM_MARK_RE.match(b) and els[nxt][0] != "h"
+                and len(b) >= 12):
+            append[prev] = b
+            drop.add(nxt)
+    # ③ 版面署名/微博号：报纸每版页脚都印「工程师点评|王宇」「责编|… 美编|…」
+    # 「@电脑报薛昱」，跨版续文时两版都有，读者会连着听到两遍。同一张署名
+    # 只留第一次出现。正文以「编辑点评：」开头的不含竖线，不会误伤。
+    seen_sign = set()
+    for i, (k, v) in enumerate(els):
+        if i in drop or k not in ("p", "h", "text"):
+            continue
+        t = str(v).strip()
+        nhan = sum(1 for c in t if "\u4e00" <= c <= "\u9fff")
+        if not t or len(t) > 40 or nhan > 30:
+            continue
+        if not (t.startswith("@") or ("|" in t or "｜" in t)):
+            continue
+        key = re.sub(r"\s+", "", t)
+        if key in seen_sign:
+            drop.add(i)
+        else:
+            seen_sign.add(key)
+    out = []
+    for i, (k, v) in enumerate(els):
+        if i in drop:
+            continue
+        if i in append:
+            out.append((k, str(v).rstrip() + str(append[i]).lstrip()))
+        else:
+            out.append((k, v))
+    return out
+
+
+_SENT_END = "。！？…”’』」）】》〉〕.?!~；;：:"
+
+
+def _join_cut(a, b):
+    """拼两截断句：中文直接接，英文单词之间补一个空格。"""
+    if not a:
+        return b
+    if not b:
+        return a
+    if a[-1].isascii() and a[-1].isalnum() and b[0].isascii() and b[0].isalnum():
+        return a + " " + b
+    return a + b
+
+
+def merge_cut_segments(elements):
+    """把被版面块切碎的一句话接回去（文字层 PDF 与 OCR 共用）。
+
+    文字层 PDF 的文本块是按行/按栏输出的，一句话常被切成两个块，中间还夹
+    着下一块的标题：``…以至终生不`` + ``会忘记。写在前面的话``。读起来就是
+    「话没说完突然跳走」。这里只做一件事：上一段没以句末标点收尾时，从下一
+    段里取出到第一个句末标点为止的部分接上去，剩下的仍作为独立段落。
+
+    上一个段落短于 15 字时不拼——那多半是「工程师点评」「航嘉冷静王标准版」
+    这类标签，拼上去反而把标签糊进正文。text 元素可能含多行，只取末行判断。
+    """
+    out = []
+    for kind, val in elements:
+        if kind in ("p", "text") and out and out[-1][0] in ("p", "text"):
+            prev = str(out[-1][1])
+            lines = prev.rstrip().split("\n")
+            last = lines[-1].strip()
+            t = str(val).strip()
+            if last and len(last) >= 15 and last[-1] not in _SENT_END and t:
+                cut = -1
+                for i, ch in enumerate(t[:60]):
+                    if ch in _SENT_END:
+                        cut = i
+                        break
+                if cut >= 0:
+                    lines[-1] = _join_cut(last, t[:cut + 1])
+                    pkind = out[-1][0]
+                    out[-1] = (pkind, "\n".join(lines))
+                    rest = t[cut + 1:].strip()
+                    if rest:
+                        out.append((kind, rest))
+                    continue
+                if len(t) > 25:
+                    lines[-1] = _join_cut(last, t)
+                    out[-1] = (out[-1][0], "\n".join(lines))
+                    continue
+        out.append((kind, val))
+    return out
+
+
+def merge_cut_text(text):
+    """纯文本版本的断句缝合：把 PDF 文本块切开的半句话接回上一段。
+
+    文字层 PDF 整本书最终走 split_chapters/纯文本分章（不经元素列表），
+    断句就发生在「一个文本块一段」这一层。规则与 merge_cut_segments 一致：
+    上一段末行不足 15 字不拼（那是标签），末行无句末标点才拼，只取到下一个
+    句末标点为止，剩余部分仍独立成段。
+    """
+    segs = [s.strip() for s in re.split(r"\n\s*\n", str(text or "")) if s.strip()]
+    out = []
+    for s in segs:
+        if out:
+            prev = out[-1]
+            lines = prev.split("\n")
+            last = lines[-1].strip()
+            if len(last) >= 15 and last[-1] not in _SENT_END:
+                cut = -1
+                for i, ch in enumerate(s[:60]):
+                    if ch in _SENT_END:
+                        cut = i
+                        break
+                if cut >= 0:
+                    lines[-1] = _join_cut(last, s[:cut + 1])
+                    out[-1] = "\n".join(lines)
+                    rest = s[cut + 1:].strip()
+                    if rest:
+                        out.append(rest)
+                    continue
+                if len(s) > 25:
+                    lines[-1] = _join_cut(last, s)
+                    out[-1] = "\n".join(lines)
+                    continue
+        out.append(s)
+    return "\n\n".join(out)
+
+
+_BARE_CHAPTER_RE = re.compile(r"^第\s*[零〇○一二两三四五六七八九十百千万亿0-9０-９]+\s*[章节回卷部篇集]\s*$")
+
+
+def _page_head_title(elements, start, end, head):
+    """把光秃秃的「第七章」补成「第七章 厥阴辨证原理及临证指要」。
+
+    扫描件里章号和大标题常被切成两三个文本块，中间还夹着「一、两阴交尽」
+    这种编号小标题，所以往后找第一条「不带编号、不带句末标点」的短行。
+    宁可只留「第七章」，也不猜——补错标题比目录难看更糟糕。
+    """
+    head = (head or "").strip()
+    if not head or not _BARE_CHAPTER_RE.match(head):
+        return head
+    cand = None
+    for kind, val in elements[start:end]:
+        if kind not in ("text", "p", "h"):
+            continue
+        for ln in str(val).split("\n")[:2]:
+            s = " ".join(ln.split())
+            if not s or s == head or len(s) > 26 or len(s) < 4:
+                continue
+            if _is_chapter_line(s) or re.match(r"^[（(]?[0-9零〇一二三四五六七八九十百]{1,3}\s*[、.．)）]", s):
+                continue
+            if s[-1] in _SENT_END or s[-1] in "，、；：":
+                continue
+            if re.fullmatch(r"[0-9〇一二三四五六七八九十百\s\-—–]+", s):
+                continue
+            cand = s
+            break
+        if cand:
+            break
+    return (head + " " + cand) if cand else head
+
+
+def _epub_chapter_spans(elements):
+    """EPUB 分章：优先按 ("page", n) 标记（扫描页 OCR 一页一章），否则按标题。
+
+    一页一章是给苹果图书的：单章只有几十 KB，翻页不必解析几百 KB 的大文件；
+    「整本一个大章节」正是之前翻到页尾闪退回书架的原因。
+
+    返回 (spans, page_mode)；page_mode=True 说明是按原刊页切的，
+    目录要另外聚合（见 _page_mode_toc）。
+    """
+    pages = [i for i, (k, _v) in enumerate(elements) if k == "page"]
+    if len(pages) >= 2:
+        spans = []
+        if pages[0] > 0:
+            spans.append((0, pages[0], "封面"))
+        for n, i in enumerate(pages):
+            end = pages[n + 1] if n + 1 < len(pages) else len(elements)
+            if end <= i + 1:
+                continue
+            spans.append((i + 1, end, "原刊第 %s 页" % elements[i][1]))
+        if spans:
+            return spans, True
+    return _chapter_spans(elements), False
+
+
+def _page_mode_toc(chapters, items, heads):
+    """一页一章的扫描书：目录按原刊章节聚合，不再平铺 N 条「原刊第 N 页」。
+
+    文件仍是一页一个 XHTML（翻页稳定、单文件小），只有目录这一层还原成
+    「第几章」。531 页的书原来目录 530 条、读屏要念半小时，现在十条左右。
+    识别不到 3 个硬章节标题（《朱小南妇科经验选》这类无章节书）就保持逐页，
+    免得造出一个只有一个条目的目录。
+
+    返回 book.toc 的列表；每条都挂在真实 EpubHtml 上（锚点 id 唯一），
+    不另外造 Link——否则 NCX 里多条 navPoint 会撞成同一个 id。
+    """
+    groups, front, cur = [], [], None
+    for (ctitle, _parts), item, head in zip(chapters, items, heads):
+        if head and _is_strong_chapter_line(head):
+            cur = [head, item]
+            groups.append(cur)
+        elif cur is None:
+            front.append(item)
+    if len(groups) < 3:
+        return list(items)
+
+    def retitle(item, title):
+        item.title = title
+        try:
+            item.content = re.sub(r"<title>.*?</title>",
+                                  "<title>%s</title>" % title,
+                                  str(item.content), count=1, flags=re.S)
+        except Exception:
+            pass
+        return item
+
+    toc = []
+    if front:
+        toc.append(retitle(front[0], "正文前（封面·序·目录）"))
+    for title, first in groups:
+        toc.append((retitle(first, title), []))
+    return toc
 
 
 # ---------------- EPUB 源自检与清洗重建 ----------------
@@ -3944,6 +4405,50 @@ def epub_repair(src, out, progress=None):
     return str(out), warns
 
 
+TEXT_FIX = {"lex": True, "deep": False}
+
+
+def text_fix_elements(elements):
+    """成书前的文字校对：形近字纠错（词库+上下文），可选神经模型。
+
+    只做「同长度字符替换」，不增删一个字、不改句法，所以不会改变原文说法；
+    lex 默认开（4 本干净书实测 0 处误改），deep 默认关（慢，只在老旧模糊
+    扫描件上由用户主动开启）。
+    """
+    idx = [i for i, (k, _v) in enumerate(elements) if k in ("text", "p")]
+    if not idx:
+        return elements, 0
+    try:
+        import moxiang_lexicon as LX
+    except Exception:
+        return elements, 0
+
+    sep = "\x00"
+    blob = sep.join(str(elements[i][1]) for i in idx)
+    total = 0
+    try:
+        if TEXT_FIX.get("lex", True):
+            blob, total, _ = LX.context_repair(blob)
+        if TEXT_FIX.get("deep"):
+            try:
+                import moxiang_csc
+                if moxiang_csc.available():
+                    blob2, n2, _ = moxiang_csc.correct(blob)
+                    if n2:
+                        blob, total = blob2, total + n2
+            except Exception:
+                pass
+    except Exception:
+        return elements, 0
+
+    parts = blob.split(sep)
+    if len(parts) != len(idx):
+        return elements, 0
+    for i, p in zip(idx, parts):
+        elements[i] = (elements[i][0], p)
+    return elements, total
+
+
 def write_epub_elements(elements, images, out_path, title="转换结果", cover=None):
     """生成带"原位置插图"的 EPUB，兼容苹果图书（EPUB 3.3）。
 
@@ -3957,6 +4462,8 @@ def write_epub_elements(elements, images, out_path, title="转换结果", cover=
         return None, "缺少 ebooklib"
     import html as htmlmod
 
+    elements = merge_cut_segments(list(elements))
+    elements, _nfix = text_fix_elements(elements)
     book = epub.EpubBook()
     book.set_identifier("moxiang-" + str(int(time.time() * 1000)))
     book.set_title(title)
@@ -3969,8 +4476,15 @@ p { text-indent: 2em; margin: 0.4em 0; }
 h1 { text-align: center; font-size: 1.35em; margin: 1.4em 0 1em; text-indent: 0;
      page-break-before: always; }
 h1.first { page-break-before: avoid; }
-div.mx-img { text-align: center; margin: 1em 0; text-indent: 0; }
+h2 { font-size: 1.06em; font-weight: bold; text-align: center; text-indent: 0;
+     margin: 1.1em 0 0.6em; page-break-after: avoid; }
+div.mx-img { text-align: center; margin: 0.9em 0; text-indent: 0; }
 div.mx-img img { max-width: 100%; height: auto; }
+table.mx-tbl { width: 100%; border-collapse: collapse; font-size: 0.86em;
+               margin: 0.9em 0; text-indent: 0; }
+table.mx-tbl td { border: 1px solid #bbb; padding: 0.28em 0.42em; }
+p.mx-page { text-align: center; font-size: 0.8em; color: #999; text-indent: 0;
+            margin: 1.4em 0 0.2em; }
 """
     style = epub.EpubItem(uid="style", file_name="style/main.css",
                           media_type="text/css", content=css.encode("utf-8"))
@@ -3985,19 +4499,42 @@ div.mx-img img { max-width: 100%; height: auto; }
         book.set_cover(cname, cdata, create_page=False)
 
     img_no = 0
+    spans, page_mode = _epub_chapter_spans(elements)
     chapters = []       # [(标题, html 片段列表)]
-    for start, end, ctitle in _chapter_spans(elements):
+    heads = []          # page_mode 时每页首行的章标题（没有则 None）
+    for start, end, ctitle in spans:
         parts = []
         first = True
+        head = None
         for kind, val in elements[start:end]:
-            if kind == "text":
+            if kind in ("text", "p", "h"):
                 txt = str(val)
-                esc = htmlmod.escape(txt).replace("\n", "<br/>")
-                if first and _is_chapter_line(txt):
-                    parts.append(f'<h1 class="first">{esc}</h1>')
+                if kind == "h" or (first and kind == "text" and _is_chapter_line(txt)):
+                    esc = htmlmod.escape(txt)
+                    if first and page_mode and head is None and _is_strong_chapter_line(txt):
+                        head = _page_head_title(elements, start, end, txt)
+                    if first:
+                        parts.append(f'<h1 class="first">{esc}</h1>')
+                    else:
+                        parts.append(f"<h2>{esc}</h2>")
                 else:
+                    esc = htmlmod.escape(txt).replace("\n", "<br/>")
                     parts.append(f"<p>{esc}</p>")
                 first = False
+            elif kind == "table":
+                rows = []
+                for line in (val or []):
+                    cells = [c.strip() for c in str(line).split("，") if c.strip()]
+                    if not cells:
+                        continue
+                    rows.append("<tr>" + "".join(
+                        f"<td>{htmlmod.escape(c)}</td>" for c in cells) + "</tr>")
+                if rows:
+                    parts.append('<table class="mx-tbl">' + "".join(rows) + "</table>")
+                    first = False
+            elif kind == "page":
+                # 一页一章的分章标记：章内不再重复页码，章标题已标明原刊页
+                continue
             elif kind == "img":
                 ext = "png"
                 if isinstance(val, tuple) and len(val) >= 2 and isinstance(val[1], (bytes, bytearray)):
@@ -4019,9 +4556,11 @@ div.mx-img img { max-width: 100%; height: auto; }
                     f'<div class="mx-img"><img src="{fname}" alt="插图{img_no}"/></div>')
         if parts:
             chapters.append((ctitle, parts))
+            heads.append(head)
 
     if not chapters:
         chapters = [("正文", ["<p></p>"])]
+        heads = [None]
 
     items = []
     for n, (ctitle, parts) in enumerate(chapters, 1):
@@ -4033,7 +4572,7 @@ div.mx-img img { max-width: 100%; height: auto; }
         book.add_item(c)
         items.append(c)
 
-    book.toc = tuple(items)
+    book.toc = tuple(_page_mode_toc(chapters, items, heads) if page_mode else items)
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
     book.spine = ["nav"] + items
@@ -4145,6 +4684,7 @@ def write_pdf_elements(elements, images, out_path, title=None, progress=None):
         return None, "缺少 reportlab"
     import io
 
+    elements = merge_cut_segments(list(elements))
     font = _register_cn_font()
     fs, leading = 11, 18
     pw, ph, margin = 595, 842, 40
@@ -4161,17 +4701,53 @@ def write_pdf_elements(elements, images, out_path, title=None, progress=None):
     c.setFont(font, fs)
     outline_no = 0
     # 目录口径与 EPUB 一致：有「第X章」级标题就用严格档，否则退到数字/中文序号
-    _lines = [ln.strip() for k, v in elements if k == "text" for ln in str(v).split("\n")]
+    _lines = [ln.strip() for k, v in elements
+              if k in ("text", "p", "h") for ln in str(v).split("\n")]
     _marks, _strict = pick_chapter_marks(_lines)
     _is_ch = (_is_strong_chapter_line if _strict else _is_chapter_line) if _marks else (lambda _s: False)
     for kind, val in elements:
-        if kind == "text":
+        if kind == "h":
+            # 章节标题：单独一行、加粗偏大，并写进 PDF 书签（iPhone 图书、
+            # 桌面阅读器的目录都读 outline）。原书的 <h1>/<h2> 是现成的层级，
+            # 比用正则猜章节可靠得多——猜不中就是一本没有目录的 PDF。
+            head = str(val).strip()
+            if not head:
+                continue
+            outline_no += 1
+            if y < margin + leading * 2:
+                y = new_page()
+            _pdf_outline(c, head, outline_no)
+            hfs = fs + 3
+            c.setFont(font, hfs)
+            line = ""
+            y -= leading * 0.4
+            for ch in head:
+                test = line + ch
+                if pdfmetrics.stringWidth(test, font, hfs) > usable:
+                    if y < margin + leading:
+                        y = new_page()
+                        c.setFont(font, hfs)
+                    c.drawString(margin, y, line)
+                    y -= leading
+                    line = ch
+                else:
+                    line = test
+            if line:
+                if y < margin + leading:
+                    y = new_page()
+                    c.setFont(font, hfs)
+                c.drawString(margin, y, line)
+                y -= leading
+            c.setFont(font, fs)
+            y -= 4
+            continue
+        if kind in ("text", "p"):
             for para in str(val).split("\n"):
                 para = para.replace("\xa0", " ")
                 if not para.strip():
                     y -= fs * 0.6
                     continue
-                if _is_ch(para):
+                if kind == "text" and _is_ch(para):
                     outline_no += 1
                     if y < margin + leading:
                         y = new_page()
@@ -4520,7 +5096,9 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
                                        title or out_path.stem)
         # 阅读器导出也是给手机图书看的：有章节就拆文件，别整本塞一页
         chapters = split_chapters(text)
-        if 1 < len(chapters) <= MAX_CHAPTERS:
+        if len(chapters) <= 1 and len(text) > 24000:
+            chapters = chunk_chapters(text)
+        if len(chapters) > 1:
             return write_epub_chapters(chapters, out_path, title or out_path.stem)
         return write_epub(text, out_path, title or out_path.stem)
     if has_img:
@@ -4534,7 +5112,7 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
 # ---------------------------------------------------------------------------
 def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None,
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
-            out_name=None, repair_epub=False):
+            out_name=None, repair_epub=False, lex_fix=True, deep_fix=False):
     """转换单个文件，返回 ConvertResult。
     threads: 引擎内推理线程数（主要提速手段）；workers: 进程数（仅内存富余时有用）。
     pause_ctrl: PauseController 实例，用于暂停/继续/停止当前转换。
@@ -4543,6 +5121,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                  默认 False，保持「原样复制」的旧行为。
     """
     start = time.time()
+    TEXT_FIX["lex"] = bool(lex_fix)
+    TEXT_FIX["deep"] = bool(deep_fix)
     src = str(src)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4743,7 +5323,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             from concurrent.futures import ProcessPoolExecutor, as_completed
             req = workers if workers else HW["workers"]
             total = len(ocr_idx)
-            n = min(int(req), HW["max_workers"], max(1, total))
+            # 每个 OCR 子进程要装一份检测+识别模型，实测吃 1.7~1.9GB。按可用
+            # 内存封顶：开满 4 个进程在 6GB 可用内存的机器上会被系统一次性
+            # 杀光（「第一次能转、第二次全失败」就是这么来的），然后整本退回
+            # 单进程，用户等的就是十几分钟。
+            try:
+                _mem_cap = max(1, int((float(HW.get("avail_gb") or 4.0) - 1.6) / 1.8))
+            except Exception:
+                _mem_cap = 1
+            n = min(int(req), HW["max_workers"], _mem_cap, max(1, total))
             want_imgs = want_img_pages
             want_layout = (fmt == "pdf_layout" and orig_ext == ".pdf")
             if want_layout:
@@ -4767,7 +5355,13 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     layout_pages[i] = items
                 elif want_imgs:
                     page_elements[i] = r
-                    parts[i] = "\n".join(v for k, v in r if k == "text")
+                    txt_parts = []
+                    for k, v in r:
+                        if k in ("text", "p", "h"):
+                            txt_parts.append(str(v))
+                        elif k == "table":
+                            txt_parts.extend(str(x) for x in v)
+                    parts[i] = "\n".join(txt_parts)
                 else:
                     parts[i] = r
 
@@ -4795,7 +5389,12 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                             if submitted >= total:
                                 break
                             pi = ocr_idx[submitted]
-                            futs[ex.submit(worker, src, pi, dpi)] = pi
+                            # 扫描页重新识别用 300dpi：实测耗时与 200dpi 接近，
+                            # 但形近字（圆/圈、竞/竟）明显少认错
+                            odpi = dpi
+                            if worker is _ocr_page_worker_img and dpi < 300:
+                                odpi = 300
+                            futs[ex.submit(worker, src, pi, odpi)] = pi
                             submitted += 1
                         for fut in list(futs):
                             if not fut.done():
@@ -4851,34 +5450,11 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         parts[i] = text_i
                         layout_pages[i] = items
                     elif want_imgs:
-                        pix = doc[i].get_pixmap(dpi=dpi)
-                        import numpy as np
-                        im = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-                        if pix.n == 4:
-                            im = im[:, :, :3]
-                        lines = _ocr_result_to_lines(run_ocr(ocr_engine, im))
-                        scale = pix.width / float(doc[i].rect.width or 1)
-                        tables = detect_page_tables(doc[i], scale=scale, img=im)
-                        boxes = detect_image_regions(im)
-                        imgs = {}
-                        deco = []
-                        for j, b in enumerate(boxes):
-                            key = f"p{i}_{j}"
-                            png = crop_image_region(im, b)
-                            if png:
-                                imgs[key] = png
-                                deco.append((key, b))
-                        els = layout_order_lines(lines, width=pix.width,
-                                                 images=[b + (k,) for k, b in deco],
-                                                 tables=tables, return_elements=True)
-                        pe = []
-                        for k, v in els:
-                            if k == "text":
-                                pe.append(("text", v))
-                            else:
-                                pe.append(("img", (v[4], imgs.get(v[4]))))
+                        pe = _page_elements_inproc(doc, i, dpi, ocr_engine)
                         page_elements[i] = pe
-                        parts[i] = "\n".join(v for k, v in pe if k == "text")
+                        parts[i] = "\n".join(
+                            str(v) if kk in ("p", "h", "text") else "\n".join(map(str, v))
+                            for kk, v in pe if kk in ("p", "h", "text", "table"))
                     else:
                         parts[i] = ocr_pdf_page(doc[i], ocr_engine, dpi)
                     if progress:
@@ -4897,33 +5473,11 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                              time.time()-start, ["任务已停止"])
                     if want_imgs:
-                        pix = doc[i].get_pixmap(dpi=dpi)
-                        import numpy as np
-                        im = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
-                            pix.height, pix.width, pix.n)
-                        if pix.n == 4:
-                            im = im[:, :, :3]
-                        lines = _ocr_result_to_lines(run_ocr(ocr_engine, im))
-                        scale = pix.width / float(doc[i].rect.width or 1)
-                        tables = detect_page_tables(doc[i], scale=scale, img=im)
-                        boxes = detect_image_regions(im)
-                        imgs = {}
-                        deco = []
-                        for j, b in enumerate(boxes):
-                            key = f"p{i}_{j}"
-                            png = crop_image_region(im, b)
-                            if png:
-                                imgs[key] = png
-                                deco.append((key, b))
-                        els = layout_order_lines(lines, width=pix.width,
-                                                 images=[b + (k,) for k, b in deco],
-                                                 tables=tables, return_elements=True)
-                        pe = []
-                        for kk, v in els:
-                            pe.append(("text", v) if kk == "text"
-                                      else ("img", (v[4], imgs.get(v[4]))))
+                        pe = _page_elements_inproc(doc, i, dpi, ocr_engine)
                         page_elements[i] = pe
-                        parts[i] = "\n".join(v for kk, v in pe if kk == "text")
+                        parts[i] = "\n".join(
+                            str(v) if kk in ("p", "h", "text") else "\n".join(map(str, v))
+                            for kk, v in pe if kk in ("p", "h", "text", "table"))
                     elif want_layout:
                         text_i, items = _layout_page_items(doc[i], ocr_engine, dpi)
                         parts[i] = text_i
@@ -4940,7 +5494,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 if page_elements.get(i):
                     continue          # 已由文字层插图提取填好（图文元素齐全）
                 if parts[i].strip():
-                    page_elements[i] = [("text", parts[i])]
+                    page_elements[i] = [("text", parts[i]), ("page", i + 1)]
         if doc is not None and str(fmt).lower() == "epub":
             try:
                 cover_img = pdf_cover_candidate(doc)
@@ -4960,7 +5514,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 for i in list(page_elements):
                     kept_els = []
                     for kind, val in page_elements[i]:
-                        if kind == "text":
+                        if kind in ("text", "p", "h"):
                             lines = [ln for ln in str(val).splitlines()
                                      if ln.strip() and _wm_normalize(ln) not in wm_norms]
                             if lines:
@@ -5020,6 +5574,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
 
     raw = raw or ""
     text, fixed, suspicious = repair_text(raw)
+    text = merge_cut_text(text)
     # EPUB→EPUB 清洗重建时正文由 epub_repair 重新解析，主流程这条 text 用不上，
     # 报「疑似缺字」只会误导用户（正文其实好好的）
     if suspicious and not (repair_epub and str(fmt).lower() == "epub" and ext == ".epub"):
@@ -5075,13 +5630,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 ret, err = None, "复制原 EPUB 失败：%s" % e
         elif page_elements:
             # 保留原位置插图：按页顺序汇总图文元素
+            page_elements = strip_running_heads(page_elements, pages)
             all_els = []
             for i in range(pages):
                 all_els.extend(page_elements.get(i, []))
+            # 跨页接缝：页尾残句去重 / 被切成两页的段落接回去，避免翻页重复与断句
+            all_els = repair_page_seams(all_els)
             # 对文本元素做缺字修复
             fixed_els = []
             for k, v in all_els:
-                if k == "text":
+                if k in ("text", "p", "h"):
                     t, f, s = repair_text(v)
                     fixed += f
                     suspicious += s
@@ -5110,9 +5668,17 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             # 无插图的 PDF / Word / Kindle 等源：同样按章节拆文件，
             # 一本书塞进一个 XHTML 在 iPhone 图书里会卡，而且没有目录跳章
             chapters = split_chapters(text)
-            if 1 < len(chapters) <= MAX_CHAPTERS:
+            auto_chunked = False
+            if len(chapters) <= 1 and len(text) > 24000:
+                # 没识别出章节标题也不能塞成一个几 MB 的 XHTML（Apple Books 会闪退），
+                # 按篇幅切开，至少保证每次翻页只渲染一小块
+                chapters = chunk_chapters(text)
+                warnings.append(f"未识别到章节标题，已按篇幅自动分成 {len(chapters)} 部分")
+                auto_chunked = True
+            if len(chapters) > 1:
                 ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
-                warnings.append(f"正则识别章节 {len(chapters)} 个，已生成目录")
+                if not auto_chunked:
+                    warnings.append(f"正则识别章节 {len(chapters)} 个，已生成目录")
             else:
                 ret, err = write_epub(text, out, title or stem)
     elif base_fmt == "pdf":
@@ -5120,15 +5686,17 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         all_els = []
         if page_elements:
             # 图文重排：文字按阅读顺序重排，图片回到原文位置
+            page_elements = strip_running_heads(page_elements, pages)
             for i in range(pages):
                 all_els.extend(page_elements.get(i, []))
+            all_els = repair_page_seams(all_els)
         elif doc_elements:
             # EPUB / HTML / Word / Kindle 源：按原书图文顺序重排，插图不丢
             all_els = list(doc_elements)
         if all_els:
             fixed_els = []
             for k, v in all_els:
-                if k == "text":
+                if k in ("text", "p", "h"):
                     t, f, s = repair_text(v)
                     fixed += f
                     suspicious += s

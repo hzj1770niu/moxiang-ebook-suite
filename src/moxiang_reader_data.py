@@ -215,6 +215,41 @@ def get_position(path):
     return int(d.get(str(path), 0))
 
 
+# ---------------- 朗读位置 ----------------
+# 阅读位置记的是「光标停在第几个字」，那是给眼睛看的；朗读位置记的是
+# 「内置语音库念到第几个字」，两者经常不同（朗读时人可能没动光标，或者
+# 用读屏听、光标在别处）。所以单独存一份，退出时写入、下次朗读接着念。
+#   结构：{ 书籍路径: {"off": 已念字数, "len": 当时正文长度, "time": 时间戳} }
+def save_speech_pos(path, off, total):
+    d = load_json(DATA_DIR / "speech_positions.json", {})
+    d[str(path)] = {"off": int(off), "len": int(total), "time": time.time()}
+    return save_json(DATA_DIR / "speech_positions.json", d)
+
+
+def get_speech_pos(path):
+    """返回 (已念字数, 当时正文长度)；没有记录返回 (0, 0)。
+
+    正文长度对不上（换了版本、重新识别过）就只按比例用——位置差太远
+    宁可从头念，也不能把用户丢到书中间一个不相干的地方。
+    """
+    d = load_json(DATA_DIR / "speech_positions.json", {})
+    it = d.get(str(path))
+    if not isinstance(it, dict):
+        return 0, 0
+    try:
+        return int(it.get("off") or 0), int(it.get("len") or 0)
+    except Exception:
+        return 0, 0
+
+
+def clear_speech_pos(path):
+    d = load_json(DATA_DIR / "speech_positions.json", {})
+    if str(path) in d:
+        d.pop(str(path), None)
+        return save_json(DATA_DIR / "speech_positions.json", d)
+    return True
+
+
 # ---------------- OCR 识别缓存 ----------------
 # 扫描版 / 乱码修复 PDF 逐页 OCR 耗时长（约 3~4 秒/页）。这里把已识别的
 # 页面结果（文字 + 插图）落盘为纯 JSON，中途退出不丢进度；下次打开同一本

@@ -439,6 +439,19 @@ class QueueExecutor:
         self._processed = 0
 
     # ---------- 生命周期 ----------
+    def is_stuck(self) -> bool:
+        """running 还是 True，但执行线程已经没了——典型的「卡在 100%」。
+
+        病根：最后一条任务发出 task_done 后，界面先按「正在转换」把列表和
+        参数控件全置灰；收尾线程随后才把 running 置回 False。一旦这条收尾
+        被打断（异常、被强停、线程被系统回收），running 就永远停在 True，
+        界面从此什么都点不动，只能关程序。界面定时器据此自愈。
+        """
+        if not self.running:
+            return False
+        t = getattr(self, "thread", None)
+        return t is None or not t.is_alive()
+
     def start(self, retry_only: bool = False) -> bool:
         with self.lock:
             if self.running:
@@ -659,6 +672,8 @@ class QueueExecutor:
                                                 or t.fmt in core.CALIBRE_OUTPUT_KEYS),
                                    # GUI 自检对话框的选择：EPUB→EPUB 是否清洗重建
                                    repair_epub=bool(getattr(self.m, "epub_repair", False)),
+                                   lex_fix=bool(self.m.settings.get("lex_fix", True)),
+                                   deep_fix=bool(self.m.settings.get("deep_fix", False)),
                                    workers=workers, threads=threads)
                 output = res.output
                 if not output:

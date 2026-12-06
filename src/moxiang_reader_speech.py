@@ -1226,6 +1226,15 @@ def main():
                                 prefix=str(req.get("prefix") or ""))
             emit({"event": "retuned", "offset": pos,
                   "voice": voice.get("name", "")})
+        elif cmd == "pos":
+            # 「当前读到全文第几个字」：阅读器定时来问，用来记住朗读位置。
+            # 回答不了就是 0——宁可从头念，也不能让阅读器跳到一个瞎猜的位置。
+            try:
+                off = engine._current_pos()
+                total = len(getattr(engine, "_job_text", "") or "")
+            except Exception:
+                off, total = 0, 0
+            emit({"event": "pos", "offset": int(off), "length": int(total)})
         elif cmd == "stop":
             engine.stop()
             emit({"event": "stopped"})

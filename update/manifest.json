@@ -1,30 +1,41 @@
 {
   "schema": 1,
-  "updated": "2026-12-05",
+  "updated": "2026-12-06",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.12",
-        "date": "2026-12-05",
-        "file": "电子书阅读器_安装包_v1.4.12.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.12/ebook-reader-setup-v1.4.12-x64.exe",
-        "size": 454788516,
-        "sha256": "557b4f02b5ad0ed1fe20e4046b4df5eb305f380123d6eae2c47b10157595bd3b",
-        "pending": false,
+        "version": "1.4.13",
+        "date": "2026-12-06",
+        "file": "",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.12",
+        "page": "",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.12.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.12/ebook-reader-patch-v1.4.12.zip",
-          "size": 446798,
-          "sha256": "e7ea070eb9f93141a249e192108e72019bc228d5763f272cde2e8ad1389a1d2a",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.13",
+          "date": "2026-12-06",
+          "notes": [
+            "朗读位置记忆：内置语音库朗读中退出再打开，接着上次听到的位置念，光标同步移过去。",
+            "朗读前纠错（词库层）：念之前先校正形近字，只换单字，毫秒级。",
+            "朗读前纠错（模型层）：装了神经纠错模型时后台预校开头六千字，按下朗读键直接用。",
+            "安装可选组件：一键全装，自定义只装基础；重新运行安装包可选一键安装补齐。",
+            "阅读、目录、书签、导出与 1.4.12 完全相同。"
+          ]
+        },
         {
           "version": "1.4.12",
           "date": "2026-12-05",
@@ -414,24 +425,35 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.30",
-        "date": "2026-12-05",
-        "file": "墨香电子书转换工坊_安装包_v2.0.30.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.30/moxiang-converter-setup-v2.0.30-x64.exe",
-        "size": 449003223,
-        "sha256": "a8b633c908410792192c2287886b2eab60a15077fc4eb9f53950d6be57a3aa1f",
-        "pending": false,
+        "version": "2.0.33",
+        "date": "2026-12-06",
+        "file": "",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
         "mirrors": [],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/conv-v2.0.30",
+        "page": "",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.30.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/conv-v2.0.30/moxiang-converter-patch-v2.0.30.zip",
-          "size": 447483,
-          "sha256": "984101de0cc737838fb66adf8d0a2d0e294521988ccc5a998fee8790b46ad2fa",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.33",
+          "date": "2026-12-06",
+          "notes": [
+            "词库纠错（默认开）：形近错字自动改，只换字不改说法，干净书 0 处改动。",
+            "深度校对（可选 115 MB 模型）：老旧、模糊、排版乱的扫描件用，默认关闭。",
+            "安装可选组件：一键全装齐，自定义只装基础，以后可重新运行安装包补齐。",
+            "扫描书目录按章聚合：531 页从 530 条页码变成十来条章名，翻页稳定性不变。",
+            "修复：进度到 100% 后控件全部变灰、键盘切不到任何内容的问题。"
+          ]
+        },
         {
           "version": "2.0.30",
           "date": "2026-12-05",

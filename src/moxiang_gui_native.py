@@ -2022,7 +2022,9 @@ class NativeApp:
 
     def _sync_controls(self):
         has = self.manager.count() > 0
-        running = self.executor.running
+        # 线程已经结束却还标着「正在转换」时按已结束算：否则列表、添加、
+        # 格式全被置灰，进度停在 100% 又什么都点不了（用户反馈的就是这个）。
+        running = self.executor.running and not self.executor.is_stuck()
         st = self.manager.stats()
         pending = st.get("pending", 0) + st.get("encrypted", 0)
         failed = st.get("failed", 0)
@@ -2772,6 +2774,11 @@ class NativeApp:
         perf_labels = self._worker_labels()
         perf = int(s.get("perf", 0) or 0)
         fmt = s.get("format", "txt")
+        try:
+            import moxiang_csc
+            deep_ready = moxiang_csc.available()
+        except Exception:
+            deep_ready = False
         dlg = OptionsDialog(
             self, FORMAT_ITEMS,
             FORMAT_KEYS.index(fmt) if fmt in FORMAT_KEYS else 0,
@@ -2780,8 +2787,12 @@ class NativeApp:
             focus=({"perf": OptionsDialog.CID_PERF,
                     "speech": OptionsDialog.CID_SPEECH,
                     "recursive": OptionsDialog.CID_RECURSIVE,
+                    "lex": OptionsDialog.CID_LEX,
+                    "deep": OptionsDialog.CID_DEEP,
                     "fmt": OptionsDialog.CID_FMT}.get(focus)
-                   if focus else None))
+                   if focus else None),
+            lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
+            deep_ready=deep_ready)
         res = dlg.run()
         if not res:
             return
@@ -2790,10 +2801,44 @@ class NativeApp:
         s["perf"] = max(0, min(len(perf_labels) - 1, res["perf"]))
         s["speech"] = bool(res["speech"])
         s["recursive"] = bool(res["recursive"])
+        s["lex_fix"] = bool(res["lex_fix"])
+        s["deep_fix"] = bool(res["deep_fix"])
         mq.save_settings(s)
         self.speech.set_enabled(s["speech"])
         self._refresh_menus()
+        if s["deep_fix"] and not deep_ready:
+            # 首次开启深度校对：问一次要不要现在下载模型
+            ans = win32gui.MessageBox(
+                self.hwnd,
+                "深度校对需要下载中文纠错模型（约 120 MB）。\n现在下载吗？\n"
+                "下载完成后可离线使用，之后无需再下载。",
+                "深度校对", win32con.MB_YESNO | win32con.MB_ICONQUESTION)
+            if ans == win32con.IDYES:
+                self._download_deep_model()
         self.set_status("选项已保存。", announce=True)
+
+    def _download_deep_model(self):
+        import threading
+        try:
+            import moxiang_csc
+        except Exception as e:
+            self.set_status("深度校对不可用：%s" % e, announce=True)
+            return
+
+        def worker():
+            def prog(msg, frac):
+                # frac=None 表示服务端没给长度：只报「已下载多少 MB」，
+                # 不显示一个永远停在 0% 的假进度
+                self.set_status(msg if frac is None
+                                else "%s %.0f%%" % (msg, frac * 100))
+            ok, info = moxiang_csc.download(progress=prog)
+            if ok:
+                self.set_status("深度校对模型已就绪，下次转换即生效。", announce=True)
+            else:
+                self.set_status("深度校对模型未下载成功：%s" %
+                                str(info).replace("\n", " "), announce=True)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # ---------------- 文件与目录选择 ----------------
     def pick_out(self):
@@ -3073,9 +3118,32 @@ class NativeApp:
     def _request_conflict(self, task, targets, event, box):
         self._emit("conflict", task=task, targets=targets, event=event, box=box)
 
+    def _heal_executor(self):
+        """队列线程已结束但状态还是「正在转换」时自愈。
+
+        用户看到的现象：进度走到 100%，然后列表、添加文件、格式、输出目录
+        全灰，键盘也切不到任何控件，只能关掉程序。原因是收尾线程没跑到
+        「running = False」这一步（异常、被强停、线程被回收），而界面的
+        置灰逻辑认这个标志。这里在每次轮询里校正一次，代价可以忽略。
+        """
+        ex = self.executor
+        try:
+            if ex.is_stuck():
+                ex.running = False
+                ex.pause_ctrl = None
+                self.log_msg("[自愈] 转换线程已结束，恢复列表与参数控件。")
+                self.refresh_list()
+                self._sync_controls()
+                set_text(self.hwnds[ID["pct"]], "100%")
+                self.set_status("转换已结束，可以继续添加文件或修改设置。",
+                                announce=True)
+        except Exception:
+            self._crash_log("[heal] " + traceback.format_exc())
+
     def _poll(self):
         if self._busy_dialog:
             return
+        self._heal_executor()
         while True:
             try:
                 kind, p = self.q.get_nowait()

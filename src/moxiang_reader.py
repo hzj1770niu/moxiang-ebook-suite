@@ -522,6 +522,17 @@ class SpeechClient:
         self._pending_cmds = []      # 进程未就绪时排队的指令
         self._starting = False       # 是否已有线程在启动朗读进程
         self.on_notice = None        # 朗读服务端提示（如争渡未运行）回调
+        # 朗读进度：pos_offset 是「本次朗读文本里已读到第几个字」，
+        # 由朗读进程应答 cmd=pos 时更新，退出时用来记住朗读位置。
+        self.pos_offset = 0
+        self.pos_length = 0
+        self.pos_at = 0.0
+
+    def query_pos(self):
+        """问朗读进程「现在读到第几个字」；没在朗读就返回 False。"""
+        if not self.speaking:
+            return False
+        return self._send({"cmd": "pos"})
 
     def _script(self):
         return str(Path(__file__).resolve().parent / "moxiang_reader_speech.py")
@@ -582,6 +593,15 @@ class SpeechClient:
                 self._events.append(ev)
                 if ev.get("event") == "done":
                     self._handle_done(ev)
+                elif ev.get("event") == "pos":
+                    # 朗读进程报「当前读到第几个字」：留着退出时写进设置，
+                    # 下次打开这本书就能接着上次的位置念。
+                    try:
+                        self.pos_offset = max(0, int(ev.get("offset") or 0))
+                        self.pos_length = max(0, int(ev.get("length") or 0))
+                        self.pos_at = time.time()
+                    except Exception:
+                        pass
                 elif ev.get("event") == "notice":
                     cb = self.on_notice
                     if cb:
@@ -987,6 +1007,13 @@ class ReaderApp:
         # 才需要就地热切换；新版用一条 retune 指令完成，不再有定时器、
         # 提示音、重读全文，因此无需防抖与合并状态。
         self._speech_is_body = False
+        # 朗读位置与朗读前校对的状态（详见 _save_speech_pos / _polish_speech）
+        self._speech_src_len = 0          # 本次朗读的正文长度（不含书名标题）
+        self._speech_pos_count = 0        # 定时器计数，用来每 2 秒问一次位置
+        self._polish_cache = (None, None)
+        self._polish_deep = None          # (key, 已校对全文)：后台算好后放这里
+        self._polish_job_for = ""         # 已经为哪本书起过后台校对
+        self._polish_busy = False
         self.hotkeys = dict(self.settings.get("speech_hotkeys", {}))
         self._hotkey_ids = {}
         self.f_base = make_font(13)
@@ -1519,6 +1546,14 @@ class ReaderApp:
                 # 却没投递，进程会残留在后台，表现为「Alt+F4 关不掉」。
                 try:
                     self._save_current_position()
+                    # 朗读中也退出的情况：把「念到第几个字」留下来，
+                    # 下次打开按 Ctrl+P 就接着念，不再从头开始。
+                    if self.speech.speaking:
+                        try:
+                            self.speech.query_pos()
+                        except Exception:
+                            pass
+                    self._save_speech_pos()
                     self._close_export()
                     try:
                         self._monitor.close()
@@ -2122,6 +2157,13 @@ class ReaderApp:
             self._doc_text_len = 0
         # 切换书籍前保存上一本的阅读位置
         self._save_current_position()
+        # 也存一份「念到第几个字」：朗读中直接换书时，上一本下次能接着念
+        if self.speech.speaking:
+            try:
+                self.speech.query_pos()
+            except Exception:
+                pass
+        self._save_speech_pos()
         self.loading = True
         self._cancel_loading = False
         self.current_path = path
@@ -2235,6 +2277,13 @@ class ReaderApp:
             self._toc_apply_pending()
         except Exception:
             _log_exception("toc_apply")
+        # 朗读进度：定时问朗读进程念到第几个字，并顺手存盘；
+        # 深度校对开着时，打开书后在后台把开头正文先校对好。
+        try:
+            self._speech_pos_tick()
+            self._polish_tick()
+        except Exception:
+            _log_exception("speech_pos_tick")
         # 导出收尾消息优先展示，避免被同一帧的识别进度覆盖。
         done = getattr(self, "_export_done", None)
         if done is not None:
@@ -2674,8 +2723,132 @@ class ReaderApp:
             pass
 
     def _speech_body(self):
-        """取当前要朗读的正文（跳过书名标题，与「开始朗读」同一长度上限）。"""
-        return self._skip_book_title(self._speech_text())[:6000]
+        """取当前要朗读的正文（跳过书名标题，与「开始朗读」同一长度上限）。
+
+        朗读前先过一道纠错：形近错字（炙/灸、己/已）念出来是另一个词，
+        光靠听根本听不出原文写错，反而更容易误解。词库这层毫秒级，
+        深度模型这层只在校对好的缓存就绪时才用（见 _polish_speech）。
+        """
+        full = self._speech_text()
+        body = self._skip_book_title(full)
+        self._speech_src_len = len(body)
+        return self._polish_speech(body[:6000])
+
+    # ---- 朗读前校对（词库 + 可选模型）----
+    def _polish_speech(self, text):
+        """把待朗读的文本过一遍纠错；只换单字，长度不变，光标映射不受影响。"""
+        if not text:
+            return text
+        key = (len(text), text[:64], text[-64:])
+        if getattr(self, "_polish_cache", (None, None))[0] == key:
+            return self._polish_cache[1]
+        plain = text
+        try:
+            import moxiang_lexicon as LX
+            fixed, _n, _d = LX.context_repair(text)
+            if fixed and len(fixed) == len(text):
+                plain = fixed
+        except Exception:
+            pass
+        deep = getattr(self, "_polish_deep", None)
+        if deep and deep[0] == key and deep[1]:
+            plain = deep[1]
+        self._polish_cache = (key, plain)
+        return plain
+
+    def _polish_tick(self):
+        """装了深度校对模型时，打开书后在后台先把开头 6000 字校对好。
+
+        朗读是即时动作，不能等按下朗读键才跑模型（6000 字要两三秒，用户
+        会以为程序卡死）。这里提前算好缓存，按下朗读键立刻用得上。
+        没装模型（自定义安装时没勾）就整段跳过，不做任何多余计算。
+        """
+        if self.loading:
+            return
+        path = getattr(self, "current_path", None)
+        if not path or self._polish_job_for == path or self._polish_busy:
+            return
+        text = self._skip_book_title(self._speech_text())[:6000]
+        if len(text) < 200:
+            return
+        self._polish_job_for = path
+        self._polish_busy = True
+        key = (len(text), text[:64], text[-64:])
+
+        def work():
+            try:
+                import moxiang_csc as CSC
+                if CSC.available():
+                    fixed, _n, _d = CSC.correct(text)
+                    if fixed and len(fixed) == len(text):
+                        self._polish_deep = (key, fixed)
+            except Exception:
+                pass
+            finally:
+                self._polish_busy = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---- 朗读位置：记住内置语音库念到哪 ----
+    def _speech_pos_key(self):
+        return str(getattr(self, "current_path", "") or "")
+
+    def _save_speech_pos(self, force=False):
+        """把「念到第几个字」写盘。朗读中定时保存，退出时再存一次。
+
+        读屏用户按 Esc 或 Alt+F4 退出时，内置语音库可能还在念；这时要把
+        当前位置留下，下次打开按 Ctrl+P 就从那儿接着念，不再从头开始。
+        """
+        sp = self.speech
+        key = self._speech_pos_key()
+        if not key or not key.strip():
+            return
+        try:
+            off = int(getattr(sp, "pos_offset", 0) or 0)
+            total = int(getattr(self, "_speech_src_len", 0) or 0)
+            if off <= 0 or total <= 0:
+                return
+            data.save_speech_pos(key, min(off, total), total)
+        except Exception:
+            _log_exception("save_speech_pos")
+
+    def _resume_speech_offset(self, body):
+        """上次念到哪儿：返回应当在正文里跳过的字数（0 = 从头念）。
+
+        正文长度和上次差太多（重新识别过、换了版本）就不硬套，宁可从头。
+        """
+        key = self._speech_pos_key()
+        if not key:
+            return 0
+        try:
+            off, total = data.get_speech_pos(key)
+        except Exception:
+            return 0
+        if off < 30 or total <= 0:
+            return 0
+        if abs(len(body) - total) > max(200, int(total * 0.25)):
+            return 0
+        if off >= len(body) - 20:      # 上次已经念到结尾，这次从头
+            return 0
+        return min(off, max(0, len(body) - 20))
+
+    def _speech_caret_for(self, body_off):
+        """把「正文里第 N 个字」换算成控件里的字符位置（书名标题长度）。"""
+        full = self._speech_text()
+        body = self._skip_book_title(full)
+        return max(0, len(full) - len(body)) + int(body_off)
+
+    def _speech_pos_tick(self):
+        """朗读中每两秒问一次「念到第几个字」，退出时才有准确位置。"""
+        if not (self.speech.speaking and self._speech_is_body):
+            return
+        self._speech_pos_count += 1
+        if self._speech_pos_count % 20 == 0:      # 定时器 100ms → 约 2 秒
+            try:
+                self.speech.query_pos()
+            except Exception:
+                pass
+            self._save_speech_pos()
 
     def _skip_book_title(self, text):
         """去掉正文开头那段书名。
@@ -2755,23 +2928,42 @@ class ReaderApp:
             self._speech_is_body = False
         self._cancel_switch_timer()
         if self.speech.speaking:
+            # 停之前先问一句「念到哪」，把位置留住——这是下次接着念的依据。
+            try:
+                self.speech.query_pos()
+                self._save_speech_pos()
+            except Exception:
+                pass
             self.speech.stop()
             self._speech_is_body = False
             self._announce_speech("朗读已停止。")
             self._build_menu()
             return
-        text = self._speech_body()
-        if not text.strip():
+        body = self._speech_body()
+        if not body.strip():
             self._announce_speech("正文为空，没有可朗读的内容。")
             return
+        # 上次没念完就退出：这次从断的地方接着念（读屏用户不受影响，
+        # 只有内置语音库才需要，因为它不会自己记位置）。
+        skip = self._resume_speech_offset(body)
+        text = body[skip:] if skip else body
+        start_note = ""
+        if skip:
+            try:
+                caret = self._speech_caret_for(skip)
+                rich_set_sel(self.hwnds[ID["rich"]], caret, caret)
+            except Exception:
+                pass
+            start_note = "从上次听到的位置继续（第 %d 字起）。" % skip
         # 先让客户端选定实际语音库（首次运行自动指向第一个），再取名称
         ok = self.speech.speak(text)
         name = next((v.get("name") for v in self.speech.voices
                      if v.get("id") == self.speech.voice_id), "默认语音")
         if ok:
             self._speech_is_body = True
-            self._announce_speech("开始朗读，语音库：%s，语速 %d。"
-                                  % (name, self.speech.rate))
+            self._speech_pos_count = 0
+            self._announce_speech("%s开始朗读，语音库：%s，语速 %d。"
+                                  % (start_note, name, self.speech.rate))
         else:
             self._announce_speech("朗读服务启动失败。")
         self._build_menu()
