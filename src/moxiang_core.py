@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.35"
+APP_VERSION = "2.0.36"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -4838,12 +4838,16 @@ def _text_layer_items(lines, ordered):
 def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
     """原版式 PDF：在原 PDF 页上补写「不可见但可选中、可朗读」的文字层。
 
-    页面画面原封不动（矢量文字、分栏、表格线、插图全部留在原位），只对
-    OCR 页按 layout_order_lines 算好的阅读顺序写入 render mode 3 的隐藏文字。
-    无 bbox 的文字按阅读顺序铺成单列、y 严格递增不回绕，因此按内容流朗读
-    与按坐标推断阅读顺序得到同一顺序，不会左右栏交替、不会把后半页念到前面；
-    不重新渲染页面，文件体积几乎不增加。
-    page_items: {页码: [(text, x0, y0, x1, y1), ...]}  —— bbox 为图像像素坐标。
+    页面画面原封不动（矢量文字、分栏、表格线、插图、广告、页码全部留在原位），
+    只对无文字层的页写 render mode 3 的隐藏文字。隐藏文字一律忽略传入的 bbox，
+    按阅读顺序铺成单列线性流：y 严格递增、绝不回绕，夹在断句中间的栏间短标题
+    归到页尾。这样无论读屏按内容流朗读，还是按坐标取字（复制文本 / Acrobat
+    朗读），得到的都是同一个阅读顺序，不会左右栏交替、不会把后半页念到前面。
+
+    转换工坊「PDF 原版式·可朗读」、阅读器「导出为 → PDF 原版式·可朗读」、
+    「保留原排版」保真副本三条入口共用本函数，效果完全一致。
+    page_items: {页码: [(text, ...), ...]} —— 元素顺序即阅读顺序；bbox 可带可不带，
+    一律忽略（隐藏文字不可见，落点不影响画面）。不重新渲染页面，体积几乎不增加。
     """
     try:
         import fitz
@@ -4854,7 +4858,6 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
         doc = fitz.open(src)
     except Exception as e:
         return None, "无法打开源 PDF：%s" % e
-    scale = float(dpi) / 72.0 if dpi else 200 / 72.0
     total = len(doc)
     written = 0
     try:
@@ -4863,54 +4866,35 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
             if not items:
                 continue          # 已有文字层的页原样保留，无需补写
             page = doc[i]
-            pw, ph = page.rect.width, page.rect.height
-            if pw <= 1 or ph <= 1:
-                pw, ph = 595, 842
-            # 无 bbox 的「线性朗读流」：把该页所有行从上到下等距铺成一列，
-            # y 严格单调递增，绝不回绕、绝不重叠。这样无论读屏按内容流朗读，
-            # 还是按坐标推断阅读顺序（Acrobat / 复制文本），取到的都是同一个
-            # 阅读顺序；旧版流水位超过一页行数会绕回页底，导致后半页被念到前面。
-            flat_segs = []
+            ph = page.rect.height
+            if ph <= 1:
+                ph = 842
+            # 收集该页全部文字行（元素顺序即阅读顺序）；bbox 一律忽略——
+            # 隐藏文字本来不可见，按原坐标铺在双栏位置反而会让按坐标取字
+            # 左右栏交替串栏。统一铺成单列，画面仍是原版面，朗读顺序却固定。
+            lines = []
             for item in items:
-                if len(item) > 1 and item[1] is not None:
-                    continue
                 for seg in str(item[0] or "").split("\n"):
                     if seg.strip():
-                        flat_segs.append(seg.strip())
+                        lines.append(seg.strip())
+            if not lines:
+                continue
+            # 栏间短标题／广告短句归页尾，读屏念到的是连贯句子
+            lines = _reading_order_for_speech(lines)
             top = 16.0
             bottom = max(top + 1.0, ph - 16.0)
-            step = (bottom - top) / float(max(1, len(flat_segs)))
-            fs_flat = min(3.0, max(0.4, step * 0.8))
-            flow = 0
+            step = (bottom - top) / float(len(lines))
+            fs = min(3.0, max(0.4, step * 0.8))
             try:
-                for item in items:
-                    text = str(item[0] or "")
-                    bx = item[1] if len(item) > 1 else None
-                    for seg in text.split("\n"):
-                        seg = seg.strip()
-                        if not seg:
-                            continue
-                        if bx is not None:
-                            fs = max(3.0, (float(item[4]) - float(item[2]))
-                                     / scale * 0.86)
-                            x = float(item[1]) / scale
-                            y = ph - float(item[4]) / scale + fs * 0.16
-                            if not (0 <= x <= pw):
-                                x = 24.0
-                            if not (4 <= y <= ph - 2):
-                                y = max(8.0, ph - 24.0)
-                        else:
-                            fs = fs_flat
-                            x = 24.0
-                            y = top + flow * step
-                            flow += 1
-                        try:
-                            page.insert_text(fitz.Point(x, y), seg, fontsize=fs,
-                                             fontname="china-s", render_mode=3,
-                                             color=(0, 0, 0))
-                            written += 1
-                        except Exception:
-                            continue
+                for k, seg in enumerate(lines):
+                    y = top + k * step
+                    try:
+                        page.insert_text(fitz.Point(24.0, y), seg, fontsize=fs,
+                                         fontname="china-s", render_mode=3,
+                                         color=(0, 0, 0))
+                        written += 1
+                    except Exception:
+                        continue
             except Exception:
                 continue
             if progress and (i % 10 == 0 or i == total - 1):
@@ -5101,11 +5085,9 @@ def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
                 t = page_texts[int(i)]
             lines = [s.strip() for s in str(t or "").split("\n") if s.strip()]
             if lines:
-                # 线性朗读流：先按版面阅读顺序，再把夹在断句中间的栏间短标题
-                # 归到页尾，保证读屏念到的是连贯句子，不会左右栏交替或念断句。
-                # 只给文字不给 bbox：write_pdf_layout 铺成单列、y 严格单调，
-                # 按内容流朗读与按坐标朗读得到同一个顺序。
-                items[int(i)] = [(s,) for s in _reading_order_for_speech(lines)]
+                # 只传文字、不带 bbox；铺成单列线性流并把栏间短标题归页尾
+                # 的动作统一由 write_pdf_layout 完成，三条原排版入口效果一致。
+                items[int(i)] = [(s,) for s in lines]
         if items:
             ret, err = write_pdf_layout(src, out, items, dpi=dpi, progress=progress)
             if ret:
