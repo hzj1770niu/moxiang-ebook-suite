@@ -1216,27 +1216,52 @@ def _load_pdf(path, b, meta, say, font_size,
                            "请在「设置 → 阅读」把识别页数上限改为 0 后重新打开。）"
                            % (ocr_done, pages))
                     break
-                pix = doc[i].get_pixmap(dpi=200)
+                # 300dpi：与转换工坊一致，形近字（圆/圈、竞/竟）少认错
+                pix = doc[i].get_pixmap(dpi=300)
                 img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
                 if pix.n == 4:
                     img = img[:, :, :3]
                 result = core.run_ocr(engine, img)
                 lines = core._ocr_result_to_lines(result)
-                scale = pix.width / float(doc[i].rect.width or 1)
-                tables = core.detect_page_tables(doc[i], scale=scale, img=img)
-                boxes = core.detect_image_regions(img)
                 imgs = {}
                 deco = []
                 recs = []   # 同步收集本页内容记录（文字+插图），供缓存落盘
-                for j, box in enumerate(boxes):
-                    key = "p%d_%d" % (i, j)
-                    png = core.crop_image_region(img, box)
-                    if png:
-                        imgs[key] = png
-                        deco.append(box + (key,))
-                els = core.layout_order_lines(
-                    lines, width=pix.width, images=deco, tables=tables,
-                    return_elements=True)
+                try:
+                    import moxiang_layout_pro as LAY
+                except Exception:
+                    LAY = None
+                els = None
+                if LAY is not None and lines:
+                    # 同一套版面重建：按跨栏横条切带、带内分栏、栏内合并自然段，
+                    # 无线框表格按行对齐，插图只裁不含正文的块
+                    gray = img[:, :, 0] if img.ndim == 3 else img
+                    page_els = LAY.build_page(lines, pix.width, pix.height, gray=gray)
+                    els = []
+                    for kind, val in page_els:
+                        if kind == "img":
+                            jpg = core._crop_figure_jpeg(img, val)
+                            if not jpg:
+                                continue
+                            key = "p%d_%d" % (i, len(imgs))
+                            imgs[key] = jpg
+                            els.append(("img", key))
+                        elif kind == "table":
+                            els.append(("text", "\n".join(str(x) for x in val)))
+                        elif kind in ("p", "h"):
+                            els.append(("text", str(val)))
+                if els is None:
+                    scale = pix.width / float(doc[i].rect.width or 1)
+                    tables = core.detect_page_tables(doc[i], scale=scale, img=img)
+                    boxes = core.detect_image_regions(img)
+                    for j, box in enumerate(boxes):
+                        key = "p%d_%d" % (i, j)
+                        png = core.crop_image_region(img, box)
+                        if png:
+                            imgs[key] = png
+                            deco.append(box + (key,))
+                    els = core.layout_order_lines(
+                        lines, width=pix.width, images=deco, tables=tables,
+                        return_elements=True)
                 b.mark("page", i + 1)
                 _feed_elements(b, els, imgs, meta, recs=recs)
                 ocr_done += 1
