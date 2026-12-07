@@ -1,0 +1,591 @@
+# -*- coding: utf-8 -*-
+"""墨香电子书转换工坊 - 图形界面（精简版：只保留操作所需文字）"""
+import os
+import sys
+import re
+import time
+import threading
+import queue
+from pathlib import Path
+
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, scrolledtext
+
+sys.path.insert(0, str(Path(__file__).parent))
+import moxiang_core as core
+
+
+# ---------- 读屏朗读层 ----------
+# tkinter 控件不会向 NVDA 暴露可访问名称，NVDA 只会读成"窗格"。
+# 解决：控件获得焦点时，主动通过 NVDA 官方控制器接口朗读中文说明。
+class ScreenReader:
+    def __init__(self):
+        self.dll = None
+        self.speak_fn = None
+        self.available = False
+        try:
+            import ctypes
+            dll_path = Path(__file__).parent / "nvdaControllerClient64.dll"
+            if dll_path.exists():
+                dll = ctypes.windll.LoadLibrary(str(dll_path))
+                test = dll.nvdaController_testIfRunning
+                test.restype = ctypes.c_long
+                if test() == 0:  # NVDA 正在运行且接口可用
+                    fn = dll.nvdaController_speakText
+                    fn.argtypes = [ctypes.c_wchar_p]
+                    fn.restype = ctypes.c_long
+                    self.dll = dll
+                    self.speak_fn = fn
+                    self.available = True
+        except Exception:
+            pass
+
+    def say(self, text):
+        if not self.available:
+            return False
+        try:
+            return self.speak_fn(text) == 0
+        except Exception:
+            return False
+
+    def cancel(self):
+        if not self.available:
+            return
+        try:
+            self.dll.nvdaController_cancelSpeech()
+        except Exception:
+            pass
+
+
+SR = ScreenReader()
+
+# 输出格式：显示名与核心函数使用的代码一一对应
+FORMATS = [("txt", "TXT 纯文本"), ("epub", "EPUB 电子书"), ("pdf", "PDF 可搜索")]
+FORMAT_LABELS = [label for _, label in FORMATS]
+
+
+class NativeA11y:
+    """为 NVDA 对象浏览提供原生 Win32 控件。
+
+    tkinter 控件在 Windows 上不是原生控件，NVDA 只能读到「窗格」。
+    这里叠加两个原生只读控件：
+      * Static：当前状态/进度（对象名可直接读到）
+      * Edit：转换状态日志（对象值可逐行浏览）
+    它们不占用 Tab 焦点，不影响键盘 Tab 顺序。
+    """
+
+    WS_CHILD = 0x40000000
+    WS_VISIBLE = 0x10000000
+    WS_BORDER = 0x00800000
+    WS_VSCROLL = 0x00200000
+    SS_LEFT = 0x00000000
+    ES_MULTILINE = 0x00000004
+    ES_READONLY = 0x00000800
+    ES_AUTOVSCROLL = 0x00000040
+    WM_SETTEXT = 0x000C
+    EM_SETSEL = 0x00B1
+    EM_SCROLLCARET = 0x00B7
+
+    def __init__(self, parent_hwnd):
+        import ctypes
+        from ctypes import wintypes
+        self.u = ctypes.windll.user32
+        self.u.CreateWindowExW.restype = wintypes.HWND
+        self.u.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR,
+            wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU,
+            wintypes.HINSTANCE, wintypes.LPVOID]
+        self.u.SetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        self.u.MoveWindow.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, wintypes.BOOL]
+        self.u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        self.u.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        self.u.SendMessageW.restype = ctypes.c_ssize_t
+        self.u.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+            wintypes.WPARAM, wintypes.LPARAM]
+        self.parent = wintypes.HWND(parent_hwnd)
+        self.status = self.u.CreateWindowExW(
+            0, "Static", "就绪",
+            self.WS_CHILD | self.WS_VISIBLE | self.SS_LEFT | self.WS_BORDER,
+            0, 0, 10, 10, self.parent, None, None, None)
+        self.log = self.u.CreateWindowExW(
+            0, "Edit", "",
+            self.WS_CHILD | self.WS_VISIBLE | self.WS_BORDER | self.WS_VSCROLL |
+            self.ES_MULTILINE | self.ES_READONLY | self.ES_AUTOVSCROLL,
+            0, 0, 10, 10, self.parent, None, None, None)
+        self._log_text = ""
+
+    def place(self, status_widget, log_widget):
+        import ctypes
+        from ctypes import wintypes
+        pt = wintypes.POINT(0, 0)
+        self.u.ClientToScreen(self.parent, ctypes.byref(pt))
+        for hwnd, w in ((self.status, status_widget), (self.log, log_widget)):
+            x = w.winfo_rootx() - pt.x + 1
+            y = w.winfo_rooty() - pt.y + 1
+            width = max(20, w.winfo_width() - 2)
+            height = max(20, w.winfo_height() - 2)
+            self.u.MoveWindow(hwnd, x, y, width, height, True)
+            # 再单独提升层级，确保原生控件压在 Tk 绘制的同名控件之上
+            self.u.SetWindowPos(hwnd, wintypes.HWND(1), 0, 0, 0, 0, 0x0053)
+
+    def set_status(self, text):
+        self.u.SetWindowTextW(self.status, str(text))
+
+    def append_log(self, text):
+        self._log_text += str(text) + "\r\n"
+        if len(self._log_text) > 20000:
+            self._log_text = self._log_text[-15000:]
+        self.u.SetWindowTextW(self.log, self._log_text)
+        self.u.SendMessageW(self.log, self.EM_SETSEL, len(self._log_text), len(self._log_text))
+        self.u.SendMessageW(self.log, self.EM_SCROLLCARET, 0, 0)
+
+
+def system_high_contrast():
+    try:
+        import ctypes
+        from ctypes import wintypes
+        class HCF(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD),
+                        ("lpszDefaultScheme", wintypes.LPCWSTR)]
+        hc = HCF(); hc.cbSize = ctypes.sizeof(HCF)
+        ctypes.windll.user32.SystemParametersInfoW(0x001A, hc.cbSize, ctypes.byref(hc), 0)
+        return bool(hc.dwFlags & 0x0001)
+    except Exception:
+        return False
+
+
+HC = system_high_contrast()
+if HC:
+    BG, FG, ACCENT, MUTED = "#000000", "#FFFFFF", "#FFFF00", "#DDDDDD"
+    ENTRY_BG = "#000000"
+else:
+    BG, FG, ACCENT, MUTED = "#FFFFFF", "#1A1A1A", "#1D5FA8", "#555555"
+    ENTRY_BG = "#FFFFFF"
+
+BASE_SIZE = 12 if not HC else 13
+FONT = ("Microsoft YaHei", BASE_SIZE)
+FONT_BIG = ("Microsoft YaHei", BASE_SIZE + 3, "bold")
+FONT_SMALL = ("Microsoft YaHei", BASE_SIZE - 1)
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title(f"{core.APP_NAME} v{core.APP_VERSION}")
+        self.root.geometry("960x680")
+        self.root.configure(bg=BG)
+        self.q = queue.Queue()
+        self.running = False
+        self.font_scale = 1.0
+        self.a11y = None
+        self._last_say_time = 0.0
+        self._last_step = -1
+        self._last_msg = ""
+        self._fmt_on_focus = ""
+        self._build()
+        self._bind_keys()
+        self._poll()
+        # 原生无障碍控件在窗口映射后再创建，避免拿到错误的坐标
+        self.root.after(150, self._init_native_a11y)
+
+    def announce(self, text, speak=None):
+        """更新状态栏并让读屏朗读。speak 可单独指定更完整的朗读说明。"""
+        self.status.config(text=text)
+        if self.a11y:
+            self.a11y.set_status(text)
+        SR.say(speak or text)
+
+    def _announce_focus(self, widget, desc):
+        """控件获得焦点：更新状态栏，并主动让读屏念出说明。
+
+        NVDA 对 tkinter 控件只会读成"窗格 已聚焦"，所以延后一点点主动朗读，
+        用有意义的中文说明覆盖掉那句无用的提示。
+        """
+        def on_focus(event, d=desc):
+            self.status.config(text=d)
+            if self.a11y:
+                self.a11y.set_status(d)
+            # 让 NVDA 先念完它自己的"窗格"，再用说明覆盖
+            self.root.after(60, lambda: SR.say(d))
+        widget.bind("<FocusIn>", on_focus)
+
+    # ---------- 原生无障碍控件 ----------
+    def _init_native_a11y(self):
+        try:
+            self.a11y = NativeA11y(int(self.root.winfo_id()))
+            self._place_native_a11y()
+            self.root.bind("<Configure>", self._on_configure)
+            self.a11y.set_status(self.status.cget("text"))
+        except Exception:
+            self.a11y = None
+
+    def _on_configure(self, event=None):
+        if event is not None and event.widget is not self.root:
+            return
+        self.root.after(30, self._place_native_a11y)
+
+    def _place_native_a11y(self):
+        if not self.a11y:
+            return
+        try:
+            self.a11y.place(self.status, self.log_frame)
+        except Exception:
+            pass
+
+    # ---------- 输出格式：上下键选中，Tab 不改变 ----------
+    def _fmt_label(self):
+        return self.fmt_var.get()
+
+    def current_format(self):
+        label = self._fmt_label()
+        for code, name in FORMATS:
+            if name == label:
+                return code
+        return FORMATS[0][0]
+
+    def _on_fmt_focus(self, event=None):
+        self._fmt_on_focus = self._fmt_label()
+        label = self._fmt_label()
+        self.announce(f"输出格式：{label}", f"输出格式：{label}。上下键切换。")
+
+    def _on_fmt_key(self, event=None):
+        labels = FORMAT_LABELS
+        try:
+            i = labels.index(self._fmt_label())
+        except ValueError:
+            i = 0
+        if event is not None and event.keysym == "Up":
+            i = (i - 1) % len(labels)
+        else:
+            i = (i + 1) % len(labels)
+        self.fmt_var.set(labels[i])
+        self.announce(f"输出格式：{labels[i]}")
+        return "break"
+
+    def _on_fmt_selected(self, event=None):
+        self.announce(f"输出格式：{self._fmt_label()}")
+
+    def _on_fmt_focus_out(self, event=None):
+        if self._fmt_on_focus and self._fmt_on_focus != self._fmt_label():
+            self.announce(f"输出格式：{self._fmt_label()}")
+        self._fmt_on_focus = ""
+
+    # ---------- 性能档位：上下键选中，Tab 不改变 ----------
+    def _worker_label(self):
+        return self.worker_var.get()
+
+    def current_perf(self):
+        """返回 (workers, threads) 传给 core.convert。"""
+        label = self._worker_label()
+        if label.startswith("自动"):
+            return None, None
+        if label.startswith("多进程"):
+            return core.HW["max_workers"], 8
+        m = re.search(r"(\d+)\s*线程", label)
+        return None, (int(m.group(1)) if m else None)
+
+    def _on_worker_focus(self, event=None):
+        label = self._worker_label()
+        self.announce(f"性能档：{label}", f"性能档：{label}。上下键切换。")
+        self._worker_on_focus = label
+
+    def _on_worker_key(self, event=None):
+        labels = self.worker_labels
+        try:
+            i = labels.index(self._worker_label())
+        except ValueError:
+            i = 0
+        if event is not None and event.keysym == "Up":
+            i = (i - 1) % len(labels)
+        else:
+            i = (i + 1) % len(labels)
+        self.worker_var.set(labels[i])
+        self.announce(f"性能档：{labels[i]}")
+        return "break"
+
+    def _on_worker_focus_out(self, event=None):
+        if getattr(self, "_worker_on_focus", "") and self._worker_on_focus != self._worker_label():
+            self.announce(f"性能档：{self._worker_label()}")
+        self._worker_on_focus = ""
+
+    def _say_progress(self, msg, ratio):
+        """进度播报：按 10% 档位或阶段变化播报，避免逐页刷屏。"""
+        step = int(ratio * 10)
+        now = time.monotonic()
+        changed = (not self._last_msg.startswith(msg.split(" ")[0]))
+        if (step != self._last_step or changed) and (now - self._last_say_time > 0.8 or step == 10):
+            pct = int(ratio * 100)
+            text = f"{pct}%  {msg}"
+            self.status.config(text=text)
+            if self.a11y:
+                self.a11y.set_status(text)
+                if step != self._last_step:
+                    self.a11y.append_log(text)
+            SR.say(f"转换进度 {pct}%。{msg}")
+            self._last_say_time = now
+        self._last_step = step
+        self._last_msg = msg
+
+    def _build(self):
+        r = self.root
+        st = ttk.Style()
+        st.configure(".", font=FONT, background=BG, foreground=FG)
+        st.configure("TLabel", background=BG, foreground=FG)
+        st.configure("TFrame", background=BG)
+        st.configure("TLabelframe", background=BG, foreground=FG)
+        st.configure("TLabelframe.Label", background=BG, foreground=FG)
+        st.configure("TEntry", fieldbackground=ENTRY_BG, foreground=FG)
+        st.configure("TCheckbutton", background=BG, foreground=FG)
+        st.configure("TRadiobutton", background=BG, foreground=FG)
+        try:
+            st.configure("Accent.TButton", font=("Microsoft YaHei", BASE_SIZE, "bold"),
+                         foreground="#FFFFFF" if not HC else "#000000", background=ACCENT)
+        except Exception:
+            pass
+        r.option_add("*Font", FONT)
+
+        # 1. 文件
+        f1 = ttk.LabelFrame(r, text=" 第1步 选择文件 ", padding=10)
+        f1.pack(fill="x", padx=18, pady=8)
+        self.src_var = tk.StringVar()
+        e = ttk.Entry(f1, textvariable=self.src_var, font=FONT, width=68, name="srcpath")
+        e.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        e.configure(state="readonly")
+        self._announce_focus(e, "文件路径，只读。Alt+B 浏览。")
+        self.browse_btn = ttk.Button(f1, text="浏览(B)…", command=self.pick_file, name="browse")
+        self.browse_btn.pack(side="left")
+        self._announce_focus(self.browse_btn, "浏览文件。回车激活。")
+
+        # 2. 设置
+        f2 = ttk.LabelFrame(r, text=" 第2步 转换设置 ", padding=10)
+        f2.pack(fill="x", padx=18, pady=8)
+        tk.Label(f2, text="输出格式：", font=FONT, bg=BG, fg=FG).pack(side="left")
+        # 只读输入框：上下键立即切换格式，Tab 只移动焦点、绝不改格式
+        self.fmt_var = tk.StringVar(value=FORMAT_LABELS[0])
+        self.fmt_combo = ttk.Entry(f2, textvariable=self.fmt_var,
+                                   state="readonly", width=18, name="fmt")
+        self.fmt_combo.pack(side="left", padx=6)
+        tk.Label(f2, text="↑↓", font=FONT_SMALL, bg=BG, fg=MUTED).pack(side="left")
+        self.fmt_combo.bind("<FocusIn>", self._on_fmt_focus)
+        self.fmt_combo.bind("<FocusOut>", self._on_fmt_focus_out)
+        self.fmt_combo.bind("<KeyPress-Up>", self._on_fmt_key)
+        self.fmt_combo.bind("<KeyPress-Down>", self._on_fmt_key)
+        # 性能档位（只影响扫描版 OCR 速度；线程数才是实测有效的提速手段）
+        tk.Label(f2, text="性能档：", font=FONT_SMALL, bg=BG, fg=MUTED).pack(side="left", padx=(10, 2))
+        maxth = max(2, core.HW["threads"])
+        self.worker_labels = ["自动（推荐）"] + [f"{k} 线程" for k in sorted({4, 8, maxth}) if 2 <= k <= maxth]
+        if core.HW["max_workers"] > 1:
+            self.worker_labels.append("多进程（内存足）")
+        self.worker_var = tk.StringVar(value=self.worker_labels[0])
+        wc = ttk.Entry(f2, textvariable=self.worker_var, state="readonly",
+                       width=18, name="workers")
+        wc.pack(side="left", padx=3)
+        self._announce_focus(wc, "性能档。上下键切换。")
+        wc.bind("<FocusIn>", self._on_worker_focus)
+        wc.bind("<FocusOut>", self._on_worker_focus_out)
+        wc.bind("<KeyPress-Up>", self._on_worker_key)
+        wc.bind("<KeyPress-Down>", self._on_worker_key)
+        # 3. 输出
+        f3 = ttk.LabelFrame(r, text=" 第3步 输出位置 ", padding=10)
+        f3.pack(fill="x", padx=18, pady=8)
+        self.out_var = tk.StringVar(value=str(Path.home() / "Documents" / "墨香转换输出"))
+        oe = ttk.Entry(f3, textvariable=self.out_var, font=FONT, width=68, name="outdir")
+        oe.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self._announce_focus(oe, "输出目录。Alt+D 选择。")
+        ob = ttk.Button(f3, text="选择(D)…", command=self.pick_out, name="pickout")
+        ob.pack(side="left")
+        self._announce_focus(ob, "选择输出目录。")
+
+        # 按钮
+        bf = tk.Frame(r, bg=BG)
+        bf.pack(fill="x", padx=18, pady=10)
+        self.go_btn = ttk.Button(bf, text="开始转换(G)", command=self.start,
+                                 style="Accent.TButton", name="go")
+        self.go_btn.pack(side="left", padx=(0, 10))
+        self._announce_focus(self.go_btn, "开始转换。回车激活。")
+        hb = ttk.Button(bf, text="快捷键(F1)", command=self.show_help, name="help")
+        hb.pack(side="left", padx=4)
+        self._announce_focus(hb, "快捷键帮助。")
+        fb = ttk.Button(bf, text="字号+", command=self.bigger_font, name="fontup")
+        fb.pack(side="left", padx=4)
+        self._announce_focus(fb, "增大字号。")
+
+        # 进度条
+        pf = tk.Frame(r, bg=BG)
+        pf.pack(fill="x", padx=18, pady=2)
+        tk.Label(pf, text="转换进度：", font=FONT_SMALL, bg=BG, fg=FG).pack(side="left")
+        self.pb = ttk.Progressbar(pf, mode="determinate", length=420, name="progress")
+        self.pb.pack(side="left", fill="x", expand=True, padx=6)
+        self.pct = tk.Label(pf, text="0%", font=FONT_SMALL, bg=BG, fg=FG, width=5)
+        self.pct.pack(side="left")
+
+        # 状态栏：焦点说明和进度结果都写这里
+        self.status = tk.Label(r, text="就绪", font=FONT, bg=BG, fg=ACCENT,
+                               anchor="w", wraplength=920, justify="left", name="status")
+        self.status.pack(fill="x", padx=18, pady=6)
+
+        # 日志（保持空白，不塞任何介绍文字）
+        lf = ttk.LabelFrame(r, text=" 转换日志 ", padding=6)
+        lf.pack(fill="both", expand=True, padx=18, pady=6)
+        self.log_frame = lf
+        self.log = scrolledtext.ScrolledText(lf, font=("Consolas", BASE_SIZE - 1), wrap="word",
+                                             bg="#FAFAFA" if not HC else "#000000",
+                                             fg=FG, relief="flat", name="log")
+        self.log.pack(fill="both", expand=True)
+        self.log.configure(state="disabled")
+        self._announce_focus(self.log, "转换日志。方向键浏览。")
+
+    def _bind_keys(self):
+        r = self.root
+        r.bind("<Alt-b>", lambda e: self.pick_file())
+        r.bind("<Alt-B>", lambda e: self.pick_file())
+        r.bind("<Alt-1>", lambda e: self.browse_btn.focus_set())
+        r.bind("<Alt-2>", lambda e: self.fmt_combo.focus_set())
+        r.bind("<Alt-3>", lambda e: r.nametowidget("outdir").focus_set())
+        r.bind("<Alt-d>", lambda e: self.pick_out())
+        r.bind("<Alt-D>", lambda e: self.pick_out())
+        r.bind("<Alt-g>", lambda e: self.start())
+        r.bind("<Alt-G>", lambda e: self.start())
+        r.bind("<F1>", lambda e: self.show_help())
+        r.bind("<Control-o>", lambda e: self.pick_file())
+        r.bind("<Control-O>", lambda e: self.pick_file())
+        r.bind("<Control-s>", lambda e: self.start())
+        r.bind("<Control-S>", lambda e: self.start())
+        r.bind("<Control-plus>", lambda e: self.bigger_font())
+
+    def bigger_font(self):
+        self.font_scale = min(self.font_scale + 0.1, 1.8)
+        size = int(BASE_SIZE * self.font_scale)
+        new = ("Microsoft YaHei", size)
+        self.status.config(font=new)
+        self.log.config(font=("Consolas", size - 1))
+        self.announce(f"字号：{size}")
+
+    def log_msg(self, msg):
+        self.log.configure(state="normal")
+        self.log.insert("end", msg + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+        if self.a11y:
+            self.a11y.append_log(msg)
+
+    def pick_file(self):
+        p = filedialog.askopenfilename(
+            title="选择电子书文件",
+            filetypes=[("电子书", "*.pdf *.epub *.txt *.mobi *.azw3 *.azw *.prc *.fb2 *.html *.htm *.xhtml"), ("所有文件", "*.*")])
+        if p:
+            self.src_var.set(p)
+            self.announce(f"已选择：{Path(p).name}", f"已选择：{Path(p).name}。Alt+G 开始转换。")
+
+    def pick_out(self):
+        p = filedialog.askdirectory(title="选择输出目录")
+        if p:
+            self.out_var.set(p)
+            self.announce(f"输出目录：{p}")
+
+    def show_help(self):
+        messagebox.showinfo("快捷键",
+            "Alt+B / Ctrl+O  选择文件\n"
+            "Alt+1  文件路径\n"
+            "Alt+2  输出格式（↑↓ 切换）\n"
+            "Alt+D  选择输出目录\n"
+            "Alt+3  输出目录\n"
+            "Alt+G / Ctrl+S  开始转换\n"
+            "Ctrl++  增大字号\n"
+            "F1  快捷键\n"
+            "Tab / Shift+Tab  切换控件\n"
+            "回车 / 空格  激活控件")
+
+    def start(self):
+        src = self.src_var.get()
+        if not src:
+            self.announce("请先选择文件", "请先选择文件。Alt+B 浏览。")
+            messagebox.showwarning("提示", "请先选择文件")
+            return
+        if self.running:
+            return
+        self.running = True
+        self.go_btn.configure(state="disabled")
+        self.pb["value"] = 0
+        self.pct.config(text="0%")
+        self._last_step = -1
+        self._last_msg = ""
+        self._last_say_time = 0.0
+        self.announce(f"正在转换：{Path(src).name}")
+        self.log_msg(f"\n===== 开始转换 {Path(src).name} =====")
+        self.log_msg(f"源文件：{src}\n输出格式：{self._fmt_label()}\n输出目录：{self.out_var.get()}")
+        threading.Thread(target=self._work, args=(src,), daemon=True).start()
+
+    def _progress(self, msg, ratio):
+        self.q.put(("progress", msg, ratio))
+
+    def _work(self, src):
+        try:
+            w, th = self.current_perf()
+            res = core.convert(src, self.out_var.get(), self.current_format(),
+                               True, progress=self._progress,
+                               workers=w, threads=th)
+            self.q.put(("done", res, None))
+        except Exception as e:
+            import traceback
+            self.q.put(("error", str(e), traceback.format_exc()))
+
+    def _poll(self):
+        try:
+            while True:
+                kind, a, b = self.q.get_nowait()
+                if kind == "progress":
+                    p = int(b * 100)
+                    self.pb["value"] = p
+                    self.pct.config(text=f"{p}%")
+                    self._say_progress(a, b)
+                elif kind == "done":
+                    self.running = False
+                    self.go_btn.configure(state="normal")
+                    self.pb["value"] = 100
+                    self.pct.config(text="100%")
+                    r = a
+                    msg = (f"转换完成：{Path(r.output).name}。"
+                           f"{r.chars} 字，{r.paragraphs} 段，耗时 {r.elapsed} 秒。")
+                    self.announce(msg)
+                    self.log_msg("[完成] " + msg)
+                    for w in r.warnings:
+                        self.log_msg("[警告] " + w)
+                    if r.output:
+                        self.log_msg("输出路径：" + r.output)
+                    messagebox.showinfo("转换完成", msg)
+                elif kind == "error":
+                    self.running = False
+                    self.go_btn.configure(state="normal")
+                    self.announce(f"转换失败：{a}")
+                    self.log_msg("[错误] " + a + "\n" + (b or ""))
+                    messagebox.showerror("转换失败", a)
+        except queue.Empty:
+            pass
+        self.root.after(150, self._poll)
+
+
+def _bring_to_front(root):
+    """启动后置前窗口，并把键盘焦点明确交给第一个可操作控件"""
+    try:
+        root.deiconify()
+        root.lift()
+        root.attributes("-topmost", True)
+        root.after(1000, lambda: root.attributes("-topmost", False))
+    except Exception:
+        pass
+
+
+def main():
+    root = tk.Tk()
+    app = App(root)
+    root.after(200, lambda: _bring_to_front(root))
+    # 关键：启动后把焦点明确放到"浏览"按钮，读屏/键盘立刻有落点
+    root.after(350, lambda: app.browse_btn.focus_set())
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
