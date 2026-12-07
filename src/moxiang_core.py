@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.34"
+APP_VERSION = "2.0.35"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -4840,7 +4840,9 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
 
     页面画面原封不动（矢量文字、分栏、表格线、插图全部留在原位），只对
     OCR 页按 layout_order_lines 算好的阅读顺序写入 render mode 3 的隐藏文字。
-    读屏按序朗读、不串栏；不重新渲染页面，文件体积几乎不增加。
+    无 bbox 的文字按阅读顺序铺成单列、y 严格递增不回绕，因此按内容流朗读
+    与按坐标推断阅读顺序得到同一顺序，不会左右栏交替、不会把后半页念到前面；
+    不重新渲染页面，文件体积几乎不增加。
     page_items: {页码: [(text, x0, y0, x1, y1), ...]}  —— bbox 为图像像素坐标。
     """
     try:
@@ -4864,6 +4866,21 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
             pw, ph = page.rect.width, page.rect.height
             if pw <= 1 or ph <= 1:
                 pw, ph = 595, 842
+            # 无 bbox 的「线性朗读流」：把该页所有行从上到下等距铺成一列，
+            # y 严格单调递增，绝不回绕、绝不重叠。这样无论读屏按内容流朗读，
+            # 还是按坐标推断阅读顺序（Acrobat / 复制文本），取到的都是同一个
+            # 阅读顺序；旧版流水位超过一页行数会绕回页底，导致后半页被念到前面。
+            flat_segs = []
+            for item in items:
+                if len(item) > 1 and item[1] is not None:
+                    continue
+                for seg in str(item[0] or "").split("\n"):
+                    if seg.strip():
+                        flat_segs.append(seg.strip())
+            top = 16.0
+            bottom = max(top + 1.0, ph - 16.0)
+            step = (bottom - top) / float(max(1, len(flat_segs)))
+            fs_flat = min(3.0, max(0.4, step * 0.8))
             flow = 0
             try:
                 for item in items:
@@ -4883,10 +4900,9 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
                             if not (4 <= y <= ph - 2):
                                 y = max(8.0, ph - 24.0)
                         else:
-                            # 多行拼合或表格伪行：放在页内纵向流水位，只求顺序正确
-                            fs = 7.0
+                            fs = fs_flat
                             x = 24.0
-                            y = ph - 24.0 - (flow % max(1, int((ph - 40) / 11.0))) * 11.0
+                            y = top + flow * step
                             flow += 1
                         try:
                             page.insert_text(fitz.Point(x, y), seg, fontsize=fs,
@@ -5018,6 +5034,32 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
     return ret, err, len(page_items)
 
 
+def _reading_order_for_speech(lines):
+    """把夹在断句中间的栏间短标题/广告行归到页尾，让读屏念到连贯句子。
+
+    只调整朗读顺序，不删字、不改字，画面与文字内容完全不变。仅当「短行」
+    （<=12 字、无句末标点）夹在两句较长的正文行之间、且前一行不是句末、
+    后一行不是句首标点时才移动；连排的栏目标题不会被误伤。这样双栏版面
+    里被版面分析误插进句子中间的短标题不会把一句话念成两截。
+    """
+    END = "。！？；：…．!?;:」』》）】\"'\u201d\u2019"
+    LEAD_BAN = "，。！？；：、…）」』】>》\"'\u201c\u2018"
+    tail, out = [], []
+    n = len(lines)
+    for idx, s in enumerate(lines):
+        short = len(s) <= 12 and not any(c in s for c in END)
+        prev = out[-1] if out else ""
+        nxt = lines[idx + 1] if idx + 1 < n else ""
+        broken = (0 < idx < n - 1 and len(prev) >= 12 and len(nxt) >= 12
+                  and prev[-1] not in END and prev[-1] not in "，、；："
+                  and nxt[0] not in LEAD_BAN)
+        if short and broken:
+            tail.append(s)
+        else:
+            out.append(s)
+    return out + tail
+
+
 def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
                            scanned_pages=None, page_texts=None,
                            main_output=None, main_fmt=None):
@@ -5026,7 +5068,10 @@ def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
     与主转换流程完全隔离——不重排、不过滤广告、不合并段落、不重建目录、
     不跑词库/语义/神经纠错。PDF 源的每页画面（矢量文字、分栏、表格线、
     插图、广告、页码）保持原样；扫描页仅补一层 render mode 3 的不可见文字，
-    让读屏能按阅读顺序朗读，文字顺序直接复用本次已识别的结果，不二次 OCR。
+    让读屏能按阅读顺序朗读：文字按版面阅读顺序排成单列线性流（左栏念完再
+    念右栏，不左右交替），夹在断句中间的栏间短标题归到页尾、不打断句子，
+    坐标严格递增不回绕。文字直接复用本次已识别的结果，不二次 OCR。
+    原件自带可读文字层的页一个字不改、字节级保留，朗读顺序由原书决定。
     EPUB / MOBI / TXT 等源直接字节级复制原文件，分章、目录、插图、样式原样。
 
     返回 (副本路径或空串, 日志说明)。默认关闭，不影响任何现有指标。
@@ -5056,9 +5101,11 @@ def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
                 t = page_texts[int(i)]
             lines = [s.strip() for s in str(t or "").split("\n") if s.strip()]
             if lines:
-                # 只给文字不给 bbox：write_pdf_layout 会走页内流水位，
-                # 保证插入顺序 = 本次识别的阅读顺序，读屏不串栏。
-                items[int(i)] = [(s,) for s in lines]
+                # 线性朗读流：先按版面阅读顺序，再把夹在断句中间的栏间短标题
+                # 归到页尾，保证读屏念到的是连贯句子，不会左右栏交替或念断句。
+                # 只给文字不给 bbox：write_pdf_layout 铺成单列、y 严格单调，
+                # 按内容流朗读与按坐标朗读得到同一个顺序。
+                items[int(i)] = [(s,) for s in _reading_order_for_speech(lines)]
         if items:
             ret, err = write_pdf_layout(src, out, items, dpi=dpi, progress=progress)
             if ret:
