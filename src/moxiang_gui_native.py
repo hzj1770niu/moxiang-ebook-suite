@@ -2398,6 +2398,11 @@ class NativeApp:
         path = self._get_folder("选择文件夹")
         if path:
             self._add([path])
+        elif getattr(self, "_folder_pick_error", ""):
+            self.set_status("打开文件夹选择窗口失败：%s。可改用「添加文件」或粘贴路径。" %
+                            self._folder_pick_error, announce=True)
+        else:
+            self.set_status("已取消选择文件夹。", announce=True)
 
     def paste_paths(self):
         paths = self._clipboard_paths()
@@ -2880,6 +2885,12 @@ class NativeApp:
             set_text(self.hwnds[ID["out"]], path)
             self.manager.set_out_dir(path)
             self.set_status("输出目录：" + path, announce=True)
+        elif getattr(self, "_folder_pick_error", ""):
+            self.set_status("打开文件夹选择窗口失败：%s。可直接在「输出目录」输入框中"
+                            "键入完整路径。" % self._folder_pick_error, announce=True)
+        else:
+            self.set_status("已取消选择输出目录；也可直接在「输出目录」输入框中"
+                            "键入完整路径。", announce=True)
 
     def _openfilename(self, title, filt, multi=False):
         """调用系统文件对话框；multi=True 返回路径列表，否则返回单个路径。"""
@@ -2929,6 +2940,14 @@ class NativeApp:
         return self._openfilename(title, filt, multi=True)
 
     def _get_folder(self, title):
+        """打开系统「选择文件夹」窗口，返回绝对路径；取消或失败返回 None。
+
+        64 位 Python 下必须显式声明 Win32 函数原型：SHBrowseForFolderW 返回
+        PIDL 指针，ctypes 默认按 c_long（32 位）截断，SHGetPathFromIDListW
+        又按默认 c_int 传参，结果永远取不到路径——按钮表现为「点了没反应」。
+        失败原因写进 _folder_pick_error，由调用方朗读出来，不再静默吞掉。
+        """
+        self._folder_pick_error = ""
         try:
             class BROWSEINFOW(ctypes.Structure):
                 _fields_ = [("hwndOwner", wintypes.HWND), ("pidlRoot", ctypes.c_void_p),
@@ -2936,21 +2955,44 @@ class NativeApp:
                             ("lpszTitle", wintypes.LPCWSTR),
                             ("ulFlags", wintypes.UINT), ("lpfn", ctypes.c_void_p),
                             ("lParam", wintypes.LPARAM), ("iImage", ctypes.c_int)]
-            namebuf = ctypes.create_unicode_buffer(260)
-            bi = BROWSEINFOW()
-            bi.hwndOwner = self.hwnd
-            bi.pszDisplayName = namebuf
-            bi.lpszTitle = title
-            bi.ulFlags = 0x00000040
-            pidl = ctypes.windll.shell32.SHBrowseForFolderW(ctypes.byref(bi))
-            if pidl:
-                pathbuf = ctypes.create_unicode_buffer(4096)
-                ctypes.windll.shell32.SHGetPathFromIDListW(pidl, pathbuf)
-                ctypes.windll.ole32.CoTaskMemFree(pidl)
-                return pathbuf.value or None
-        except Exception:
-            pass
-        return None
+            sh = ctypes.windll.shell32
+            ole = ctypes.windll.ole32
+            sh.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
+            sh.SHBrowseForFolderW.restype = ctypes.c_void_p
+            sh.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+            sh.SHGetPathFromIDListW.restype = wintypes.BOOL
+            ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+            ole.OleInitialize.argtypes = [ctypes.c_void_p]
+            ole.OleInitialize(None)   # BIF_NEWDIALOGSTYLE 要求本线程已初始化 COM
+            try:
+                namebuf = ctypes.create_unicode_buffer(260)
+                bi = BROWSEINFOW()
+                bi.hwndOwner = self.hwnd
+                bi.pszDisplayName = namebuf
+                bi.lpszTitle = title
+                # BIF_RETURNONLYFSDIRS | BIF_EDITBOX | BIF_NEWDIALOGSTYLE
+                # 加 EDITBOX：读屏用户可直接键入完整路径，不必逐层翻树。
+                bi.ulFlags = 0x0001 | 0x0010 | 0x0040
+                pidl = sh.SHBrowseForFolderW(ctypes.byref(bi))
+                if not pidl:
+                    return None            # 用户按了「取消」
+                try:
+                    pathbuf = ctypes.create_unicode_buffer(4096)
+                    if not sh.SHGetPathFromIDListW(ctypes.c_void_p(pidl), pathbuf):
+                        self._folder_pick_error = "系统未返回所选文件夹路径"
+                        return None
+                    p = pathbuf.value
+                    if not p:
+                        self._folder_pick_error = "系统未返回所选文件夹路径"
+                        return None
+                    return p
+                finally:
+                    ole.CoTaskMemFree(ctypes.c_void_p(pidl))
+            finally:
+                ole.OleUninitialize()
+        except Exception as e:
+            self._folder_pick_error = str(e)
+            return None
 
     # ---------------- 视图 / 字号 ----------------
     def change_font(self, delta):

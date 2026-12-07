@@ -4,6 +4,12 @@
 `update/manifest.json` 的 `releases` 数组与两款软件帮助文档的
 「更新日志」章节中也有对应条目。
 
+### v2.0.39（2026-12-07）
+
+- 修复「浏览输出目录」「添加文件夹」按钮点击无响应：64 位 Windows 下 SHBrowseForFolderW 返回的 PIDL 指针被 ctypes 按 32 位 c_long 截断，SHGetPathFromIDListW 又按默认 c_int 传参，路径永远取不回来；且 `except Exception: pass` 静默吞错、状态栏无提示。
+- 修复方式：显式声明 Win32 函数原型（restype / argtypes = c_void_p）、调用 OleInitialize 满足 BIF_NEWDIALOGSTYLE 的 COM 要求；对话框加 BIF_EDITBOX 可直接键入完整路径；取消或失败都会由读屏朗读状态，不再静默。
+- 影响范围：仅转换工坊 moxiang_gui_native.py 的 _get_folder（pick_out 与 add_folder 共用）。转换流程、识别质量、广告 / ABBYY / 保留原排版 / PDF 原版式 / Word 模板 / 托盘均未改动。阅读器不调用该模块，1.4.18 无此问题、本次不升级。
+
 ### v2.0.38（2026-12-07）
 
 - 新增「按 Esc 隐藏窗口到通知区域」：转换工坊与阅读器主界面按裸 Esc 即隐藏，隐藏前读屏 UIA 通知通道朗读提示；托盘右键菜单等于主 Alt 菜单完整副本并含「退出(X)」，图标回车 / 桌面快捷方式回车恢复已隐藏实例，Alt+F4 关闭路径不变。
