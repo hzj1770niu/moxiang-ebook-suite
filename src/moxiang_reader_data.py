@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.3.4"
+APP_VER = "1.4.12"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -31,11 +31,21 @@ DEFAULT_SETTINGS = {
     "font_size": 24,           # 半点：24 = 12 磅
     "focus_body": True,        # 打开后焦点自动进入正文
     "stream_preview": True,    # 扫描版 PDF 边识别边读
+    "faithful_view": True,     # 已固定为原书排版（旧纯文本流显示已移除），保留键仅为兼容
+    "page_view": "flow",       # 显示方式：flow = 页内连续（默认）；page = 书页翻页
+    # 光标跳过空白行：上下方向键不停在纯空白行上（读屏逐行朗读不再念「空白」）。
+    # 只改光标导航，不改文档文字、导出、目录/书签偏移与视觉排版；两种显示方式都生效。
+    "skip_blank_lines": True,
     "repair_garbled": True,    # 自动修复老式 PDF 损坏的中文文字层（改用 OCR）
     "ocr_page_limit": 0,       # 单次最多重新识别的页数，0 = 不限（整本）
     "restore_position": True,  # 恢复上次阅读位置
     "remember_recent": True,
     "max_recent": 12,
+    # 目录：TXT 分章规则（留空用默认规则）；目录里是否附页码/页码范围
+    "toc_rule": "",
+    "toc_show_pages": False,
+    "toc_expand_levels": 2,    # 打开目录时默认展开几层
+    "auto_check_update": True,  # 启动时自动检查更新，发现新版本弹窗提示
 }
 
 # 注册到「打开方式」的格式（只添加候选，不强行抢默认程序）
@@ -208,6 +218,41 @@ def get_position(path):
     return int(d.get(str(path), 0))
 
 
+# ---------------- 朗读位置 ----------------
+# 阅读位置记的是「光标停在第几个字」，那是给眼睛看的；朗读位置记的是
+# 「内置语音库念到第几个字」，两者经常不同（朗读时人可能没动光标，或者
+# 用读屏听、光标在别处）。所以单独存一份，退出时写入、下次朗读接着念。
+#   结构：{ 书籍路径: {"off": 已念字数, "len": 当时正文长度, "time": 时间戳} }
+def save_speech_pos(path, off, total):
+    d = load_json(DATA_DIR / "speech_positions.json", {})
+    d[str(path)] = {"off": int(off), "len": int(total), "time": time.time()}
+    return save_json(DATA_DIR / "speech_positions.json", d)
+
+
+def get_speech_pos(path):
+    """返回 (已念字数, 当时正文长度)；没有记录返回 (0, 0)。
+
+    正文长度对不上（换了版本、重新识别过）就只按比例用——位置差太远
+    宁可从头念，也不能把用户丢到书中间一个不相干的地方。
+    """
+    d = load_json(DATA_DIR / "speech_positions.json", {})
+    it = d.get(str(path))
+    if not isinstance(it, dict):
+        return 0, 0
+    try:
+        return int(it.get("off") or 0), int(it.get("len") or 0)
+    except Exception:
+        return 0, 0
+
+
+def clear_speech_pos(path):
+    d = load_json(DATA_DIR / "speech_positions.json", {})
+    if str(path) in d:
+        d.pop(str(path), None)
+        return save_json(DATA_DIR / "speech_positions.json", d)
+    return True
+
+
 # ---------------- OCR 识别缓存 ----------------
 # 扫描版 / 乱码修复 PDF 逐页 OCR 耗时长（约 3~4 秒/页）。这里把已识别的
 # 页面结果（文字 + 插图）落盘为纯 JSON，中途退出不丢进度；下次打开同一本
@@ -338,20 +383,45 @@ def _install_launcher():
 
     即便用户从开发目录运行本程序点「注册」，关联也应指向已安装的正式版本，
     而不是工作区里的临时脚本。
+
+    顺序很关键：先找阅读器自己的安装目录。历史版本只认「墨香电子书转换工坊」
+    目录，那里面带的是转换工坊打包时附带的**旧版**阅读器脚本，结果右键
+    「打开方式」会用旧版打开电子书（甚至打不开新格式）。
     """
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "墨香电子书转换工坊"
-    py = base / "Python313" / "pythonw.exe"
-    sc = base / "src" / "moxiang_reader.py"
-    if py.exists() and sc.exists():
-        return py, sc
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+    cands = [local / APP_NAME, local / "墨香电子书转换工坊"]
+    here = Path(__file__).resolve().parent.parent
+    if str(here).lower().startswith(str(local).lower()):
+        cands.insert(0, here)
+    for base in cands:
+        py = base / "Python313" / "pythonw.exe"
+        sc = base / "src" / "moxiang_reader.py"
+        if py.exists() and sc.exists():
+            return py, sc
     return None, None
 
 
+def _wscript_path():
+    """系统自带的 wscript.exe（启动器宿主，任何 Windows 版本都有）。"""
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return str(Path(root) / "System32" / "wscript.exe")
+
+
 def _launcher_command():
-    """构造「打开方式」实际执行的命令行（含 "%1" 占位符）。"""
+    """构造「打开方式」实际执行的命令行（含 "%1" 占位符）。
+
+    优先经 moxiang_launcher.vbs 启动：它会在 Windows 7/8/8.1 等不支持的系统上
+    先给出中文提示再退出，而不是让 pythonw 弹「缺少 DLL」的系统错误。
+    """
     py, sc = _install_launcher()
     if py:
+        vbs = sc.parent / "moxiang_launcher.vbs"
+        if vbs.exists():
+            return '"%s" "%s" "%%1"' % (_wscript_path(), vbs)
         return '"%s" "%s" "%%1"' % (py, sc)
+    dev_vbs = SCRIPT_PATH.parent / "moxiang_launcher.vbs"
+    if dev_vbs.exists():
+        return '"%s" "%s" "%%1"' % (_wscript_path(), dev_vbs)
     exe = Path(sys.executable).resolve()
     pw = exe.parent / "pythonw.exe"
     if pw.exists():
@@ -451,6 +521,77 @@ def _delete_key_tree(root, sub):
         winreg.DeleteKey(root, sub)
     except OSError:
         pass
+
+
+# ---------------- 资源管理器右键菜单样式 ----------------
+# Windows 11 的新式右键菜单只显示系统认可的新式菜单项，第三方软件（WinRAR、
+# 7-Zip 也一样）注册的传统动词全部收进「显示更多选项」，右键后还要多按一次
+# 才能看到。把下面两个 CLSID 指到空组件，资源管理器加载失败就会回退到
+# Windows 10 那种完整菜单，第三方动词直接可见。只写 HKCU，随时可撤销。
+CLASSIC_MENU_CLSIDS = (
+    r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}",
+    r"Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}",
+)
+
+
+def classic_menu_enabled():
+    """当前是否处于「经典（完整）右键菜单」状态。"""
+    import winreg
+    for path in CLASSIC_MENU_CLSIDS:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                path + r"\InprocServer32") as k:
+                if winreg.QueryValueEx(k, "")[0] == "":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def set_classic_menu(on):
+    """开启/关闭经典右键菜单。返回 (是否成功, 说明文字)。"""
+    try:
+        import winreg
+        import ctypes
+        for path in CLASSIC_MENU_CLSIDS:
+            if on:
+                with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,
+                                        path + r"\InprocServer32", 0,
+                                        winreg.KEY_WRITE) as k:
+                    winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "")
+            else:
+                _delete_key_tree(winreg.HKEY_CURRENT_USER, path)
+        try:
+            ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+        except Exception:
+            pass
+        return True, ("已开启：右键菜单将直接显示全部项目。" if on
+                      else "已关闭：恢复 Windows 11 新式右键菜单。")
+    except Exception as e:
+        return False, "设置失败：%s" % e
+
+
+def restart_explorer():
+    """重启资源管理器让菜单样式生效。返回 (是否成功, 说明)。"""
+    import subprocess
+    try:
+        subprocess.run(["taskkill", "/f", "/im", "explorer.exe"],
+                       capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        time.sleep(1.2)
+        subprocess.Popen(["explorer.exe"],
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for _ in range(40):
+            time.sleep(0.25)
+            out = subprocess.run(
+                ["tasklist", "/fi", "imagename eq explorer.exe"],
+                capture_output=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            if out and b"explorer.exe" in out.lower():
+                return True, "资源管理器已重启。"
+        return False, "资源管理器没有自动重启，请按 Ctrl+Shift+Esc 打开任务管理器，运行新任务 explorer.exe。"
+    except Exception as e:
+        return False, "重启资源管理器失败：%s" % e
 
 
 def assoc_status():

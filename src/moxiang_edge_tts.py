@@ -30,17 +30,144 @@ HOST = "speech.platform.bing.com"
 WS_PATH = "/consumer/speech/synthesize/readaloud/edge/v1"
 AUDIO_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
 
-# 常用中文语音。名称即朗读时看到的条目，id 里带原始短名。
-CHINESE_VOICES = [
-    ("zh-CN-XiaoxiaoNeural", "微软晓晓（女声，通用）"),
-    ("zh-CN-XiaoyiNeural", "微软晓伊（女声，活泼）"),
-    ("zh-CN-YunxiNeural", "微软云希（男声，通用）"),
-    ("zh-CN-YunjianNeural", "微软云健（男声，浑厚）"),
-    ("zh-CN-YunyangNeural", "微软云扬（男声，播报）"),
-    ("zh-CN-YunxiaNeural", "微软云夏（男声，少年）"),
-    ("zh-CN-liaoning-XiaobeiNeural", "微软晓北（女声，东北）"),
-    ("zh-CN-shaanxi-XiaoniNeural", "微软晓妮（女声，陕西）"),
-]
+# 音色中文名与地区名。名称是朗读时念出来的条目，id 里带原始短名。
+# 固定顺序：先列老用户熟悉的八个，再列中国香港、中国台湾的音色，
+# 这样语音菜单的序号不会因为上线新音色而整体错位。
+VOICE_NAMES = {
+    "zh-CN-XiaoxiaoNeural": "微软晓晓（女声，通用）",
+    "zh-CN-XiaoyiNeural": "微软晓伊（女声，活泼）",
+    "zh-CN-YunxiNeural": "微软云希（男声，通用）",
+    "zh-CN-YunjianNeural": "微软云健（男声，浑厚）",
+    "zh-CN-YunyangNeural": "微软云扬（男声，播报）",
+    "zh-CN-YunxiaNeural": "微软云夏（男声，少年）",
+    "zh-CN-liaoning-XiaobeiNeural": "微软晓北（女声，东北）",
+    "zh-CN-shaanxi-XiaoniNeural": "微软晓妮（女声，陕西）",
+    "zh-HK-HiuGaaiNeural": "微软晓佳（女声，中国香港）",
+    "zh-HK-HiuMaanNeural": "微软晓曼（女声，中国香港）",
+    "zh-HK-WanLungNeural": "微软云龙（男声，中国香港）",
+    "zh-TW-HsiaoChenNeural": "微软晓臻（女声，中国台湾）",
+    "zh-TW-HsiaoYuNeural": "微软晓雨（女声，中国台湾）",
+    "zh-TW-YunJheNeural": "微软云哲（男声，中国台湾）",
+}
+
+# 断网、接口变更时的内置清单（与当前线上中文音色一致，不联网也能用）
+CHINESE_VOICES = [(k, v) for k, v in VOICE_NAMES.items()]
+
+# 语音清单接口：与朗读接口同源、同一 trustedclienttoken，不需要密钥。
+VOICE_LIST_URL = ("https://speech.platform.bing.com/consumer/speech/synthesize/"
+                  "readaloud/voices/list?trustedclienttoken=" + TOKEN)
+VOICE_CACHE_HOURS = 24 * 7      # 清单缓存一周：新音色上线一周内可见
+_LOCALES = {
+    "zh-CN": "通用", "zh-CN-liaoning": "东北", "zh-CN-shaanxi": "陕西",
+    "zh-HK": "中国香港", "zh-TW": "中国台湾", "zh-SG": "新加坡",
+}
+_voice_cache_lock = threading.Lock()
+_voice_cache = None        # [(short, label), ...]，进程内只算一次
+
+
+def _cache_path():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "电子书阅读器", "edge_voices.json")
+
+
+def _label_of(short, gender="", locale=""):
+    """音色的中文标签：已知音色用固定中文名，新音色按性别与地区拼。"""
+    if short in VOICE_NAMES:
+        return VOICE_NAMES[short]
+    sex = {"Female": "女声", "Male": "男声"}.get(gender, "语音")
+    region = _LOCALES.get(locale, locale or "中文")
+    stem = short.split("-")[-1].replace("Neural", "")
+    return "微软%s（%s，%s）" % (stem, sex, region)
+
+
+def _read_cache():
+    try:
+        import json
+        with open(_cache_path(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        ts = float(d.get("ts") or 0)
+        items = [(str(a), str(b)) for a, b in d.get("voices") or [] if a and b]
+        if items:
+            return ts, items
+    except Exception:
+        pass
+    return 0.0, []
+
+
+def _write_cache(items):
+    try:
+        import json
+        path = _cache_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"ts": time.time(), "voices": [list(x) for x in items]},
+                      f, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _fetch_voices(timeout=3.5):
+    """向微软取中文音色清单。先直连再走系统代理，失败返回空列表。
+
+    只收 Locale 以 zh 开头的音色——本程序面向中文书，别的语种列进去
+    只会让语音菜单变长、Tab 次数变多。
+    """
+    import json
+    import urllib.request
+    req = urllib.request.Request(VOICE_LIST_URL, headers={
+        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36 (KHTML, like Gecko) "
+                       "Chrome/%s Safari/537.36 Edg/%s"
+                       % (CHROMIUM_VERSION, CHROMIUM_VERSION)),
+        "Accept": "*/*",
+    })
+    openers = [urllib.request.build_opener(urllib.request.ProxyHandler({})),
+               urllib.request.build_opener()]
+    for opener in openers:
+        try:
+            raw = opener.open(req, timeout=timeout).read()
+            data = json.loads(raw.decode("utf-8", "ignore"))
+        except Exception:
+            continue
+        got = []
+        for v in data if isinstance(data, list) else []:
+            short = str(v.get("ShortName") or "")
+            locale = str(v.get("Locale") or "")
+            if not short or not locale.startswith("zh"):
+                continue
+            got.append((short, _label_of(short, v.get("Gender") or "", locale)))
+        if got:
+            known = [(k, VOICE_NAMES[k]) for k in VOICE_NAMES
+                     if any(k == g[0] for g in got)]
+            rest = sorted([g for g in got if g[0] not in VOICE_NAMES],
+                          key=lambda x: x[0])
+            return known + rest
+    return []
+
+
+def voices(force=False):
+    """中文在线音色清单：动态获取 + 本地缓存 + 内置清单兜底。
+
+    返回值 [(ShortName, 中文标签), ...]，顺序稳定（老音色在前），
+    语音菜单的序号因此不会因为线上新增音色而整体错位。
+    """
+    global _voice_cache
+    with _voice_cache_lock:
+        if _voice_cache is not None and not force:
+            return list(_voice_cache)
+        ts, cached = _read_cache()
+        fresh = cached and (time.time() - ts) < VOICE_CACHE_HOURS * 3600
+        items = list(cached) if fresh else []
+        if not items:
+            items = _fetch_voices()
+            if items:
+                _write_cache(items)
+        if not items:
+            items = list(cached) or list(CHINESE_VOICES)
+        _voice_cache = items
+        return list(_voice_cache)
 
 
 from functools import lru_cache
@@ -632,7 +759,7 @@ _POOL_LOCK = threading.Lock()
 # 三条：一条正在合成、一条留给「切库/切语速」立即使用、一条备用。
 # 旧值 2 条时，切换瞬间旧任务还占着唯一的热连接，新任务只能现连（约
 # 1.4 秒），这就是「按了切换键要等两秒才出声」的真正原因。
-_POOL_MAX = 3
+_POOL_MAX = 6
 _POOL_TTL = 120.0          # 摸过的连接最多闲置两分钟；服务端先断也没关系，会重连
 _PREFETCHING = [0]
 
@@ -694,19 +821,24 @@ def _put_conn(ws):
     prewarm()
 
 
-def prewarm():
+def prewarm(want=None):
     """后台把连接池补满（不阻塞调用方，重复调用无副作用）。
 
-    只在成功补上一条后继续补下一条；失败（断网、服务异常）就停下，等
-    下一次真正用完连接时再触发，避免离线时无休止重连。
+    连接是「一次握手约 1.4 秒」的重资源，池空时才去握手，用户听到的就是
+    切库前那一段停顿。这里一次就把缺的几条**并行**补齐（旧实现逐条递归，
+    补满 6 条要八九秒，连续切库仍然会撞上空池）。断网时每条都失败即自然
+    停下，不会无休止重连。
     """
     with _POOL_LOCK:
         need = _POOL_MAX - len(_POOL) - _PREFETCHING[0]
+        if want is not None:
+            need = min(need, max(0, int(want)))
         if need <= 0:
             return
-        _PREFETCHING[0] += 1
+        _PREFETCHING[0] += need
 
     def work():
+        ws = None
         try:
             ws = _open_conn()
         except Exception:
@@ -720,16 +852,14 @@ def prewarm():
             if len(_POOL) < _POOL_MAX:
                 ws.idle_at = time.time()
                 _POOL.append(ws)
-                ws = None
-        if ws is not None:
-            try:
-                ws.close()
-            except Exception:
-                pass
-            return
-        prewarm()          # 继续补下一条，直到池满
+                return
+        try:
+            ws.close()
+        except Exception:
+            pass
 
-    threading.Thread(target=work, daemon=True).start()
+    for _ in range(need):
+        threading.Thread(target=work, daemon=True).start()
 
 
 def _synth_on(ws, text, voice, rate_pct):

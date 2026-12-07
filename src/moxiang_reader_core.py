@@ -17,6 +17,7 @@ import sys
 import io
 import re
 import time
+import math
 import struct
 import base64
 import traceback
@@ -162,16 +163,77 @@ def _pict(hexdata, width_px, height_px, tag="pngblip"):
 class RtfBuilder:
     """累积正文段落与内联图片，产出完整 RTF 文档。"""
 
-    def __init__(self, title="", font_size=24, on_text=None):
+    def __init__(self, title="", font_size=24, on_text=None,
+                 page_mode=False, page_rows=0, page_cols=0, space_indent=True):
         self.parts = []
         self.font_size = font_size  # 半点，24 = 12pt
         self.title = title or ""
+        # ---- 书页翻页（视觉分页）----
+        # 只在正文里插入页界分隔行、给段落加左右留白，**不切碎正文**：
+        # 整篇文字仍连续存放在同一个 RichEdit 里，所以读屏可以一路连读，
+        # 查找、书签、全选、导出、朗读都不受影响；翻页只是视觉与滚动位置。
+        self.page_mode = bool(page_mode) and int(page_rows or 0) > 0
+        self.page_rows = max(4, int(page_rows or 0))
+        self.page_cols = max(8, int(page_cols or 0) or 38)
+        self.page_no = 1
+        self._rows_used = 0
+        self.page_marks = []      # [(页码, 纯文本偏移)]，供「上一页 / 下一页」精确跳转
+        # 书页左右留白（twips）：每种字号约 1.6 个字宽，版心收窄，像书的内页
+        self.page_pad = int(self.font_size * 10 * 1.6)
+        # 首行缩进：RichEdit 解析 RTF 时忽略 i（实测同段首行与第二行左边缘
+        # 完全对齐），所以改用两个全角空格把首行“顶”进去。缩进字符只计入
+        # 控件字符偏移，不进 on_text 流——导出文本、字数统计、朗读都不含它。
+        self.space_indent = bool(space_indent)
         self._blank_run = 0  # 连续空行计数，用于压缩多余空段落
         # on_text(纯文本片段)：供阅读器在解析过程中「边识别边读」增量显示。
         # 回调在后台解析线程触发，实现方需自行做线程同步。
         self.on_text = on_text
+        # 已产出的纯文本长度。与 RichEdit 中的字符位置一一对应（RTF 渲染后
+        # 就是这些文本），目录跳转据此把「第几页 / 第几个文件」换算成插入点。
+        self.plain_len = 0
+        self.marks = {}
+
+    def mark(self, name, value):
+        """记下当前插入点对应的「位置标记」（如页号、文件序号）。"""
+        self.marks.setdefault(name, []).append((value, self.plain_len))
+
+    # ---------------- 书页分页 ----------------
+    def _rows_of(self, text, size=None):
+        """估算一段文字在当前版面占几行：中文按全角、西文按半角累计宽度。"""
+        cols = self.page_cols
+        if size and self.font_size and int(size) != int(self.font_size):
+            cols = max(6, int(round(cols * float(self.font_size) / float(size))))
+        rows = 0
+        for line in str(text).split("\n"):
+            w = 0.0
+            for ch in line:
+                w += 1.0 if ord(ch) > 0x2E7F else 0.55
+            rows += max(1, int(math.ceil(w / cols))) if w else 1
+        return rows
+
+    def _place(self, rows):
+        """写一段之前先登记行数；本页装不下就先换页。"""
+        rows = max(1, int(rows))
+        if self.page_mode and self._rows_used + rows > self.page_rows:
+            self._new_page()
+        self._rows_used += rows
+
+    def _new_page(self):
+        self.page_no += 1
+        label = "第 %d 页" % self.page_no
+        # 页界：一条带下边框（横线）的居中页码行，视觉上就是翻页线。
+        # 只计入字符偏移（书签/目录定位仍准），**不进 on_text 流**，
+        # 因此导出文本、字数统计、增量朗读里都不会混进页码。
+        self.parts.append(
+            "{\\pard\\qc\\sb240\\brdrb\\brdrs\\brdrw6\\brsp80\\sa240\\fs%d %s\\par}"
+            % (max(16, self.font_size - 4), rtf_escape(label)))
+        self.plain_len += len(label) + 1
+        self.page_marks.append((self.page_no, self.plain_len))
+        self._rows_used = 2
 
     def _emit(self, s):
+        if s:
+            self.plain_len += len(s)
         if self.on_text and s:
             try:
                 self.on_text(s)
@@ -179,6 +241,7 @@ class RtfBuilder:
                 pass
 
     def heading(self, text):
+        self._place(self._rows_of(text, self.font_size + 6) + 1)
         self._emit(str(text) + "\n")
         self.parts.append(
             "{\\pard\\qc\\b\\fs%d\\sa240 %s\\par}" % (self.font_size + 6, rtf_escape(text)))
@@ -197,14 +260,73 @@ class RtfBuilder:
                 if self._blank_run >= 1:
                     continue
                 self._blank_run += 1
+                self._place(1)
                 self._emit("\n")
                 self.parts.append("{\\pard\\fi0\\sa60 \\par}")
             else:
                 self._blank_run = 0
+                self._place(self._rows_of(line, self.font_size))
                 self._emit(line + "\n")
+                pad = ("\\li%d\\ri%d" % (self.page_pad, self.page_pad)
+                       if self.page_mode else "")
                 self.parts.append(
-                    "{\\pard\\fi%d\\sa80\\fs%d %s\\par}"
-                    % (self.font_size * 2, self.font_size, rtf_escape(line)))
+                    "{\\pard%s\\sa80\\fs%d %s\\par}"
+                    % (pad, self.font_size, rtf_escape(line)))
+
+    def styled(self, runs, align="left", indent=0.0, first=0.0,
+               size=None, bold=False, italic=False):
+        """按原书排版输出一个段落：对齐方式、缩进、字号与粗斜体都保留。
+
+        runs: [(文本, 粗体, 斜体), ...]，纯文本内容与 text() 完全一致，
+        因此读屏朗读顺序、字数统计、朗读断句都不受影响——只是显示更像原书。
+        """
+        plain = "".join(t for t, _b, _i in runs)
+        plain = plain.replace("\xa0", " ")
+        fs = int(size or self.font_size)
+        if not plain.strip():
+            if self._blank_run >= 1:
+                return
+            self._blank_run += 1
+            self._place(1)
+            self._emit("\n")
+            self.parts.append("{\\pard\\fi0\\sa60 \\par}")
+            return
+        self._blank_run = 0
+        self._place(self._rows_of(plain, fs))
+        pad = ""
+        # 居中 / 靠右的段落不缩进：前置空格会被算进居中计算，文字整体偏右
+        if first and self.space_indent and align not in ("center", "right"):
+            pad = "\u3000" * max(1, int(round(first)))
+            self.plain_len += len(pad)   # 控件里确实多了缩进字符，书签/跳转要对得上
+        self._emit(plain + "\n")
+        props = ["\\pard"]
+        props.append({"center": "\\qc", "right": "\\qr",
+                      "justify": "\\qj"}.get(align, "\\ql"))
+        # RTF 的 li/fi 单位是 twips；font_size 是半点，1 个字号 ≈ font_size*10 twips
+        li = int(self.font_size * 10 * indent) if indent else 0
+        if self.page_mode:          # 书页左右留白，正文块窄一点更像内页
+            li += self.page_pad
+        # 顺序必须是 \li → \ri → \fi：RichEdit 解析 RTF 时若 \ri 出现在
+        # \li 之前，会把后面跟的 \fi（首行缩进）一并丢掉（实测）。
+        if li:
+            props.append("\\li%d" % li)
+        if self.page_mode:
+            props.append("\\ri%d" % self.page_pad)
+        props.append("\\sa80\\fs%d" % fs)
+        body = []
+        if pad:
+            body.append(rtf_escape(pad))
+        for t, b, i in runs:
+            seg = "\\line ".join(rtf_escape(x) for x in str(t).split("\n"))
+            if not seg:
+                continue
+            pre = ""
+            if b or bold:
+                pre += "\\b "
+            if i or italic:
+                pre += "\\i "
+            body.append("{%s%s}" % (pre, seg) if pre else seg)
+        self.parts.append("{" + "".join(props) + " " + "".join(body) + "\\par}")
 
     def image(self, img_bytes, width_px=None, height_px=None, alt=""):
         norm = _norm_image(img_bytes)
@@ -224,6 +346,10 @@ class RtfBuilder:
             ratio = max_w / float(width_px)
             height_px = int(height_px * ratio)
             width_px = max_w
+        if self.page_mode:
+            # 图片按高度折成行数，避免一整页图被页界切成两半
+            rows = max(2, int(round(height_px * 15.0 / (self.font_size * 12.0))) + 1)
+            self._place(rows)
         self._emit("[插图]\n")
         self.parts.append(
             "{\\pard\\qc\\sa160 %s\\par}" % _pict(hexdata, width_px, height_px, tag))
@@ -260,9 +386,12 @@ def _split_html(html_str, lookup, img_counter=None):
     for t in soup(["script", "style", "head"]):
         t.decompose()
     markers = {}
-    for idx, img in enumerate(soup.find_all("img")):
-        src = (img.get("src") or "").split("?")[0]
+    for idx, img in enumerate(soup.find_all(["img", "image"])):
+        src = (img.get("src") or img.get("xlink:href") or img.get("href") or "")
+        src = (src.split("?")[0])
         data = lookup(src) if lookup else None
+        if data is None and src:
+            data = lookup(os.path.basename(src)) if lookup else None
         if data is None:
             img.decompose()
             continue
@@ -323,7 +452,180 @@ def _render_html(builder, html_str, lookup, meta, img_counter=None):
                 meta["images"] += 1
 
 
-def _load_epub(path, builder, meta):
+_HEAD_SIZE = {"h1": 8, "h2": 6, "h3": 4, "h4": 2, "h5": 1, "h6": 1}
+_FLOW_BLOCK = ("p", "div", "section", "article", "blockquote", "pre", "li",
+               "dd", "dt", "td", "th", "tr", "table", "ul", "ol", "figure",
+               "h1", "h2", "h3", "h4", "h5", "h6", "center")
+
+
+def _tag_img_bytes(tag, lookup):
+    """从 <img> 取图片字节（支持 src/srcset/data URI）。"""
+    if lookup is None:
+        return None
+    src = tag.get("src") or ""
+    if not src and tag.get("srcset"):
+        first = (tag.get("srcset") or "").split(",")[0].strip()
+        src = first.split(" ")[0] if first else ""
+    if not src:
+        return None
+    key = core._normalize_img_src(src)
+    got = lookup(key)
+    if got is None:
+        got = lookup(os.path.basename(key))
+    return got
+
+
+def html_flow(html_str, lookup, css_text=""):
+    """HTML → 原书排版元素流：段落(带对齐/缩进/字号/粗斜体) 与 原位图片。
+
+    与 _split_html 的关系：文字内容完全一致，只是额外保留原书的排版线索，
+    供「原版方式查看」使用；关闭该开关时仍走原来的纯文本路径。
+    """
+    try:
+        from bs4 import BeautifulSoup, NavigableString
+    except ImportError:
+        return [("p", {}, [(re.sub(r"<[^>]+>", "", str(html_str)), False, False)])]
+    # 传入的可能是字节（EPUB 里的 XHTML 原始内容）：直接交给 BeautifulSoup
+    # 让它按 <meta charset> / BOM 自行判定编码，避免变成 "b'\\xe6\\x8e...'" 乱码。
+    soup = BeautifulSoup(html_str, "html.parser")
+    # 先从 <style> 里收集「.类名 { text-align: center }」这类简单对齐规则，
+    # 很多 EPUB 的把居中写在 CSS 类里（题记、诗句、图注），只看标签会漏掉。
+    css_align = {}
+
+    def _eat_css(txt):
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", txt or ""):
+            m = re.search(r"text-align\s*:\s*([a-zA-Z]+)", body)
+            if not m:
+                continue
+            val = m.group(1).lower()
+            for one in sel.split(","):
+                one = one.strip().lstrip(".").strip().lower()
+                if one:
+                    css_align[one] = val
+
+    _eat_css(css_text)          # EPUB 自带样式表（.c{text-align:center}）
+    for st_tag in soup.find_all("style"):
+        _eat_css(st_tag.string or st_tag.get_text() or "")   # 文档内联样式
+    for t in soup(["script", "style", "head"]):
+        t.decompose()
+    out = []
+
+    def emit(runs, props):
+        runs = [(re.sub(r"[ \t\r\f\v]+", " ", t), b, i)
+                for t, b, i in runs if t and t.strip()]
+        if runs:
+            out.append(("p", dict(props), runs))
+
+    def _align_of(tag, base):
+        """元素的横向对齐：<center> / style="text-align:..." / CSS 类。"""
+        a = str(base.get("align") or "left")
+        nm = (getattr(tag, "name", "") or "").lower()
+        if nm == "center":
+            a = "center"
+        stl = (getattr(tag, "style", "") or "").lower()
+        m = re.search(r"text-align\s*:\s*([a-z]+)", stl)
+        if m:
+            a = m.group(1)
+        elif tag.get("class"):
+            cls = tag.get("class")
+            if isinstance(cls, str):
+                cls = cls.split()
+            for c in cls:
+                v = css_align.get(str(c).lower())
+                if v:
+                    a = v
+                    break
+        return {"center": "center", "right": "right",
+                "justify": "justify"}.get(a, "left")
+
+    def props_for(name, base, tag=None):
+        p = dict(base)
+        if tag is not None:
+            p["align"] = _align_of(tag, p)
+        if name in _HEAD_SIZE:
+            # 标题默认居中，但作者显式写了左对齐/靠右时要尊重
+            if tag is None or p.get("align", "left") == "left":
+                p["align"] = "center"
+            p.update(bold=True, size_delta=_HEAD_SIZE[name], indent=0.0, first=0.0)
+        elif name in ("li",):
+            p.update(indent=1.0, first=0.0, bullet=True)
+        elif name in ("dd",):
+            p.update(indent=1.5, first=0.0)
+        elif name in ("blockquote",):
+            p.update(indent=1.5, first=0.0)
+        elif name in ("p", "div", "section", "article", "pre", "center"):
+            if "first" not in p:
+                p["first"] = 2.0
+            p.setdefault("indent", 0.0)
+        return p
+
+    def walk(node, props, bold, italic, buf):
+        for ch in getattr(node, "children", []):
+            if isinstance(ch, NavigableString):
+                s = str(ch)
+                if s.strip() or s == " ":
+                    buf.append((s, bold, italic))
+                continue
+            name = (getattr(ch, "name", "") or "").lower()
+            if not name or name in ("script", "style", "head"):
+                continue
+            if name == "br":
+                buf.append(("\n", False, False))
+                continue
+            if name in ("img", "image"):
+                got = _tag_img_bytes(ch, lookup)
+                if got:
+                    emit(buf, props)
+                    del buf[:]
+                    out.append(("img", got))
+                continue
+            if name in _FLOW_BLOCK:
+                emit(buf, props)
+                del buf[:]
+                sub = props_for(name, props, ch)
+                walk(ch, sub, bold or name in ("th",), italic, buf)
+                # 收尾必须用子级的排版属性：用父级 props 会把标题的居中、
+                # 字号、li 的缩进全部抹掉（1.4.6 的标题其实一直是左对齐）。
+                emit(buf, sub)
+                del buf[:]
+            else:
+                nb = bold or name in ("b", "strong", "th")
+                ni = italic or name in ("i", "em", "cite")
+                walk(ch, props, nb, ni, buf)
+
+    body = soup.body if soup.body is not None else soup
+    buf = []
+    walk(body, {"align": "left", "indent": 0.0, "first": 2.0,
+                "size_delta": 0, "bold": False, "bullet": False}, False, False, buf)
+    emit(buf, {"align": "left", "indent": 0.0, "first": 2.0, "size_delta": 0})
+    return out
+
+
+def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None,
+                          css_text=""):
+    """按原书排版把 HTML 灌入 RTF（对齐、缩进、字号、粗斜体、原位插图）。"""
+    for item in html_flow(html_str, lookup, css_text):
+        if item[0] == "p":
+            _k, props, runs = item
+            builder.styled(
+                runs, align=props.get("align", "left"),
+                indent=props.get("indent", 0.0), first=props.get("first", 0.0),
+                size=builder.font_size + int(props.get("size_delta", 0) or 0),
+                bold=bool(props.get("bold")))
+            meta["chars"] += sum(len(t) for t, _b, _i in runs)
+        else:
+            data = item[1]
+            if img_counter is not None and img_counter[0] >= MAX_IMAGES:
+                continue
+            n_before = len(builder.parts)
+            builder.image(data)
+            if len(builder.parts) > n_before:
+                meta["images"] += 1
+                if img_counter is not None:
+                    img_counter[0] += 1
+
+
+def _load_epub(path, builder, meta, faithful=False):
     """EPUB：按 spine 阅读顺序渲染文字 + 原位置插图（原子写入，失败不污染 builder）。"""
     try:
         import ebooklib
@@ -362,25 +664,76 @@ def _load_epub(path, builder, meta):
             docs = [i for i in book.get_items()
                     if i.get_type() == ebooklib.ITEM_DOCUMENT]
 
-        counter = [0]
-        parsed = []
-        for it in docs:
+        # 跳过 EPUB 导航页（nav）：很多书把 nav 也放进 spine，正文开头就会
+        # 冒出「书名 / 第1章 / 第2章…」一整页目录，读屏用户要一路翻过去。
+        # 只认 properties 里的 nav 标记与 nav.xhtml/nav.html 这种文件名，
+        # 避免把真正叫 toc.xhtml 的正文目录章误删；过滤后为空则保留原样。
+        def _is_nav_item(it):
             try:
-                parsed.extend(_split_html(it.get_content(), lookup, counter))
+                if any(str(p).lower() == "nav" for p in (it.properties or [])):
+                    return True
+            except Exception:
+                pass
+            nm = (it.get_name() or "").lstrip("./").lower()
+            return nm.endswith(("nav.xhtml", "nav.html", "nav.htm"))
+
+        _kept = [d for d in docs if not _is_nav_item(d)]
+        if _kept:
+            docs = _kept
+
+        # 收集 EPUB 自带的样式表：很多书的句子居中、题记缩进都写在 CSS 类里
+        _css_chunks = []
+        try:
+            for _it in book.get_items():
+                if _it.get_type() == ebooklib.ITEM_STYLE:
+                    _raw = _it.get_content()
+                    if isinstance(_raw, bytes):
+                        _raw = _raw.decode("utf-8", "ignore")
+                    _css_chunks.append(_raw)
+        except Exception:
+            pass
+        css_text = "\n".join(_css_chunks)
+
+        counter = [0]
+        has_text = False
+        # 逐个 spine 文件就地渲染，并记下它在正文中的起始字符位置：
+        # EPUB 目录（nav / NCX）是按文件+锚点跳转的，靠这份对照表换算成插入点。
+        for it in docs:
+            name = (it.get_name() or "").lstrip("./").lower()
+            try:
+                content = it.get_content()
             except Exception:
                 continue
-        if not parsed or not any(k == "text" and str(v).strip() for k, v in parsed):
+            if faithful:
+                # 统一走原书排版：保留标题层级、对齐、缩进、粗斜体与插图原位
+                builder.mark("spine", name)
+                before = meta["chars"]
+                _render_html_faithful(builder, content, lookup, meta, counter,
+                                      css_text)
+                if meta["chars"] > before:
+                    has_text = True
+                continue
+            try:
+                parts = _split_html(content, lookup, counter)
+            except Exception:
+                continue
+            if not parts:
+                continue
+            builder.mark("spine", name)
+            for kind, val in parts:
+                if kind == "text":
+                    if str(val).strip():
+                        has_text = True
+                    builder.text(val)
+                    meta["chars"] += len(val)
+                else:
+                    n_before = len(builder.parts)
+                    builder.image(val)
+                    if len(builder.parts) > n_before:
+                        meta["images"] += 1
+        if not has_text:
             return False, "EPUB 中没有可读取的正文"
-
-        for kind, val in parsed:
-            if kind == "text":
-                builder.text(val)
-                meta["chars"] += len(val)
-            else:
-                n_before = len(builder.parts)
-                builder.image(val)
-                if len(builder.parts) > n_before:
-                    meta["images"] += 1
+        meta["spine_offsets"] = list(builder.marks.get("spine") or [])
         return True, None
     except Exception as e:
         return False, "EPUB 解析失败：%s" % e
@@ -390,19 +743,26 @@ def _load_epub(path, builder, meta):
 # 内容解析：返回 (rtf 文本, 元信息 dict) 或 (None, 错误说明)
 # ---------------------------------------------------------------------------
 def load_document(path, progress=None, font_size=24, on_text=None,
-                  repair_garbled=True, ocr_page_limit=0, should_stop=None):
+                  repair_garbled=True, ocr_page_limit=0, should_stop=None,
+                  faithful=True, page_mode=False, page_rows=0, page_cols=0):
     """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
     后台线程调用，实现方需自行做线程同步；最终仍返回完整 RTF（含插图）。
 
     repair_garbled：自动检测损坏的老式中文 PDF 文字层并改用 OCR 重新识别。
     ocr_page_limit：单次最多 OCR 的页数，0 = 不限（整本）。
     should_stop：可选回调，返回 True 时提前结束识别并保留已产出内容。
+    faithful：保留原书排版（标题层级、对齐、缩进、粗斜体、插图原位）。
+              1.4.7 起统一走这条路径，旧的纯文本流显示已移除；参数仅为兼容。
+    page_mode / page_rows / page_cols：书页翻页（视觉分页）。只在正文里插入
+              页界分隔行与左右留白，整篇文字仍连续存放在控件里，读屏不受影响。
     """
+    faithful = True
     path = str(path)
     ext = os.path.splitext(path)[1].lower()
-    b = RtfBuilder(title=Path(path).stem, font_size=font_size, on_text=on_text)
+    b = RtfBuilder(title=Path(path).stem, font_size=font_size, on_text=on_text,
+                   page_mode=page_mode, page_rows=page_rows, page_cols=page_cols)
     meta = {"path": path, "ext": ext, "pages": 0, "chars": 0,
-            "images": 0, "mode": "", "warnings": []}
+            "images": 0, "mode": "", "warnings": [], "page_marks": []}
 
     def say(msg, ratio=None):
         if progress:
@@ -429,10 +789,12 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             meta["chars"] = len(text)
         elif ext == ".epub":
             b.heading(Path(path).name)
-            ok, err = _load_epub(path, b, meta)
+            ok, err = _load_epub(path, b, meta, faithful=faithful)
             if not ok:
                 # 回退：至少保证文字能读
-                b2 = RtfBuilder(title=Path(path).stem, font_size=font_size)
+                b2 = RtfBuilder(title=Path(path).stem, font_size=font_size,
+                                page_mode=page_mode, page_rows=page_rows,
+                                page_cols=page_cols)
                 b2.heading(Path(path).name)
                 text, terr = core.read_epub_text(path)
                 if text is None:
@@ -456,7 +818,10 @@ def load_document(path, progress=None, font_size=24, on_text=None,
 
                 counter = [0]
                 for _title, frag in (data.get("chapters") or []):
-                    _render_html(b, frag, _lk, meta, counter)
+                    if faithful:
+                        _render_html_faithful(b, frag, _lk, meta, counter)
+                    else:
+                        _render_html(b, frag, _lk, meta, counter)
                 meta["mode"] = "html"
                 if meta["chars"] == 0:
                     return None, err or "HTML 中没有可提取的正文"
@@ -468,11 +833,13 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 return None, err or "HTML 读取失败"
         else:
             # Calibre 系列：先转 EPUB 再按图文解析
-            ok = _load_via_calibre(path, b, meta, say, font_size)
+            ok = _load_via_calibre(path, b, meta, say, font_size, faithful)
             if not ok:
                 return None, meta.get("error", "该格式读取失败")
 
         rtf = b.build()
+        meta["page_marks"] = list(b.page_marks)
+        meta["page_count"] = b.page_no if b.page_mode else 0
         return rtf, meta
     except Exception as e:
         return None, "%s\n%s" % (e, traceback.format_exc(limit=3))
@@ -568,8 +935,9 @@ def pdf_text_is_garbled(text):
     1) 连续 6 个以上从 ! 开始排布的符号 —— PDFWriter 子集编码的特异特征，
        正常中英文正文几乎不可能出现；
     2) 符号占比异常高；
-    3) 几乎没有汉字却满是 ASCII（纯拉丁子集乱码页）。
-    对正常中文 PDF（汉字为主、少量标点）实测零误伤。
+    3) 几乎没有汉字，却大量出现拉丁扩展区的乱码字符（子集字体无 Unicode 映射）。
+    纯英文 PDF 是正常文字层，不会被判为乱码（英文书仍走快速文字提取）。
+    对正常中英文 PDF 实测零误伤。
     """
     if not text:
         return False
@@ -581,10 +949,143 @@ def pdf_text_is_garbled(text):
     if n < 30:
         return False
     han = sum(1 for c in t if 0x4E00 <= ord(c) <= 0x9FFF)
-    alnum = sum(1 for c in t if c.isascii() and c.isalnum())
+    weird = sum(1 for c in t if 0x80 <= ord(c) <= 0x024F)
     sus = sum(1 for c in t if (0x21 <= ord(c) <= 0x2F or 0x3A <= ord(c) <= 0x40
                                or 0x5B <= ord(c) <= 0x60 or 0x7B <= ord(c) <= 0x7E))
-    return (sus / float(n) > 0.12) or (han / float(n) < 0.05 and alnum / float(n) > 0.4)
+    if sus / float(n) > 0.12:
+        return True
+    return han / float(n) < 0.05 and weird / float(n) > 0.30
+
+
+# ---------------------------------------------------------------------------
+# PDF 文字层页：文字 + 插图一起按原版面位置输出
+# ---------------------------------------------------------------------------
+_PDF_IMG_MIN_PT = 24.0     # 小于这个尺寸（pt）的多半是项目符号/装饰线/小图标
+
+
+def _pdf_xref_to_bytes(doc, xref):
+    """取出 PDF 里一张图片的原始字节，尽量不重编码（保清晰、体积小）。"""
+    try:
+        info = doc.extract_image(int(xref))
+    except Exception:
+        info = None
+    if info:
+        data = info.get("image")
+        ext = str(info.get("ext") or "").lower()
+        if data:
+            if ext in ("png", "jpeg", "jpg"):
+                return bytes(data)
+            # JPX/BMP/GIF/TIFF 等：转成 PNG，EPUB 与 RichEdit 都认
+            try:
+                from PIL import Image
+                im = Image.open(io.BytesIO(bytes(data)))
+                out = io.BytesIO()
+                if im.mode not in ("RGB", "RGBA", "L"):
+                    im = im.convert("RGB")
+                im.save(out, "PNG")
+                return out.getvalue()
+            except Exception:
+                pass
+    try:
+        import fitz
+        pix = fitz.Pixmap(doc, int(xref))
+        if pix.n - pix.alpha >= 4:      # CMYK 等需要转色彩空间
+            pix = fitz.Pixmap(fitz.csRGB, pix)
+        return pix.tobytes("png")
+    except Exception:
+        return None
+
+
+def _pdf_text_page_images(doc, page):
+    """文字层页上的位图插图：[(bbox, bytes), ...]，过滤装饰图与整页背景。
+
+    此前文字层页只取 get_text()，页面上的插图完全没有进入正文，
+    所以「导出为 EPUB」时图片位置全是空的。这里按 bbox 取回原图，
+    交给 layout_order_lines 与文字一起排序，做到图在原位。
+    """
+    out = []
+    try:
+        infos = page.get_image_info(xrefs=True)
+    except Exception:
+        return out
+    try:
+        pw = float(page.rect.width) or 1.0
+        ph = float(page.rect.height) or 1.0
+    except Exception:
+        return out
+    area = pw * ph
+    cache = {}
+    for info in infos or []:
+        try:
+            x0, y0, x1, y1 = [float(v) for v in info.get("bbox")]
+        except Exception:
+            continue
+        w, h = abs(x1 - x0), abs(y1 - y0)
+        if w < _PDF_IMG_MIN_PT or h < _PDF_IMG_MIN_PT:
+            continue                       # 小图标、项目符号、装饰线
+        if w * h >= area * 0.9:
+            continue                       # 整页背景图：那是扫描件本身，不是插图
+        if h < 60 and (y1 <= ph * 0.08 or y0 >= ph * 0.92):
+            continue                       # 页眉页脚的窄横幅
+        try:
+            xref = int(info.get("xref") or 0)
+        except Exception:
+            xref = 0
+        data = None
+        if xref:
+            if xref in cache:
+                data = cache[xref]
+            else:
+                data = _pdf_xref_to_bytes(doc, xref)
+                cache[xref] = data
+        if data:
+            out.append(((x0, y0, x1, y1), data))
+    return out
+
+
+def _pdf_text_page_elements(doc, page):
+    """文字层页 -> (elements, {key: bytes}, 纯文本)。
+
+    elements 形如 [("text", 文本), ("img", (x0,y0,x1,y1,key)), ...]，
+    与扫描页走同一套 RTF / EPUB 输出路径，插图因此能留在原位置。
+    """
+    items = []
+    try:
+        blocks = page.get_text("blocks")
+    except Exception:
+        blocks = []
+    for blk in blocks:
+        try:
+            if len(blk) >= 7 and int(blk[6]) != 0:
+                continue               # 图片块（默认不输出，稳妥跳过）
+            t = str(blk[4] or "").strip()
+            if not t:
+                continue
+            items.append((blk[0], blk[1], blk[2], blk[3], t))
+        except Exception:
+            continue
+    images = _pdf_text_page_images(doc, page)
+    imgs, deco = {}, []
+    for j, (box, data) in enumerate(images):
+        key = "tp%d" % j
+        imgs[key] = data
+        deco.append(tuple(box) + (key,))
+    if not items and not deco:
+        return [], {}, ""
+    try:
+        tables = core.detect_page_tables(page)
+    except Exception:
+        tables = None
+    try:
+        els = core.layout_order_lines(
+            items, width=page.rect.width, images=deco or None,
+            tables=tables, return_elements=True)
+    except Exception:
+        els = [("text", ln[4]) for ln in sorted(items, key=lambda l: (l[1], l[0]))]
+        els += [("img", d) for d in deco]
+    text = "\n".join(str(e[1]) for e in els
+                     if isinstance(e, (tuple, list)) and e[0] == "text")
+    return els, imgs, text
 
 
 def _load_pdf(path, b, meta, say, font_size,
@@ -686,15 +1187,21 @@ def _load_pdf(path, b, meta, say, font_size,
                        "下次打开本书将从断点自动续读。）")
                 break
             if page_kind[i] == "text":
-                t = core.extract_pdf_text_layer(doc, doc[i])
-                b.text(t)
-                meta["chars"] += len(t)
+                b.mark("page", i + 1)
+                els, imgs, t = _pdf_text_page_elements(doc, doc[i])
+                if imgs:
+                    _feed_elements(b, els, imgs, meta)
+                    meta["chars"] += len(t)
+                else:
+                    b.text(t)
+                    meta["chars"] += len(t)
                 say("提取文字层 第 %d/%d 页" % (i + 1, pages), (i + 1) / float(pages))
             else:
                 # 优先使用缓存：该页此前已识别过（关窗口 / Ctrl+Q 保留的进度）
                 if i < cache_done and rdata is not None:
                     recs = rdata.ocr_cache_load_page(cache_dir, i)
                     if recs is not None:
+                        b.mark("page", i + 1)
                         _replay_page(b, recs, meta)
                         cache_restored += 1
                         say("读取缓存 第 %d/%d 页" % (i + 1, pages),
@@ -709,27 +1216,53 @@ def _load_pdf(path, b, meta, say, font_size,
                            "请在「设置 → 阅读」把识别页数上限改为 0 后重新打开。）"
                            % (ocr_done, pages))
                     break
-                pix = doc[i].get_pixmap(dpi=200)
+                # 300dpi：与转换工坊一致，形近字（圆/圈、竞/竟）少认错
+                pix = doc[i].get_pixmap(dpi=300)
                 img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
                 if pix.n == 4:
                     img = img[:, :, :3]
                 result = core.run_ocr(engine, img)
                 lines = core._ocr_result_to_lines(result)
-                scale = pix.width / float(doc[i].rect.width or 1)
-                tables = core.detect_page_tables(doc[i], scale=scale, img=img)
-                boxes = core.detect_image_regions(img)
                 imgs = {}
                 deco = []
                 recs = []   # 同步收集本页内容记录（文字+插图），供缓存落盘
-                for j, box in enumerate(boxes):
-                    key = "p%d_%d" % (i, j)
-                    png = core.crop_image_region(img, box)
-                    if png:
-                        imgs[key] = png
-                        deco.append(box + (key,))
-                els = core.layout_order_lines(
-                    lines, width=pix.width, images=deco, tables=tables,
-                    return_elements=True)
+                try:
+                    import moxiang_layout_pro as LAY
+                except Exception:
+                    LAY = None
+                els = None
+                if LAY is not None and lines:
+                    # 同一套版面重建：按跨栏横条切带、带内分栏、栏内合并自然段，
+                    # 无线框表格按行对齐，插图只裁不含正文的块
+                    gray = img[:, :, 0] if img.ndim == 3 else img
+                    page_els = LAY.build_page(lines, pix.width, pix.height, gray=gray)
+                    els = []
+                    for kind, val in page_els:
+                        if kind == "img":
+                            jpg = core._crop_figure_jpeg(img, val)
+                            if not jpg:
+                                continue
+                            key = "p%d_%d" % (i, len(imgs))
+                            imgs[key] = jpg
+                            els.append(("img", key))
+                        elif kind == "table":
+                            els.append(("text", "\n".join(str(x) for x in val)))
+                        elif kind in ("p", "h"):
+                            els.append(("text", str(val)))
+                if els is None:
+                    scale = pix.width / float(doc[i].rect.width or 1)
+                    tables = core.detect_page_tables(doc[i], scale=scale, img=img)
+                    boxes = core.detect_image_regions(img)
+                    for j, box in enumerate(boxes):
+                        key = "p%d_%d" % (i, j)
+                        png = core.crop_image_region(img, box)
+                        if png:
+                            imgs[key] = png
+                            deco.append(box + (key,))
+                    els = core.layout_order_lines(
+                        lines, width=pix.width, images=deco, tables=tables,
+                        return_elements=True)
+                b.mark("page", i + 1)
                 _feed_elements(b, els, imgs, meta, recs=recs)
                 ocr_done += 1
                 # 每页识别完成立即落盘：中途退出（关窗口 / Ctrl+Q）也不丢进度
@@ -759,6 +1292,7 @@ def _load_pdf(path, b, meta, say, font_size,
                 pass
             if cache_restored and ocr_done == 0 and not stopped and not limited:
                 meta["mode"] += "（全部来自识别缓存）"
+        meta["page_offsets"] = b.marks.get("page") or []
         doc.close()
         say("读取完成，共 %d 页" % pages, 1.0)
         return True
@@ -768,7 +1302,7 @@ def _load_pdf(path, b, meta, say, font_size,
         return False
 
 
-def _load_via_calibre(path, b, meta, say, font_size):
+def _load_via_calibre(path, b, meta, say, font_size, faithful=False):
     """MOBI/AZW3/CHM/DOC/DOCX/RTF/MHT 等：转 EPUB 再按图文解析。"""
     import tempfile
     tmp = tempfile.mkdtemp(prefix="moxiang_reader_")
@@ -790,7 +1324,10 @@ def _load_via_calibre(path, b, meta, say, font_size):
 
                 counter = [0]
                 for _t, frag in (hdata.get("chapters") or []):
-                    _render_html(b, frag, _lk, meta, counter)
+                    if faithful:
+                        _render_html_faithful(b, frag, _lk, meta, counter)
+                    else:
+                        _render_html(b, frag, _lk, meta, counter)
                 meta["mode"] = "word-html"
                 if meta["chars"] > 0:
                     return True
@@ -798,7 +1335,7 @@ def _load_via_calibre(path, b, meta, say, font_size):
         return False
 
     # 转出的 EPUB 已保留插图与原位置，用图文解析路径
-    ok, e2 = _load_epub(out, b, meta)
+    ok, e2 = _load_epub(out, b, meta, faithful=faithful)
     if ok:
         meta["mode"] = "calibre-epub"
         return True
