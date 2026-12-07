@@ -3,7 +3,7 @@
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.4.2"
+#define MyAppVersion "1.4.14"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 
@@ -41,12 +41,27 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "fileassoc"; Description: "注册文件关联：右键「通过电子书阅读器打开 / 转换」"; GroupDescription: "文件关联:"
 Name: "defaultassoc"; Description: "设为所有支持格式的默认打开程序（可随时在设置中改回）"; GroupDescription: "文件关联:"; Flags: unchecked
 
+[Types]
+Name: "full"; Description: "一键安装（全部功能）"
+Name: "custom"; Description: "自定义安装（只装基础程序；以后运行安装包选一键安装即可补齐）"; Flags: iscustom
+
+[Components]
+Name: "core"; Description: "基础程序（必需，约 200 MB）：阅读器、OCR 识别、格式解析"; Types: full custom; Flags: fixed
+Name: "lex"; Description: "通用词库 5 MB，35 万词：朗读前自动改形近错字（灸→炙、己→已），几乎不占内存"; Types: full
+Name: "tcm"; Description: "专业词库 8 KB，620 条：中医、古籍、方剂、药名好认不误改"; Types: full
+Name: "csc"; Description: "神经纠错模型 115 MB：朗读前语义复核，适合老旧、模糊、扫描件的书（吃 CPU）"; Types: full
+
 [Files]
 ; 许可界面语音简介：必须放在 [Files] 最前面并禁用压缩，保证许可页立即发声
 Source: "D:\墨香电子书转换工坊工作区\installer\reader_intro.wav"; Flags: dontcopy nocompression
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Excludes: "Doc\*"
-Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*"; DestDir: "{app}\rapidocr_v6"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
+; 以下三项是可选的词库与模型：不勾就不装，朗读时自动只用基础规则。
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict.txt"; DestDir: "{app}\lexicon"; Components: lex; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\tcm.txt"; DestDir: "{app}\lexicon"; Components: tcm; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\model_quantized.onnx"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\vocab.txt"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_软件简介_录音稿.txt"; DestDir: "{app}"; Flags: ignoreversion

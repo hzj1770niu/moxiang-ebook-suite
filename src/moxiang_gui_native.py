@@ -2789,10 +2789,11 @@ class NativeApp:
                     "recursive": OptionsDialog.CID_RECURSIVE,
                     "lex": OptionsDialog.CID_LEX,
                     "deep": OptionsDialog.CID_DEEP,
+                    "keep": OptionsDialog.CID_KEEP,
                     "fmt": OptionsDialog.CID_FMT}.get(focus)
                    if focus else None),
             lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
-            deep_ready=deep_ready)
+            deep_ready=deep_ready, keep_layout=s.get("keep_layout", False))
         res = dlg.run()
         if not res:
             return
@@ -2803,6 +2804,7 @@ class NativeApp:
         s["recursive"] = bool(res["recursive"])
         s["lex_fix"] = bool(res["lex_fix"])
         s["deep_fix"] = bool(res["deep_fix"])
+        s["keep_layout"] = bool(res["keep_layout"])
         mq.save_settings(s)
         self.speech.set_enabled(s["speech"])
         self._refresh_menus()

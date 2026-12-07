@@ -2,7 +2,7 @@
 ; 生成真正的 Windows 安装向导（许可协议 / 选择路径 / 快捷方式 / 控制面板卸载）
 
 #define MyAppName "墨香电子书转换工坊"
-#define MyAppVersion "2.0.16"
+#define MyAppVersion "2.0.34"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "墨香电子书转换工坊"
 
@@ -38,14 +38,29 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务:"
 
+[Types]
+Name: "full"; Description: "一键安装（全部功能）"
+Name: "custom"; Description: "自定义安装（只装基础程序）"; Flags: iscustom
+
+[Components]
+Name: "core"; Description: "基础程序（必需，约 200 MB）：转换引擎、OCR 识别、阅读器"; Types: full custom; Flags: fixed
+Name: "lex"; Description: "通用词库 5 MB，35 万词：成书前自动改形近错字，几乎不占内存"; Types: full
+Name: "tcm"; Description: "专业词库 8 KB，620 条：中医、古籍、方剂、药名好认不误改"; Types: full
+Name: "csc"; Description: "神经纠错模型 115 MB：逐段语义复核，适合老旧、模糊、排版乱的扫描件（吃 CPU，速度较慢）"; Types: full
+
 [Files]
 ; 许可界面语音简介：仅在安装期间提取到临时目录，不安装到目标目录
 ; 关键：必须放在 [Files] 最前面并禁用压缩。SolidCompression 下 ExtractTemporaryFile
 ; 会解压此文件之前的全部数据，放最后会导致启动时先解压约 400MB 而卡住。
 Source: "D:\墨香电子书转换工坊工作区\installer\moxiang_intro.wav"; Flags: dontcopy nocompression
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Excludes: "Doc\*"
-Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*"; DestDir: "{app}\rapidocr_v6"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
+; 以下三项是「自定义安装」里的可选组件，用户不勾就不装
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict.txt"; DestDir: "{app}\lexicon"; Components: lex; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\tcm.txt"; DestDir: "{app}\lexicon"; Components: tcm; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\model_quantized.onnx"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\vocab.txt"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -61,6 +76,41 @@ Type: dirifempty; Name: "{group}"
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_gui_launcher.vbs"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
 
 [Code]
+var
+  ModePage: TInputOptionWizardPage;
+
+procedure InitializeWizard;
+begin
+  { 安装方式：一键 = 全装；自定义 = 默认一个都不勾，只装基础程序 }
+  ModePage := CreateInputOptionPage(wpLicense,
+    '选择安装方式',
+    '一键安装会把转换引擎、词库、神经纠错模型一次装好；' +
+    '自定义安装默认不勾任何附加组件，只装基础程序，适合配置较低或只需要基本转换的电脑。',
+    '选好后点「下一步」继续。后面随时可以在程序里通过「设置 → 选项」打开或关闭这些功能。',
+    True, False);
+  ModePage.Add('一键安装（推荐）：全部功能 —— 含 5 MB 通用词库、专业词库、115 MB 神经纠错模型');
+  ModePage.Add('自定义安装：只装基础程序 —— 词库和模型由你在下一步自己勾选');
+  ModePage.Values[0] := True;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  { 一键安装不需要挑组件，直接跳过组件页 }
+  Result := (PageID = wpSelectComponents) and ModePage.Values[0];
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = ModePage.ID then
+  begin
+    if ModePage.Values[0] then
+      WizardSelectComponents('*')
+    else
+      WizardSelectComponents('');
+  end;
+end;
+
 procedure CreateShortcutSafe(LnkPath, Target, Params, WorkDir, IconPath: String);
 var
   WshShell: Variant;

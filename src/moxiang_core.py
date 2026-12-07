@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 墨香电子书转换工坊 - 核心转换引擎
 功能：多格式电子书转换、文字层提取、扫描版 OCR、排版优化、缺字漏字弥补
@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.30"
+APP_VERSION = "2.0.34"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -266,6 +266,7 @@ class ConvertResult:
     suspicious: int
     elapsed: float
     warnings: list
+    layout_copy: str = ""   # 「保留原排版」保真副本路径（开关关闭时为空）
 
     def to_dict(self):
         return asdict(self)
@@ -5017,6 +5018,72 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
     return ret, err, len(page_items)
 
 
+def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
+                           scanned_pages=None, page_texts=None,
+                           main_output=None, main_fmt=None):
+    """「保留原排版」：另存一份原页画面原封不动的保真副本。
+
+    与主转换流程完全隔离——不重排、不过滤广告、不合并段落、不重建目录、
+    不跑词库/语义/神经纠错。PDF 源的每页画面（矢量文字、分栏、表格线、
+    插图、广告、页码）保持原样；扫描页仅补一层 render mode 3 的不可见文字，
+    让读屏能按阅读顺序朗读，文字顺序直接复用本次已识别的结果，不二次 OCR。
+    EPUB / MOBI / TXT 等源直接字节级复制原文件，分章、目录、插图、样式原样。
+
+    返回 (副本路径或空串, 日志说明)。默认关闭，不影响任何现有指标。
+    """
+    import shutil
+    src = str(src or "")
+    out_dir = Path(out_dir)
+    ext = str(orig_ext or Path(src).suffix).lower()
+    # 主输出本来就是「PDF 原版式·可朗读」时，它本身就是保真副本，不重复生成
+    if main_fmt == "pdf_layout" and main_output and os.path.exists(str(main_output)):
+        return str(main_output), (
+            "保留原排版：主输出已是原版式 PDF，副本即主输出，未重复生成")
+
+    if ext == ".pdf":
+        out = out_dir / f"{safe}（原排版保真）.pdf"
+        items = {}
+        # 只给「原件该页几乎没有文字层」的页补隐藏文字。原件已有可读文字
+        # 的页必须原样保留，否则同一句会被读屏念两遍（原有文字 + 补写文字）。
+        need = set(pdf_scanned_pages(src))
+        for i in (scanned_pages or []):
+            if int(i) not in need:
+                continue
+            t = ""
+            if isinstance(page_texts, dict):
+                t = page_texts.get(i, "")
+            elif page_texts and 0 <= int(i) < len(page_texts):
+                t = page_texts[int(i)]
+            lines = [s.strip() for s in str(t or "").split("\n") if s.strip()]
+            if lines:
+                # 只给文字不给 bbox：write_pdf_layout 会走页内流水位，
+                # 保证插入顺序 = 本次识别的阅读顺序，读屏不串栏。
+                items[int(i)] = [(s,) for s in lines]
+        if items:
+            ret, err = write_pdf_layout(src, out, items, dpi=dpi, progress=progress)
+            if ret:
+                return str(out), (
+                    "保留原排版：已另存 %s（原页画面未改动，%d 个扫描页补可朗读"
+                    "隐藏文字层，复用本次识别结果，未二次 OCR）" % (out.name, len(items)))
+            return "", "保留原排版副本生成失败：" + (err or "未知原因")
+        # 全书都有文字层：原件本身就是「原排版 + 可读文本」，字节级原样交付
+        try:
+            shutil.copyfile(src, str(out))
+            return str(out), (
+                "保留原排版：已字节级原样交付 %s（原 PDF 自带可读文字层，"
+                "画面与文字层均未改动）" % out.name)
+        except Exception as e:
+            return "", "保留原排版副本生成失败：%s" % e
+
+    out = out_dir / f"{safe}（原排版保真）{ext or '.bin'}"
+    try:
+        shutil.copyfile(src, str(out))
+        return str(out), ("保留原排版：已字节级复制原文件为 %s，分章、目录、"
+                          "插图与样式原样保留" % out.name)
+    except Exception as e:
+        return "", "保留原排版副本生成失败：%s" % e
+
+
 def export_pdf_layout(text, src_path, out_path, progress=None):
     """阅读器「导出为 → PDF 原版式·可朗读」入口。
 
@@ -5112,13 +5179,18 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
 # ---------------------------------------------------------------------------
 def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None,
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
-            out_name=None, repair_epub=False, lex_fix=True, deep_fix=False):
+            out_name=None, repair_epub=False, lex_fix=True, deep_fix=False,
+            keep_layout=False):
     """转换单个文件，返回 ConvertResult。
     threads: 引擎内推理线程数（主要提速手段）；workers: 进程数（仅内存富余时有用）。
     pause_ctrl: PauseController 实例，用于暂停/继续/停止当前转换。
     out_name: 指定输出文件名（不含扩展名）；批量时用于避免同名格式互相覆盖。
     repair_epub: EPUB 转 EPUB 时是否清洗重建（去页脚套话/返回目录死链、按篇重排）。
                  默认 False，保持「原样复制」的旧行为。
+    keep_layout: 额外产出一份「保留原排版」保真副本。该副本与全部整改逻辑隔离：
+                 不重排、不过滤广告、不合并段落、不重建目录、不做词库/语义纠错，
+                 原页画面原封不动（PDF）或原文件字节级复制（EPUB），扫描页只补
+                 一层不可见但可朗读的隐藏文字。默认关闭，不增加转换耗时。
     """
     start = time.time()
     TEXT_FIX["lex"] = bool(lex_fix)
@@ -5176,6 +5248,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     page_elements = {}   # EPUB / 图文重排 PDF 的图文元素
     layout_pages = {}    # 原版式 PDF：每页的阅读顺序文字与 bbox
     html_data = None     # HTML 结构化数据（保留图片与标题层级）
+    ocr_idx = []         # 扫描页页号（「保留原排版」副本据此补隐藏文字层）
+    parts = []           # 逐页原始识别文本（未重排、未纠错、未过滤）
 
     orig_ext = Path(src).suffix.lower()
     ext = orig_ext
@@ -5765,11 +5839,29 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     # 统一清理 Kindle 格式转换产生的中间 EPUB（输出 TXT/PDF 时同样需要清理）
     cleanup_calibre_temp()
 
+    # 「保留原排版」：另存一份原页画面保真副本。放在全部写出动作之后，
+    # 与整改流程彻底隔离；主输出的任何指标都不因这个开关而变化。
+    layout_copy = ""
+    if keep_layout:
+        def _keep_progress(msg, ratio):
+            if progress:
+                progress("保留原排版副本：" + msg, 0.97 + 0.028 * float(ratio))
+        try:
+            layout_copy, kl_note = write_keep_layout_copy(
+                src, out_dir, safe, orig_ext, dpi=dpi,
+                progress=_keep_progress,
+                scanned_pages=ocr_idx, page_texts=parts,
+                main_output=ret, main_fmt=fmt)
+            if kl_note:
+                warnings.append(kl_note)
+        except Exception as e:
+            warnings.append("保留原排版副本未生成：%s" % e)
+
     return ConvertResult(
         source=src, output=str(ret) if ret else "", pages=pages, mode=mode,
         chars=len(text), paragraphs=len([p for p in text.split("\n\n") if p.strip()]),
         repaired=fixed, suspicious=suspicious, elapsed=round(time.time()-start, 2),
-        warnings=warnings,
+        warnings=warnings, layout_copy=layout_copy,
     )
 
 

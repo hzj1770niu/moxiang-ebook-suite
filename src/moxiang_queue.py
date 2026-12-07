@@ -54,6 +54,7 @@ DEFAULT_SETTINGS = {
     "recursive": True,
     "auto_check_update": True,   # 启动时自动检查更新
     "toast": True,               # 每个任务完成/失败时发 Windows 系统通知
+    "keep_layout": False,        # 保留原排版：另存原页画面保真副本，默认关闭
 }
 
 
@@ -674,6 +675,7 @@ class QueueExecutor:
                                    repair_epub=bool(getattr(self.m, "epub_repair", False)),
                                    lex_fix=bool(self.m.settings.get("lex_fix", True)),
                                    deep_fix=bool(self.m.settings.get("deep_fix", False)),
+                                   keep_layout=bool(self.m.settings.get("keep_layout", False)),
                                    workers=workers, threads=threads)
                 output = res.output
                 if not output:
