@@ -2942,43 +2942,60 @@ class NativeApp:
     def _get_folder(self, title):
         """打开系统「选择文件夹」窗口，返回绝对路径；取消或失败返回 None。
 
-        64 位 Python 下必须显式声明 Win32 函数原型：SHBrowseForFolderW 返回
-        PIDL 指针，ctypes 默认按 c_long（32 位）截断，SHGetPathFromIDListW
-        又按默认 c_int 传参，结果永远取不到路径——按钮表现为「点了没反应」。
+        三个必须同时做对的 Win32/ctypes 细节（任何一个错都会「点了没反应」）：
+        1. SHBrowseForFolderW 返回 64 位 PIDL 指针，必须显式声明 restype 为
+           c_void_p；SHGetPathFromIDListW 也必须声明 argtypes，否则指针被
+           按 c_long（32 位）截断，路径永远取不回来。
+        2. BROWSEINFOW 的指针字段一律用 c_void_p + ctypes.cast 赋值：把
+           create_unicode_buffer 返回的数组直接赋给 c_wchar_p 字段，ctypes
+           会抛「incompatible types, c_wchar_Array_260 instance instead of
+           c_wchar_p instance」，异常被吞掉后按钮同样毫无反应。
+        3. BIF_NEWDIALOGSTYLE 要求调用线程已初始化 STA COM；若线程是 MTA
+           （OleInitialize 返回 RPC_E_CHANGED_MODE），自动退回旧式对话框，
+           保证窗口一定能弹出来。
         失败原因写进 _folder_pick_error，由调用方朗读出来，不再静默吞掉。
         """
         self._folder_pick_error = ""
         try:
             class BROWSEINFOW(ctypes.Structure):
-                _fields_ = [("hwndOwner", wintypes.HWND), ("pidlRoot", ctypes.c_void_p),
-                            ("pszDisplayName", wintypes.LPWSTR),
-                            ("lpszTitle", wintypes.LPCWSTR),
-                            ("ulFlags", wintypes.UINT), ("lpfn", ctypes.c_void_p),
-                            ("lParam", wintypes.LPARAM), ("iImage", ctypes.c_int)]
+                _fields_ = [("hwndOwner", wintypes.HWND),
+                            ("pidlRoot", ctypes.c_void_p),
+                            ("pszDisplayName", ctypes.c_void_p),
+                            ("lpszTitle", ctypes.c_void_p),
+                            ("ulFlags", wintypes.UINT),
+                            ("lpfn", ctypes.c_void_p),
+                            ("lParam", wintypes.LPARAM),
+                            ("iImage", ctypes.c_int)]
             sh = ctypes.windll.shell32
             ole = ctypes.windll.ole32
             sh.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
             sh.SHBrowseForFolderW.restype = ctypes.c_void_p
-            sh.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+            sh.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             sh.SHGetPathFromIDListW.restype = wintypes.BOOL
             ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
             ole.OleInitialize.argtypes = [ctypes.c_void_p]
-            ole.OleInitialize(None)   # BIF_NEWDIALOGSTYLE 要求本线程已初始化 COM
+            ole.OleInitialize.restype = ctypes.c_long
+            hr = ole.OleInitialize(None) & 0xFFFFFFFF
+            com_ok = hr in (0x00000000, 0x00000001)   # S_OK / S_FALSE
             try:
                 namebuf = ctypes.create_unicode_buffer(260)
+                titlebuf = ctypes.create_unicode_buffer(title)
                 bi = BROWSEINFOW()
                 bi.hwndOwner = self.hwnd
-                bi.pszDisplayName = namebuf
-                bi.lpszTitle = title
-                # BIF_RETURNONLYFSDIRS | BIF_EDITBOX | BIF_NEWDIALOGSTYLE
+                bi.pszDisplayName = ctypes.cast(namebuf, ctypes.c_void_p)
+                bi.lpszTitle = ctypes.cast(titlebuf, ctypes.c_void_p)
+                # BIF_RETURNONLYFSDIRS | BIF_EDITBOX (+ BIF_NEWDIALOGSTYLE)
                 # 加 EDITBOX：读屏用户可直接键入完整路径，不必逐层翻树。
-                bi.ulFlags = 0x0001 | 0x0010 | 0x0040
+                bi.ulFlags = 0x0001 | 0x0010 | (0x0040 if com_ok else 0)
                 pidl = sh.SHBrowseForFolderW(ctypes.byref(bi))
                 if not pidl:
+                    if not com_ok:
+                        self._folder_pick_error = "系统文件夹窗口未能打开（COM 初始化失败）"
                     return None            # 用户按了「取消」
                 try:
                     pathbuf = ctypes.create_unicode_buffer(4096)
-                    if not sh.SHGetPathFromIDListW(ctypes.c_void_p(pidl), pathbuf):
+                    if not sh.SHGetPathFromIDListW(ctypes.c_void_p(pidl),
+                                                   ctypes.cast(pathbuf, ctypes.c_void_p)):
                         self._folder_pick_error = "系统未返回所选文件夹路径"
                         return None
                     p = pathbuf.value
@@ -2989,9 +3006,10 @@ class NativeApp:
                 finally:
                     ole.CoTaskMemFree(ctypes.c_void_p(pidl))
             finally:
-                ole.OleUninitialize()
+                if com_ok:
+                    ole.OleUninitialize()
         except Exception as e:
-            self._folder_pick_error = str(e)
+            self._folder_pick_error = "%s: %s" % (type(e).__name__, e)
             return None
 
     # ---------------- 视图 / 字号 ----------------

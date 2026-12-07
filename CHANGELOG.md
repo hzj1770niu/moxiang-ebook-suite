@@ -4,6 +4,14 @@
 `update/manifest.json` 的 `releases` 数组与两款软件帮助文档的
 「更新日志」章节中也有对应条目。
 
+### v2.0.40（2026-12-07）
+
+- **重要：v2.0.39 已作废撤回，请勿安装或下载。** 该版本虽改用 64 位指针，但 `BROWSEINFOW` 指针字段仍为 `LPWSTR`，赋值 `create_unicode_buffer` 时 ctypes 抛 `incompatible types`，异常被静默吞掉，文件夹窗口依然打不开。
+- 最终修复：指针字段全部改 `c_void_p` + `ctypes.cast` 赋值；`SHBrowseForFolderW` / `SHGetPathFromIDListW` 显式声明 64 位原型；`OleInitialize` 返回 `RPC_E_CHANGED_MODE`（线程已为 MTA）时自动去掉 `BIF_NEWDIALOGSTYLE` 退回旧式对话框，保证窗口必弹。
+- 文件夹对话框新增 `BIF_EDITBOX`，读屏用户可直接键入完整路径；取消或失败均由读屏朗读原因。
+- 自测：本机真实软件内逐个点击「浏览输出目录」「添加文件夹」，系统「浏览文件夹」窗口正常弹出，确定后路径正确写回。
+- 影响范围：仅 `moxiang_gui_native.py` 的 `_get_folder`（`pick_out` 与 `add_folder` 共用）。其余转换流程、识别质量、广告 / ABBYY / 保留原排版 / PDF 原版式 / Word 模板 / 托盘均未改动。阅读器 1.4.18 不受影响、不升级。
+
 ### v2.0.39（2026-12-07）
 
 - 修复「浏览输出目录」「添加文件夹」按钮点击无响应：64 位 Windows 下 SHBrowseForFolderW 返回的 PIDL 指针被 ctypes 按 32 位 c_long 截断，SHGetPathFromIDListW 又按默认 c_int 传参，路径永远取不回来；且 `except Exception: pass` 静默吞错、状态栏无提示。
