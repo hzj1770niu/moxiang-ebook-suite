@@ -283,12 +283,20 @@ def check_latest(app_id, current_ver, timeout=_TIMEOUT):
 
 # ---------------------------------------------------------------- 下载引擎
 def _candidate_urls(release):
-    """构造下载 URL 列表：清单显式镜像 + GitHub 原链的各转发镜像。"""
+    """构造下载 URL 列表：GitHub 原链优先，再清单镜像，最后转发镜像。
+
+    实测（2026-12-08）：本机访问 github.com/releases 原链正常（上传 700MB
+    全程满速），但 gh-proxy / ghfast / mirror.ghproxy 三个代理同时超时。
+    旧顺序把原链排在最后，用户要等 6 个代理各超时一遍（约 90 秒）才轮到
+    真正能用的原链，极易误判为「下载失败」。现在原链第一，代理只作兜底。
+    """
     urls = []
+    base = release.get("url", "")
+    if base:
+        urls.append(base)          # GitHub 原链优先：直连通常最快也最稳
     for u in release.get("mirrors", []) or []:
         if u and u not in urls:
             urls.append(u)
-    base = release.get("url", "")
     if base:
         for p in _MIRROR_PREFIXES:
             u = (p + base) if p else base
@@ -380,6 +388,21 @@ def download(release, dest, progress=None, status=None, cancel=None):
     expected = (release.get("sha256") or "").strip().lower()
     errors = []
     part = dest + ".part"
+
+    # 目标文件已经存在且校验通过（用户手动放好了安装包、或上次已下完只是
+    # 没来得及安装）：直接复用，不再走网络。避免 700MB 包重复下载。
+    if os.path.isfile(dest) and expected:
+        try:
+            h0 = hashlib.sha256()
+            with open(dest, "rb") as f0:
+                for chunk in iter(lambda: f0.read(1024 * 1024), b""):
+                    h0.update(chunk)
+            if h0.hexdigest().lower() == expected:
+                if progress:
+                    progress(os.path.getsize(dest), base_total or os.path.getsize(dest), 100)
+                return dest
+        except Exception:
+            pass
 
     for idx, url in enumerate(urls):
         if cancel is not None and cancel.is_set():
@@ -786,6 +809,12 @@ class UpdateDialog:
         self._last_bar_time = 0.0
         self._use_patch = False
         self._bar_name = "下载进度"
+        # 进度/错误文本必须在这里就存在：下载线程可能在 start_update 里
+        # 设置它们之前就 Post 了进度消息，窗口过程早到时会 AttributeError
+        # 把整个更新窗口打崩（实测下载完成→打开安装器那一步触发）。
+        self._progress_text = ""
+        self._status_text = ""
+        self._err = ""
 
         r = win32gui.GetWindowRect(parent)
         px, py = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
