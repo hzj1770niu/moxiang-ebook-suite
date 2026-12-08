@@ -456,19 +456,15 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.40",
-        "date": "2026-12-07",
-        "file": "墨香电子书转换工坊_安装包_v2.0.40.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.40/moxiang-converter-setup-v2.0.40-x64.exe",
-        "size": 701528084,
-        "sha256": "ec510946fd8e0e2af4457c46c8a434ba9966e43971436f0978706329cc80fda1",
-        "pending": false,
-        "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.40/moxiang-converter-setup-v2.0.40-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.40/moxiang-converter-setup-v2.0.40-x64.exe",
-          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.40/moxiang-converter-setup-v2.0.40-x64.exe"
-        ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.40",
+        "version": "2.0.41",
+        "date": "2026-12-08",
+        "file": "墨香电子书转换工坊_安装包_v2.0.41.exe",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
+        "mirrors": [],
+        "page": "",
         "patch": {
           "file": "",
           "url": "",
@@ -478,6 +474,18 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.41",
+          "date": "2026-12-08",
+          "notes": [
+            "新增「打开保存文件夹」：任务页「输出目录」右侧新增「打开文件夹」按钮，「文件」与「设置」菜单均新增「打开保存文件夹…」，快捷键 Ctrl+Shift+O；选中已生成文件的任务时直接定位并选中该文件。",
+            "默认保存位置改为 D 盘中文文件夹「墨香电子书转换工坊转换完成的文件」；用户自己选过或改过的位置原样保留。",
+            "覆盖安装、卸载重装、换安装目录之后，启动时自动找回上次保存的文件夹，不需要重新设置（设置另存一份镜像到用户漫游目录，卸载不丢）。",
+            "「设置 → 选择保存文件夹…」改为直接弹出系统文件夹选择窗口。",
+            "转换结束时的语音与状态栏直接报出完整保存路径，并提示可按 Ctrl+Shift+O 或点「打开文件夹」打开保存位置。",
+            "其余转换流程、识别质量、广告与水印过滤、ABBYY 文档结构分析、保留原排版、PDF 原版式·可朗读、Word 样式模板、Esc 托盘与朗读功能一律未改动。阅读器 1.4.18 本次不升级。"
+          ]
+        },
         {
           "version": "2.0.40",
           "date": "2026-12-07",

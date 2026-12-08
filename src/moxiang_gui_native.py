@@ -18,6 +18,7 @@ import sys
 import time
 import ctypes
 import queue
+import subprocess
 import threading
 import traceback
 from pathlib import Path
@@ -188,7 +189,7 @@ ID = {
     "progress": 1016, "pct": 1017, "detail": 1018, "status": 1019,
     "out": 1101, "pickout": 1102, "set_fmt": 1103, "perf": 1104,
     "speech": 1105, "recursive": 1106,
-    "fontup": 1107, "fontdown": 1108,
+    "fontup": 1107, "fontdown": 1108, "openout": 1109,
     "log": 1201, "clearlog": 1202,
     # ---- 列表排序
     "up": 1030, "down": 1031,
@@ -222,7 +223,7 @@ MID = {
     "view_queue": 5040, "view_settings": 5041, "view_log": 5042,
     "view_fontup": 5043, "view_fontdown": 5044,
     "set_options": 5049, "set_outdir": 5050, "set_perf": 5051, "set_speech": 5052,
-    "set_autoupdate": 5056,
+    "set_autoupdate": 5056, "set_openout": 5057,
     "set_fmt_txt": 5053, "set_fmt_epub": 5054, "set_fmt_pdf": 5055,
     "set_fmt_base": 5300,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
@@ -233,6 +234,7 @@ HELP_KEYS_TEXT = (
     "Alt 或 F10 激活菜单栏；方向键遍历菜单项；回车执行；Esc 退出菜单。\n"
     "Ctrl+1 逐个文件转换　Ctrl+3 合并为一个文件后转换\n"
     "Ctrl+O 添加文件　Ctrl+V 粘贴文件路径（任务列表获得焦点时）\n"
+    "Ctrl+Shift+O 打开转换完成后保存文件的所在文件夹（选中已完成任务时直接定位到该文件）\n"
     "Ctrl+A 全选任务　Delete 移除选中任务　Ctrl+S 开始队列\n"
     "Tab / Shift+Tab 顺次遍历当前选项卡内控件；Ctrl+Tab / Ctrl+Shift+Tab 切换选项卡。\n"
     "焦点在选项卡标题上时，左右光标可连续切换标签，焦点不会跳进编辑框。\n"
@@ -527,6 +529,7 @@ class NativeApp:
         self._last_progress_msg = ""
         self._name_edited = False
         self._name_setting = False
+        self._out_setting = False
         self._row_shift = 0
         self._merge_running = False
         self.f_base = self.f_big = self.f_small = self.f_log = 0
@@ -1245,14 +1248,24 @@ class NativeApp:
                      help_text="共 %d 种输出格式，用上下方向键切换；" % len(FORMAT_KEYS) +
                                "切换后自动应用到整条队列")
         self._label("输出目录：", 336, 580, 80, page=P, cid=I["out_lab"])
-        self._ctl("Edit", self.manager.settings.get("out_dir", str(mq.DEFAULT_OUT_DIR)),
-                  420, 574, 420, 26, I["out"], win32con.ES_AUTOHSCROLL,
-                  win32con.WS_EX_STATICEDGE, page=P)
-        self._button("浏览…", 848, 573, 80, I["pickout"], P, h=28)
+        # 创建控件本身就会派发一次 EN_CHANGE，必须先挡住，否则会把内置默认
+        # 路径当成「用户亲手设置」写进设置文件，升级后再也换不成新默认。
+        self._out_setting = True
+        try:
+            self._ctl("Edit", str(self.manager.out_dir()),
+                      420, 574, 300, 26, I["out"], win32con.ES_AUTOHSCROLL,
+                      win32con.WS_EX_STATICEDGE, page=P)
+        finally:
+            self._out_setting = False
+        self._button("浏览…", 728, 573, 80, I["pickout"], P, h=28)
+        self._button("打开文件夹", 816, 573, 112, I["openout"], P, h=28)
         self.set_acc(I["out"], name="输出目录",
                      help_text="转换结果写入此目录；可直接键入路径，或按 Tab 后选择浏览按钮")
         self.set_acc(I["pickout"], name="浏览输出目录",
-                     help_text="打开文件夹选择窗口，更换输出目录")
+                     help_text="打开文件夹选择窗口，更换转换结果保存到哪个文件夹")
+        self.set_acc(I["openout"], name="打开输出文件夹",
+                     help_text="用资源管理器打开转换完成后保存文件的所在文件夹；"
+                               "列表中选中已完成任务时，会直接定位到那个文件")
 
         y = 612
         self._button("开始转换", 24, y, 130, I["go"], P, h=34, big=True)
@@ -1417,6 +1430,7 @@ class NativeApp:
         item(fm, MID["file_add"], "添加文件(&A)…\tCtrl+O")
         item(fm, MID["file_folder"], "添加文件夹(&D)…")
         item(fm, MID["file_paste"], "粘贴文件路径(&V)\tCtrl+V")
+        item(fm, MID["set_openout"], "打开保存文件夹(&E)…\tCtrl+Shift+O")
         sep(fm)
         item(fm, MID["file_exit"], "退出(&X)\tAlt+F4")
         submenu(m, fm, "文件(&F)")
@@ -1473,7 +1487,8 @@ class NativeApp:
         # 设置(&S)：原「设置」选项卡已取消，集中到「选项…」对话框
         sm = pop()
         item(sm, MID["set_options"], "选项(&O)…")
-        item(sm, MID["set_outdir"], "输出目录(&D)…")
+        item(sm, MID["set_outdir"], "选择保存文件夹(&D)…")
+        item(sm, MID["set_openout"], "打开保存文件夹(&E)…")
         item(sm, MID["set_perf"], "性能档(&P)…")
         item(sm, MID["set_speech"], "语音播报(&V)",
              checked=self.manager.settings.get("speech", True))
@@ -1711,6 +1726,7 @@ class NativeApp:
             I["cancel"]: lambda: self.cancel_pending(),
             I["retry"]: lambda: self.retry_failed(),
             I["pickout"]: lambda: self.pick_out(),
+            I["openout"]: lambda: self.open_out_dir(),
             I["clearlog"]: lambda: set_text(self.hwnds[I["log"]], ""),
             I["up"]: lambda: self.move_selected(-1),
             I["down"]: lambda: self.move_selected(1),
@@ -1734,10 +1750,13 @@ class NativeApp:
             self.format_dialog()
             return
         if cid == I["out"] and code == win32con.EN_CHANGE:
-            # 创建期也会同步派发 EN_CHANGE，此时 self.hwnds 尚未登记该控件
+            # 创建期也会同步派发 EN_CHANGE，此时 self.hwnds 尚未登记该控件；
+            # 程序自己写文本（创建控件、恢复设置）时一律不算用户设置。
+            if getattr(self, "_out_setting", False):
+                return
             h = lparam or self.hwnds.get(I["out"])
             if h:
-                self.manager.set_out_dir(get_text(h))
+                self.manager.set_out_dir(get_text(h), user=True)
             return
         if cid == I["merge_name"] and code == win32con.EN_CHANGE:
             h = lparam or self.hwnds.get(I["merge_name"])
@@ -2112,7 +2131,7 @@ class NativeApp:
         self._shift_ids = {
             ID["name_lab"], ID["merge_name"], ID["name_hint"], ID["tip"],
             ID["fmt_lab"], ID["fmt"], ID["out_lab"], ID["out"],
-            ID["pickout"], ID["go"], ID["pause"], ID["resume"],
+            ID["pickout"], ID["openout"], ID["go"], ID["pause"], ID["resume"],
             ID["stop"], ID["cancel"], ID["retry"],
             ID["progress"], ID["pct"], ID["detail"], ID["status"]}
         # 能拉伸的控件与右对齐、底部吸附：窗口放大时内容跟着铺开，
@@ -2122,7 +2141,7 @@ class NativeApp:
                         ID["log"]}
         self._grow_h = {ID["queue"], ID["log"]}
         self._list_h = (self._geom.get(ID["queue"]) or (0, 0, 0, 196))[3]
-        self._right_x = {ID["pickout"], ID["pct"]}
+        self._right_x = {ID["pickout"], ID["openout"], ID["pct"]}
         # 列表以下的整段（按钮行、三组单选、书名作者、封面、格式、进度、状态）
         # 一起做「底部吸附」：窗口变矮时它们整体上移，只压缩上面的列表，
         # 顺序与间距保持不变。只把进度和状态吸附会出现进度跑到按钮上方。
@@ -2880,17 +2899,95 @@ class NativeApp:
 
     # ---------------- 文件与目录选择 ----------------
     def pick_out(self):
-        path = self._get_folder("选择输出目录")
+        path = self._get_folder("选择转换结果保存到哪个文件夹")
         if path:
-            set_text(self.hwnds[ID["out"]], path)
-            self.manager.set_out_dir(path)
-            self.set_status("输出目录：" + path, announce=True)
+            self._out_setting = True
+            try:
+                set_text(self.hwnds[ID["out"]], path)
+            finally:
+                self._out_setting = False
+            self.manager.set_out_dir(path, user=True)
+            self.set_status("输出目录已改为：" + path, announce=True)
         elif getattr(self, "_folder_pick_error", ""):
             self.set_status("打开文件夹选择窗口失败：%s。可直接在「输出目录」输入框中"
                             "键入完整路径。" % self._folder_pick_error, announce=True)
         else:
             self.set_status("已取消选择输出目录；也可直接在「输出目录」输入框中"
                             "键入完整路径。", announce=True)
+
+    @staticmethod
+    def _select_in_explorer(path):
+        """让资源管理器打开 path 所在文件夹并选中该文件。
+
+        不用 `explorer /select,路径`：文件名里只要带逗号（电子书名很常见，
+        例如「(, , )」）就会被 explorer 拆成多个参数，结果打开的是「文档」。
+        ILCreateFromPathW + SHOpenFolderAndSelectItems 是系统为此提供的接口，
+        路径里有逗号、空格、中文都正确。返回 True 表示已成功定位。
+        """
+        sh = ctypes.windll.shell32
+        ole = ctypes.windll.ole32
+        ole.CoInitialize.argtypes = [ctypes.c_void_p]
+        ole.CoInitialize.restype = ctypes.c_long
+        sh.ILCreateFromPathW.argtypes = [wintypes.LPCWSTR]
+        sh.ILCreateFromPathW.restype = ctypes.c_void_p
+        sh.SHOpenFolderAndSelectItems.argtypes = [ctypes.c_void_p, wintypes.UINT,
+                                                  ctypes.c_void_p, wintypes.DWORD]
+        sh.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        sh.ILFree.argtypes = [ctypes.c_void_p]
+        hr = ole.CoInitialize(None) & 0xFFFFFFFF
+        need_uninit = hr == 0x00000000          # S_OK：本次真的初始化了才负责释放
+        try:
+            pidl = sh.ILCreateFromPathW(str(path))
+            if not pidl:
+                return False
+            try:
+                return (sh.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+                        & 0xFFFFFFFF) == 0
+            finally:
+                sh.ILFree(pidl)
+        finally:
+            if need_uninit:
+                ole.CoUninitialize()
+
+    def open_out_dir(self):
+        """用资源管理器打开「转换完成后保存文件的所在文件夹」。
+
+        列表里选中了已生成文件的任务时，直接定位并选中那个文件，省得用户
+        在一堆同名文件里自己找；没有选中或文件还没生成时，只打开文件夹。
+        """
+        try:
+            out = self.manager.out_dir()
+        except Exception as e:
+            self.set_status("无法确定输出文件夹：%s" % e, announce=True)
+            return
+        target = None
+        try:
+            with self.manager.lock:
+                tasks = list(self.manager.tasks)
+            for i in self._selected_indices():
+                if 0 <= i < len(tasks):
+                    o = str(getattr(tasks[i], "output", "") or "").strip()
+                    if o and Path(o).is_file():
+                        target = Path(o)
+                        break
+        except Exception:
+            target = None
+        try:
+            if not out.is_dir():
+                out.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        msg = ""
+        try:
+            if target is not None and self._select_in_explorer(target):
+                msg = "已打开输出文件夹，并定位到文件：%s" % target.name
+            else:
+                os.startfile(str(out))
+                msg = "已打开输出文件夹：%s" % out
+        except Exception as e:
+            msg = "打开输出文件夹失败：%s。文件夹位置：%s" % (e, out)
+        self.set_status(msg, announce=True)
+        self.log_msg("[输出文件夹] " + msg)
 
     def _openfilename(self, title, filt, multi=False):
         """调用系统文件对话框；multi=True 返回路径列表，否则返回单个路径。"""
@@ -3115,9 +3212,11 @@ class NativeApp:
         elif cid == M["set_options"]:
             self.open_options()
         elif cid == M["set_outdir"]:
+            # 「设置」里直接选保存到哪个文件夹，不再只是把焦点丢进输入框
             self._apply_page(0, keep_tab_focus=False)
-            self._focus(ID["out"])
-            self.set_status("输出目录：可直接在输入框中修改，或按 Tab 到浏览按钮选择文件夹。")
+            self.pick_out()
+        elif cid == M["set_openout"]:
+            self.open_out_dir()
         elif cid == M["set_perf"]:
             self.open_options(focus="perf")
         elif cid == M["set_autoupdate"]:
@@ -3450,6 +3549,7 @@ class NativeApp:
         set_text(self.hwnds[ID["pct"]], "100%")
         if ok and res is not None:
             text = merge.report_text(res)
+            text += "按 Ctrl+Shift+O 或点「打开文件夹」可打开保存位置。"
             self.speech.say(text)
             self.set_status(text, announce=not self.speech.external_reader)
             if self.speech.external_reader:
@@ -3501,6 +3601,9 @@ class NativeApp:
             self._toast("全部任务结束" if not p.get("stopped") else "队列已停止", msg)
         if p.get("stopped"):
             msg = "队列已停止。" + msg
+        if p["success"] > 0:
+            # 告诉用户去哪儿拿文件：新加的「打开文件夹」入口
+            msg += "按 Ctrl+Shift+O 或点「打开文件夹」可打开保存位置。"
         self.speech.say(msg)
         self.set_status(msg, announce=True)
         self.log_msg("[汇总] " + msg)
@@ -3548,6 +3651,9 @@ def _handle_hotkey(app, msg):
             idx = (app._cur_page + delta) % len(PAGE_NAMES)
             app._apply_page(idx, keep_tab_focus=False)
             app.set_status("当前选项卡：" + PAGE_NAMES[idx], announce=True)
+            return True
+        if key == ord("O") and shift:
+            app.open_out_dir()
             return True
         if key == ord("O"):
             app.add_files()
