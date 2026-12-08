@@ -7,19 +7,15 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.18",
-        "date": "2026-12-07",
-        "file": "电子书阅读器_安装包_v1.4.18.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe",
-        "size": 707303866,
-        "sha256": "aee700879f6a38f076093efbf14802b7bc75830ee2f3fa79db0726c0f0179380",
-        "pending": false,
-        "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe",
-          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe"
-        ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.18",
+        "version": "1.4.19",
+        "date": "2026-12-08",
+        "file": "",
+        "url": "",
+        "size": 0,
+        "sha256": "",
+        "pending": true,
+        "mirrors": [],
+        "page": "",
         "patch": {
           "file": "",
           "url": "",
@@ -29,6 +25,16 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.19",
+          "date": "2026-12-08",
+          "notes": [
+            "排版与转换工坊完全统一：打开扫描版 PDF、图片或 WPS 文档时，竖排识别与双页跨页切版同样生效，读屏顺序、导出 TXT、导出 PDF 与工坊结果一致。",
+            "支持格式与工坊同一套：打开对话框、菜单与右键「通过电子书阅读器打开/转换」共用工坊的格式过滤，新增 .wps / .wpt；文件关联表由 16 项扩到 22 项。",
+            "修复程序内版本号一直停留在 1.4.12 导致「检查更新」反复提示同一版本的问题，现随版本同步为 1.4.19。",
+            "阅读、朗读、朗读位置记忆、朗读前纠错、目录、书签、导出 Word 样式模板、Esc 隐藏窗口与托盘均未改动。"
+          ]
+        },
         {
           "version": "1.4.18",
           "date": "2026-12-07",
@@ -460,19 +466,19 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.41",
+        "version": "2.0.42",
         "date": "2026-12-08",
-        "file": "墨香电子书转换工坊_安装包_v2.0.41.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe",
-        "size": 701531415,
-        "sha256": "8249cbc9373201a788c87f35ae141f52d3ec6c618a60ff89190309a2073a41ef",
+        "file": "墨香电子书转换工坊_安装包_v2.0.42.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.42/moxiang-converter-setup-v2.0.42-x64.exe",
+        "size": 701713598,
+        "sha256": "f69ab12fe8c7887f89af58ca4eeff9aeb28c688361b4e3765f77e4172c0ac654",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe",
-          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.42/moxiang-converter-setup-v2.0.42-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.42/moxiang-converter-setup-v2.0.42-x64.exe",
+          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.42/moxiang-converter-setup-v2.0.42-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.41",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.42",
         "patch": {
           "file": "",
           "url": "",
@@ -482,6 +488,17 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.42",
+          "date": "2026-12-08",
+          "notes": [
+            "繁体竖排（右起竖排、中文古籍）新增竖排识别：按「列从右到左、列内自上而下」排列，读屏朗读、EPUB、TXT、PDF 文字层、保留原排版四个出口全部与横排一样正常。判据「细高框算竖排、扁宽框算横排」，横向中文占比低于 35% 才判竖排；横排路径一行未改，电脑报 88 页逐字对比零差异。",
+            "双页拼版扫描件自动切版：识别后找中缝，五条判据全满足才切成左右两页，各走一遍分栏，左页读完再读右页；跨页串行、标题被并到前一页末尾、章首错位随之消失。电脑报 88 页单页零误判（单页三栏中线空档最大 6.4%，阈值为 8%）。",
+            "新增 WPS 文字文档（.wps / .wpt）输入：按 OLE 流名区分 Word 内核与金山私有内核，Word 内核直接读，私有内核调本机 WPS 另存，再退 Word、LibreOffice；产物过乱码检查（异常字符 >5% 判失败），都没有时提示「安装 WPS 后重试」而不输出乱码。输出仍为原 14 种格式。",
+            "修复 Word 样式模板把「异常空格」误算成缺字（EPUB 转 Word 曾报 1191 处缺字，正文实际无方框），现在分开统计。",
+            "本次只新增竖排、跨页两条版面分支与 WPS 输入模块；广告与水印过滤、ABBYY 文档结构分析、保留原排版、PDF 原版式、Word 模板机制、托盘与朗读均未改动。"
+          ]
+        },
         {
           "version": "2.0.41",
           "date": "2026-12-08",
