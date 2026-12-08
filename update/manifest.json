@@ -9,13 +9,17 @@
       "latest_release": {
         "version": "1.4.19",
         "date": "2026-12-08",
-        "file": "",
-        "url": "",
-        "size": 0,
-        "sha256": "",
-        "pending": true,
-        "mirrors": [],
-        "page": "",
+        "file": "电子书阅读器_安装包_v1.4.19.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.19/ebook-reader-setup-v1.4.19-x64.exe",
+        "size": 707487596,
+        "sha256": "3d71d19f66888dd849276ccdf620df22cef50375d7b3ae04c48341cc9336f5f4",
+        "pending": false,
+        "mirrors": [
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.19/ebook-reader-setup-v1.4.19-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.19/ebook-reader-setup-v1.4.19-x64.exe",
+          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.19/ebook-reader-setup-v1.4.19-x64.exe"
+        ],
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.19",
         "patch": {
           "file": "",
           "url": "",
