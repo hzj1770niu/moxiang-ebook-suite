@@ -248,6 +248,7 @@ class Task:
     out_name: str = ""
     title: str = ""
     added_at: float = field(default_factory=time.time)
+    started_at: float = 0.0      # 本次开始执行的时间戳，用于算已用/剩余
     finished_at: float = 0.0
 
     def to_dict(self):
@@ -575,6 +576,7 @@ class QueueExecutor:
         self.success = 0
         self.failed = 0
         self._processed = 0
+        self.started_at = 0.0                 # 本轮队列开始时间
 
     # ---------- 生命周期 ----------
     def is_stuck(self) -> bool:
@@ -598,6 +600,7 @@ class QueueExecutor:
             self._stop_all.clear()
             self.conflict_policy = None
             self.success = self.failed = self._processed = 0
+            self.started_at = time.time()
             # 重试时只跑本次标记的失败任务；执行中新追加的任务不参与。
             self.retry_tids = None
             if retry_only:
@@ -630,6 +633,7 @@ class QueueExecutor:
             self.running = True
             self._stop_all.clear()
             self.success = self.failed = self._processed = 0
+            self.started_at = time.time()
             self.retry_tids = None
             self.merge_job = dict(spec)
         self.thread = threading.Thread(target=self._run_merge, daemon=True)
@@ -780,6 +784,7 @@ class QueueExecutor:
 
         t.status = "running"
         t.error = ""
+        t.started_at = time.time()
         self.m.save()
         self.emit("task_begin", index=idx, task=t)
 

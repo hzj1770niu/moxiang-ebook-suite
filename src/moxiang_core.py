@@ -2961,7 +2961,10 @@ def _calibre_run(exe, args, timeout=600, retries=1, progress=None,
         p = subprocess.Popen(
             [exe] + list(args), stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            encoding="utf-8", errors="ignore", bufsize=1, startupinfo=si)
+            encoding="utf-8", errors="ignore", bufsize=1, startupinfo=si,
+            # ebook-convert 是控制台程序，只设 SW_HIDE 仍会闪出黑色窗口，
+            # 还要用户手动 Alt+F4。CREATE_NO_WINDOW 才真正禁止创建控制台窗口。
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
         lines = []
 
         def _read():

@@ -244,8 +244,11 @@ HELP_KEYS_TEXT = (
     "列表序号会随顺序同步更新。\n"
     "Esc 隐藏窗口到通知区域：转换继续在后台运行，不需要任何开关。\n"
     "通知区域：Win+B 选中「墨香电子书转换工坊」图标，回车或双击恢复窗口；"
-    "右键（或 Shift+F10）打开操作菜单，内容与 Alt 菜单一致，方向键可找到「退出」。\n"
-    "托盘图标的提示文字与菜单顶部状态行会实时显示当前书名、百分比和队列进度。\n"
+    "右键（或 Shift+F10）打开操作菜单，顶部可直接「暂停 / 继续 / 停止 / 仅取消未开始任务」，"
+    "不用先恢复窗口；再往下是与 Alt 菜单一致的完整副本，方向键可找到「退出」。\n"
+    "托盘图标的提示文字与菜单顶部状态行会实时显示当前书名、百分比、已用时间与剩余时间。\n"
+    "任务页「任务详情」实时显示总时长、已用时间与剩余时间；读屏对象浏览"
+    "（争渡小键盘 4/6、NVDA 对象浏览、宝益控件浏览）可直接读到这段文字。\n"
     "Alt+F4 与「文件 → 退出」仍是真正退出程序，行为不变。\n"
     "帮助文档窗口：方向键、PageUp、PageDown 滚动，Esc 关闭。"
 )
@@ -532,6 +535,15 @@ class NativeApp:
         self._out_setting = False
         self._row_shift = 0
         self._merge_running = False
+        # 时长统计：整队开始、当前任务开始，以及最近一次算出的已用/剩余，
+        # 供任务页「任务详情」与托盘提示共用。
+        self._run_started_at = 0.0
+        self._task_started_at = 0.0
+        self._last_ratio = 0.0
+        self._last_elapsed = None
+        self._last_remaining = None
+        self._last_timing_text = ""
+        self._last_timing_at = 0.0
         self.f_base = self.f_big = self.f_small = self.f_log = 0
         self.f_tab_bold = 0
         self.font_scale = float(self.manager.settings.get("font_scale", 1.0))
@@ -1711,6 +1723,15 @@ class NativeApp:
     # ---------------- 控件命令 ----------------
     def _on_command(self, cid, code, lparam):
         I = ID
+        # 托盘右键的转换控制：命令号在 tray 模块定义，转发到与界面按钮
+        # 完全相同的方法，保证两条路径的状态提示与日志一致。
+        if cid in (tray.TRAY_CMD_PAUSE, tray.TRAY_CMD_RESUME,
+                   tray.TRAY_CMD_STOP, tray.TRAY_CMD_CANCEL):
+            ({tray.TRAY_CMD_PAUSE: self.pause_queue,
+              tray.TRAY_CMD_RESUME: self.resume_queue,
+              tray.TRAY_CMD_STOP: self.stop_queue,
+              tray.TRAY_CMD_CANCEL: self.cancel_pending}[cid])()
+            return
         buttons = {
             I["add_files"]: lambda: self.add_files(),
             I["add_folder"]: lambda: self.add_folder(),
@@ -1965,6 +1986,95 @@ class NativeApp:
         self.set_status("共 %d 个文件。输出方式：%s。" % (
             n, "合并为一个文件" if self._merge_checked() else "逐个文件转换"))
 
+    # ---------------- 时长统计 ----------------
+    def _begin_timing(self):
+        """队列开跑：重置整队与当前任务的计时基准。"""
+        now = time.time()
+        self._run_started_at = now
+        self._task_started_at = now
+        self._last_ratio = 0.0
+        self._last_elapsed = None
+        self._last_remaining = None
+        self._last_timing_text = ""
+        self._last_timing_at = 0.0
+
+    def _queue_counts(self):
+        st = self.manager.stats()
+        done = (st.get("done", 0) + st.get("failed", 0)
+                + st.get("skipped", 0) + st.get("cancelled", 0))
+        left = st.get("pending", 0) + st.get("encrypted", 0)
+        return done, left
+
+    def _task_timing(self, ratio, stats):
+        """当前任务的 (已用秒, 预计总时长秒, 剩余秒)。
+
+        stats 由转换函数给出，最准；TXT 直转等没有 stats 的路径按
+        「已用 ÷ 进度」线性估算。进度太小时返回 None，避免刚开始就
+        显示一个夸张的天文数字。
+        """
+        if stats and stats.get("elapsed") is not None:
+            el = float(stats["elapsed"])
+            tot = stats.get("total")
+            rem = stats.get("remaining")
+            return (el, float(tot) if tot is not None else None,
+                    float(rem) if rem is not None else None)
+        start = self._task_started_at or 0.0
+        if not start:
+            return (None, None, None)
+        el = max(0.0, time.time() - start)
+        if ratio > 0.05:
+            tot = el / ratio
+            return (el, tot, max(0.0, tot - el))
+        return (el, None, None)
+
+    def _set_detail(self, text):
+        """更新「任务详情」并让 MSAA/UIA 的 AccName 同步成这段文字。
+
+        只改窗口文字是不够的：这个控件注册过固定 AccName「任务详情」，
+        读屏对象浏览读到的会一直是那四个字，看不到时长。这里把 AccName
+        一起改成最新内容，争渡小键盘 4/6、NVDA 对象浏览、宝益控件浏览
+        都能读到「总时长 / 已用 / 剩余」的实时值。
+        """
+        h = self.hwnds[ID["detail"]]
+        set_text(h, text)
+        try:
+            a11y.annotate(h, name=text,
+                          help_text="任务详情：总页数、总时长、已用时间与剩余时间。")
+        except Exception:
+            pass
+        notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
+
+    def _refresh_timing(self, ratio=None, stats=None):
+        """刷新「总时长｜已用｜剩余」，任务页与托盘共用同一份结果。
+
+        150ms 轮询也会调这里：Calibre 的百分比回调可能几秒才来一次，
+        不轮询的话时间会停住，用户会以为卡死。文本最多每秒更新一次，
+        读屏对象浏览随时能读到新值，又不会被逐帧刷新刷屏。
+        """
+        if not self.executor.running:
+            return
+        if ratio is None:
+            ratio = self._last_ratio
+        self._last_ratio = max(0.0, min(1.0, float(ratio or 0)))
+        el, tot, rem = self._task_timing(self._last_ratio, stats)
+        self._last_elapsed, self._last_remaining = el, rem
+        if el is None:
+            return
+        pages = (stats or {}).get("pages_total") or "--"
+        if tot is not None:
+            text = "总计 %s 页｜总时长 %s｜已用 %s｜剩余 %s" % (
+                pages, core.fmt_duration(tot), core.fmt_duration(el),
+                core.fmt_duration(rem))
+        else:
+            text = "总计 %s 页｜已用 %s｜剩余 --:--" % (
+                pages, core.fmt_duration(el))
+        now = time.monotonic()
+        if (text != self._last_timing_text
+                and now - self._last_timing_at >= 0.9):
+            self._last_timing_text = text
+            self._last_timing_at = now
+            self._set_detail(text)
+
     def _select_only(self, idx):
         h = self.hwnds[ID["queue"]]
         n = int(win32gui.SendMessage(h, LB_GETCOUNT, 0, 0))
@@ -2125,6 +2235,13 @@ class NativeApp:
         # 菜单项的灰化状态与按钮行同步，避免菜单可执行但界面按钮不可执行。
         if not getattr(self, "_menu_active", False):
             self._refresh_menus()
+        # 托盘右键菜单的「暂停/继续」文案与灰显跟着运行状态实时切换
+        t = getattr(self, "tray", None)
+        if t is not None:
+            try:
+                t.set_state(running, self.executor.paused)
+            except Exception:
+                pass
 
     def _record_shift_rows(self):
         """登记「整行上移」涉及的控件。位置由 _reflow 统一按设计坐标算。"""
@@ -2660,7 +2777,8 @@ class NativeApp:
             return
         self._last_done_desc = ""
         set_text(self.hwnds[ID["pct"]], "0%")
-        set_text(self.hwnds[ID["detail"]], "总计 -- 页｜已用 --:--｜剩余 --:--")
+        self._begin_timing()
+        self._set_detail("总计 -- 页｜总时长 --:--｜已用 00:00｜剩余 --:--")
         try:
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
         except Exception:
@@ -2775,6 +2893,8 @@ class NativeApp:
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
         except Exception:
             pass
+        self._begin_timing()
+        self._set_detail("总计 -- 页｜总时长 --:--｜已用 00:00｜剩余 --:--")
         if self.executor.start_merge(spec):
             msg = "已开始合并 %d 个文件为《%s》" % (len(sources), spec["title"])
             if skipped:
@@ -3336,6 +3456,8 @@ class NativeApp:
         if self._busy_dialog:
             return
         self._heal_executor()
+        # 转换中每 150ms 顺手刷新一次时长：进度回调间隔长时时间也不会停住。
+        self._refresh_timing()
         while True:
             try:
                 kind, p = self.q.get_nowait()
@@ -3361,12 +3483,20 @@ class NativeApp:
         else:
             queue = "（%d/%d）" % (idx, total)
         short = str(detail or "").strip()[:24]
+        # 已用 / 剩余：隐藏窗口时把通知区域提示当成下载悬浮窗用，
+        # 不用打开主窗口也能判断「还要等多久」。
+        el, rem = self._last_elapsed, self._last_remaining
+        tpart = ""
+        if el is not None:
+            tpart = "｜已用 %s" % core.fmt_duration(el)
+            if rem is not None:
+                tpart += "｜剩余约 %s" % core.fmt_duration(rem)
         if name:
             line = "正在转换《%s》 %d%%%s" % (name[:28], pr, queue)
-            tip = line + ("｜" + short if short else "")
+            tip = line + tpart + ("｜" + short if short else "")
         else:
             line = "正在转换 %d%%%s" % (pr, queue)
-            tip = line
+            tip = line + tpart
         try:
             self.tray.set_tip("墨香电子书转换工坊｜" + tip, line)
         except Exception:
@@ -3393,6 +3523,11 @@ class NativeApp:
             self._tray_name = name
             self._tray_idx = idx + 1
             self._tray_total = max(1, self.manager.count())
+            # 每条任务重新起算：已用从 00:00 开始，剩余按本条进度估算
+            self._task_started_at = time.time()
+            self._last_ratio = 0.0
+            self._last_timing_text = ""
+            self._refresh_timing(0.0, None)
             self._tray_update(0, "开始处理")
             # 每条任务都从 0% 重新走一遍，读屏能听出「这本开始了」。
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
@@ -3405,6 +3540,8 @@ class NativeApp:
         elif kind == "progress":
             ratio = max(0.0, min(1.0, float(p.get("ratio") or 0)))
             pr = int(ratio * 100)
+            st = p.get("stats") or {}
+            self._refresh_timing(ratio, st)
             self._tray_update(pr, str(p.get("msg") or ""))
             merging = bool(self._merge_running)
             step = pr // 20
@@ -3428,14 +3565,8 @@ class NativeApp:
             # 百分比文本变化也发标准事件；与播报同频节流，避免逐帧刷屏。
             if now - self._last_progress_say > 4.0:
                 notify_a11y(self.hwnds[ID["pct"]], EVENT_OBJECT_NAMECHANGE)
-            st = p.get("stats") or {}
-            if st:
-                set_text(self.hwnds[ID["detail"]],
-                         "总计 %s 页｜已用 %s｜剩余 %s" %
-                         (st.get("pages_total") or "--",
-                          core.fmt_duration(st.get("elapsed")),
-                          core.fmt_duration(st.get("remaining"))))
-                notify_a11y(self.hwnds[ID["detail"]], EVENT_OBJECT_NAMECHANGE)
+            # 任务详情（总时长/已用/剩余）由 _refresh_timing 统一刷新，
+            # 这里不再重复写一遍，避免同一秒内两次 set_text 触发读屏。
             msg = str(p.get("msg") or "")
             # 文本换了（例如「正在读取第 3/8 个文件」）就尽快报一次，
             # 同一句话持续刷新时仍按 4 秒节流，避免逐帧刷屏。
@@ -3504,6 +3635,12 @@ class NativeApp:
         # 每一条任务结束（成功、失败、跳过、取消、需要密码）都发系统通知；
         # 中途完成的每一条单独通知，不必等到整条队列结束。
         self._notify_task(t, idx)
+        el = (time.time() - self._task_started_at) if self._task_started_at else 0.0
+        run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
+        self._set_detail("本任务用时 %s｜整队已用 %s" % (
+            core.fmt_duration(el), core.fmt_duration(run_el)))
+        self._last_elapsed = None
+        self._last_remaining = None
         self._tray_update(100, "任务 %d 完成：%s" % (idx + 1, speech.result_text(t)))
         self._sync_controls()
 
@@ -3578,6 +3715,11 @@ class NativeApp:
             self.set_status(text, announce=True)
             self.log_msg("[合并失败] " + text)
             self._toast("合并失败", text)
+        run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
+        out_name = (Path(res.output).name if (ok and res is not None and res.output)
+                    else "未生成")
+        self._set_detail("合并总用时 %s｜输出：%s" % (
+            core.fmt_duration(run_el), out_name))
         self.refresh_list()
         self._sync_controls()
 
@@ -3607,6 +3749,10 @@ class NativeApp:
         self.speech.say(msg)
         self.set_status(msg, announce=True)
         self.log_msg("[汇总] " + msg)
+        run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
+        self._set_detail("本次共 %d 个文件｜总用时 %s｜成功 %d｜失败 %d" % (
+            self.manager.count(), core.fmt_duration(run_el),
+            p["success"], p["failed"]))
         self._tray_idle("队列结束：成功 %d，失败 %d" %
                         (p["success"], p["failed"]))
         # 隐藏状态下任务全部结束，用系统通知告知（读屏也会朗读）。
