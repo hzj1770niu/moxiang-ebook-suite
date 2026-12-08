@@ -18,6 +18,7 @@ import sys
 import time
 import ctypes
 import queue
+import subprocess
 import threading
 import traceback
 from pathlib import Path
@@ -33,6 +34,7 @@ import moxiang_queue as mq
 import moxiang_merge as merge
 import moxiang_speech as speech
 import moxiang_a11y as a11y
+import moxiang_tray as tray
 from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
                                  OptionsDialog)
 
@@ -70,6 +72,10 @@ WM_DROPFILES = 0x0233
 WM_SYSCOMMAND = 0x0112
 WM_ENTERMENULOOP = 0x0211
 WM_EXITMENULOOP = 0x0212
+# win32con 的部分版本没有 WM_DPICHANGED，直接引用会让窗口过程对每条消息
+# 都抛 AttributeError（连带 WM_DESTROY 清理与退出全部失效）。用标准消息值
+# 定义本地常量，兼容所有 pywin32 版本。
+WM_DPICHANGED = 0x02E0
 WM_APP_UPDATE = 0x8000 + 21   # 启动时自动检查更新，发现新版本后提示
 SC_KEYMENU = 0xF100
 
@@ -183,7 +189,7 @@ ID = {
     "progress": 1016, "pct": 1017, "detail": 1018, "status": 1019,
     "out": 1101, "pickout": 1102, "set_fmt": 1103, "perf": 1104,
     "speech": 1105, "recursive": 1106,
-    "fontup": 1107, "fontdown": 1108,
+    "fontup": 1107, "fontdown": 1108, "openout": 1109,
     "log": 1201, "clearlog": 1202,
     # ---- 列表排序
     "up": 1030, "down": 1031,
@@ -217,7 +223,7 @@ MID = {
     "view_queue": 5040, "view_settings": 5041, "view_log": 5042,
     "view_fontup": 5043, "view_fontdown": 5044,
     "set_options": 5049, "set_outdir": 5050, "set_perf": 5051, "set_speech": 5052,
-    "set_autoupdate": 5056,
+    "set_autoupdate": 5056, "set_openout": 5057,
     "set_fmt_txt": 5053, "set_fmt_epub": 5054, "set_fmt_pdf": 5055,
     "set_fmt_base": 5300,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
@@ -228,6 +234,7 @@ HELP_KEYS_TEXT = (
     "Alt 或 F10 激活菜单栏；方向键遍历菜单项；回车执行；Esc 退出菜单。\n"
     "Ctrl+1 逐个文件转换　Ctrl+3 合并为一个文件后转换\n"
     "Ctrl+O 添加文件　Ctrl+V 粘贴文件路径（任务列表获得焦点时）\n"
+    "Ctrl+Shift+O 打开转换完成后保存文件的所在文件夹（选中已完成任务时直接定位到该文件）\n"
     "Ctrl+A 全选任务　Delete 移除选中任务　Ctrl+S 开始队列\n"
     "Tab / Shift+Tab 顺次遍历当前选项卡内控件；Ctrl+Tab / Ctrl+Shift+Tab 切换选项卡。\n"
     "焦点在选项卡标题上时，左右光标可连续切换标签，焦点不会跳进编辑框。\n"
@@ -235,6 +242,14 @@ HELP_KEYS_TEXT = (
     "任务列表：上下方向键浏览，Shift 连选，Ctrl 点选，Ctrl+A 全选。\n"
     "任务列表：Alt+向上 / Alt+向下 上移、下移选中项；也可以直接用鼠标拖拽，"
     "列表序号会随顺序同步更新。\n"
+    "Esc 隐藏窗口到通知区域：转换继续在后台运行，不需要任何开关。\n"
+    "通知区域：Win+B 选中「墨香电子书转换工坊」图标，回车或双击恢复窗口；"
+    "右键（或 Shift+F10）打开操作菜单，顶部可直接「暂停 / 继续 / 停止 / 仅取消未开始任务」，"
+    "不用先恢复窗口；再往下是与 Alt 菜单一致的完整副本，方向键可找到「退出」。\n"
+    "托盘图标的提示文字与菜单顶部状态行会实时显示当前书名、百分比、已用时间与剩余时间。\n"
+    "任务页「任务详情」实时显示总时长、已用时间与剩余时间；读屏对象浏览"
+    "（争渡小键盘 4/6、NVDA 对象浏览、宝益控件浏览）可直接读到这段文字。\n"
+    "Alt+F4 与「文件 → 退出」仍是真正退出程序，行为不变。\n"
     "帮助文档窗口：方向键、PageUp、PageDown 滚动，Esc 关闭。"
 )
 
@@ -517,8 +532,18 @@ class NativeApp:
         self._last_progress_msg = ""
         self._name_edited = False
         self._name_setting = False
+        self._out_setting = False
         self._row_shift = 0
         self._merge_running = False
+        # 时长统计：整队开始、当前任务开始，以及最近一次算出的已用/剩余，
+        # 供任务页「任务详情」与托盘提示共用。
+        self._run_started_at = 0.0
+        self._task_started_at = 0.0
+        self._last_ratio = 0.0
+        self._last_elapsed = None
+        self._last_remaining = None
+        self._last_timing_text = ""
+        self._last_timing_at = 0.0
         self.f_base = self.f_big = self.f_small = self.f_log = 0
         self.f_tab_bold = 0
         self.font_scale = float(self.manager.settings.get("font_scale", 1.0))
@@ -539,7 +564,17 @@ class NativeApp:
         # 启动后 4 秒再做一次自动检查更新（只查一次，设置里可关闭）
         u32.SetTimer(self.hwnd, 3, 4000, None)
         ctypes.windll.shell32.DragAcceptFiles(self.hwnd, True)
-        self.set_status("就绪。按 Alt 键或 F10 打开菜单，F1 打开帮助文档。")
+        # 通知区域图标：Esc 隐藏窗口后后台继续转换，托盘实时显示进度。
+        # 主菜单已由 _refresh_menus 建好，托盘菜单会按当前菜单逐项复制。
+        self.tray = tray.Tray(
+            self.hwnd, self, "墨香电子书转换工坊",
+            icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
+            notify=lambda t: self.uia_notify(t, msaa=False),
+            on_hide=lambda: self.log_msg("[托盘] 窗口已隐藏，转换继续在后台运行。"),
+            on_restore=lambda: self.log_msg("[托盘] 窗口已恢复。"),
+            shutdown_after=True)
+        self.set_status("就绪。按 Alt 键或 F10 打开菜单，F1 打开帮助文档；"
+                        "按 Esc 隐藏窗口到通知区域，后台继续转换。")
 
     # ---------------- 窗口 ----------------
     def _build_window(self):
@@ -1226,14 +1261,24 @@ class NativeApp:
                      help_text="共 %d 种输出格式，用上下方向键切换；" % len(FORMAT_KEYS) +
                                "切换后自动应用到整条队列")
         self._label("输出目录：", 336, 580, 80, page=P, cid=I["out_lab"])
-        self._ctl("Edit", self.manager.settings.get("out_dir", str(mq.DEFAULT_OUT_DIR)),
-                  420, 574, 420, 26, I["out"], win32con.ES_AUTOHSCROLL,
-                  win32con.WS_EX_STATICEDGE, page=P)
-        self._button("浏览…", 848, 573, 80, I["pickout"], P, h=28)
+        # 创建控件本身就会派发一次 EN_CHANGE，必须先挡住，否则会把内置默认
+        # 路径当成「用户亲手设置」写进设置文件，升级后再也换不成新默认。
+        self._out_setting = True
+        try:
+            self._ctl("Edit", str(self.manager.out_dir()),
+                      420, 574, 300, 26, I["out"], win32con.ES_AUTOHSCROLL,
+                      win32con.WS_EX_STATICEDGE, page=P)
+        finally:
+            self._out_setting = False
+        self._button("浏览…", 728, 573, 80, I["pickout"], P, h=28)
+        self._button("打开文件夹", 816, 573, 112, I["openout"], P, h=28)
         self.set_acc(I["out"], name="输出目录",
                      help_text="转换结果写入此目录；可直接键入路径，或按 Tab 后选择浏览按钮")
         self.set_acc(I["pickout"], name="浏览输出目录",
-                     help_text="打开文件夹选择窗口，更换输出目录")
+                     help_text="打开文件夹选择窗口，更换转换结果保存到哪个文件夹")
+        self.set_acc(I["openout"], name="打开输出文件夹",
+                     help_text="用资源管理器打开转换完成后保存文件的所在文件夹；"
+                               "列表中选中已完成任务时，会直接定位到那个文件")
 
         y = 612
         self._button("开始转换", 24, y, 130, I["go"], P, h=34, big=True)
@@ -1398,6 +1443,7 @@ class NativeApp:
         item(fm, MID["file_add"], "添加文件(&A)…\tCtrl+O")
         item(fm, MID["file_folder"], "添加文件夹(&D)…")
         item(fm, MID["file_paste"], "粘贴文件路径(&V)\tCtrl+V")
+        item(fm, MID["set_openout"], "打开保存文件夹(&E)…\tCtrl+Shift+O")
         sep(fm)
         item(fm, MID["file_exit"], "退出(&X)\tAlt+F4")
         submenu(m, fm, "文件(&F)")
@@ -1454,7 +1500,8 @@ class NativeApp:
         # 设置(&S)：原「设置」选项卡已取消，集中到「选项…」对话框
         sm = pop()
         item(sm, MID["set_options"], "选项(&O)…")
-        item(sm, MID["set_outdir"], "输出目录(&D)…")
+        item(sm, MID["set_outdir"], "选择保存文件夹(&D)…")
+        item(sm, MID["set_openout"], "打开保存文件夹(&E)…")
         item(sm, MID["set_perf"], "性能档(&P)…")
         item(sm, MID["set_speech"], "语音播报(&V)",
              checked=self.manager.settings.get("speech", True))
@@ -1486,6 +1533,12 @@ class NativeApp:
     # ---------------- 窗口过程 ----------------
     def wnd_proc(self, hwnd, msg, wparam, lparam):
         try:
+            if msg == tray.WM_TRAY:
+                return self.tray.handle(wparam, lparam)
+            if msg == tray.WM_TRAY_RESTORE:
+                # 桌面快捷方式 / 第二个实例：恢复已隐藏窗口，不新开实例
+                self.tray.restore()
+                return 0
             if msg in (WM_CTLCOLORSTATIC_MSG, WM_CTLCOLORBTN_MSG,
                        WM_CTLCOLOREDIT_MSG, WM_CTLCOLORLISTBOX_MSG):
                 # 高对比度下不接管配色，交还系统；否则统一白底深字，
@@ -1611,7 +1664,7 @@ class NativeApp:
                     return 0
                 except Exception:
                     pass
-            if msg == win32con.WM_DPICHANGED:
+            if msg == WM_DPICHANGED:
                 # 拖到另一块不同缩放比例的显示器：按系统建议的矩形重建布局
                 try:
                     self._dpi_scale = (wparam & 0xFFFF) / 96.0
@@ -1630,6 +1683,7 @@ class NativeApp:
                 try:
                     u32.KillTimer(hwnd, 1)
                     u32.KillTimer(hwnd, 2)
+                    self.tray.remove()   # 真退出时移除托盘图标
                     self._on_close()
                 except Exception:
                     self._crash_log(traceback.format_exc())
@@ -1670,6 +1724,18 @@ class NativeApp:
     # ---------------- 控件命令 ----------------
     def _on_command(self, cid, code, lparam):
         I = ID
+        # 托盘右键的转换控制：命令号在 tray 模块定义，转发到与界面按钮
+        # 完全相同的方法，保证两条路径的状态提示与日志一致。
+        if cid in (tray.TRAY_CMD_PAUSE, tray.TRAY_CMD_RESUME,
+                   tray.TRAY_CMD_STOP, tray.TRAY_CMD_CANCEL):
+            ({tray.TRAY_CMD_PAUSE: self.pause_queue,
+              tray.TRAY_CMD_RESUME: self.resume_queue,
+              tray.TRAY_CMD_STOP: self.stop_queue,
+              tray.TRAY_CMD_CANCEL: self.cancel_pending}[cid])()
+            return
+        if cid == tray.TRAY_CMD_SHUTDOWN_AFTER:
+            self._toggle_shutdown_after()
+            return
         buttons = {
             I["add_files"]: lambda: self.add_files(),
             I["add_folder"]: lambda: self.add_folder(),
@@ -1685,6 +1751,7 @@ class NativeApp:
             I["cancel"]: lambda: self.cancel_pending(),
             I["retry"]: lambda: self.retry_failed(),
             I["pickout"]: lambda: self.pick_out(),
+            I["openout"]: lambda: self.open_out_dir(),
             I["clearlog"]: lambda: set_text(self.hwnds[I["log"]], ""),
             I["up"]: lambda: self.move_selected(-1),
             I["down"]: lambda: self.move_selected(1),
@@ -1708,10 +1775,13 @@ class NativeApp:
             self.format_dialog()
             return
         if cid == I["out"] and code == win32con.EN_CHANGE:
-            # 创建期也会同步派发 EN_CHANGE，此时 self.hwnds 尚未登记该控件
+            # 创建期也会同步派发 EN_CHANGE，此时 self.hwnds 尚未登记该控件；
+            # 程序自己写文本（创建控件、恢复设置）时一律不算用户设置。
+            if getattr(self, "_out_setting", False):
+                return
             h = lparam or self.hwnds.get(I["out"])
             if h:
-                self.manager.set_out_dir(get_text(h))
+                self.manager.set_out_dir(get_text(h), user=True)
             return
         if cid == I["merge_name"] and code == win32con.EN_CHANGE:
             h = lparam or self.hwnds.get(I["merge_name"])
@@ -1920,6 +1990,95 @@ class NativeApp:
         self.set_status("共 %d 个文件。输出方式：%s。" % (
             n, "合并为一个文件" if self._merge_checked() else "逐个文件转换"))
 
+    # ---------------- 时长统计 ----------------
+    def _begin_timing(self):
+        """队列开跑：重置整队与当前任务的计时基准。"""
+        now = time.time()
+        self._run_started_at = now
+        self._task_started_at = now
+        self._last_ratio = 0.0
+        self._last_elapsed = None
+        self._last_remaining = None
+        self._last_timing_text = ""
+        self._last_timing_at = 0.0
+
+    def _queue_counts(self):
+        st = self.manager.stats()
+        done = (st.get("done", 0) + st.get("failed", 0)
+                + st.get("skipped", 0) + st.get("cancelled", 0))
+        left = st.get("pending", 0) + st.get("encrypted", 0)
+        return done, left
+
+    def _task_timing(self, ratio, stats):
+        """当前任务的 (已用秒, 预计总时长秒, 剩余秒)。
+
+        stats 由转换函数给出，最准；TXT 直转等没有 stats 的路径按
+        「已用 ÷ 进度」线性估算。进度太小时返回 None，避免刚开始就
+        显示一个夸张的天文数字。
+        """
+        if stats and stats.get("elapsed") is not None:
+            el = float(stats["elapsed"])
+            tot = stats.get("total")
+            rem = stats.get("remaining")
+            return (el, float(tot) if tot is not None else None,
+                    float(rem) if rem is not None else None)
+        start = self._task_started_at or 0.0
+        if not start:
+            return (None, None, None)
+        el = max(0.0, time.time() - start)
+        if ratio > 0.05:
+            tot = el / ratio
+            return (el, tot, max(0.0, tot - el))
+        return (el, None, None)
+
+    def _set_detail(self, text):
+        """更新「任务详情」并让 MSAA/UIA 的 AccName 同步成这段文字。
+
+        只改窗口文字是不够的：这个控件注册过固定 AccName「任务详情」，
+        读屏对象浏览读到的会一直是那四个字，看不到时长。这里把 AccName
+        一起改成最新内容，争渡小键盘 4/6、NVDA 对象浏览、宝益控件浏览
+        都能读到「总时长 / 已用 / 剩余」的实时值。
+        """
+        h = self.hwnds[ID["detail"]]
+        set_text(h, text)
+        try:
+            a11y.annotate(h, name=text,
+                          help_text="任务详情：总页数、总时长、已用时间与剩余时间。")
+        except Exception:
+            pass
+        notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
+
+    def _refresh_timing(self, ratio=None, stats=None):
+        """刷新「总时长｜已用｜剩余」，任务页与托盘共用同一份结果。
+
+        150ms 轮询也会调这里：Calibre 的百分比回调可能几秒才来一次，
+        不轮询的话时间会停住，用户会以为卡死。文本最多每秒更新一次，
+        读屏对象浏览随时能读到新值，又不会被逐帧刷新刷屏。
+        """
+        if not self.executor.running:
+            return
+        if ratio is None:
+            ratio = self._last_ratio
+        self._last_ratio = max(0.0, min(1.0, float(ratio or 0)))
+        el, tot, rem = self._task_timing(self._last_ratio, stats)
+        self._last_elapsed, self._last_remaining = el, rem
+        if el is None:
+            return
+        pages = (stats or {}).get("pages_total") or "--"
+        if tot is not None:
+            text = "总计 %s 页｜总时长 %s｜已用 %s｜剩余 %s" % (
+                pages, core.fmt_duration(tot), core.fmt_duration(el),
+                core.fmt_duration(rem))
+        else:
+            text = "总计 %s 页｜已用 %s｜剩余 --:--" % (
+                pages, core.fmt_duration(el))
+        now = time.monotonic()
+        if (text != self._last_timing_text
+                and now - self._last_timing_at >= 0.9):
+            self._last_timing_text = text
+            self._last_timing_at = now
+            self._set_detail(text)
+
     def _select_only(self, idx):
         h = self.hwnds[ID["queue"]]
         n = int(win32gui.SendMessage(h, LB_GETCOUNT, 0, 0))
@@ -2080,13 +2239,20 @@ class NativeApp:
         # 菜单项的灰化状态与按钮行同步，避免菜单可执行但界面按钮不可执行。
         if not getattr(self, "_menu_active", False):
             self._refresh_menus()
+        # 托盘右键菜单的「暂停/继续」文案与灰显跟着运行状态实时切换
+        t = getattr(self, "tray", None)
+        if t is not None:
+            try:
+                t.set_state(running, self.executor.paused)
+            except Exception:
+                pass
 
     def _record_shift_rows(self):
         """登记「整行上移」涉及的控件。位置由 _reflow 统一按设计坐标算。"""
         self._shift_ids = {
             ID["name_lab"], ID["merge_name"], ID["name_hint"], ID["tip"],
             ID["fmt_lab"], ID["fmt"], ID["out_lab"], ID["out"],
-            ID["pickout"], ID["go"], ID["pause"], ID["resume"],
+            ID["pickout"], ID["openout"], ID["go"], ID["pause"], ID["resume"],
             ID["stop"], ID["cancel"], ID["retry"],
             ID["progress"], ID["pct"], ID["detail"], ID["status"]}
         # 能拉伸的控件与右对齐、底部吸附：窗口放大时内容跟着铺开，
@@ -2096,7 +2262,7 @@ class NativeApp:
                         ID["log"]}
         self._grow_h = {ID["queue"], ID["log"]}
         self._list_h = (self._geom.get(ID["queue"]) or (0, 0, 0, 196))[3]
-        self._right_x = {ID["pickout"], ID["pct"]}
+        self._right_x = {ID["pickout"], ID["openout"], ID["pct"]}
         # 列表以下的整段（按钮行、三组单选、书名作者、封面、格式、进度、状态）
         # 一起做「底部吸附」：窗口变矮时它们整体上移，只压缩上面的列表，
         # 顺序与间距保持不变。只把进度和状态吸附会出现进度跑到按钮上方。
@@ -2372,6 +2538,11 @@ class NativeApp:
         path = self._get_folder("选择文件夹")
         if path:
             self._add([path])
+        elif getattr(self, "_folder_pick_error", ""):
+            self.set_status("打开文件夹选择窗口失败：%s。可改用「添加文件」或粘贴路径。" %
+                            self._folder_pick_error, announce=True)
+        else:
+            self.set_status("已取消选择文件夹。", announce=True)
 
     def paste_paths(self):
         paths = self._clipboard_paths()
@@ -2610,7 +2781,8 @@ class NativeApp:
             return
         self._last_done_desc = ""
         set_text(self.hwnds[ID["pct"]], "0%")
-        set_text(self.hwnds[ID["detail"]], "总计 -- 页｜已用 --:--｜剩余 --:--")
+        self._begin_timing()
+        self._set_detail("总计 -- 页｜总时长 --:--｜已用 00:00｜剩余 --:--")
         try:
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
         except Exception:
@@ -2725,6 +2897,8 @@ class NativeApp:
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
         except Exception:
             pass
+        self._begin_timing()
+        self._set_detail("总计 -- 页｜总时长 --:--｜已用 00:00｜剩余 --:--")
         if self.executor.start_merge(spec):
             msg = "已开始合并 %d 个文件为《%s》" % (len(sources), spec["title"])
             if skipped:
@@ -2790,10 +2964,13 @@ class NativeApp:
                     "lex": OptionsDialog.CID_LEX,
                     "deep": OptionsDialog.CID_DEEP,
                     "keep": OptionsDialog.CID_KEEP,
+                    "ad": OptionsDialog.CID_AD,
+                    "abbyy": OptionsDialog.CID_ABYY,
                     "fmt": OptionsDialog.CID_FMT}.get(focus)
                    if focus else None),
             lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
-            deep_ready=deep_ready, keep_layout=s.get("keep_layout", False))
+            deep_ready=deep_ready, keep_layout=s.get("keep_layout", False),
+            ad_filter=s.get("ad_filter", False), abbyy=s.get("abbyy", False))
         res = dlg.run()
         if not res:
             return
@@ -2805,6 +2982,8 @@ class NativeApp:
         s["lex_fix"] = bool(res["lex_fix"])
         s["deep_fix"] = bool(res["deep_fix"])
         s["keep_layout"] = bool(res["keep_layout"])
+        s["ad_filter"] = bool(res["ad_filter"])
+        s["abbyy"] = bool(res["abbyy"])
         mq.save_settings(s)
         self.speech.set_enabled(s["speech"])
         self._refresh_menus()
@@ -2844,11 +3023,95 @@ class NativeApp:
 
     # ---------------- 文件与目录选择 ----------------
     def pick_out(self):
-        path = self._get_folder("选择输出目录")
+        path = self._get_folder("选择转换结果保存到哪个文件夹")
         if path:
-            set_text(self.hwnds[ID["out"]], path)
-            self.manager.set_out_dir(path)
-            self.set_status("输出目录：" + path, announce=True)
+            self._out_setting = True
+            try:
+                set_text(self.hwnds[ID["out"]], path)
+            finally:
+                self._out_setting = False
+            self.manager.set_out_dir(path, user=True)
+            self.set_status("输出目录已改为：" + path, announce=True)
+        elif getattr(self, "_folder_pick_error", ""):
+            self.set_status("打开文件夹选择窗口失败：%s。可直接在「输出目录」输入框中"
+                            "键入完整路径。" % self._folder_pick_error, announce=True)
+        else:
+            self.set_status("已取消选择输出目录；也可直接在「输出目录」输入框中"
+                            "键入完整路径。", announce=True)
+
+    @staticmethod
+    def _select_in_explorer(path):
+        """让资源管理器打开 path 所在文件夹并选中该文件。
+
+        不用 `explorer /select,路径`：文件名里只要带逗号（电子书名很常见，
+        例如「(, , )」）就会被 explorer 拆成多个参数，结果打开的是「文档」。
+        ILCreateFromPathW + SHOpenFolderAndSelectItems 是系统为此提供的接口，
+        路径里有逗号、空格、中文都正确。返回 True 表示已成功定位。
+        """
+        sh = ctypes.windll.shell32
+        ole = ctypes.windll.ole32
+        ole.CoInitialize.argtypes = [ctypes.c_void_p]
+        ole.CoInitialize.restype = ctypes.c_long
+        sh.ILCreateFromPathW.argtypes = [wintypes.LPCWSTR]
+        sh.ILCreateFromPathW.restype = ctypes.c_void_p
+        sh.SHOpenFolderAndSelectItems.argtypes = [ctypes.c_void_p, wintypes.UINT,
+                                                  ctypes.c_void_p, wintypes.DWORD]
+        sh.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        sh.ILFree.argtypes = [ctypes.c_void_p]
+        hr = ole.CoInitialize(None) & 0xFFFFFFFF
+        need_uninit = hr == 0x00000000          # S_OK：本次真的初始化了才负责释放
+        try:
+            pidl = sh.ILCreateFromPathW(str(path))
+            if not pidl:
+                return False
+            try:
+                return (sh.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+                        & 0xFFFFFFFF) == 0
+            finally:
+                sh.ILFree(pidl)
+        finally:
+            if need_uninit:
+                ole.CoUninitialize()
+
+    def open_out_dir(self):
+        """用资源管理器打开「转换完成后保存文件的所在文件夹」。
+
+        列表里选中了已生成文件的任务时，直接定位并选中那个文件，省得用户
+        在一堆同名文件里自己找；没有选中或文件还没生成时，只打开文件夹。
+        """
+        try:
+            out = self.manager.out_dir()
+        except Exception as e:
+            self.set_status("无法确定输出文件夹：%s" % e, announce=True)
+            return
+        target = None
+        try:
+            with self.manager.lock:
+                tasks = list(self.manager.tasks)
+            for i in self._selected_indices():
+                if 0 <= i < len(tasks):
+                    o = str(getattr(tasks[i], "output", "") or "").strip()
+                    if o and Path(o).is_file():
+                        target = Path(o)
+                        break
+        except Exception:
+            target = None
+        try:
+            if not out.is_dir():
+                out.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        msg = ""
+        try:
+            if target is not None and self._select_in_explorer(target):
+                msg = "已打开输出文件夹，并定位到文件：%s" % target.name
+            else:
+                os.startfile(str(out))
+                msg = "已打开输出文件夹：%s" % out
+        except Exception as e:
+            msg = "打开输出文件夹失败：%s。文件夹位置：%s" % (e, out)
+        self.set_status(msg, announce=True)
+        self.log_msg("[输出文件夹] " + msg)
 
     def _openfilename(self, title, filt, multi=False):
         """调用系统文件对话框；multi=True 返回路径列表，否则返回单个路径。"""
@@ -2898,28 +3161,77 @@ class NativeApp:
         return self._openfilename(title, filt, multi=True)
 
     def _get_folder(self, title):
+        """打开系统「选择文件夹」窗口，返回绝对路径；取消或失败返回 None。
+
+        三个必须同时做对的 Win32/ctypes 细节（任何一个错都会「点了没反应」）：
+        1. SHBrowseForFolderW 返回 64 位 PIDL 指针，必须显式声明 restype 为
+           c_void_p；SHGetPathFromIDListW 也必须声明 argtypes，否则指针被
+           按 c_long（32 位）截断，路径永远取不回来。
+        2. BROWSEINFOW 的指针字段一律用 c_void_p + ctypes.cast 赋值：把
+           create_unicode_buffer 返回的数组直接赋给 c_wchar_p 字段，ctypes
+           会抛「incompatible types, c_wchar_Array_260 instance instead of
+           c_wchar_p instance」，异常被吞掉后按钮同样毫无反应。
+        3. BIF_NEWDIALOGSTYLE 要求调用线程已初始化 STA COM；若线程是 MTA
+           （OleInitialize 返回 RPC_E_CHANGED_MODE），自动退回旧式对话框，
+           保证窗口一定能弹出来。
+        失败原因写进 _folder_pick_error，由调用方朗读出来，不再静默吞掉。
+        """
+        self._folder_pick_error = ""
         try:
             class BROWSEINFOW(ctypes.Structure):
-                _fields_ = [("hwndOwner", wintypes.HWND), ("pidlRoot", ctypes.c_void_p),
-                            ("pszDisplayName", wintypes.LPWSTR),
-                            ("lpszTitle", wintypes.LPCWSTR),
-                            ("ulFlags", wintypes.UINT), ("lpfn", ctypes.c_void_p),
-                            ("lParam", wintypes.LPARAM), ("iImage", ctypes.c_int)]
-            namebuf = ctypes.create_unicode_buffer(260)
-            bi = BROWSEINFOW()
-            bi.hwndOwner = self.hwnd
-            bi.pszDisplayName = namebuf
-            bi.lpszTitle = title
-            bi.ulFlags = 0x00000040
-            pidl = ctypes.windll.shell32.SHBrowseForFolderW(ctypes.byref(bi))
-            if pidl:
-                pathbuf = ctypes.create_unicode_buffer(4096)
-                ctypes.windll.shell32.SHGetPathFromIDListW(pidl, pathbuf)
-                ctypes.windll.ole32.CoTaskMemFree(pidl)
-                return pathbuf.value or None
-        except Exception:
-            pass
-        return None
+                _fields_ = [("hwndOwner", wintypes.HWND),
+                            ("pidlRoot", ctypes.c_void_p),
+                            ("pszDisplayName", ctypes.c_void_p),
+                            ("lpszTitle", ctypes.c_void_p),
+                            ("ulFlags", wintypes.UINT),
+                            ("lpfn", ctypes.c_void_p),
+                            ("lParam", wintypes.LPARAM),
+                            ("iImage", ctypes.c_int)]
+            sh = ctypes.windll.shell32
+            ole = ctypes.windll.ole32
+            sh.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
+            sh.SHBrowseForFolderW.restype = ctypes.c_void_p
+            sh.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            sh.SHGetPathFromIDListW.restype = wintypes.BOOL
+            ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+            ole.OleInitialize.argtypes = [ctypes.c_void_p]
+            ole.OleInitialize.restype = ctypes.c_long
+            hr = ole.OleInitialize(None) & 0xFFFFFFFF
+            com_ok = hr in (0x00000000, 0x00000001)   # S_OK / S_FALSE
+            try:
+                namebuf = ctypes.create_unicode_buffer(260)
+                titlebuf = ctypes.create_unicode_buffer(title)
+                bi = BROWSEINFOW()
+                bi.hwndOwner = self.hwnd
+                bi.pszDisplayName = ctypes.cast(namebuf, ctypes.c_void_p)
+                bi.lpszTitle = ctypes.cast(titlebuf, ctypes.c_void_p)
+                # BIF_RETURNONLYFSDIRS | BIF_EDITBOX (+ BIF_NEWDIALOGSTYLE)
+                # 加 EDITBOX：读屏用户可直接键入完整路径，不必逐层翻树。
+                bi.ulFlags = 0x0001 | 0x0010 | (0x0040 if com_ok else 0)
+                pidl = sh.SHBrowseForFolderW(ctypes.byref(bi))
+                if not pidl:
+                    if not com_ok:
+                        self._folder_pick_error = "系统文件夹窗口未能打开（COM 初始化失败）"
+                    return None            # 用户按了「取消」
+                try:
+                    pathbuf = ctypes.create_unicode_buffer(4096)
+                    if not sh.SHGetPathFromIDListW(ctypes.c_void_p(pidl),
+                                                   ctypes.cast(pathbuf, ctypes.c_void_p)):
+                        self._folder_pick_error = "系统未返回所选文件夹路径"
+                        return None
+                    p = pathbuf.value
+                    if not p:
+                        self._folder_pick_error = "系统未返回所选文件夹路径"
+                        return None
+                    return p
+                finally:
+                    ole.CoTaskMemFree(ctypes.c_void_p(pidl))
+            finally:
+                if com_ok:
+                    ole.OleUninitialize()
+        except Exception as e:
+            self._folder_pick_error = "%s: %s" % (type(e).__name__, e)
+            return None
 
     # ---------------- 视图 / 字号 ----------------
     def change_font(self, delta):
@@ -2973,6 +3285,14 @@ class NativeApp:
     # ---------------- 菜单命令 ----------------
     def _on_menu(self, cid):
         M = MID
+        # 托盘右键发的命令号（暂停/继续/停止/取消/关机）也是 5000 段，
+        # 会先落到本函数；此前只在 _on_command 里处理，导致托盘菜单
+        # 点了没反应。这里统一转发到 _on_command 的那张表。
+        if cid in (tray.TRAY_CMD_PAUSE, tray.TRAY_CMD_RESUME,
+                   tray.TRAY_CMD_STOP, tray.TRAY_CMD_CANCEL,
+                   tray.TRAY_CMD_SHUTDOWN_AFTER):
+            self._on_command(cid, 0, 0)
+            return
         if cid == M["file_add"]:
             self.add_files()
         elif cid == M["file_folder"]:
@@ -3024,9 +3344,11 @@ class NativeApp:
         elif cid == M["set_options"]:
             self.open_options()
         elif cid == M["set_outdir"]:
+            # 「设置」里直接选保存到哪个文件夹，不再只是把焦点丢进输入框
             self._apply_page(0, keep_tab_focus=False)
-            self._focus(ID["out"])
-            self.set_status("输出目录：可直接在输入框中修改，或按 Tab 到浏览按钮选择文件夹。")
+            self.pick_out()
+        elif cid == M["set_openout"]:
+            self.open_out_dir()
         elif cid == M["set_perf"]:
             self.open_options(focus="perf")
         elif cid == M["set_autoupdate"]:
@@ -3146,6 +3468,8 @@ class NativeApp:
         if self._busy_dialog:
             return
         self._heal_executor()
+        # 转换中每 150ms 顺手刷新一次时长：进度回调间隔长时时间也不会停住。
+        self._refresh_timing()
         while True:
             try:
                 kind, p = self.q.get_nowait()
@@ -3155,6 +3479,47 @@ class NativeApp:
                 self._handle_msg(kind, p)
             except Exception:
                 self._crash_log("[poll] " + traceback.format_exc())
+
+    def _tray_update(self, pr, detail=""):
+        """把当前书名 / 百分比 / 队列状态写进托盘提示与菜单状态行。
+
+        隐藏窗口时用户不能在界面上看进度条，改用通知区域图标 tip（Win+B
+        选中后读屏会朗读）与右键菜单顶部的灰显状态行，效果类似迅雷下载
+        悬浮窗：随时能查到「正在转哪本、到百分之几、队列第几个」。
+        """
+        name = getattr(self, "_tray_name", "") or ""
+        idx = getattr(self, "_tray_idx", 0)
+        total = getattr(self, "_tray_total", 0)
+        if total <= 1:
+            queue = ""
+        else:
+            queue = "（%d/%d）" % (idx, total)
+        short = str(detail or "").strip()[:24]
+        # 已用 / 剩余：隐藏窗口时把通知区域提示当成下载悬浮窗用，
+        # 不用打开主窗口也能判断「还要等多久」。
+        el, rem = self._last_elapsed, self._last_remaining
+        tpart = ""
+        if el is not None:
+            tpart = "｜已用 %s" % core.fmt_duration(el)
+            if rem is not None:
+                tpart += "｜剩余约 %s" % core.fmt_duration(rem)
+        if name:
+            line = "正在转换《%s》 %d%%%s" % (name[:28], pr, queue)
+            tip = line + tpart + ("｜" + short if short else "")
+        else:
+            line = "正在转换 %d%%%s" % (pr, queue)
+            tip = line + tpart
+        try:
+            self.tray.set_tip("墨香电子书转换工坊｜" + tip, line)
+        except Exception:
+            pass
+
+    def _tray_idle(self, text="就绪"):
+        self._tray_name = ""
+        try:
+            self.tray.set_tip("墨香电子书转换工坊｜" + text, text)
+        except Exception:
+            pass
 
     def _handle_msg(self, kind, p):
         if kind == "log":
@@ -3166,6 +3531,16 @@ class NativeApp:
         elif kind == "task_begin":
             t, idx = p["task"], p["index"]
             name = Path(t.source).name
+            # 托盘状态行：隐藏窗口时也能在通知区域随时看到当前书名与队列进度
+            self._tray_name = name
+            self._tray_idx = idx + 1
+            self._tray_total = max(1, self.manager.count())
+            # 每条任务重新起算：已用从 00:00 开始，剩余按本条进度估算
+            self._task_started_at = time.time()
+            self._last_ratio = 0.0
+            self._last_timing_text = ""
+            self._refresh_timing(0.0, None)
+            self._tray_update(0, "开始处理")
             # 每条任务都从 0% 重新走一遍，读屏能听出「这本开始了」。
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
             set_text(self.hwnds[ID["pct"]], "0%")
@@ -3177,6 +3552,9 @@ class NativeApp:
         elif kind == "progress":
             ratio = max(0.0, min(1.0, float(p.get("ratio") or 0)))
             pr = int(ratio * 100)
+            st = p.get("stats") or {}
+            self._refresh_timing(ratio, st)
+            self._tray_update(pr, str(p.get("msg") or ""))
             merging = bool(self._merge_running)
             step = pr // 20
             milestone = merging and step > getattr(self, "_merge_step", -1)
@@ -3199,14 +3577,8 @@ class NativeApp:
             # 百分比文本变化也发标准事件；与播报同频节流，避免逐帧刷屏。
             if now - self._last_progress_say > 4.0:
                 notify_a11y(self.hwnds[ID["pct"]], EVENT_OBJECT_NAMECHANGE)
-            st = p.get("stats") or {}
-            if st:
-                set_text(self.hwnds[ID["detail"]],
-                         "总计 %s 页｜已用 %s｜剩余 %s" %
-                         (st.get("pages_total") or "--",
-                          core.fmt_duration(st.get("elapsed")),
-                          core.fmt_duration(st.get("remaining"))))
-                notify_a11y(self.hwnds[ID["detail"]], EVENT_OBJECT_NAMECHANGE)
+            # 任务详情（总时长/已用/剩余）由 _refresh_timing 统一刷新，
+            # 这里不再重复写一遍，避免同一秒内两次 set_text 触发读屏。
             msg = str(p.get("msg") or "")
             # 文本换了（例如「正在读取第 3/8 个文件」）就尽快报一次，
             # 同一句话持续刷新时仍按 4 秒节流，避免逐帧刷屏。
@@ -3275,6 +3647,13 @@ class NativeApp:
         # 每一条任务结束（成功、失败、跳过、取消、需要密码）都发系统通知；
         # 中途完成的每一条单独通知，不必等到整条队列结束。
         self._notify_task(t, idx)
+        el = (time.time() - self._task_started_at) if self._task_started_at else 0.0
+        run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
+        self._set_detail("本任务用时 %s｜整队已用 %s" % (
+            core.fmt_duration(el), core.fmt_duration(run_el)))
+        self._last_elapsed = None
+        self._last_remaining = None
+        self._tray_update(100, "任务 %d 完成：%s" % (idx + 1, speech.result_text(t)))
         self._sync_controls()
 
     def _notify_task(self, t, idx):
@@ -3319,6 +3698,7 @@ class NativeApp:
         set_text(self.hwnds[ID["pct"]], "100%")
         if ok and res is not None:
             text = merge.report_text(res)
+            text += "按 Ctrl+Shift+O 或点「打开文件夹」可打开保存位置。"
             self.speech.say(text)
             self.set_status(text, announce=not self.speech.external_reader)
             if self.speech.external_reader:
@@ -3347,8 +3727,75 @@ class NativeApp:
             self.set_status(text, announce=True)
             self.log_msg("[合并失败] " + text)
             self._toast("合并失败", text)
+        run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
+        out_name = (Path(res.output).name if (ok and res is not None and res.output)
+                    else "未生成")
+        self._set_detail("合并总用时 %s｜输出：%s" % (
+            core.fmt_duration(run_el), out_name))
         self.refresh_list()
         self._sync_controls()
+
+    def _toggle_shutdown_after(self):
+        """托盘右键「转换完成后关机」：切换勾选并朗读，队列结束后真正执行。
+
+        倒计时已发起时菜单文案变成「取消自动关机」，此时点击走取消分支。
+        """
+        if self.tray.shutdown_pending:
+            self._cancel_shutdown()
+            return
+        on = not self.tray.shutdown_after
+        self.tray.set_shutdown_after(on)
+        state = "已开启" if on else "已关闭"
+        msg = "转换完成后关机%s。" % state
+        self.set_status(msg, announce=True)
+        self.log_msg("[托盘] " + msg)
+        if on:
+            self.tray.balloon("全部转换任务结束后将自动关机。"
+                              "可在通知区域右键再次点击该项取消。",
+                              title=core.APP_NAME)
+
+    def _shutdown_after_done(self):
+        """队列全部结束后：若勾选了「转换完成后关机」，给 60 秒缓冲再关机。
+
+        缓冲期内任何时刻都能在系统托盘右键再次点该项立即取消，避免
+        用户误勾或还要看一眼输出目录就被关机。用 shutdown.exe /s /t 60，
+        取消走 shutdown.exe /a（两条命令都不弹控制台）。
+        """
+        if not self.tray.shutdown_after:
+            return
+        # 一次性：避免队列里后续消息重复触发关机；转入可取消的倒计时状态
+        self.tray.set_shutdown_after(False)
+        self.tray.set_shutdown_pending(True)
+        self.tray.set_tip("墨香电子书转换工坊｜转换完成，60 秒后自动关机",
+                          "转换完成，60 秒后自动关机；托盘右键可取消")
+        msg = "全部转换结束，将在 60 秒后自动关机。要取消，请在通知区域右键点击「转换完成后关机」。"
+        self.set_status(msg, announce=True)
+        self.log_msg("[关机] " + msg)
+        self.tray.balloon(msg, title=core.APP_NAME)
+        try:
+            import subprocess
+            subprocess.Popen(
+                ["shutdown.exe", "/s", "/t", "60",
+                 "/c", "墨香电子书转换工坊：转换已完成，60 秒后关机"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=0x08000000)
+        except Exception as e:
+            self.log_msg("[关机] 发起关机失败：%s" % e)
+
+    def _cancel_shutdown(self):
+        """取消已排定的自动关机（托盘项在倒计时期间点击）。"""
+        try:
+            import subprocess
+            subprocess.Popen(
+                ["shutdown.exe", "/a"], stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, creationflags=0x08000000)
+            msg = "已取消自动关机。"
+        except Exception as e:
+            msg = "取消关机失败：%s" % e
+        self.tray.set_shutdown_pending(False)
+        self.set_status(msg, announce=True)
+        self.log_msg("[关机] " + msg)
+        self._tray_idle("已取消自动关机")
 
     def _handle_queue_done(self, p):
         if p.get("merge"):
@@ -3357,6 +3804,8 @@ class NativeApp:
             # 不再重复朗读一遍「成功 1 个任务」。
             self.refresh_list()
             self._sync_controls()
+            # TXT 合并也算一批转换任务：同样尊重「转换完成后关机」勾选。
+            self._shutdown_after_done()
             return
         self.refresh_list()
         self._sync_controls()
@@ -3370,20 +3819,55 @@ class NativeApp:
             self._toast("全部任务结束" if not p.get("stopped") else "队列已停止", msg)
         if p.get("stopped"):
             msg = "队列已停止。" + msg
+        if p["success"] > 0:
+            # 告诉用户去哪儿拿文件：新加的「打开文件夹」入口
+            msg += "按 Ctrl+Shift+O 或点「打开文件夹」可打开保存位置。"
         self.speech.say(msg)
         self.set_status(msg, announce=True)
         self.log_msg("[汇总] " + msg)
+        run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
+        self._set_detail("本次共 %d 个文件｜总用时 %s｜成功 %d｜失败 %d" % (
+            self.manager.count(), core.fmt_duration(run_el),
+            p["success"], p["failed"]))
+        self._tray_idle("队列结束：成功 %d，失败 %d" %
+                        (p["success"], p["failed"]))
+        # 隐藏状态下任务全部结束，用系统通知告知（读屏也会朗读）。
+        if self.tray.hidden:
+            self.tray.balloon("转换队列已结束：" + msg,
+                              title="墨香电子书转换工坊")
+        # 用户勾选了「转换完成后关机」：播报完结果后给 60 秒缓冲再关机。
+        # 放在最后，确保成功/失败汇总先读给用户听。
+        self._shutdown_after_done()
 
 
 def _handle_hotkey(app, msg):
-    """Ctrl 组合键与列表专用键：在消息分派前拦截。"""
+    """Ctrl 组合键、列表专用键与 Esc 隐藏窗口：在消息分派前拦截。"""
     if msg.message not in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN):
         return False
     ctrl = bool(win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
     shift = bool(win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000)
+    alt = bool(win32api.GetKeyState(win32con.VK_MENU) & 0x8000)
     key = msg.wParam
     focus = win32gui.GetFocus()
     on_list = (focus == app.hwnds[ID["queue"]])
+
+    # Esc：主界面随时隐藏窗口到通知区域，后台转换继续，无需开关。
+    # Alt+F4、菜单激活、对话框、以及 ComboBox 下拉展开时的 Esc 全部保持原样：
+    # 只在主窗口自身收到裸 Esc 时才隐藏。Alt+F4 是 WM_SYSKEYDOWN+VK_F4，
+    # 已在消息循环最前面单独处理，这里不会碰到。
+    if (key == win32con.VK_ESCAPE and not ctrl and not alt and not shift
+            and not app._busy_dialog and not app._menu_active
+            and getattr(msg, "hwnd", app.hwnd) == app.hwnd
+            and msg.message == win32con.WM_KEYDOWN):
+        try:
+            # 组合框下拉展开时 Esc 应先收起下拉，不隐藏窗口。
+            if focus and win32gui.GetClassName(focus) == "ComboBox":
+                if win32gui.SendMessage(focus, 0x0147, 0, 0):  # CB_GETDROPPEDSTATE
+                    return False
+        except Exception:
+            pass
+        app.tray.hide()
+        return True
     if ctrl:
         if key == win32con.VK_TAB:
             # Ctrl+Tab / Ctrl+Shift+Tab 循环切换选项卡；切页后把焦点送入
@@ -3392,6 +3876,9 @@ def _handle_hotkey(app, msg):
             idx = (app._cur_page + delta) % len(PAGE_NAMES)
             app._apply_page(idx, keep_tab_focus=False)
             app.set_status("当前选项卡：" + PAGE_NAMES[idx], announce=True)
+            return True
+        if key == ord("O") and shift:
+            app.open_out_dir()
             return True
         if key == ord("O"):
             app.add_files()
@@ -3410,7 +3897,6 @@ def _handle_hotkey(app, msg):
             # 因此与 Ctrl+V / Ctrl+A 一样限定只在任务列表有焦点时生效。
             app.choose_mode(MODE_KEYS[key])
             return True
-    alt = bool(win32api.GetKeyState(win32con.VK_MENU) & 0x8000)
     if alt and on_list and key in (win32con.VK_UP, win32con.VK_DOWN):
         # Alt+向上 / Alt+向下：与「上移」「下移」按钮等效，纯键盘也能排序
         app.move_selected(-1 if key == win32con.VK_UP else 1)
@@ -3453,14 +3939,21 @@ def _check_os_support():
 def main():
     if not _check_os_support():
         return
+    # 桌面快捷方式 / 开始菜单回车：若已有实例（尤其是被 Esc 隐藏到托盘的），
+    # 把它的窗口恢复出来并退出本次启动，不新开第二个窗口、不打断后台转换。
+    # 带文件路径参数时保持原行为（资源管理器右键「转换」要加入队列）。
+    incoming = [a for a in sys.argv[1:]
+                if a and os.path.isfile(a) and Path(a).suffix.lower() in core.INPUT_EXTS]
+    if not incoming and tray.forward_to_existing("MoxiangToolNativeGUI"):
+        return
     enable_dpi_awareness()
     app = NativeApp()
     # 资源管理器右键「通过电子书阅读器转换」会把文件路径作为命令行参数传入，
     # 启动时直接加入任务队列，无需用户再手动添加。
-    incoming = [a for a in sys.argv[1:]
-                if a and os.path.isfile(a) and Path(a).suffix.lower() in core.INPUT_EXTS]
     if incoming:
         app._add(incoming)
+    else:
+        app._tray_idle("就绪")
     user32 = ctypes.windll.user32
     msg = MSGSTRUCT()
     while True:

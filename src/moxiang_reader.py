@@ -41,6 +41,8 @@ import moxiang_reader_core as reader
 import moxiang_reader_data as data
 import moxiang_reader_ui as ui
 import moxiang_reader_toc as reader_toc
+import moxiang_tray as tray
+import moxiang_blanknav as blanknav
 
 # pythonw 启动时 sys.stdout / sys.stderr 为 None。pywin32 的窗口过程回调
 # 一旦抛出 Python 异常，会尝试写 sys.stderr，此时会在 C 层直接崩溃（进程静默退出）。
@@ -319,7 +321,7 @@ MID_EXPORT_AS      = 5006   # 文件 → 导出为…（一个另存为对话框
 # 完全重叠（都是 5100 起），菜单命令先命中「最近打开」分支，于是点
 # 「导出为 EPUB」实际执行了「打开最近第 2 个文件」，窗口直接跳到那本书。
 # 现在菜单统一走 MID_EXPORT_AS，这里只保留一个不与任何段冲突的备用基址。
-MID_EXPORT_BASE   = 5400     # 5400..5412 备用；不得与 5100/5200/5300 段重叠
+MID_EXPORT_BASE   = 5400     # 5400..5419 备用；不得与 5100/5200/5300 段重叠
 MID_FILE_EXIT      = 5004
 MID_VIEW_FONTUP    = 5010
 MID_VIEW_FONTDOWN  = 5011
@@ -363,7 +365,7 @@ MID_BOOKMARK_BASE  = 5200   # 5200..5219 书签快捷跳转
 def resolve_export_target(path, filter_index, default_fmt):
     """把另存为对话框的结果整理成 (路径, 格式键)。
 
-    filter_index：对话框「保存类型」的序号（0 起，13 种格式 + 所有文件）。
+    filter_index：对话框「保存类型」的序号（0 起，全部输出格式 + 所有文件）。
     选「所有文件」时按用户手打的扩展名判断；扩展名未知就退回默认格式。
     最终强制把扩展名改成该格式的扩展名，避免「.pdf 里装 EPUB」。
     """
@@ -392,12 +394,9 @@ MF_GRAYED = 0x00000001
 MF_CHECKED = 0x00000008   # 菜单项前的勾选标记，读屏会念「已勾选」
 
 INPUT_EXTS = core.INPUT_EXTS
-FILE_FILTER = (
-    "支持的电子书 (*.pdf;*.epub;*.txt;*.html;*.htm;*.xhtml;*.mobi;*.azw;*.azw3;"
-    "*.prc;*.fb2;*.chm;*.doc;*.docx;*.rtf;*.mht;*.odt;*.djvu)|"
-    "*.pdf;*.epub;*.txt;*.html;*.htm;*.xhtml;*.mobi;*.azw;*.azw3;*.prc;*.fb2;"
-    "*.chm;*.doc;*.docx;*.rtf;*.mht;*.odt;*.djvu|所有文件 (*.*)|*.*"
-)
+# 打开对话框的过滤器与转换工坊共用同一份，新增格式只改 core.INPUT_EXTS 一处，
+# 两个软件不会再出现「一边能打开、另一边看不到」的格式差异。
+FILE_FILTER = core.input_file_filter()
 TXT_FILTER = "TXT 文本 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0\0"
 
 
@@ -1056,6 +1055,13 @@ class ReaderApp:
         # 是否检查由「设置 → 常规 → 启动时自动检查更新」决定。
         ctypes.windll.user32.SetTimer(self.hwnd, 5, 3500, None)
         self._register_speech_hotkeys()
+        # 通知区域图标：主界面按 Esc 隐藏窗口，内置朗读在后台继续。
+        # 托盘菜单按当前主菜单逐项复制，含「文件 → 退出」，光标可找到退出。
+        self.tray = tray.Tray(
+            self.hwnd, self, "电子书阅读器",
+            icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
+            notify=lambda t: uia_notify(self.hwnd, t),
+            on_restore=lambda: self._status("窗口已恢复。"))
         try:
             # 只用 SW_SHOWNORMAL 显示窗口，不调用 SetForegroundWindow：
             # 后者会通过 Shell 激活窗口并涉及 COM，在部分环境下触发
@@ -1435,6 +1441,12 @@ class ReaderApp:
     # ---------------- 窗口过程 ----------------
     def wnd_proc(self, hwnd, msg, wparam, lparam):
         try:
+            if msg == tray.WM_TRAY:
+                return self.tray.handle(wparam, lparam)
+            if msg == tray.WM_TRAY_RESTORE:
+                # 桌面快捷方式 / 第二个实例：恢复已隐藏窗口，不新开实例
+                self.tray.restore()
+                return 0
             if msg == win32con.WM_APP + 1:
                 # 语音库列表异步加载完成 / 切换快捷键后，刷新朗读菜单。
                 # 连续按键只排队一次，避免每次都同步重建整套菜单拖慢热键。
@@ -1561,6 +1573,7 @@ class ReaderApp:
                         pass
                     self._cancel_switch_timer()
                     ctypes.windll.user32.KillTimer(hwnd, 1)
+                    self.tray.remove()   # 真退出时移除托盘图标
                     self._unregister_speech_hotkeys()
                     try:
                         self.speech.shutdown()
@@ -1718,7 +1731,7 @@ class ReaderApp:
 
     # ---------------- 导出为（一个另存为对话框，含全部格式） ----------------
     def _save_filter(self):
-        """「保存类型」下拉：13 种格式 + 所有文件。
+        """「保存类型」下拉：核心表里的全部输出格式 + 所有文件。
 
         注意结尾必须是双 NUL：单 NUL 会被 Win32 当成「过滤器到此为止」，
         对话框就干脆不显示保存类型下拉（旧实现用双 NUL 才是对的）。
@@ -3227,7 +3240,12 @@ class ReaderApp:
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
             "Ctrl+L 书库　F5 目录　F6 回到当前章\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
-            "Alt+F4 退出程序\n\n"
+            "Esc（主界面）：隐藏窗口到通知区域，后台朗读继续，不需要任何开关。\n"
+            "通知区域：Win+B 选中「电子书阅读器」图标，回车或双击恢复窗口；"
+            "右键（或 Shift+F10）打开操作菜单，内容与 Alt 菜单一致，"
+            "方向键可找到「退出」。\n"
+            "Alt+F4 退出程序（行为不变）；目录面板 / 过滤框里的 Esc 仍是"
+            "关闭目录或清空过滤，不会被隐藏窗口抢走。\n\n"
             "目录面板（F5 打开）：\n"
             "上下方向键选择章节，回车或空格跳转到该章，Esc 关闭并回到正文。\n"
             "过滤框：输入关键字即时过滤章节并播报匹配条数，向下方向键或回车进入"
@@ -3616,6 +3634,9 @@ def _forward_to_existing(path, export=False):
         except Exception:
             pass
     try:
+        # 交给已有实例自己恢复：托盘的 hidden 标志、tip 文本、状态栏提示
+        # 都走同一条 restore 路径，避免「窗口出来了但托盘还写着已隐藏」。
+        win32gui.PostMessage(h, tray.WM_TRAY_RESTORE, 0, 0)
         win32gui.ShowWindow(h, win32con.SW_RESTORE)
         win32gui.SetForegroundWindow(h)
     except Exception:
@@ -3760,6 +3781,16 @@ def main():
                 if msg.wParam == win32con.VK_ESCAPE:
                     app._toc_filter_clear()
                     continue
+        # Esc 隐藏窗口到通知区域：后台朗读继续，无需开关。
+        # 目录树 / 过滤框里的 Esc 已在上面按原语义处理（关目录、清过滤）；
+        # 菜单激活时的 Esc 由系统菜单循环消费，模态对话框有自己的消息循环，
+        # 都不会走到这里。Alt+F4 在循环最前面单独处理，保持原退出不变。
+        if (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_ESCAPE
+                and msg.hwnd == app.hwnd
+                and not (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+            app.tray.hide()
+            continue
         # 目录里直接打字定位（只认可打印字符；Ctrl 组合产生的控制字符跳过）
         if msg.message == win32con.WM_CHAR:
             focus = win32gui.GetFocus()
@@ -3789,6 +3820,20 @@ def main():
             win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
                                  MID_VIEW_FINDNEXT, 0)
             continue
+        # 光标跳过空白行：正文获得焦点、裸上下方向键（无 Ctrl/Shift/Alt）
+        # 且设置开启时，遇到纯空白行一次跳到最近的有文字行。放在目录树 /
+        # 过滤框处理之后，目录里的上下键仍由各自逻辑处理，不受影响。
+        if (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam in (win32con.VK_UP, win32con.VK_DOWN)
+                and app.settings.get("skip_blank_lines", True)
+                and win32gui.GetFocus() == app.hwnds.get(ID.get("rich"))
+                and not (win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
+                and not (win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000)
+                and not (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+            if blanknav.skip_blank_line(
+                    app.hwnds[ID["rich"]],
+                    1 if msg.wParam == win32con.VK_DOWN else -1):
+                continue
         # Ctrl 组合键：键盘消息发给子控件，必须在消息分派前拦截
         if _handle_hotkey(app, msg):
             continue

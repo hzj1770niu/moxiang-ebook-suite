@@ -23,6 +23,8 @@ import re
 W_TOL_RATIO = 0.022        # 左边界聚类容差（相对页宽）：OCR 行框起点会抖动
                            # 40~50 像素，容差太小会把同一栏切成两栏，栏序就乱了
 FULL_W_RATIO = 0.62        # 判定「横跨全宽」的宽度阈值
+SPREAD_SPLIT = True        # 横排跨页拼版自动切版（detect_spread）；出了问题
+                           # 可以先关掉这一项，回到「整页当一页排」的旧行为
 HEADER_RATIO = 0.085       # 页眉带（页面顶部比例）
 FOOTER_RATIO = 0.065       # 页脚带
 PARA_END = "。！？…”』」》!?."
@@ -472,22 +474,36 @@ def _para_kind(txt, big):
     return "p"
 
 
-_AD_RE = re.compile(r"(免费领|加微信|微信号\s*[：:]|薇信|扫码关注|关注公众号)")
+_AD_RE = re.compile(
+    r"(免费领|加微信|微信号\s*[：:]|加薇信|加威信|薇信号|威信号"
+    r"|扫码关注|关注公众号"
+    r"|获取资料|领取资料|更多资料|全套资料|扫码获取|扫码领取|长按识别"
+    r"|加v信|加薇信|加威信|加我|私聊|资源群|电子书群|资料群)")
 
 
-def _is_ad_line(t):
+def _is_ad_line(t, ad_filter=True):
     """书里夹的盗版/引流小字：「免费领中医电子书加微信：13728626514」。
 
     这类行常常压在两段正文之间，OCR 会把它和上下行一起并进自然段，读屏
-    念到一半突然冒出一串手机号。含关键词且带数字或不超过 40 字的一律丢；
+    念到一半突然冒出一串手机号。命中引流写法且带数字/极短的一律丢；
     正文里正常讨论「微信」的文章不会同时出现「加微信/微信号：」这种写法。
+    ad_filter=False（开关关闭）时一律不删，原文照留。
     """
+    if not ad_filter:
+        return False
     s = str(t).strip()
     if not s or len(s) > 40:
         return False
     if not _AD_RE.search(s):
         return False
-    return bool(re.search(r"\d", s)) or len(s) <= 20
+    # 正文白名单：完整句、章节标题、带书名号的长句一律不动
+    if len(s) >= 24 and s[-1] in "。！？…”』」》":
+        return False
+    if re.match(r"^第[一二三四五六七八九十百零〇\d]+[章节回卷篇部节]", s):
+        return False
+    if "《" in s and len(s) >= 20:
+        return False
+    return bool(re.search(r"\d", s)) or len(s) <= 16
 
 
 def is_noise(t):
@@ -682,15 +698,178 @@ def _join_split_paras(out, safe=True):
 # ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
+def is_vertical_layout(lines):
+    """本页是否为竖排版式（繁体竖排书 / 中文古籍）。
+
+    与 moxiang_core._is_vertical_layout 同一判据：只统计含 CJK 字符的框，
+    「扁宽」框计横排、「细高或近方」框计竖排；横向中文占比 < 35% 且中文
+    不少于 8 字才算竖排。纯图页、英文页返回 False（没有中文可排，不影响）。
+    """
+    def cjk(s):
+        return sum(1 for c in str(s) if 0x2E80 <= ord(c) <= 0x9FFF
+                   or 0x3000 <= ord(c) <= 0x303F or 0xFF00 <= ord(c) <= 0xFFEF)
+
+    if not lines:
+        return False
+    v_chars = h_chars = 0
+    for ln in lines:
+        try:
+            w = float(ln[2]) - float(ln[0])
+            h = float(ln[3]) - float(ln[1])
+            text = ln[4]
+        except Exception:
+            continue
+        n = cjk(text)
+        if n <= 0:
+            continue
+        if w > h * 1.6:
+            h_chars += n
+        else:
+            v_chars += n
+    total = v_chars + h_chars
+    return total >= 8 and h_chars / float(total) < 0.35
+
+
+def detect_spread(lines, width, height):
+    """横排跨页拼版：一页图里平摊扫了两个书页，返回中缝 x（像素），否则 None。
+
+    为什么要切：横排跨页时左右两页同一高度的行会被当成分栏，栏内合并段落
+    时把「左页末句」和「右页首句」接成一句，读起来就是跨页串行。切开后
+    每半各走一遍分栏，左页读完再读右页。
+
+    为什么竖排不调这个：竖排页的列本来就按 x 从右到左输出，右页整页天然在
+    前、左页在后，分段也按列独立，不存在跨页合并，切了反而多一层风险。
+
+    判据（全部满足才切，宁可漏切不误切）：
+      1. 中缝空档宽度 >= 8% 页宽（单页三栏的中线空档实测最大 6.4%）
+      2. 空档中心在 38%~62% 页宽之间
+      3. 左右两半各 >= 10% 的行
+      4. 横跨中缝的行 <= 3%
+      5. 左右两半的内容块各占 >= 30% 页宽
+    """
+    n = len(lines)
+    if not SPREAD_SPLIT or n < 8 or width <= 0:
+        return None
+    bw = max(3.0, width * 0.004)
+    nb = int(width / bw) + 2
+    cover = bytearray(nb)
+    for l in lines:
+        try:
+            a = max(0, int(float(l[0]) / bw))
+            b = min(nb - 1, int(float(l[2]) / bw))
+        except Exception:
+            continue
+        for k in range(a, b + 1):
+            cover[k] = 1
+    lo, hi = int(width * 0.35 / bw), int(width * 0.65 / bw)
+    best_seg, best_s, best_e = 0, 0, 0
+    k = lo
+    while k < hi:
+        if cover[k]:
+            k += 1
+            continue
+        s = k
+        while k < hi and not cover[k]:
+            k += 1
+        if k - s > best_seg:
+            best_seg, best_s, best_e = k - s, s, k - 1
+    if best_seg <= 0:
+        return None
+    gap_ratio = best_seg * bw / float(width)
+    # 中缝至少 8% 页宽才切。实测：电脑报单页（三栏）中线区最大空档 6.4%，
+    # 双栏书的栏间距一般 3%~5%，而平摊扫描的跨页缝（左右页边距相加）都在
+    # 10% 上下（罗浮 10.8%、电脑报跨页 11.2%）。门槛取 8% 是宁可漏切：
+    # 漏切只是保持现状，误切会把单页正文劈成两半，代价不对等。
+    if gap_ratio < 0.08:
+        return None
+    xc = (best_s + best_e) / 2.0 * bw
+    if not (0.38 * width <= xc <= 0.62 * width):
+        return None
+    L, R = [], []
+    for l in lines:
+        try:
+            cx = (float(l[0]) + float(l[2])) / 2.0
+        except Exception:
+            continue
+        (L if cx < xc else R).append(l)
+    if len(L) < 0.10 * n or len(R) < 0.10 * n:
+        return None
+    cross = 0
+    for l in lines:
+        try:
+            if float(l[0]) < xc - width * 0.005 and float(l[2]) > xc + width * 0.005:
+                cross += 1
+        except Exception:
+            continue
+    if cross / float(n) > 0.03:
+        return None
+    try:
+        lw = (max(float(l[2]) for l in L) - min(float(l[0]) for l in L)) / float(width)
+        rw = (max(float(l[2]) for l in R) - min(float(l[0]) for l in R)) / float(width)
+    except Exception:
+        return None
+    if lw < 0.30 or rw < 0.30:
+        return None
+    return xc
+
+
+def build_page_vertical(lines, width, height, page_no=None, gray=None,
+                        want_figures=True):
+    """竖排页 → [(kind, data)]：列从右到左、列内从上到下。
+
+    只服务竖排版式，横排页永远走 build_page 原路径（两者互不影响）。
+    排序复用 moxiang_core.layout_order_vertical：细高框聚成列、列内按 y
+    拼接自然段、列按 x 从右到左输出，与本模块同一坐标口径。
+    """
+    W = float(width)
+    lines = [l for l in lines if str(l[4]).strip()]
+    if not lines:
+        return [("page", page_no)] if page_no else []
+    figs = []
+    if want_figures and gray is not None:
+        try:
+            figs = find_figures(gray, lines, max_n=3)
+        except Exception:
+            figs = []
+    try:
+        from moxiang_core import layout_order_vertical
+        els = layout_order_vertical([l[:5] for l in lines], width=W,
+                                    images=figs or None,
+                                    return_elements=True)
+    except Exception:
+        els = [("text", str(l[4]).strip()) for l in lines]
+    out = []
+    for kind, val in els:
+        if kind == "text":
+            s = str(val).strip()
+            if s and not is_noise(s):
+                out.append(("p", s))
+        elif kind == "img":
+            out.append(("img", val))
+    if page_no:
+        out.append(("page", page_no))
+    return out
+
+
 def build_page(lines, width, height, page_no=None, gray=None,
-               want_figures=True, want_tables=True, img_boxes=None):
+               want_figures=True, want_tables=True, img_boxes=None,
+               ad_filter=True, vertical=None):
     """一页 → [(kind, data)]，顺序即阅读顺序。
 
     lines  : [[x0, y0, x1, y1, text, score], ...]
     gray   : 同一页的灰度图（numpy uint8），None 则不裁插图
     img_boxes: 彩色图块 [(x0,y0,x1,y1)]，与 lines 同坐标，用来把「图里的
                刻度数字」挡在表格外
+    ad_filter: 是否过滤页面里的引流广告小字（「获取资料加微信」一类）。
+               由转换工坊的「广告与水印过滤」开关传入，关闭时原文照留。
+    vertical: True 强制竖排、False 强制横排、None 逐页自动判定。竖排只改
+              本页阅读顺序，横排路径一行不变。
     """
+    if vertical is None:
+        vertical = is_vertical_layout(lines)
+    if vertical:
+        return build_page_vertical(lines, width, height, page_no=page_no,
+                                   gray=gray, want_figures=want_figures)
     raw = [l for l in lines if str(l[4]).strip()]
     W, H = float(width), float(height)
     if not raw:
@@ -699,7 +878,7 @@ def build_page(lines, width, height, page_no=None, gray=None,
     med_h = median_height(raw)
     char_w = med_h * 0.92
     body = drop_header_footer(raw, W, H, med_h)
-    body = [l for l in body if not _is_ad_line(l[4])]
+    body = [l for l in body if not _is_ad_line(l[4], ad_filter)]
     rows = group_rows(body, med_h)
 
     tables = find_tables(rows, W, med_h, img_boxes) if want_tables else []

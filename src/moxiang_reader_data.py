@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.12"
+APP_VER = "1.4.20"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -33,6 +33,9 @@ DEFAULT_SETTINGS = {
     "stream_preview": True,    # 扫描版 PDF 边识别边读
     "faithful_view": True,     # 已固定为原书排版（旧纯文本流显示已移除），保留键仅为兼容
     "page_view": "flow",       # 显示方式：flow = 页内连续（默认）；page = 书页翻页
+    # 光标跳过空白行：上下方向键不停在纯空白行上（读屏逐行朗读不再念「空白」）。
+    # 只改光标导航，不改文档文字、导出、目录/书签偏移与视觉排版；两种显示方式都生效。
+    "skip_blank_lines": True,
     "repair_garbled": True,    # 自动修复老式 PDF 损坏的中文文字层（改用 OCR）
     "ocr_page_limit": 0,       # 单次最多重新识别的页数，0 = 不限（整本）
     "restore_position": True,  # 恢复上次阅读位置

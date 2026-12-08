@@ -2,7 +2,7 @@
 ; 生成真正的 Windows 安装向导（许可协议 / 选择路径 / 快捷方式 / 控制面板卸载）
 
 #define MyAppName "墨香电子书转换工坊"
-#define MyAppVersion "2.0.36"
+#define MyAppVersion "2.0.43"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "墨香电子书转换工坊"
 
@@ -54,7 +54,12 @@ Name: "csc"; Description: "神经纠错模型 115 MB：逐段语义复核，适�
 ; 会解压此文件之前的全部数据，放最后会导致启动时先解压约 400MB 而卡住。
 Source: "D:\墨香电子书转换工坊工作区\installer\moxiang_intro.wav"; Flags: dontcopy nocompression
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Excludes: "Doc\*"
-Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt, nvdaControllerClient64.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
+; nvdaControllerClient64.dll 会被运行中的程序用 LoadLibrary 加载并锁住。
+; 旧脚本每次升级都覆盖它，只要用户没关软件就报「无法复制 / 拒绝访问 / 错误 5」，
+; 与是否安装 NVDA 完全无关。此 DLL 是 NVDA 官方 controller client，各版本字节一致，
+; 因此从通配复制中排除，只在首次安装（文件不存在）时复制一次，升级时完全不碰。
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\nvdaControllerClient64.dll"; DestDir: "{app}\src"; Flags: onlyifdoesntexist
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*"; DestDir: "{app}\rapidocr_v6"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 ; 以下三项是「自定义安装」里的可选组件，用户不勾就不装
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict.txt"; DestDir: "{app}\lexicon"; Components: lex; Flags: ignoreversion
@@ -168,6 +173,9 @@ end;
 procedure PlayIntroAudio;
 begin
   if IntroAudioPlaying then
+    Exit;
+  { 静默安装（/VERYSILENT）时一律不出声 }
+  if WizardSilent then
     Exit;
   ExtractTemporaryFile('moxiang_intro.wav');
   IntroAudioPath := ExpandConstant('{tmp}\moxiang_intro.wav');

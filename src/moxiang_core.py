@@ -16,13 +16,27 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.36"
+APP_VERSION = "2.0.43"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
 CALIBRE_INPUT_EXTS = (".mobi", ".azw", ".azw3", ".prc", ".fb2", ".lit", ".pdb",
                       ".chm", ".doc", ".docx", ".rtf", ".mht", ".odt", ".djvu")
-INPUT_EXTS = (".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml") + CALIBRE_INPUT_EXTS
+# WPS 文字文档 .wps/.wpt：两种内核（Word 内核 / WPS 私有内核），由 moxiang_wps
+# 判内核后分别处理，详见该模块说明。
+WPS_INPUT_EXTS = (".wps", ".wpt")
+INPUT_EXTS = (((".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml")
+               + CALIBRE_INPUT_EXTS + WPS_INPUT_EXTS))
+
+
+def input_file_filter():
+    """两个软件共用的「打开文件」过滤器串（竖线分隔）。
+
+    转换工坊与阅读器都从 INPUT_EXTS 生成，新增格式只改一处，两端不会走样；
+    阅读器会把竖线换成 NUL 交给 OPENFILENAMEW。
+    """
+    exts = ";".join("*" + e for e in INPUT_EXTS)
+    return "支持的电子书 (%s)|%s|所有文件 (*.*)|*.*" % (exts, exts)
 
 # 全部输出格式。前三种由本程序直接写出；其余由内置 Calibre 从 EPUB 转出。
 # 转换工坊的下拉框、菜单与阅读器「导出为」共用这一张表，确保两端格式一致。
@@ -31,10 +45,11 @@ OUTPUT_FORMATS = (
     ("epub", "EPUB 电子书",  ".epub"),
     ("pdf",  "PDF 图文重排",  ".pdf"),
     ("pdf_layout", "PDF 原版式·可朗读", ".pdf"),
+    ("docx_tpl", "Word 样式模板·可编辑", ".docx"),
     ("mobi", "MOBI 电子书",  ".mobi"),
     ("azw3", "AZW3 电子书",  ".azw3"),
     ("fb2",  "FB2 电子书",   ".fb2"),
-    ("docx", "Word 文档",    ".docx"),
+    ("docx", "Word 文档（Calibre 转换）", ".docx"),
     ("rtf",  "RTF 文档",     ".rtf"),
     ("lit",  "LIT 电子书",   ".lit"),
     ("pdb",  "PDB 电子书",   ".pdb"),
@@ -47,8 +62,9 @@ OUTPUT_EXTS = tuple(ext for _k, _label, ext in OUTPUT_FORMATS)
 OUTPUT_LABEL = {k: label for k, label, _ext in OUTPUT_FORMATS}
 OUTPUT_EXT = {k: ext for k, _label, ext in OUTPUT_FORMATS}
 # 需要先生成 EPUB、再交给内置 Calibre 转出的格式
-CALIBRE_OUTPUT_KEYS = frozenset(k for k in OUTPUT_KEYS
-                                if k not in ("txt", "epub", "pdf", "pdf_layout"))
+CALIBRE_OUTPUT_KEYS = frozenset(
+    k for k in OUTPUT_KEYS
+    if k not in ("txt", "epub", "pdf", "pdf_layout", "docx_tpl"))
 
 
 # ---------------------------------------------------------------------------
@@ -1366,6 +1382,14 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
     for ln in lines:
         x0, y0, x1, y1, text = ln
         t = text.strip()
+        # 日期 / 期号 / 版本号是正文信息（封面日期、刊期、版本说明），不是
+        # 页眉页脚。广告过滤删掉页底水印行后版面底边会重算，这类行会被
+        # 推成「最后一行」落进页脚死区被误删（E 样本「2024 年4 月」实测）。
+        # 只保护严格格式的短标识行，不影响刊名页眉的过滤。
+        if re.match(r"^\s*(?:\d{1,4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?"
+                    r"|第\s*\d{1,4}\s*期|[Vv]\s*\d+(?:\.\d+)+)\s*$", t):
+            body.append(ln)
+            continue
         lw = float(x1) - float(x0)
         # 用「行高中位数」而非整页高度判定极窄行：扫描页页高很大时，
         # h*0.012 会远大于真实页眉/页码的行高，导致它们完全漏过滤。
@@ -1562,15 +1586,66 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
 # ---------------------------------------------------------------------------
 # 跨页重复水印 / 广告 / 页眉页脚过滤
 # ---------------------------------------------------------------------------
+# 最近一次 ABBYY ADRT 分析的分类明细，供转换日志/核查报告读取（纯观测用）
+LAST_ABBYY_STATS = {}
+# 按页精确删除的结构行（{页号: set(原文)}），供下游图文/原版式路径一致剔除。
+# 页码每页不同，绝不能做成全局泛化签名，只能按页精确匹配。
+LAST_ABBYY_DROP = {}
+# 明确保护的目录元素（{页号: set(原文)}），下游不得误删。
+LAST_ABBYY_PROTECT = {}
+
 # 强广告水印词：命中且跨页重复即可判定为水印
 _WM_STRONG_HINTS = (
     "微信", "weixin", "加微信", "vx", "加v", "qq群", "qq号", "扫码", "二维码",
     "公众号", "请加", "更多资源", "网盘", "http", "www.", ".com", "淘宝", "网店",
     "客服", "热线", "联系电话", "订购", "vip", "破解版", "完整版", "资源群",
+    # 盗版电子书引流常见写法（「获取资料加 XX 微信」一类，用户 2026-12-07 点名）
+    # 注意：不放「威信/薇信/备注」这类正文常用词，避免历史书、表格列头被误删；
+    # 谐音写法只在下面的 _WM_SOLICIT_RE 引流句式里才认。
+    "获取资料", "领取资料", "更多资料", "全套资料", "免费领取", "加v信",
+    "扣扣", "企鹅群", "电子书群", "资料群",
+    "扫码获取", "扫码领取", "长按识别", "商务合作", "加我", "私聊",
 )
 # 弱广告词：需要更短的行、更高的跨页重复率才过滤，避免误伤正文
 _WM_WEAK_HINTS = ("资源", "下载", "关注", "论坛", "交流", "领取", "免费", "字幕",
                   "详情", "访问", "请访")
+
+# 引流句式：14 字内同时出现「动作词」和「联络方式」才算强特征。微信号每页
+# 不同、行里夹标点也认；正文里正常讨论「微信」的长句不会同时满足。
+_WM_SOLICIT_RE = re.compile(
+    r"(?:获取|领取|下载|更多|全套|完整|免费|联系|咨询|加|扫|长按|关注|私信)"
+    r"[^，。；！？\n]{0,14}"
+    r"(?:微信|薇信|威信|vx|v信|weixin|qq|扣扣|企鹅|公众号|二维码|扫码|群|联系方式)"
+    r"|(?:微信|薇信|威信|vx|v信|weixin|qq|扣扣|公众号|二维码)"
+    r"[^，。；！？\n]{0,10}"
+    r"(?:获取|领取|加|联系|咨询|扫码|进群)",
+    re.I)
+
+
+def _wm_protected(raw):
+    """正文白名单：这些行哪怕跨页重复也不删，宁可留一句水印也不丢正文。"""
+    s = str(raw).strip()
+    if len(s) > 80:
+        return True                       # 长句必是正文
+    if re.match(r"^第[一二三四五六七八九十百零〇\d]+[章节回卷篇部节]", s):
+        return True                       # 章节标题
+    # 日期 / 期号 / 版本号是正文信息，不是每页重复的报头。封面或每页页眉
+    # 印「2024 年4 月」「第 3 期」「V 3.1.0」很常见，此前被「几乎所有页都
+    # 出现的极短行」误删（2.0.37 误伤对照实测）。宁可留着也不能删。
+    if re.match(r"^\s*(?:\d{1,4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?"
+                r"|第\s*\d{1,4}\s*期|[Vv]\s*\d+(?:\.\d+)+)\s*$", s):
+        return True
+    if _WM_SOLICIT_RE.search(s):
+        return False                      # 明确引流句式不保护
+    # 水印/引流语几乎不带句末标点；带完整句末标点的一律视作正文，
+    # 哪怕它每页重复、哪怕里面恰好提到「微信」。
+    if s and s[-1] in "。！？…；”』」》】）)":
+        return True
+    if len(s) >= 40:
+        return True
+    if len(s) >= 20 and ("《" in s or "「" in s or '"' in s):
+        return True                       # 带书名/引用的正文句
+    return False
 
 
 def _wm_base(s):
@@ -1587,10 +1662,63 @@ def _wm_normalize(s):
     return s
 
 
-def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5):
+# OCR 常把页脚水印并进上一段末尾，例如
+# 「…六、软坚散结·免费领中医电子书加微信：I37286265I4」。
+# 从引流关键词起、到行尾、中间不含句末标点的片段，作为「候选尾巴」单独统计。
+_WM_INLINE_RE = re.compile(
+    # 起点用最靠前的动作词：「获取更多中医资料 加微信：XXX」要整句剥掉，
+    # 不能只从「加微信」起剥而留下半句「获取更多中医资料」在正文里。
+    # 尾巴下方还要过 _WM_SOLICIT_RE / 强词复核，正文里「获取更好的体验」
+    # 这类不含联络方式的句子不会被误当尾巴。
+    r"(?:免费领|免费领取|获取|领取|更多|全套|扫码|长按识别"
+    r"|加微信|加v信|薇信号|威信号|微信号|加我|私聊)"
+    r"[^，。；！？\n]{0,44}$", re.I)
+
+
+def _wm_tail(raw):
+    """把一行拆成 (正文前缀, 引流尾巴)；没有尾巴时返回 (原文, None)。"""
+    s = str(raw).strip()
+    m = _WM_INLINE_RE.search(s)
+    if not m:
+        return s, None
+    tail = m.group(0).strip(" ·・|｜-—、，")
+    if not (6 <= len(tail) <= 60):
+        return s, None
+    # 尾巴必须自带强特征，避免把正常句子尾部吃掉
+    if not (_WM_SOLICIT_RE.search(tail)
+            or any(h in tail.lower() for h in _WM_STRONG_HINTS)):
+        return s, None
+    prefix = s[:m.start()].rstrip(" ·・|｜-—、，")
+    return prefix, tail
+
+
+def strip_watermark_line(raw, norms):
+    """按已确认的水印签名清理一行：返回清理后的文本，空串表示整行删除。
+
+    既处理「整行就是水印」，也处理「水印粘在正文段尾」——后者只剥尾巴，
+    前面的正文一个字不留地保留。
+    """
+    s = str(raw).strip()
+    if not s:
+        return ""
+    prefix, tail = _wm_tail(s)
+    if tail is not None and _wm_normalize(tail) in norms:
+        return prefix
+    if _wm_normalize(s) in norms:
+        return ""
+    return s
+
+
+def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5,
+                               abbyy=False, ad_enabled=True):
     """跨页统计并过滤重复水印/广告/页眉页脚文字。
 
     pages: 每页文本列表（各页已按阅读顺序拼成字符串）。
+    ad_enabled: 是否执行「引流广告/推广水印」判定（由「广告与水印过滤」开关控制）。
+    abbyy: 是否叠加 ABBYY ADRT 风格「整本文档级结构分析」规则层
+           （递增页码、位置带页眉页脚、首末页、目录点线保护、装饰线），
+           由独立的「ABBYY 文档结构分析」开关控制，与广告过滤互不依赖、可叠加。
+    两个开关都为 False 时调用方不会调用本函数，原文一行不动。
     返回 (清理后的页列表, 被删归一化签名集合, 样例原文列表, 删除总行数)。
 
     判定：归一化行在足够多页面重复出现，且满足以下任一条件——
@@ -1598,10 +1726,30 @@ def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5):
       2) 总在页首/页尾出现且重复率高；
       3) 命中弱广告词且行很短、重复率高；
       4) 几乎所有页都出现的极短行（栏目名/报头）。
+    另外：OCR 把水印并进段落末尾时，会把「引流关键词→行尾」的尾巴单独
+    统计；确认是跨页水印后只剥掉尾巴、保留前面的正文（strip_watermark_line）。
     """
     n = len(pages)
     if n < min_pages:
         return list(pages), set(), [], 0
+
+    # ABBYY ADRT 规则层：整本文档级分析，输出「按页精确删除」与「目录保护」。
+    # 递增页码每页不同，绝不能泛化匹配（纯数字归一成 # 会误伤正文编号），
+    # 所以只用 drop_at 逐行精确删；跨页重复页眉才做成可泛化签名，且逐条
+    # 用 _wm_protected 复核后才并入全局签名集，供图文/原版式路径一致剔除。
+    ab_drop, ab_protect, ab_safe, ab_stats = {}, {}, {}, {}
+    if abbyy:
+        try:
+            import moxiang_abbyy
+            ab_drop, ab_protect, ab_safe, ab_stats = moxiang_abbyy.analyze(pages)
+        except Exception:
+            ab_drop, ab_protect, ab_safe, ab_stats = {}, {}, {}, {}
+    LAST_ABBYY_STATS.clear()
+    LAST_ABBYY_STATS.update(ab_stats)
+    LAST_ABBYY_DROP.clear()
+    LAST_ABBYY_DROP.update(ab_drop)
+    LAST_ABBYY_PROTECT.clear()
+    LAST_ABBYY_PROTECT.update(ab_protect)
 
     per_page = []
     counts, samples, positions = {}, {}, {}
@@ -1612,23 +1760,36 @@ def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5):
         seen = set()
         for idx, raw in enumerate(lines):
             base = _wm_base(raw)
-            has_ad = any(h in base for h in _WM_STRONG_HINTS + _WM_WEAK_HINTS)
-            # 正文用严格签名；命中广告词的行用泛化签名（号码可变）
+            has_ad = (any(h in base for h in _WM_STRONG_HINTS + _WM_WEAK_HINTS)
+                      or bool(_WM_SOLICIT_RE.search(raw)))
+            # 正文用严格签名；命中广告词/引流句式的行用泛化签名（号码可变）
             norm = _wm_normalize(raw) if has_ad else base
             info.append((raw, norm, idx / total))
-            if norm and norm not in seen:
-                seen.add(norm)
-                counts[norm] = counts.get(norm, 0) + 1
-                samples.setdefault(norm, raw)
-                positions.setdefault(norm, []).append(idx / total)
+            # 整行签名 + 粘连尾部签名都参与跨页统计（每页同类只计一次）
+            _prefix, tail = _wm_tail(raw)
+            cands = [(norm, raw)]
+            if tail is not None:
+                cands.append((_wm_normalize(tail), tail))
+            for cnorm, craw in cands:
+                if cnorm and cnorm not in seen:
+                    seen.add(cnorm)
+                    counts[cnorm] = counts.get(cnorm, 0) + 1
+                    samples.setdefault(cnorm, craw)
+                    positions.setdefault(cnorm, []).append(idx / total)
         per_page.append(info)
 
     removed_norms, removed_raw = set(), set()
-    for norm, cnt in counts.items():
+    for norm, cnt in (counts.items() if ad_enabled else ()):
         ratio = cnt / n
-        if cnt < min_pages or ratio < min_ratio:
+        if cnt < min_pages:
             continue
         raw = samples[norm]
+        if _wm_protected(raw):
+            continue                     # 长句/章节标题/完整句一律不删
+        solicit = bool(_WM_SOLICIT_RE.search(raw))
+        # 引流句式特征强，跨页重复门槛放宽到 30%；其余仍按 min_ratio
+        if ratio < (0.30 if solicit else min_ratio):
+            continue
         low = raw.lower()
         length = len(raw)
         pos = positions[norm]
@@ -1636,7 +1797,9 @@ def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5):
         strong = any(h in low for h in _WM_STRONG_HINTS)
         weak = any(h in low for h in _WM_WEAK_HINTS)
         hit = False
-        if strong and length <= 80:
+        if solicit and length <= 60:
+            hit = True                   # 「获取资料加微信」：3 页以上重复即滤
+        elif strong and length <= 60 and (ratio >= 0.6 or edge >= 0.6):
             hit = True
         elif edge >= 0.7 and length <= 60 and ratio >= 0.8:
             hit = True
@@ -1648,14 +1811,30 @@ def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5):
             removed_norms.add(norm)
             removed_raw.add(raw)
 
+    # 跨页重复页眉做成可泛化签名：逐条用正文白名单复核，安全的才合并。
+    # 这样 EPUB 保留插图 / 原版式文字层路径也能一致剔除同一批页眉。
+    for nm, sample in ab_safe.items():
+        if nm and not _wm_protected(sample):
+            removed_norms.add(nm)
+            removed_raw.add(sample)
+
     clean, removed_count = [], 0
-    for info in per_page:
+    for pi, info in enumerate(per_page):
         kept = []
+        drops, protects = ab_drop.get(pi, ()), ab_protect.get(pi, ())
         for raw, norm, _pos in info:
-            if norm in removed_norms:
+            if raw in protects:
+                kept.append(raw)              # 目录点线等：ABBYY 明确保护，绝不删
+                continue
+            if raw in drops and not _wm_protected(raw):
+                removed_count += 1            # 按页精确删除的结构行
+                removed_raw.add(raw)
+                continue
+            cleaned = strip_watermark_line(raw, removed_norms)
+            if cleaned != raw:
                 removed_count += 1
-            else:
-                kept.append(raw)
+            if cleaned:
+                kept.append(cleaned)
         clean.append("\n".join(kept))
     return clean, removed_norms, sorted(removed_raw), removed_count
 
@@ -1855,9 +2034,12 @@ def pdf_repeated_text_marks(doc, max_pages=400):
     for (k, yb), c in counts.items():
         if c < thr:
             continue
-        # 纯数字行（页码、期号）：只认页边位置。正文/表格中间每页同位置
-        # 出现同一个数字的概率低，但一旦误判就是整页正文被删，宁可保守。
-        if not k.strip("#") and 24 <= yb <= 176:
+        # 纯数字键一律不交给本层：归一化后所有数字都塌成「#」，一旦命中
+        # 就会把全书任意数字（页码、年份、步骤号、正文里的编号）当水印删，
+        # 删掉数字后整句被切断，读屏听到的是半句话（2.0.37 误伤对照实测：
+        # readme 干净技术文档被误删 8 行、6 处断句）。递增页码改由
+        # 「ABBYY 文档结构分析」层按页精确判定，带序列递增验证与白名单。
+        if not k.strip("#"):
             continue
         cand.add((k, yb))
     # 同一句话在同一页出现在 4 个以上不同高度 → 那是「每页结构相同的正文」
@@ -1866,8 +2048,8 @@ def pdf_repeated_text_marks(doc, max_pages=400):
     for k, yb in cand:
         spread.setdefault(k, set()).add(yb)
     marks = {kk for kk in cand if len(spread[kk[0]]) <= 3}
-    oblique = {k for k, c in obl.items() if c >= othr}
-    lights = {k for k, c in light.items() if c >= othr}
+    oblique = {k for k, c in obl.items() if c >= othr and k.strip("#")}
+    lights = {k for k, c in light.items() if c >= othr and k.strip("#")}
     if not marks and not oblique and not lights:
         return None
     return {"marks": marks, "oblique": oblique, "light": lights,
@@ -1883,7 +2065,18 @@ def _watermark_hit_level(ln, spans, txt, marks, page_h):
     if not marks:
         return 0
     k = _norm_repeat_line(txt)
-    if not k:
+    if not k or not k.strip("#"):
+        return 0                       # 纯数字：不归本层管
+    # 正文白名单双保险：长句、带句末标点的完整句、章节标题一律不判水印。
+    # 这一层按「归一化签名」删整行，比 filter_repeated_watermarks 更早，
+    # 必须在命中前就把正文挡住，否则会连带把段落切断。
+    if _wm_protected(txt):
+        return 0
+    # 日期 / 期号 / 版本行（「2024 年4 月」「第 3 期」「V 3.1.0」）是正文
+    # 信息，不是水印：这类行归一化后是「#年#月」这类短键，位置又固定，
+    # 最容易被「位置重复」误判。宁可留着也不能删。
+    if re.match(r"^\s*(?:\d{1,4}\s*年\s*\d{1,2}\s*月|第\s*\d{1,4}\s*期"
+                r"|[Vv]\s*\d+(?:\.\d+)+)\s*$", str(txt)):
         return 0
     if k in marks["oblique"] and _line_is_oblique(ln):
         return 2
@@ -1937,9 +2130,12 @@ def page_text_blocks(page, marks=None):
             rows.append((bi, txt, _watermark_hit_level(ln, spans, txt, marks, h)))
     weak = sum(1 for _bi, _t, lv in rows if lv >= 1)
     strong = sum(1 for _bi, _t, lv in rows if lv >= 2)
-    # 一页里要删的行超过 3 行，说明「位置重复」判定不可信（每页同款正文），
-    # 只删有强特征（斜向/浅色/贴边）的；水印本来也就一两行。
-    allow_level = 2 if weak > 3 else 1
+    # 只删「强特征」行（斜向 / 浅色半透明 / 贴页边）。
+    # 「仅位置重复」的弱特征不删：日期、期号、栏目名、章节名常常恰好每页
+    # 出现在同一位置，删掉就是把正文信息弄丢（2.0.37 误伤对照实测：readme
+    # 的「2024 年4 月」版本日期被当水印删）。宁可漏删一句重复页眉，也不能
+    # 误杀正文——这正是用户要求「哪怕没有误伤也要留开关」的同一条原则。
+    allow_level = 2
     if rows and strong > len(rows) * 0.4:
         return plain        # 整页几乎全是候选 → 判定失效，宁可留着
     out = []
@@ -2161,12 +2357,57 @@ def load_ocr_engine(threads=None):
         return None, None
 
 
+_MP_NOCONSOLE_PATCHED = False
+
+
+def _patch_mp_no_console():
+    """Windows 下 multiprocessing spawn 用 _winapi.CreateProcess 直接起解释器，
+    没带 CREATE_NO_WINDOW；解释器是 python.exe（控制台程序）时每起一个 OCR
+    子进程就弹一个黑色终端窗口，且不随主窗口隐藏。
+
+    只替换 popen_spawn_win32 模块内的 _winapi 引用为代理，给 spawn 出来的
+    子进程加 CREATE_NO_WINDOW；不改主程序其它 CreateProcess，也不碰
+    stdout/stderr 管道（OCR 多进程靠管道回传识别结果，不能被 detach 掉）。
+    """
+    global _MP_NOCONSOLE_PATCHED
+    if _MP_NOCONSOLE_PATCHED:
+        return
+    try:
+        import multiprocessing.popen_spawn_win32 as _psw
+
+        class _NoConsoleWinapi:
+            def __init__(self, real):
+                object.__setattr__(self, "_real", real)
+
+            def __getattr__(self, name):
+                return getattr(object.__getattribute__(self, "_real"), name)
+
+            def CreateProcess(self, *args, **kwargs):
+                a = list(args)
+                if len(a) >= 6:
+                    a[5] = int(a[5] or 0) | 0x08000000  # CREATE_NO_WINDOW
+                elif "creationflags" in kwargs:
+                    kwargs["creationflags"] = \
+                        int(kwargs["creationflags"] or 0) | 0x08000000
+                else:
+                    kwargs["creationflags"] = 0x08000000
+                return object.__getattribute__(self, "_real").CreateProcess(
+                    *a, **kwargs)
+
+        object.__setattr__(_psw, "_winapi", _NoConsoleWinapi(_psw._winapi))
+        _MP_NOCONSOLE_PATCHED = True
+    except Exception:
+        pass
+
+
 def _ensure_mp_executable():
     """GUI 用 pythonw 启动时，多进程子解释器没有标准流（stdout/stderr 为 None），
     OCR 子进程会静默失败——每页返回空串，最后输出一本空白书。
     实测：改用同目录的 python.exe 作为子进程解释器后恢复正常。
+    同时给 spawn 注入 CREATE_NO_WINDOW，避免 python.exe 弹出黑色终端窗口。
     """
     try:
+        _patch_mp_no_console()
         import multiprocessing as _mp
         exe = sys.executable or ""
         if exe.lower().endswith("pythonw.exe"):
@@ -2179,14 +2420,97 @@ def _ensure_mp_executable():
 
 _OCR_WORKER = None   # 每个子进程内缓存一个引擎实例
 
-def _ocr_page_worker(src, page_index, dpi=200):
+def _dedup_page_marker(els):
+    """跨页切分后两半各带一个 ("page", n)，合并成一个并放到页尾。
+
+    一页两个分章标记会让 EPUB 把同一页切成两章（后一章只剩右半边），
+    所以只留最后一个；位置留在页尾，跨页接缝仍被认作页界。
+    """
+    marks = [e for e in els if e[0] == "page"]
+    if len(marks) <= 1:
+        return els
+    out = [e for e in els if e[0] != "page"]
+    out.append(marks[-1])
+    return out
+
+
+def _spread_blocks(lines, img, cboxes, w, h):
+    """横排跨页拼版拆成左右两块，返回 [(lines, img, cboxes, sub_w)]。
+
+    平摊扫描的一页图里有两个书页，横排时左右页同一高度的行会被当分栏，
+    栏内合并段落会把两页的句子接成一句（跨页串行）。切开后每半各走一遍
+    分栏，左页读完再读右页。
+
+    不切的情况一律原样返回一块（调用方不需要分支）：
+      · 无文字 / 版面模块缺失 / 判不出中缝
+      · 竖排页：按列右→左输出，右页天然在前，不存在跨页合并
+    """
+    one = [(lines, img, cboxes, w, 0)]
+    if not lines:
+        return one
+    try:
+        import moxiang_layout_pro as LAY
+        if LAY.is_vertical_layout(lines):
+            return one
+        xc = LAY.detect_spread(lines, w, h)
+    except Exception:
+        return one
+    if not xc:
+        return one
+    ci = int(round(xc))
+    if ci < 0.30 * w or ci > 0.70 * w:
+        return one
+    L, R = [], []
+    for l in lines:
+        try:
+            cx = (float(l[0]) + float(l[2])) / 2.0
+        except Exception:
+            continue
+        if cx < ci:
+            L.append(list(l))
+        else:
+            row = list(l)
+            row[0] = float(row[0]) - ci
+            row[2] = float(row[2]) - ci
+            R.append(row)
+    if not L or not R:
+        return one
+    out = []
+    for sub_lines, x0 in ((L, 0), (R, ci)):
+        sub_w = ci if x0 == 0 else w - ci
+        if img is None:
+            sub_img = None
+        elif getattr(img, 'ndim', 0) >= 2:
+            sub_img = img[:, x0:x0 + sub_w]
+        else:
+            sub_img = img
+        sub_cb = []
+        for b in (cboxes or []):
+            try:
+                cx = (float(b[0]) + float(b[2])) / 2.0
+                inside = (cx < ci) if x0 == 0 else (cx >= ci)
+                if not inside:
+                    continue
+                if x0:
+                    sub_cb.append((float(b[0]) - x0, float(b[1]),
+                                   float(b[2]) - x0, float(b[3])))
+                else:
+                    sub_cb.append((float(b[0]), float(b[1]),
+                                   float(b[2]), float(b[3])))
+            except Exception:
+                continue
+        out.append((sub_lines, sub_img, sub_cb, sub_w, x0))
+    return out
+
+
+def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
     """多进程 worker：处理单页扫描 OCR（模块级函数，可被 pickle）"""
     global _OCR_WORKER
     if _OCR_WORKER is None:
         loaded = load_ocr_engine()
         _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
         if _OCR_WORKER is None:
-            return ""
+            return "", False
     import fitz
     import numpy as np
     doc = fitz.open(src)
@@ -2202,18 +2526,24 @@ def _ocr_page_worker(src, page_index, dpi=200):
             import moxiang_layout_pro as LAY
         except Exception:
             LAY = None
+        vert = bool(lines) and _is_vertical_layout(lines)
         if LAY is not None and lines:
             # 与 EPUB 同一套版面重建：按栏合并成自然段，读屏不再一行一顿
-            return LAY.page_text(LAY.build_page(lines, pix.width, pix.height))
+            parts = []
+            for bl in _spread_blocks(lines, img, None, pix.width, pix.height):
+                parts.append(LAY.page_text(LAY.build_page(bl[0], bl[3], pix.height,
+                                                          ad_filter=ad_filter,
+                                                          vertical=vert)))
+            return "\n".join(p for p in parts if p), vert
         scale = pix.width / float(page.rect.width or 1)
         tables = detect_page_tables(page, scale=scale, img=img)
         ordered = layout_order_lines(lines, width=pix.width, tables=tables)
-        return "\n".join(ordered)
+        return "\n".join(ordered), vert
     finally:
         doc.close()
 
 
-def _ocr_page_worker_img(src, page_index, dpi=300):
+def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
     """EPUB 用 worker：返回 [(kind, val)]，图片为 (key, jpeg_bytes, "jpg")。
 
     走 moxiang_layout_pro 的版面重建：按「跨栏横条」切水平带、带内分栏、
@@ -2225,7 +2555,7 @@ def _ocr_page_worker_img(src, page_index, dpi=300):
         loaded = load_ocr_engine()
         _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
         if _OCR_WORKER is None:
-            return []
+            return [], False
     import fitz
     import numpy as np
     doc = fitz.open(src)
@@ -2237,7 +2567,8 @@ def _ocr_page_worker_img(src, page_index, dpi=300):
             img = img[:, :, :3]
         lines = _ocr_result_to_lines(run_ocr(_OCR_WORKER, img))
         if not lines:
-            return []
+            return [], False
+        vert = False
         try:
             import moxiang_layout_pro as LAY
         except Exception:
@@ -2247,29 +2578,33 @@ def _ocr_page_worker_img(src, page_index, dpi=300):
             tables = detect_page_tables(page, scale=pix.width / float(page.rect.width or 1),
                                         img=img)
             return [("text", t) for t in layout_order_lines(
-                lines, width=pix.width, tables=tables)]
-        gray = img[:, :, 0] if img.ndim == 3 else img
+                lines, width=pix.width, tables=tables)], False
+        vert = LAY.is_vertical_layout(lines)
         try:
             cboxes = detect_image_regions(img)
         except Exception:
             cboxes = []
-        els = LAY.build_page(lines, pix.width, pix.height,
-                            page_no=page_index + 1, gray=gray,
-                            img_boxes=cboxes)
         out = []
         fig_no = 0
-        for kind, val in els:
-            if kind == "img":
-                jpg = _crop_figure_jpeg(img, val)
-                if not jpg:
-                    continue
-                fig_no += 1
-                out.append(("img", ("p%d_f%d" % (page_index, fig_no), jpg, "jpg")))
-            elif kind == "table":
-                out.append(("table", list(val)))
-            else:
-                out.append((kind, val))
-        return out
+        for bl_lines, bl_img, bl_cb, bl_w, _x0 in _spread_blocks(
+                lines, img, cboxes, pix.width, pix.height):
+            bl_gray = bl_img[:, :, 0] if bl_img.ndim == 3 else bl_img
+            els = LAY.build_page(bl_lines, bl_w, pix.height,
+                                 page_no=page_index + 1, gray=bl_gray,
+                                 img_boxes=bl_cb, ad_filter=ad_filter,
+                                 vertical=vert)
+            for kind, val in els:
+                if kind == "img":
+                    jpg = _crop_figure_jpeg(bl_img, val)
+                    if not jpg:
+                        continue
+                    fig_no += 1
+                    out.append(("img", ("p%d_f%d" % (page_index, fig_no), jpg, "jpg")))
+                elif kind == "table":
+                    out.append(("table", list(val)))
+                else:
+                    out.append((kind, val))
+        return _dedup_page_marker(out), vert
     finally:
         doc.close()
 
@@ -2288,40 +2623,44 @@ def _page_elements_inproc(doc, i, dpi, ocr_engine):
         img = img[:, :, :3]
     lines = _ocr_result_to_lines(run_ocr(ocr_engine, img))
     if not lines:
-        return []
+        return [], False
     try:
         import moxiang_layout_pro as LAY
     except Exception:
         LAY = None
     if LAY is None:
-        return [("text", t) for t in layout_order_lines(lines, width=pix.width)]
-    gray = img[:, :, 0] if img.ndim == 3 else img
+        return [("text", t) for t in layout_order_lines(lines, width=pix.width)], False
+    vert = LAY.is_vertical_layout(lines)
     try:
         cboxes = detect_image_regions(img)
     except Exception:
         cboxes = []
-    els = LAY.build_page(lines, pix.width, pix.height, page_no=i + 1,
-                         gray=gray, img_boxes=cboxes)
     out, fig_no = [], 0
-    for kind, val in els:
-        if kind == "img":
-            jpg = _crop_figure_jpeg(img, val)
-            if not jpg:
-                continue
-            fig_no += 1
-            out.append(("img", ("p%d_f%d" % (i, fig_no), jpg, "jpg")))
-        elif kind == "table":
-            out.append(("table", list(val)))
-        else:
-            out.append((kind, val))
-    return out
+    for bl_lines, bl_img, bl_cb, bl_w, _x0 in _spread_blocks(
+            lines, img, cboxes, pix.width, pix.height):
+        bl_gray = bl_img[:, :, 0] if bl_img.ndim == 3 else bl_img
+        els = LAY.build_page(bl_lines, bl_w, pix.height, page_no=i + 1,
+                             gray=bl_gray, img_boxes=bl_cb, vertical=vert)
+        for kind, val in els:
+            if kind == "img":
+                jpg = _crop_figure_jpeg(bl_img, val)
+                if not jpg:
+                    continue
+                fig_no += 1
+                out.append(("img", ("p%d_f%d" % (i, fig_no), jpg, "jpg")))
+            elif kind == "table":
+                out.append(("table", list(val)))
+            else:
+                out.append((kind, val))
+    return _dedup_page_marker(out), vert
 
 
 def _layout_page_items(page, engine, dpi=200):
-    """单页 OCR + 版面排序，返回 (阅读顺序全文, [(text, x0,y0,x1,y1)])。
+    """单页 OCR + 版面排序，返回 (阅读顺序全文, [(text, x0,y0,x1,y1)], 是否竖排)。
 
     第二个元素供「原版式 PDF」写不可见文字层用：bbox 为图像坐标，
     与 layout_order_lines 的输出顺序严格一致，读屏按序朗读不串栏。
+    第三个元素是竖排标记：竖排页写文字层时不做「短标题归页尾」重排。
     """
     pix = page.get_pixmap(dpi=dpi)
     import numpy as np
@@ -2329,14 +2668,32 @@ def _layout_page_items(page, engine, dpi=200):
     if pix.n == 4:
         img = img[:, :, :3]
     lines = _ocr_result_to_lines(run_ocr(engine, img))
-    scale = pix.width / float(page.rect.width or 1)
-    tables = detect_page_tables(page, scale=scale, img=img)
-    ordered = layout_order_lines(lines, width=pix.width, tables=tables)
-    return "\n".join(ordered), _text_layer_items(lines, ordered)
+    vert = bool(lines) and _is_vertical_layout(lines)
+    blocks = _spread_blocks(lines, img, None, pix.width, pix.height)
+    if len(blocks) == 1:
+        scale = pix.width / float(page.rect.width or 1)
+        tables = detect_page_tables(page, scale=scale, img=img)
+        ordered = layout_order_lines(lines, width=pix.width, tables=tables)
+        return ("\n".join(ordered), _text_layer_items(lines, ordered), vert)
+    # 横排跨页：每半各排一次，bbox 加回半页偏移，文字层与画面位置仍然对得上
+    texts, items = [], []
+    for bl_lines, bl_img, _cb, bl_w, x0 in blocks:
+        ordered = layout_order_lines(bl_lines, width=bl_w)
+        texts.append("\n".join(ordered))
+        for it in _text_layer_items(bl_lines, ordered):
+            a1, a3 = it[1], it[3]
+            if x0 and a1 is not None and a3 is not None:
+                a1, a3 = a1 + x0, a3 + x0
+            items.append((it[0], a1, it[2], a3, it[4]))
+    return ("\n".join(t for t in texts if t), items, vert)
 
 
-def _ocr_page_layout_worker(src, page_index, dpi=200):
-    """原版式 PDF 用 worker：返回 (全文, 带 bbox 的阅读顺序文字)。"""
+def _ocr_page_layout_worker(src, page_index, dpi=200, ad_filter=True):
+    """原版式 PDF 用 worker：返回 (全文, 带 bbox 的阅读顺序文字)。
+
+    ad_filter 在此仅占位（保持与其他 worker 同一调用签名）：原版式路径的
+    广告/水印统一由 convert 主进程的 filter_repeated_watermarks 处理。
+    """
     global _OCR_WORKER
     if _OCR_WORKER is None:
         loaded = load_ocr_engine()
@@ -2774,7 +3131,10 @@ def _calibre_run(exe, args, timeout=600, retries=1, progress=None,
         p = subprocess.Popen(
             [exe] + list(args), stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            encoding="utf-8", errors="ignore", bufsize=1, startupinfo=si)
+            encoding="utf-8", errors="ignore", bufsize=1, startupinfo=si,
+            # ebook-convert 是控制台程序，只设 SW_HIDE 仍会闪出黑色窗口，
+            # 还要用户手动 Alt+F4。CREATE_NO_WINDOW 才真正禁止创建控制台窗口。
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
         lines = []
 
         def _read():
@@ -2915,6 +3275,10 @@ def word_to_html(src, dst_html, progress=None):
     """
     if progress:
         progress("调用 Word 转换文档格式（保留插图）...", 0.02)
+    # Word 的自动化接口只认绝对路径：传相对路径会报「很抱歉，找不到您的文件」，
+    # 明明文件就在那里（命令行/脚本调用最容易踩到）。
+    src = os.path.abspath(str(src))
+    dst_html = os.path.abspath(str(dst_html))
     app = None
     last_err = ""
     for attempt in range(2):
@@ -2927,6 +3291,13 @@ def word_to_html(src, dst_html, progress=None):
                 pass          # 残留实例可能拒绝设置该属性，忽略即可
             try:
                 app.DisplayAlerts = 0
+            except Exception:
+                pass
+            try:
+                # 扩展名与内容不符的文件（.wps 改名成 .doc、老式 WPS 存盘等）会被
+                # Word 的文件校验拦下，报「Office 检测到此文件存在一个问题」；
+                # 跳过校验才能打开。
+                app.FileValidation = 1
             except Exception:
                 pass
             doc = app.Documents.Open(str(src), ReadOnly=True,
@@ -3399,11 +3770,45 @@ CHAPTER_PATTERNS = [
 ]
 
 
+# 章节标题不会以句末/停顿标点结尾。「第一章讲的是这个道理。」这类正文句子
+# 若被当成标题，取消 80 条上限后一本书能造出几百个假章节，必须先挡掉。
+_HEAD_TAIL_BAD = "。，、；：,;:"
+
+# 分章规则只能有一份：阅读器目录、单本导出、批量转 EPUB 必须是同一套，
+# 否则「另一处能切出来、这里切不出来」——目录里就只剩一条「正文」。
+# moxiang_toc.TXT_RULE 是唯一定义处，这里只缓存编译结果，避免逐行重复编译。
+_TOC_RULE = {"tried": False, "mod": None, "pat": None}
+
+
+def _toc_rule_match(line):
+    """这一行是否命中公共分章规则（moxiang_toc.TXT_RULE）。"""
+    if not _TOC_RULE["tried"]:
+        _TOC_RULE["tried"] = True
+        try:
+            import moxiang_toc as _toc
+            _TOC_RULE["mod"] = _toc
+            _TOC_RULE["pat"] = _toc.compile_rule()[0]
+        except Exception:
+            _TOC_RULE["mod"] = None
+            _TOC_RULE["pat"] = None
+    mod, pat = _TOC_RULE["mod"], _TOC_RULE["pat"]
+    if mod is None or pat is None:
+        return False
+    try:
+        return mod._rule_hits(mod.normalize_line(line), pat)
+    except Exception:
+        return False
+
+
 def _is_chapter_line(line):
-    """判断一行是否为章节标题"""
-    s = line.strip()
+    """判断一行是否为章节标题（宽档：公共规则 + 数字/中文序号）"""
+    s = (line or "").strip()
     if not s or len(s) > 45:
         return False
+    if s[-1] in _HEAD_TAIL_BAD:
+        return False
+    if _toc_rule_match(s):
+        return True
     for pat in CHAPTER_PATTERNS:
         if pat.match(s):
             return True
@@ -3423,10 +3828,18 @@ def _is_strong_chapter_line(line):
 
     PDF 目录书签用这一档：普通「1.」列表项也算章节的话，一本散文集
     会生成上百条大纲，iPhone 图书里翻目录反而更难用。
+
+    判据 = 公共分章规则（moxiang_toc.TXT_RULE，含「第十二话」「Chapter 三」
+    「Episode 5」「上卷/中卷」）+ 本模块历史上认的硬标题（自序/结语/引言 等）。
+    取并集，只增不减：旧版能切出来的章节，新版绝不能丢。
     """
     s = (line or "").strip()
     if not s or len(s) > 45:
         return False
+    if s[-1] in _HEAD_TAIL_BAD:
+        return False
+    if _toc_rule_match(s):
+        return True
     return any(pat.match(s) for pat in STRONG_CHAPTER_PATTERNS)
 
 
@@ -3742,7 +4155,8 @@ def pdf_cover_candidate(doc, max_chars=200):
         return None
 
 
-MAX_CHAPTERS = 80
+MAX_CHAPTERS = 80            # 宽规则（1. / 一、）的噪声上限
+MAX_STRONG_CHAPTERS = 2000   # 硬编号标题的上限（防病态文件，正常书到不了）
 
 
 def pick_chapter_marks(lines, min_chapters=3, max_chapters=MAX_CHAPTERS):
@@ -3751,10 +4165,14 @@ def pick_chapter_marks(lines, min_chapters=3, max_chapters=MAX_CHAPTERS):
     优先「第X章 / 第X回 / 卷X / Chapter N」这类硬标题；一本书没有硬标题时
     才退到「一、」「1.」这种宽规则。宽规则命中过多（一本散文集的编号列表
     能命中一百多条）视为列表噪声，宁可不分章，也不给用户一堆假章节。
+
+    80 条上限只约束宽规则。硬编号标题是明确的章号，一本 300 章的长篇小说
+    不该因为「超过 80 章」就整本不分章、目录只剩一条「正文」——那是实测
+    发现的老问题（18300 行、300 章的书原来输出 1 章）。
     """
     items = [str(x) for x in lines]
     strong = [i for i, t in enumerate(items) if _is_strong_chapter_line(t)]
-    if min_chapters <= len(strong) <= max_chapters:
+    if min_chapters <= len(strong) <= MAX_STRONG_CHAPTERS:
         return strong, True
     loose = [i for i, t in enumerate(items) if _is_chapter_line(t)]
     if min_chapters <= len(loose) <= max_chapters:
@@ -3806,7 +4224,12 @@ def strip_running_heads(page_elements, pages):
             continue
         for (j, v), box in ((txt[0], heads), (txt[-1], tails)):
             s = str(v).strip()
-            if 2 <= len(s) <= 60:
+            # 正文白名单：日期/期号/版本号、章节标题、完整句、长句即使每页
+            # 重复也是正文信息，不是版式噪声。2.0.37 误伤对照实测「2024 年4 月」
+            # 曾被这一层当成重复页眉整行删掉（本函数只有 ad_filter=True 才跑，
+            # 所以表现为「开广告过滤才丢日期、开 ABBYY 不丢」）。引流广告句
+            # 命中 _WM_SOLICIT_RE 时 _wm_protected 返回 False，仍照常滤除。
+            if 2 <= len(s) <= 60 and not _wm_protected(s):
                 box.setdefault(key(s), []).append((i, j))
     drop = set()
     for box in (heads, tails):
@@ -4064,8 +4487,10 @@ def _page_mode_toc(chapters, items, heads):
 
     文件仍是一页一个 XHTML（翻页稳定、单文件小），只有目录这一层还原成
     「第几章」。531 页的书原来目录 530 条、读屏要念半小时，现在十条左右。
-    识别不到 3 个硬章节标题（《朱小南妇科经验选》这类无章节书）就保持逐页，
-    免得造出一个只有一个条目的目录。
+
+    **页码永远不进目录**：识别不到 3 个硬章节标题时（《朱小南妇科经验选》
+    这类无章节书），目录只留一条「正文」，不再退化成逐页的「原刊第 N 页」
+    ——读者要翻十几次目录才能越过封面和前言，而页码本身不带任何信息。
 
     返回 book.toc 的列表；每条都挂在真实 EpubHtml 上（锚点 id 唯一），
     不另外造 Link——否则 NCX 里多条 navPoint 会撞成同一个 id。
@@ -4077,8 +4502,6 @@ def _page_mode_toc(chapters, items, heads):
             groups.append(cur)
         elif cur is None:
             front.append(item)
-    if len(groups) < 3:
-        return list(items)
 
     def retitle(item, title):
         item.title = title
@@ -4089,6 +4512,25 @@ def _page_mode_toc(chapters, items, heads):
         except Exception:
             pass
         return item
+
+    if len(groups) < 3:
+        # 识别到的真章节不足：只列已有的章节（有就列，没有就一条「正文」），
+        # 未识别到的页仍然在书里，顺着翻就能读到，只是不占目录条目。
+        if groups:
+            toc = []
+            if front:
+                toc.append(retitle(front[0], "正文前"))
+            for title, first in groups:
+                toc.append((retitle(first, title), []))
+            return toc
+        if not items:
+            return []
+        # 页级文件自身的标题也一并改掉：Calibre 再转 MOBI/AZW3 时不会
+        # 拿「原刊第 N 页」当章节名去生成新目录。
+        first_page = retitle(items[0], "正文")
+        for it in items[1:]:
+            retitle(it, "正文")
+        return [first_page]
 
     toc = []
     if front:
@@ -4565,11 +5007,17 @@ p.mx-page { text-align: center; font-size: 0.8em; color: #999; text-indent: 0;
 
     items = []
     for n, (ctitle, parts) in enumerate(chapters, 1):
-        c = epub.EpubHtml(title=ctitle or ("第 %d 节" % n),
+        # 一页一章时不要把「原刊第 N 页」写进 XHTML 的标题：目录已聚合成章节名，
+        # 但部分阅读器与再转换工具（Calibre 转 MOBI/AZW3）会拿文件标题当章节名，
+        # 页码就又冒出来了。正文一个字不动，只把标题换成中性名。
+        shown = str(ctitle or "正文")
+        if page_mode and shown.startswith("原刊第"):
+            shown = "正文"
+        c = epub.EpubHtml(title=shown or ("第 %d 节" % n),
                           file_name="chap%04d.xhtml" % n, lang="zh-CN")
         c.content = ("<html><head><title>%s</title>"
                      "<link rel='stylesheet' href='style/main.css'/></head>"
-                     "<body>%s</body></html>" % (htmlmod.escape(ctitle or "正文"), "".join(parts)))
+                     "<body>%s</body></html>" % (htmlmod.escape(shown or "正文"), "".join(parts)))
         book.add_item(c)
         items.append(c)
 
@@ -4835,7 +5283,8 @@ def _text_layer_items(lines, ordered):
     return items
 
 
-def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
+def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None,
+                     vertical_pages=None):
     """原版式 PDF：在原 PDF 页上补写「不可见但可选中、可朗读」的文字层。
 
     页面画面原封不动（矢量文字、分栏、表格线、插图、广告、页码全部留在原位），
@@ -4848,6 +5297,8 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
     「保留原排版」保真副本三条入口共用本函数，效果完全一致。
     page_items: {页码: [(text, ...), ...]} —— 元素顺序即阅读顺序；bbox 可带可不带，
     一律忽略（隐藏文字不可见，落点不影响画面）。不重新渲染页面，体积几乎不增加。
+    vertical_pages: 竖排页页码集合。这些页**不做**「栏间短标题归页尾」重排——
+    竖排每段本来就短，挪动会把整段甩到页尾、顺序全乱。横排页照旧。
     """
     try:
         import fitz
@@ -4879,8 +5330,10 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
                         lines.append(seg.strip())
             if not lines:
                 continue
-            # 栏间短标题／广告短句归页尾，读屏念到的是连贯句子
-            lines = _reading_order_for_speech(lines)
+            # 栏间短标题／广告短句归页尾，读屏念到的是连贯句子。
+            # 竖排页跳过：竖排每段都短，挪动会把整段甩到页尾、顺序全乱。
+            if not (vertical_pages and i in vertical_pages):
+                lines = _reading_order_for_speech(lines)
             top = 16.0
             bottom = max(top + 1.0, ph - 16.0)
             step = (bottom - top) / float(len(lines))
@@ -4974,6 +5427,7 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
     import numpy as np
     import fitz
     page_items = {}
+    vpages = set()
     try:
         doc = fitz.open(src)
     except Exception as e:
@@ -4989,6 +5443,8 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
                 lines = _ocr_result_to_lines(run_ocr(engine, img))
                 if not lines:
                     continue
+                if _is_vertical_layout(lines):
+                    vpages.add(i)
                 scale = pix.width / float(doc[i].rect.width or 1)
                 tables = detect_page_tables(doc[i], scale=scale, img=img)
                 boxes = detect_image_regions(img)
@@ -5014,7 +5470,8 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
             return str(out_path), None, 0
         except Exception as e:
             return None, "复制原 PDF 失败：%s" % e, 0
-    ret, err = write_pdf_layout(src, out_path, page_items, dpi=dpi, progress=progress)
+    ret, err = write_pdf_layout(src, out_path, page_items, dpi=dpi,
+                                progress=progress, vertical_pages=vpages)
     return ret, err, len(page_items)
 
 
@@ -5025,6 +5482,9 @@ def _reading_order_for_speech(lines):
     （<=12 字、无句末标点）夹在两句较长的正文行之间、且前一行不是句末、
     后一行不是句首标点时才移动；连排的栏目标题不会被误伤。这样双栏版面
     里被版面分析误插进句子中间的短标题不会把一句话念成两截。
+
+    竖排页不调用本函数（由 write_pdf_layout 的 vertical_pages 排除）：
+    竖排每段本来就短，短行是正文而不是栏间标题，挪动会把整段甩到页尾。
     """
     END = "。！？；：…．!?;:」』》）】\"'\u201d\u2019"
     LEAD_BAN = "，。！？；：、…）」』】>》\"'\u201c\u2018"
@@ -5046,7 +5506,7 @@ def _reading_order_for_speech(lines):
 
 def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
                            scanned_pages=None, page_texts=None,
-                           main_output=None, main_fmt=None):
+                           main_output=None, main_fmt=None, vertical_pages=None):
     """「保留原排版」：另存一份原页画面原封不动的保真副本。
 
     与主转换流程完全隔离——不重排、不过滤广告、不合并段落、不重建目录、
@@ -5089,7 +5549,8 @@ def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
                 # 的动作统一由 write_pdf_layout 完成，三条原排版入口效果一致。
                 items[int(i)] = [(s,) for s in lines]
         if items:
-            ret, err = write_pdf_layout(src, out, items, dpi=dpi, progress=progress)
+            ret, err = write_pdf_layout(src, out, items, dpi=dpi, progress=progress,
+                                        vertical_pages=vertical_pages)
             if ret:
                 return str(out), (
                     "保留原排版：已另存 %s（原页画面未改动，%d 个扫描页补可朗读"
@@ -5197,6 +5658,14 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
         if len(chapters) > 1:
             return write_epub_chapters(chapters, out_path, title or out_path.stem)
         return write_epub(text, out_path, title or out_path.stem)
+    if fmt == "docx_tpl":
+        # Word 样式模板：按公开 OOXML 样式机制本地写出，不走 Calibre，
+        # 标题套内置 Heading 样式、带 TOC 域与页眉页码，可继续编辑。
+        import moxiang_docx_tpl as dtpl
+        return dtpl.write_docx_template(
+            text, out_path, title=title or out_path.stem,
+            elements=elements, chapters=split_chapters(text),
+            progress=progress)
     if has_img:
         return _via_calibre(lambda p: write_epub_elements(
             elements, {}, p, title or out_path.stem))
@@ -5209,7 +5678,7 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
 def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None,
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
             out_name=None, repair_epub=False, lex_fix=True, deep_fix=False,
-            keep_layout=False):
+            keep_layout=False, ad_filter=False, abbyy=False):
     """转换单个文件，返回 ConvertResult。
     threads: 引擎内推理线程数（主要提速手段）；workers: 进程数（仅内存富余时有用）。
     pause_ctrl: PauseController 实例，用于暂停/继续/停止当前转换。
@@ -5220,6 +5689,18 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                  不重排、不过滤广告、不合并段落、不重建目录、不做词库/语义纠错，
                  原页画面原封不动（PDF）或原文件字节级复制（EPUB），扫描页只补
                  一层不可见但可朗读的隐藏文字。默认关闭，不增加转换耗时。
+    ad_filter: 广告与水印过滤开关。默认 False（关闭时一行不删，原文照留），
+               开启后统一执行：跨页重复的引流广告/推广水印/页眉页脚、单页
+               引流小字、文字层重复水印行、逐页重复的装饰图。用户担心误删
+               正文时可随时关闭，拿回未过滤的原文。规则自带正文白名单
+               （长句、完整句、章节标题一律不删）。
+    abbyy: ABBYY ADRT 风格文档结构分析开关，独立、默认 False。开启后按
+           ABBYY 公开文档描述的「整本文档级」判定思想补滤：随页递增的
+           页码（Page 1/Page 2…）、位置带内跨页重复的页眉页脚、首末页
+           例外、目录点线保护、纯符号装饰分隔线。与 ad_filter 互不依赖、
+           可叠加；关闭时完全不参与。删除一律按页精确执行，且经正文
+           白名单复核。注：ABBYY FineReader 是闭源商业引擎，本开关是
+           规则思想复刻，不含其代码或模型。
     """
     start = time.time()
     TEXT_FIX["lex"] = bool(lex_fix)
@@ -5276,12 +5757,38 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     raw = ""
     page_elements = {}   # EPUB / 图文重排 PDF 的图文元素
     layout_pages = {}    # 原版式 PDF：每页的阅读顺序文字与 bbox
+    vertical_pages = set()   # 竖排页页码：只供 PDF 文字层跳过朗读重排，不影响正文
     html_data = None     # HTML 结构化数据（保留图片与标题层级）
     ocr_idx = []         # 扫描页页号（「保留原排版」副本据此补隐藏文字层）
     parts = []           # 逐页原始识别文本（未重排、未纠错、未过滤）
 
     orig_ext = Path(src).suffix.lower()
     ext = orig_ext
+    orig_src = src          # .wps 会被换成中转文件，对外仍报原始路径与文件名
+    wps_stem = None
+    wps_temp = None
+    wps_dir = None
+
+    # WPS 文字文档：判内核后换成可读文档，其余流程（分章、竖排、跨页切版、
+    # 广告过滤、Word 模板…）与 .doc/.docx 完全共用，两个软件行为一致。
+    if orig_ext in WPS_INPUT_EXTS:
+        try:
+            import moxiang_wps as WPS
+        except Exception as e:
+            return ConvertResult(src, "", 0, "unsupported", 0, 0, 0, 0,
+                                 time.time()-start, ["WPS 模块不可用：%s" % e])
+        import tempfile as _tf
+        wps_dir = _tf.mkdtemp(prefix="moxiang_wps_")   # 放系统临时目录，不弄脏输出目录
+        wps_path, wps_note, wps_err = WPS.to_docx(src, wps_dir, progress)
+        if not wps_path:
+            return ConvertResult(src, "", 0, "unsupported", 0, 0, 0, 0,
+                                 time.time()-start, [wps_err or "这个 .wps 读不出来"])
+        wps_stem = Path(src).stem
+        wps_temp = wps_path
+        warnings.append("源文件是 WPS 文档：%s" % wps_note)
+        src = wps_path
+        ext = Path(wps_path).suffix.lower()
+        orig_ext = ext
 
     # Kindle/CHM/Word/RTF/MHT 等格式：先用 Calibre 转成保留插图的 EPUB，再走 EPUB 路径
     if ext in CALIBRE_INPUT_EXTS:
@@ -5386,17 +5893,20 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         # 需要保留插图的不只是 EPUB/PDF：MOBI/AZW3/DOCX 等先落成 EPUB 再转，
         # 同样必须在这一步把插图带出来，否则转出来就是一本无图的书。
         want_img_pages = (keep_images
-                          and (fmt in ("epub", "pdf") or fmt in CALIBRE_OUTPUT_KEYS))
+                          and (fmt in ("epub", "pdf", "docx_tpl")
+                               or fmt in CALIBRE_OUTPUT_KEYS))
         skip_img_xrefs = set()
         if want_img_pages and progress:
             progress("保留原位置插图：正在提取文字层页面图片", 0.01)
         if want_img_pages:
-            skip_img_xrefs = pdf_repeated_xrefs(doc)
+            # 逐页重复的装饰图（页眉标志/水印/底纹）也归广告开关管：
+            # 关闭时一张不删，原文图片全部带出。
+            skip_img_xrefs = pdf_repeated_xrefs(doc) if ad_filter else set()
         # 跨页重复的水印/页眉页脚：全书统计一次，逐页剔除。
         # 不做这一步，读屏会把每页同一句水印、刊名、页码念一遍（听感上是
         # 「一直在原地重复」），300 页的书里就多念几千次。
         wm_marks = None
-        if len(text_idx) >= 4:
+        if ad_filter and len(text_idx) >= 4:
             try:
                 wm_marks = pdf_repeated_text_marks(doc)
             except Exception:
@@ -5451,7 +5961,20 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 progress(f"并行OCR：{n} 个进程处理 {total} 页", 0.02)
 
             def store_page(i, r):
-                """统一落库：三种 OCR worker 的返回值分别存入对应结构。"""
+                """统一落库：三种 OCR worker 的返回值分别存入对应结构。
+
+                worker 统一在返回值尾部附带竖排标记（bool）：竖排页单独记账，
+                供 PDF 文字层跳过「短标题归页尾」重排；横排页标记为 False，
+                走原有逻辑，一行不变。
+                """
+                vflag = False
+                if isinstance(r, tuple):
+                    if len(r) == 2 and isinstance(r[1], bool):
+                        r, vflag = r[0], r[1]
+                    elif len(r) == 3 and isinstance(r[2], bool):
+                        r, vflag = (r[0], r[1]), r[2]
+                if vflag:
+                    vertical_pages.add(i)
                 if want_layout:
                     text_i, items = r
                     parts[i] = text_i
@@ -5497,7 +6020,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                             odpi = dpi
                             if worker is _ocr_page_worker_img and dpi < 300:
                                 odpi = 300
-                            futs[ex.submit(worker, src, pi, odpi)] = pi
+                            futs[ex.submit(worker, src, pi, odpi, ad_filter)] = pi
                             submitted += 1
                         for fut in list(futs):
                             if not fut.done():
@@ -5549,11 +6072,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                              time.time()-start, ["任务已停止"])
                     if want_layout:
-                        text_i, items = _layout_page_items(doc[i], ocr_engine, dpi)
+                        text_i, items, _v = _layout_page_items(doc[i], ocr_engine, dpi)
                         parts[i] = text_i
                         layout_pages[i] = items
+                        if _v:
+                            vertical_pages.add(i)
                     elif want_imgs:
-                        pe = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        if _v:
+                            vertical_pages.add(i)
                         page_elements[i] = pe
                         parts[i] = "\n".join(
                             str(v) if kk in ("p", "h", "text") else "\n".join(map(str, v))
@@ -5576,13 +6103,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                              time.time()-start, ["任务已停止"])
                     if want_imgs:
-                        pe = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        if _v:
+                            vertical_pages.add(i)
                         page_elements[i] = pe
                         parts[i] = "\n".join(
                             str(v) if kk in ("p", "h", "text") else "\n".join(map(str, v))
                             for kk, v in pe if kk in ("p", "h", "text", "table"))
                     elif want_layout:
-                        text_i, items = _layout_page_items(doc[i], ocr_engine, dpi)
+                        text_i, items, _v = _layout_page_items(doc[i], ocr_engine, dpi)
                         parts[i] = text_i
                         layout_pages[i] = items
                     else:
@@ -5605,33 +6134,60 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 cover_img = None
         doc.close()
 
-        # 跨页重复水印/广告/报头过滤：文字层与 OCR 两条路径统一处理
-        parts, wm_norms, wm_samples, wm_count = filter_repeated_watermarks(parts)
-        if wm_count:
-            examples = "；".join(wm_samples[:3])
-            warnings.append(f"已过滤 {wm_count} 处跨页重复水印/广告文字：{examples}")
-            if progress:
-                progress(f"已过滤 {wm_count} 处重复水印/广告文字", 0.96)
-            # EPUB 保留插图路径：按归一化签名剔除（微信号每页不同也能命中），图片照常保留
+        # 跨页重复水印/广告/报头过滤：文字层与 OCR 两条路径统一处理。
+        # 受「广告与水印过滤」开关控制：关闭时一行不删，原文照留。
+        if ad_filter or abbyy:
+            parts, wm_norms, wm_samples, wm_count = filter_repeated_watermarks(
+                parts, abbyy=bool(abbyy), ad_enabled=bool(ad_filter))
+        else:
+            wm_norms, wm_samples, wm_count = set(), [], 0
+            LAST_ABBYY_STATS.clear()
+            LAST_ABBYY_DROP.clear()
+            LAST_ABBYY_PROTECT.clear()
+        if LAST_ABBYY_STATS.get("删除行总数"):
+            a = LAST_ABBYY_STATS
+            warnings.append(
+                "ABBYY 文档结构分析：页码 %d、页眉页脚 %d、装饰线 %d、目录点线保护 %d"
+                % (a.get("递增页码命中", 0), a.get("页眉页脚命中", 0),
+                   a.get("装饰分隔线命中", 0), a.get("目录点线保护", 0)))
+        # ABBYY 按页精确删除的结构行，在图文/原版式路径也要一致剔除。
+        # 页码每页不同，只按「页号 + 原文」精确匹配，绝不做全书泛化，
+        # 否则正文编号（如「1」「2012」）会被误删。
+        def _abbyy_line_keep(i, ln):
+            s = str(ln).strip()
+            if s in LAST_ABBYY_PROTECT.get(i, ()):
+                return s                      # 目录点线：明确保护
+            if s in LAST_ABBYY_DROP.get(i, ()) and not _wm_protected(s):
+                return ""                     # 按页精确删除
+            return strip_watermark_line(s, wm_norms)
+
+        has_abbyy = bool(LAST_ABBYY_DROP)
+        if wm_count or has_abbyy:
+            if wm_count:
+                examples = "；".join(wm_samples[:3])
+                warnings.append(f"已过滤 {wm_count} 处跨页重复水印/广告/版式文字：{examples}")
+                if progress:
+                    progress(f"已过滤 {wm_count} 处重复水印/广告文字", 0.96)
+            # EPUB 保留插图路径：整行水印删除、粘在段尾的水印只剥尾巴；
+            # 微信号每页不同也能命中（签名已泛化数字），图片照常保留。
             if page_elements:
                 for i in list(page_elements):
                     kept_els = []
                     for kind, val in page_elements[i]:
                         if kind in ("text", "p", "h"):
-                            lines = [ln for ln in str(val).splitlines()
-                                     if ln.strip() and _wm_normalize(ln) not in wm_norms]
+                            lines = [c for c in (_abbyy_line_keep(i, ln)
+                                     for ln in str(val).splitlines()) if c]
                             if lines:
                                 kept_els.append((kind, "\n".join(lines)))
                         else:
                             kept_els.append((kind, val))
                     page_elements[i] = kept_els
-            # 原版式 PDF 的文字层同样剔除水印，避免读屏把广告念出来
+            # 原版式 PDF 的隐藏文字层同样剔除整行水印，避免读屏把广告念出来
             if layout_pages:
                 for i in list(layout_pages):
                     layout_pages[i] = [
                         it for it in layout_pages[i]
-                        if not (it[0].strip() and _wm_normalize(str(it[0]).split("\n")[0])
-                                in wm_norms and len(str(it[0])) <= 40)
+                        if _abbyy_line_keep(i, str(it[0]).split("\n")[0])
                     ]
 
         raw = "\n".join(parts)
@@ -5678,15 +6234,32 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     raw = raw or ""
     text, fixed, suspicious = repair_text(raw)
     text = merge_cut_text(text)
+    # 正文一个字都没有时不能静默产出空文件再报「成功」：多半是扫描件
+    # 没启用 OCR，或源文件本身是纯图页。给一条读屏能念到的明确提示，
+    # 让用户核对，而不是拿到一个 0 字节文件还以为转换正常。
+    # 例外：「PDF 原版式·可朗读」走的是画面保真 + 隐藏文字层，正文文本
+    # 本来就不经过这里，不算异常。
+    if not text.strip() and fmt != "pdf_layout":
+        warnings.append(
+            "未提取到任何文字：本次输出可能是空文件。若源文件是扫描版 PDF，"
+            "请确认 OCR 已启用；若是纯图片页，属正常。建议打开输出核对。")
     # EPUB→EPUB 清洗重建时正文由 epub_repair 重新解析，主流程这条 text 用不上，
     # 报「疑似缺字」只会误导用户（正文其实好好的）
+    # 计数里混了两类：「方框缺字」是扫描件真的缺字，「异常空格」多半只是
+    # EPUB/HTML 原始排版的空格。早先一律报成「N 处疑似缺字，已用□标记」，
+    # 结果纯文本源明明一个字没缺（EPUB→Word 实测报 1191 处，正文里 0 个□），
+    # 用户会以为输出坏了。现在分开报，纯文本源且没有□时不再提示。
     if suspicious and not (repair_epub and str(fmt).lower() == "epub" and ext == ".epub"):
-        warnings.append(f"发现 {suspicious} 处疑似缺字，已用□标记供核对")
+        n_box = text.count("□")
+        if n_box:
+            warnings.append("发现 %d 处方框缺字（□），已在正文标注，请打开输出核对" % n_box)
+        elif mode != "text-layer":
+            warnings.append("发现 %d 处异常空格（OCR 断字），正文未改动，建议打开输出抽查" % suspicious)
 
     # 非 PDF 源要输出 PDF（图文重排 / 原版式）时，必须先把原书的图文元素
     # 按阅读顺序读出来；只拿文字会让 EPUB / HTML / Word / Kindle 源的插图全丢。
     doc_elements = []
-    if fmt in ("pdf", "pdf_layout") and ext != ".pdf":
+    if fmt in ("pdf", "pdf_layout", "docx_tpl") and ext != ".pdf":
         if html_data:
             doc_elements = html_elements(html_data)
         elif ext == ".epub":
@@ -5696,7 +6269,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if n_img:
             warnings.append("已按原书位置保留 %d 张插图" % n_img)
 
-    stem = Path(src).stem
+    stem = wps_stem or Path(src).stem   # .wps 用原文件名，别用中转文件名
     safe = re.sub(r'[\\/:*?"<>|]', "_", out_name or stem)
     # MOBI/AZW3/DOCX 等先走已验证的 EPUB 路径，最后一步交给内置 Calibre
     base_fmt = "epub" if fmt in CALIBRE_OUTPUT_KEYS else fmt
@@ -5709,7 +6282,6 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                          if fmt in CALIBRE_OUTPUT_KEYS else f"{safe}.epub")
         if calibre_epub:
             # Kindle 格式：Calibre 转出的 EPUB 已完美保留插图与原位置，直接使用
-            import shutil
             shutil.copyfile(calibre_epub, out)
             ret, err = str(out), None
             try:
@@ -5724,7 +6296,6 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             ret, rwarns = epub_repair(src, str(out))
             warnings.extend(rwarns or [])
         elif epub_passthrough:
-            import shutil
             try:
                 shutil.copyfile(src, str(out))
                 ret, err = str(out), None
@@ -5733,7 +6304,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 ret, err = None, "复制原 EPUB 失败：%s" % e
         elif page_elements:
             # 保留原位置插图：按页顺序汇总图文元素
-            page_elements = strip_running_heads(page_elements, pages)
+            if ad_filter:
+                page_elements = strip_running_heads(page_elements, pages)
             all_els = []
             for i in range(pages):
                 all_els.extend(page_elements.get(i, []))
@@ -5789,7 +6361,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         all_els = []
         if page_elements:
             # 图文重排：文字按阅读顺序重排，图片回到原文位置
-            page_elements = strip_running_heads(page_elements, pages)
+            if ad_filter:
+                page_elements = strip_running_heads(page_elements, pages)
             for i in range(pages):
                 all_els.extend(page_elements.get(i, []))
             all_els = repair_page_seams(all_els)
@@ -5821,10 +6394,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if layout_pages:
             # 原版式：保留原页画面，补写不可见可朗读文字层
             ret, err = write_pdf_layout(src, out, layout_pages, dpi=dpi,
-                                        progress=progress)
+                                        progress=progress,
+                                        vertical_pages=vertical_pages)
         elif orig_ext == ".pdf":
             # 没有需要补写的页：全书都有现成文字层，原件本就是「原版式 + 可读文本」
-            import shutil
             try:
                 shutil.copyfile(src, str(out))
                 ret, err = str(out), None
@@ -5842,6 +6415,38 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             ret, err = write_pdf_elements(elements, {}, out, title or stem, progress)
             warnings.append("源文件不是 PDF，无原版式可保留，已输出图文重排 PDF"
                             + ("（插图保留在原位置）" if doc_elements else ""))
+    elif base_fmt == "docx_tpl":
+        # Word 样式模板（OOXML）：不走 Calibre，按公开样式机制本地写出。
+        # 与「PDF 原版式·可朗读」分工：那个保画面，这个给可继续编辑的 Word 排版。
+        out = out_dir / f"{safe}（样式模板）.docx"
+        els = None
+        if page_elements:
+            if ad_filter:
+                page_elements = strip_running_heads(page_elements, pages)
+            all_els = []
+            for i in range(pages):
+                all_els.extend(page_elements.get(i, []))
+            all_els = repair_page_seams(all_els)
+            els = []
+            for k, v in all_els:
+                if k in ("text", "p", "h"):
+                    t, f, s = repair_text(v)
+                    fixed += f
+                    suspicious += s
+                    for seg in t.split("\n\n"):
+                        seg = seg.strip()
+                        if seg:
+                            els.append((k, seg))
+                else:
+                    els.append((k, v))
+        elif doc_elements:
+            els = list(doc_elements)
+        import moxiang_docx_tpl as dtpl
+        ret, err = dtpl.write_docx_template(
+            text, out, title=title or stem, elements=els,
+            chapters=split_chapters(text), progress=progress)
+        if ret:
+            warnings.append("已生成带标题样式、自动目录域与页眉页码的可编辑 Word 文档")
     else:
         return ConvertResult(src, "", pages, mode, len(text), 0, fixed, suspicious,
                              time.time()-start, [f"不支持输出格式: {fmt}"])
@@ -5880,14 +6485,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 src, out_dir, safe, orig_ext, dpi=dpi,
                 progress=_keep_progress,
                 scanned_pages=ocr_idx, page_texts=parts,
-                main_output=ret, main_fmt=fmt)
+                main_output=ret, main_fmt=fmt, vertical_pages=vertical_pages)
             if kl_note:
                 warnings.append(kl_note)
         except Exception as e:
             warnings.append("保留原排版副本未生成：%s" % e)
 
+    if wps_dir:
+        shutil.rmtree(wps_dir, ignore_errors=True)   # WPS 中转文件用完即删
     return ConvertResult(
-        source=src, output=str(ret) if ret else "", pages=pages, mode=mode,
+        source=orig_src, output=str(ret) if ret else "", pages=pages, mode=mode,
         chars=len(text), paragraphs=len([p for p in text.split("\n\n") if p.strip()]),
         repaired=fixed, suspicious=suspicious, elapsed=round(time.time()-start, 2),
         warnings=warnings, layout_copy=layout_copy,

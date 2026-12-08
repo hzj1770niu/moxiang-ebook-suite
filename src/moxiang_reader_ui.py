@@ -375,6 +375,7 @@ class SettingsDialog(ModalDialog):
     CID_STREAM = 1201
     CID_REPAIR = 1202
     CID_OCR_LIMIT = 1203
+    CID_SKIP_BLANK = 1204
     CID_LIB_OPEN = 1301
     CID_LIB_CLEAR = 1302
     CID_LIB_INFO = 1303
@@ -444,33 +445,42 @@ class SettingsDialog(ModalDialog):
                       X, 56, W, 24, self.CID_STREAM, win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_STREAM], BM_SETCHECK,
                              1 if self.s.get("stream_preview") else 0, 0)
+        # 光标跳过空白行：学习类文档常在段落之间留很多空行，读屏逐行朗读
+        # 会一直念「空白」。开启后上下方向键直接跳到最近的有文字行。
+        # 只改光标导航，不改文档文字、导出内容、目录/书签偏移与视觉排版。
+        self.page_ctl(1, "Button",
+                      "光标跳过空白行（上下方向键不停在空行上，读屏不念空白）",
+                      X, 92, W, 24, self.CID_SKIP_BLANK,
+                      win32con.BS_AUTOCHECKBOX)
+        self.page_ctl(1, "Static", "", X, 116, W, 22, _auto_id(), tabstop=False)
+        win32gui.SendMessage(self.hwnds[self.CID_SKIP_BLANK], BM_SETCHECK,
+                             1 if self.s.get("skip_blank_lines", True) else 0, 0)
         notes = [
             "正文使用 Windows 原生 RichEdit 控件，完全依赖系统 MSAA / UIA 无障碍，",
             "兼容 NVDA、争渡、讲述人、JAWS 等任何读屏软件；内置朗读见「朗读」菜单。",
-            "",
-            "光标可自由移动：方向键、Home / End、PageUp / PageDown、",
+            "光标可自由移动：方向键、Home / End、PageUp / PageDown；",
             "Ctrl+Home 到开头、Ctrl+End 到结尾、Ctrl+A 全选、Ctrl+C 复制。",
             "图片以 RTF 内联方式保留在原文位置，图文顺序与排版不变。",
-            "Tab 在工具栏与正文间轮转；Alt 或 F10 进入菜单栏；Esc 退出菜单。",
+            "Tab 轮转控件；Alt 或 F10 进入菜单；Esc 隐藏窗口到通知区域。",
         ]
         for i, line in enumerate(notes):
-            self.page_ctl(1, "Static", line, X, 96 + i * 27, W, 22,
+            self.page_ctl(1, "Static", line, X, 140 + i * 24, W, 22,
                           _auto_id(), tabstop=False)
         # 老式 PDF 乱码文字层修复（必须走 page_ctl 登记进「阅读」页，
         # 否则切换选项卡时不会隐藏，会残影压在其它页的控件上）
         self.page_ctl(1, "Button",
                       "自动修复老式 PDF 的乱码文字层（用 OCR 从页面图像重新识别）",
-                      X, 286, W, 24, self.CID_REPAIR, win32con.BS_AUTOCHECKBOX)
+                      X, 288, W, 24, self.CID_REPAIR, win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_REPAIR], BM_SETCHECK,
                              1 if self.s.get("repair_garbled", True) else 0, 0)
         self.page_ctl(1, "Static", "整本识别页数上限（0 = 不限）：",
-                      X, 316, 190, 22, _auto_id(), tabstop=False)
+                      X, 318, 190, 22, _auto_id(), tabstop=False)
         self.page_ctl(1, "Edit", str(self.s.get("ocr_page_limit", 0)),
-                      X + 196, 312, 60, 26, self.CID_OCR_LIMIT,
+                      X + 196, 314, 60, 26, self.CID_OCR_LIMIT,
                       win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
                       win32con.WS_EX_CLIENTEDGE)
         self.page_ctl(1, "Static", "老期刊合订本上千页时，可设为 100 先看前几期。",
-                      X + 264, 316, 300, 22, _auto_id(), tabstop=False)
+                      X + 264, 318, 300, 22, _auto_id(), tabstop=False)
 
         # --- 书库 ---
         self.page_ctl(2, "Static", "书库数据文件夹：", X, 56, W, 22,
@@ -617,6 +627,7 @@ class SettingsDialog(ModalDialog):
             "restore_position": self.is_checked(self.CID_RESTORE_POS),
             "auto_check_update": self.is_checked(self.CID_AUTO_UPDATE),
             "stream_preview": self.is_checked(self.CID_STREAM),
+            "skip_blank_lines": self.is_checked(self.CID_SKIP_BLANK),
             "repair_garbled": self.is_checked(self.CID_REPAIR),
             "ocr_page_limit": lim,
             "max_recent": mr,

@@ -392,13 +392,13 @@ class OptionsDialog(ModalDialog):
     全部为原生控件，Tab / 方向键 / 空格 / 回车 / Esc 均可操作，读屏可读。
     """
     CID_FMT, CID_PERF, CID_SPEECH, CID_RECURSIVE = 2301, 2302, 2303, 2304
-    CID_LEX, CID_DEEP, CID_KEEP = 2305, 2306, 2307
+    CID_LEX, CID_DEEP, CID_KEEP, CID_AD, CID_ABYY = 2305, 2306, 2307, 2308, 2309
     CID_OK, CID_CANCEL = 1, 2
 
     def __init__(self, app, fmt_items, fmt_index, perf_items, perf_index,
                  speech, recursive, focus=None, lex_fix=True, deep_fix=False,
-                 deep_ready=True, keep_layout=False):
-        super().__init__(app, "选项", 540, 410)
+                 deep_ready=True, keep_layout=False, ad_filter=False, abbyy=False):
+        super().__init__(app, "选项", 540, 474)
         self.fmt_items = fmt_items
         self.perf_items = perf_items
         self.fmt_index = max(0, fmt_index)
@@ -409,6 +409,8 @@ class OptionsDialog(ModalDialog):
         self.deep_fix = bool(deep_fix)
         self.deep_ready = bool(deep_ready)
         self.keep_layout = bool(keep_layout)
+        self.ad_filter = bool(ad_filter)
+        self.abbyy = bool(abbyy)
         self.focus = focus
         self._build()
 
@@ -426,8 +428,12 @@ class OptionsDialog(ModalDialog):
         self.checkbox(hint, 20, 202, 460, self.CID_DEEP, self.deep_fix)
         self.checkbox("保留原排版：另存一份原页画面保真副本（默认关闭）", 20, 236, 500,
                       self.CID_KEEP, self.keep_layout)
-        self.button("确定", 320, 292, 90, self.CID_OK, default=True)
-        self.button("取消", 424, 292, 90, self.CID_CANCEL)
+        self.checkbox("广告与水印过滤：滤除每页重复的引流广告（默认关闭）", 20, 266, 500,
+                      self.CID_AD, self.ad_filter)
+        self.checkbox("ABBYY 文档结构分析：滤除递增页码/页眉/装饰线（默认关闭）", 20, 296, 500,
+                      self.CID_ABYY, self.abbyy)
+        self.button("确定", 320, 352, 90, self.CID_OK, default=True)
+        self.button("取消", 424, 352, 90, self.CID_CANCEL)
         for cid, name, h in (
                 (self.CID_FMT, "默认输出格式",
                  "新建任务时使用的输出格式；上下方向键选择"),
@@ -443,6 +449,16 @@ class OptionsDialog(ModalDialog):
                  "另存一份原页画面原封不动的保真副本：不重排、不过滤广告、不合并段落、"
                  "不重建目录、不纠错；扫描页只补可朗读隐藏文字。默认关闭，"
                  "开启后每本书多出一个（原排版保真）文件。按空格键切换勾选状态"),
+                (self.CID_AD, "广告与水印过滤",
+                 "滤除每页重复的引流广告和推广水印，例如「获取资料加微信」、扫码关注、"
+                 "QQ群、重复的页眉页脚与装饰图。默认关闭：关闭时一行不删、原文照留；"
+                 "担心误删正文时关掉即可拿回未过滤版本。长句、完整句、章节标题一律不删。"
+                 "按空格键切换勾选状态"),
+                (self.CID_ABYY, "ABBYY 文档结构分析",
+                 "按 ABBYY 公开文档的整本文档级判定思想，补滤随页递增的页码、位置带内"
+                 "跨页重复的页眉页脚、纯符号装饰线；首末页单独识别、目录点线明确保护。"
+                 "与广告过滤互相独立、可叠加。默认关闭，担心误删页码或页眉时关掉即可。"
+                 "按空格键切换勾选状态"),
                 (self.CID_OK, "确定", "保存设置并关闭对话框"),
                 (self.CID_CANCEL, "取消", "放弃修改并关闭对话框")):
             self.set_acc(self.hwnds[cid], name=name, help_text=h)
@@ -452,7 +468,7 @@ class OptionsDialog(ModalDialog):
 
     def on_command(self, cid, code, lparam):
         if cid in (self.CID_SPEECH, self.CID_RECURSIVE, self.CID_LEX,
-                   self.CID_DEEP, self.CID_KEEP):
+                   self.CID_DEEP, self.CID_KEEP, self.CID_AD, self.CID_ABYY):
             # 复选框状态变化要主动朗读：读屏用户按空格后必须立刻听到
             # 「已勾选／未勾选」，不能只靠焦点名称。外部读屏软件（NVDA）
             # 自己会播报标准复选框状态，这里避免重复发声。
@@ -460,7 +476,9 @@ class OptionsDialog(ModalDialog):
                      self.CID_RECURSIVE: "添加文件夹时包含子文件夹",
                      self.CID_LEX: "词库纠错",
                      self.CID_DEEP: "深度校对",
-                     self.CID_KEEP: "保留原排版"}
+                     self.CID_KEEP: "保留原排版",
+                     self.CID_AD: "广告与水印过滤",
+                     self.CID_ABYY: "ABBYY 文档结构分析"}
             try:
                 sp = getattr(self.app, "speech", None)
                 if sp is not None and not getattr(sp, "external_reader", False):
@@ -476,7 +494,9 @@ class OptionsDialog(ModalDialog):
                         "recursive": self.is_checked(self.CID_RECURSIVE),
                         "lex_fix": self.is_checked(self.CID_LEX),
                         "deep_fix": self.is_checked(self.CID_DEEP),
-                        "keep_layout": self.is_checked(self.CID_KEEP)})
+                        "keep_layout": self.is_checked(self.CID_KEEP),
+                        "ad_filter": self.is_checked(self.CID_AD),
+                        "abbyy": self.is_checked(self.CID_ABYY)})
         elif cid == self.CID_CANCEL:
             self.close(None)
 
