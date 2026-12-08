@@ -9,13 +9,17 @@
       "latest_release": {
         "version": "1.4.18",
         "date": "2026-12-07",
-        "file": "",
-        "url": "",
-        "size": 0,
-        "sha256": "",
-        "pending": true,
-        "mirrors": [],
-        "page": "",
+        "file": "电子书阅读器_安装包_v1.4.18.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe",
+        "size": 707303866,
+        "sha256": "aee700879f6a38f076093efbf14802b7bc75830ee2f3fa79db0726c0f0179380",
+        "pending": false,
+        "mirrors": [
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe",
+          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.18/ebook-reader-setup-v1.4.18-x64.exe"
+        ],
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.18",
         "patch": {
           "file": "",
           "url": "",
@@ -459,12 +463,16 @@
         "version": "2.0.41",
         "date": "2026-12-08",
         "file": "墨香电子书转换工坊_安装包_v2.0.41.exe",
-        "url": "",
-        "size": 0,
-        "sha256": "",
-        "pending": true,
-        "mirrors": [],
-        "page": "",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe",
+        "size": 701531415,
+        "sha256": "8249cbc9373201a788c87f35ae141f52d3ec6c618a60ff89190309a2073a41ef",
+        "pending": false,
+        "mirrors": [
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe",
+          "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.41/moxiang-converter-setup-v2.0.41-x64.exe"
+        ],
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.41",
         "patch": {
           "file": "",
           "url": "",
