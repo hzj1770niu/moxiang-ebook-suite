@@ -3589,6 +3589,10 @@ CHAPTER_PATTERNS = [
 ]
 
 
+# 章节标题不会以句末/停顿标点结尾。「第一章讲的是这个道理。」这类正文句子
+# 若被当成标题，取消 80 条上限后一本书能造出几百个假章节，必须先挡掉。
+_HEAD_TAIL_BAD = "。，、；：,;:"
+
 # 分章规则只能有一份：阅读器目录、单本导出、批量转 EPUB 必须是同一套，
 # 否则「另一处能切出来、这里切不出来」——目录里就只剩一条「正文」。
 # moxiang_toc.TXT_RULE 是唯一定义处，这里只缓存编译结果，避免逐行重复编译。
@@ -3620,6 +3624,8 @@ def _is_chapter_line(line):
     s = (line or "").strip()
     if not s or len(s) > 45:
         return False
+    if s[-1] in _HEAD_TAIL_BAD:
+        return False
     if _toc_rule_match(s):
         return True
     for pat in CHAPTER_PATTERNS:
@@ -3648,6 +3654,8 @@ def _is_strong_chapter_line(line):
     """
     s = (line or "").strip()
     if not s or len(s) > 45:
+        return False
+    if s[-1] in _HEAD_TAIL_BAD:
         return False
     if _toc_rule_match(s):
         return True
@@ -3966,7 +3974,8 @@ def pdf_cover_candidate(doc, max_chars=200):
         return None
 
 
-MAX_CHAPTERS = 80
+MAX_CHAPTERS = 80            # 宽规则（1. / 一、）的噪声上限
+MAX_STRONG_CHAPTERS = 2000   # 硬编号标题的上限（防病态文件，正常书到不了）
 
 
 def pick_chapter_marks(lines, min_chapters=3, max_chapters=MAX_CHAPTERS):
@@ -3975,10 +3984,14 @@ def pick_chapter_marks(lines, min_chapters=3, max_chapters=MAX_CHAPTERS):
     优先「第X章 / 第X回 / 卷X / Chapter N」这类硬标题；一本书没有硬标题时
     才退到「一、」「1.」这种宽规则。宽规则命中过多（一本散文集的编号列表
     能命中一百多条）视为列表噪声，宁可不分章，也不给用户一堆假章节。
+
+    80 条上限只约束宽规则。硬编号标题是明确的章号，一本 300 章的长篇小说
+    不该因为「超过 80 章」就整本不分章、目录只剩一条「正文」——那是实测
+    发现的老问题（18300 行、300 章的书原来输出 1 章）。
     """
     items = [str(x) for x in lines]
     strong = [i for i, t in enumerate(items) if _is_strong_chapter_line(t)]
-    if min_chapters <= len(strong) <= max_chapters:
+    if min_chapters <= len(strong) <= MAX_STRONG_CHAPTERS:
         return strong, True
     loose = [i for i, t in enumerate(items) if _is_chapter_line(t)]
     if min_chapters <= len(loose) <= max_chapters:
