@@ -40,18 +40,36 @@ RELEASES_URL = REPO_URL + "/releases"
 MANIFEST_PATH = "update/manifest.json"
 CHANGELOG_URL = REPO_URL + "/blob/main/CHANGELOG.md"
 
-# 清单 CDN 源：国内可直连的 jsDelivr 节点优先，转发镜像与官方源兜底。
+# 清单源：全部并发询问，取「版本最新」的那一份，绝不因为某个 CDN 缓存旧版
+# 就把旧清单当成最新。
+#
+# 背景（真实踩过的坑）：
+#   · jsDelivr 的 @main 缓存头是 max-age=604800（7 天）/ s-maxage=43200（12 小时），
+#     而且实测给 URL 加 ?t=时间戳 完全无效——带参数与不带参数返回的 Age/ETag
+#     一模一样，CDN 直接按路径命中旧对象。
+#   · raw.githubusercontent.com 在国内会 SSL 握手中断（UNEXPECTED_EOF）。
+#   · api.github.com 未认证限流 60 次/小时，多人共用出口 IP 很容易耗尽。
+# 因此旧实现「按顺序取第一个成功源」会长期返回旧清单：只要先命中一个带旧缓存
+# 的 CDN，用户就一直刷不到新版本。现在改为并发全部源 + 比较版本号取最新，
+# 任何一个源是实时的就能拿到最新版。
 _MANIFEST_TEMPLATES = (
-    # jsDelivr 的 @main 会缓存旧的分支→提交映射，purge 后仍可能返回旧版本，
-    # 因此先用永远实时的 GitHub contents API 与转发镜像，CDN 只作兜底。
-    "https://api.github.com/repos/{repo}/contents/{path}",
+    "https://api.github.com/repos/{repo}/contents/{path}?ref=main",
     "https://gh-proxy.com/https://raw.githubusercontent.com/{repo}/main/{path}",
+    "https://ghfast.top/https://raw.githubusercontent.com/{repo}/main/{path}",
     "https://raw.githubusercontent.com/{repo}/main/{path}",
     "https://fastly.jsdelivr.net/gh/{repo}@main/{path}",
     "https://testingcf.jsdelivr.net/gh/{repo}@main/{path}",
     "https://cdn.jsdelivr.net/gh/{repo}@main/{path}",
     "https://gcore.jsdelivr.net/gh/{repo}@main/{path}",
 )
+
+# 并发询问清单源时单个源的超时（秒）。太大则整体等待久，太小容易误杀可用源。
+_MANIFEST_TIMEOUT = 8
+# 拿到第一份清单后，再等这么多秒收集其余来源，好挑出最新的一份。
+# 实测可用源 0.6~2 秒返回，2.5 秒足够；卡死的镜像不会拖慢检查。
+_MANIFEST_GRACE = 2.5
+# 并发线程数：与源数量一致，保证一个慢源不拖累其它源。
+_MANIFEST_WORKERS = len(_MANIFEST_TEMPLATES)
 
 # 安装包下载镜像前缀（空串表示 GitHub 官方直连）。
 # mirror.ghproxy.com 已停止服务，每次都要白等一个连接超时，已移除。
@@ -107,33 +125,107 @@ def is_newer(latest, current):
 
 
 # ---------------------------------------------------------------- 版本清单
-def fetch_manifest(timeout=_TIMEOUT):
-    """依次尝试所有 CDN/镜像，返回 (manifest_dict, used_source) 或抛异常。"""
-    errors = []
-    for tpl in _MANIFEST_TEMPLATES:
-        url = tpl.format(repo=REPO, path=MANIFEST_PATH)
-        # jsDelivr 对 @main 有缓存，附加时间戳参数缓解；无效参数会被忽略。
-        sep = "&" if "?" in url else "?"
-        candidate = url + sep + "t=" + str(int(time.time() // 60))
+def _manifest_rank(m, url=""):
+    """给清单打「新鲜度」分值，用于在多个来源之间挑最新的一份。
+
+    比较依据依次是：
+      1. 清单 updated 日期（YYYY-MM-DD，字典序即可比较）；
+      2. 各应用 latest_release.version 里最高的一个（整数元组）；
+      3. 来源可信度：GitHub API 与转发镜像是实时源，排在 jsDelivr 这类
+         会缓存的 CDN 之前——版本相同的时候优先用实时源的结果。
+    """
+    best_ver = (0,)
+    try:
+        for app in (m.get("apps") or {}).values():
+            v = _parse_ver(((app or {}).get("latest_release") or {}).get("version", "0"))
+            if v > best_ver:
+                best_ver = v
+    except Exception:
+        pass
+    # 实时源得 1 分，CDN 得 0 分
+    live = 1 if ("api.github.com" in url or "gh-proxy" in url
+                 or "ghfast" in url or "raw.githubusercontent" in url) else 0
+    return (str(m.get("updated") or ""), best_ver, live)
+
+
+def _fetch_manifest_one(url, timeout):
+    """从单个来源取清单，返回 dict；失败抛异常。"""
+    import base64
+    # 时间戳参数对 jsDelivr 无效（实测 Age/ETag 不变），但对部分转发镜像和
+    # GitHub API 的中间缓存有效，保留无害。
+    sep = "&" if "?" in url else "?"
+    candidate = url + sep + "t=" + str(int(time.time()))
+    r = _http_open(candidate, timeout=timeout,
+                   headers={"Accept": "application/json",
+                            "Cache-Control": "no-cache, no-store",
+                            "Pragma": "no-cache"})
+    try:
+        raw = r.read().decode("utf-8-sig", "replace")
+    finally:
         try:
-            r = _http_open(candidate, timeout=timeout,
-                           headers={"Accept": "application/json"})
-            raw = r.read().decode("utf-8-sig", "replace")
             r.close()
-            data = json.loads(raw)
-            if isinstance(data, dict) and data.get("apps"):
-                return data, url
-            # GitHub contents API 返回 base64
-            if isinstance(data, dict) and data.get("content"):
-                import base64
-                data = json.loads(base64.b64decode(data["content"])
-                                  .decode("utf-8-sig", "replace"))
-                if data.get("apps"):
-                    return data, url
-            errors.append(url + " -> 内容不是有效清单")
+        except Exception:
+            pass
+    data = json.loads(raw)
+    if isinstance(data, dict) and data.get("apps"):
+        return data
+    # GitHub contents API 返回 base64
+    if isinstance(data, dict) and data.get("content"):
+        data = json.loads(base64.b64decode(data["content"])
+                          .decode("utf-8-sig", "replace"))
+        if data.get("apps"):
+            return data
+    raise RuntimeError("内容不是有效清单")
+
+
+def fetch_manifest(timeout=_MANIFEST_TIMEOUT):
+    """并发询问所有更新源，返回 (最新的一份 manifest_dict, 来源 URL)。
+
+    关键点：不是「取第一个成功的源」，而是把成功的结果全部收集起来，
+    按 updated 日期与版本号挑最新的一份。这样只要有任意一个源是实时的
+    （GitHub API / 转发镜像），用户就一定能刷到最新版本，不会被某个
+    缓存了旧清单的 CDN 卡住。
+    """
+    urls = [tpl.format(repo=REPO, path=MANIFEST_PATH)
+            for tpl in _MANIFEST_TEMPLATES]
+    errors = []
+    results = []
+    lock = threading.Lock()
+
+    def work(url):
+        try:
+            data = _fetch_manifest_one(url, timeout)
         except Exception as e:
-            errors.append(url + " -> " + str(e)[:80])
-    raise RuntimeError("所有更新源均不可用：\n" + "\n".join(errors))
+            with lock:
+                errors.append(url + " -> " + str(e)[:80])
+            return
+        with lock:
+            results.append((data, url))
+
+    threads = [threading.Thread(target=work, args=(u,), daemon=True)
+               for u in urls]
+    for t in threads:
+        t.start()
+
+    # 两段式等待，兼顾「快」与「全」：
+    #   第一段：等到有任意一个源返回结果（最多 timeout+1 秒）；
+    #   第二段：拿到第一份后再留 _MANIFEST_GRACE 秒收集其余源，
+    #           到点就用已拿到的挑最新——卡住的镜像不会拖慢整次检查。
+    hard_deadline = time.monotonic() + timeout + 1
+    while not results and time.monotonic() < hard_deadline:
+        time.sleep(0.05)
+    if results:
+        grace_deadline = time.monotonic() + _MANIFEST_GRACE
+        while time.monotonic() < grace_deadline:
+            if all(not t.is_alive() for t in threads):
+                break
+            time.sleep(0.05)
+
+    if not results:
+        raise RuntimeError("所有更新源均不可用：\n" + "\n".join(errors))
+    # 最新鲜的一份胜出；版本相同时优先实时源（GitHub API / 转发镜像）。
+    results.sort(key=lambda x: _manifest_rank(x[0], x[1]), reverse=True)
+    return results[0]
 
 
 def app_release(manifest, app_id):
@@ -599,6 +691,7 @@ CID_LATER = 2006
 CID_HOME = 2007
 CID_CANCEL = 2008
 CID_RELEASE = 2009
+CID_RECHECK = 2010
 
 _DLGS = {}
 _CLASS = "MoxiangUpdateDialog"
@@ -767,21 +860,25 @@ class UpdateDialog:
         # 进度条一开始就显示：检查阶段按「连接、读取清单、解析」分段推进，
         # 读屏能听到 20%、55%、90% 与逐渐升高的提示音，不至于面对 0% 干等。
         win32gui.ShowWindow(h, win32con.SW_SHOW)
-        # 按钮行
+        # 按钮行（五个按钮等高排开，Tab 顺序与从左到右一致）
         y = 360
-        self._ctl("Button", "下载更新(&D)", 16, y, 150, 34, CID_UPDATE,
+        self._ctl("Button", "下载更新(&D)", 16, y, 140, 34, CID_UPDATE,
                   win32con.BS_DEFPUSHBUTTON)
         _annotate(self.hwnds[CID_UPDATE], "下载更新",
                   "按钮：优先只下载补丁包（几百 KB），校验后自动替换程序文件；"
                   "没有补丁包时才下载完整安装包。")
-        self._ctl("Button", "下载完整包(&F)", 176, y, 150, 34, CID_RELEASE)
+        self._ctl("Button", "下载完整包(&F)", 164, y, 140, 34, CID_RELEASE)
         _annotate(self.hwnds[CID_RELEASE], "下载完整包",
                   "按钮：用浏览器打开发布页，由你自己点下载完整安装包；"
                   "补丁下载或安装失败时走这条最稳。")
-        self._ctl("Button", "取消更新(&C)", 336, y, 120, 34, CID_CANCEL)
+        self._ctl("Button", "重新检查(&R)", 312, y, 110, 34, CID_RECHECK)
+        _annotate(self.hwnds[CID_RECHECK], "重新检查",
+                  "按钮：立即重新联网查询最新版本，不需重启软件；"
+                  "刚才显示「已是最新」但你怀疑有新版本时点它。")
+        self._ctl("Button", "取消更新(&C)", 430, y, 100, 34, CID_CANCEL)
         _annotate(self.hwnds[CID_CANCEL], "取消更新",
                   "按钮：不更新，关闭本窗口；下载过程中按它会中止下载。")
-        self._ctl("Button", "项目主页(&H)", 466, y, 120, 34, CID_HOME)
+        self._ctl("Button", "项目主页(&H)", 538, y, 98, 34, CID_HOME)
         _annotate(self.hwnds[CID_HOME], "项目主页",
                   "按钮：用浏览器打开 GitHub 项目主页。")
         # 说明
@@ -811,6 +908,9 @@ class UpdateDialog:
                 open_link(url)
                 self._set(CID_STATE,
                           "已在浏览器中打开发布页，请点页面里的完整安装包下载。", True)
+                return 0
+            if cid == CID_RECHECK:
+                self.recheck()
                 return 0
             if cid == CID_CANCEL:
                 if self._downloading:
@@ -898,8 +998,41 @@ class UpdateDialog:
         win32gui.SendMessage(h, PBM_SETPOS, pct, 0)
         _notify_win(h, EVENT_OBJECT_VALUECHANGE)
 
+    _checking = False
+
+    def recheck(self):
+        """「重新检查」按钮：立即重新联网拉取最新清单并刷新界面。
+
+        不需要重启软件；正在下载时不允许重查，避免把下载状态覆盖掉。
+        """
+        if self._downloading:
+            self._set(CID_STATE, "正在下载更新，暂时不能重新检查。", True)
+            return
+        if self._checking:
+            self._set(CID_STATE, "正在检查更新，请稍候…", True)
+            return
+        self.manifest = None
+        self.release = None
+        self.notes = []
+        self._set_enabled(CID_UPDATE, True)
+        try:
+            win32gui.SetWindowText(self.hwnds[CID_UPDATE], "下载更新(&D)")
+        except Exception:
+            pass
+        win32gui.SendMessage(
+            self.hwnds[CID_INFO], win32con.WM_SETTEXT, 0,
+            "当前版本：%s    正在重新检查是否有新版本…" % self.current_ver)
+        win32gui.SendMessage(
+            self.hwnds[CID_NOTES], win32con.WM_SETTEXT, 0,
+            "正在重新获取更新日志…")
+        self._set(CID_STATE, "正在重新检查更新：连接更新服务器…", True)
+        self.check()
+
     def check(self):
         """后台拉取清单并回填 UI。"""
+        if self._checking:
+            return
+        self._checking = True
         self._bar(4, "检查进度", force=True)
 
         def worker():
@@ -918,11 +1051,21 @@ class UpdateDialog:
                     return
                 latest = rel.get("version", "?")
                 if not is_newer(latest, self.current_ver):
+                    # 明确告诉用户「查的是哪一天的清单、从哪个源查的」，
+                    # 避免用户怀疑看到的是旧缓存。
+                    host = ""
+                    try:
+                        host = (src or "").split("/")[2]
+                    except Exception:
+                        host = ""
                     self._post_status(
-                        "已是最新版本 %s，无需更新。" % self.current_ver)
+                        "已是最新版本 %s，无需更新。（清单日期 %s%s）"
+                        % (self.current_ver, m.get("updated") or "未知",
+                           ("，来源 %s" % host) if host else ""))
                     win32gui.SendMessage(
                         self.hwnds[CID_INFO], win32con.WM_SETTEXT, 0,
-                        "当前版本：%s    已是最新版本" % self.current_ver)
+                        "当前版本：%s    已是最新版本（清单日期 %s）"
+                        % (self.current_ver, m.get("updated") or "未知"))
                     win32gui.SendMessage(
                         self.hwnds[CID_NOTES], win32con.WM_SETTEXT, 0,
                         format_notes(self.notes) or
@@ -992,8 +1135,11 @@ class UpdateDialog:
                 win32gui.SendMessage(
                     self.hwnds[CID_NOTES], win32con.WM_SETTEXT, 0,
                     "无法获取更新清单，可能是网络暂时不可用。\r\n\r\n"
-                    "可点击「项目主页」在浏览器中查看并手动下载最新版。\r\n\r\n"
+                    "可点击「重新检查」再试一次，或点「项目主页」"
+                    "在浏览器中查看并手动下载最新版。\r\n\r\n"
                     "错误详情：%s" % str(e)[:500])
+            finally:
+                self._checking = False
         threading.Thread(target=worker, daemon=True).start()
 
     def _post_status(self, text):
