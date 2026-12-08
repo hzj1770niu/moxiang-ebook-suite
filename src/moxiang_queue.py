@@ -31,7 +31,80 @@ if not WORKSPACE.is_dir():
 DATA_DIR = WORKSPACE / "output" / "应用数据"
 QUEUE_FILE = DATA_DIR / "queue_state.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
-DEFAULT_OUT_DIR = WORKSPACE / "output" / "转换输出"
+
+
+def _stable_settings_dirs():
+    """设置镜像目录：装在安装目录之外，覆盖安装 / 卸载重装都不会被清掉。
+
+    主设置文件在 D 盘工作区，本来就不在安装目录里；但工作区不存在时程序会
+    退回 %LOCALAPPDATA%\\墨香电子书转换工坊，那正是安装目录本身，卸载即丢。
+    所以另外往用户漫游目录（%APPDATA%）写一份镜像，任何安装方式都能找回
+    上次保存的文件夹。
+    """
+    dirs = []
+    try:
+        ad = os.environ.get("APPDATA")
+        if ad:
+            dirs.append(Path(ad) / "墨香电子书转换工坊")
+    except Exception:
+        pass
+    return dirs
+
+
+def _settings_candidates():
+    """所有可能存有用户设置的位置，按优先级无关、后面靠内容与时间挑选。"""
+    paths = [SETTINGS_FILE]
+    for d in _stable_settings_dirs():
+        paths.append(d / "settings.json")
+    # 旧版本在「没有 D 盘工作区」的机器上把设置写进了安装目录
+    try:
+        lap = os.environ.get("LOCALAPPDATA")
+        if lap:
+            paths.append(Path(lap) / "墨香电子书转换工坊" / "output" / "应用数据" / "settings.json")
+    except Exception:
+        pass
+    seen, out = set(), []
+    for p in paths:
+        try:
+            k = str(p).lower()
+        except Exception:
+            continue
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(p)
+    return out
+
+
+def _pick_default_out_dir() -> Path:
+    """用户从未设置过输出目录时使用的默认位置。
+
+    默认放在 D 盘根目录下的中文文件夹「墨香电子书转换工坊转换完成的文件」，
+    一眼就能找到；这台机器没有 D 盘时退回工作区内的「转换输出」，保证
+    任何机器上都有可写位置，不会因为没有 D 盘而无法转换。
+    """
+    try:
+        if Path("D:\\").is_dir():
+            return Path("D:\\墨香电子书转换工坊转换完成的文件")
+    except Exception:
+        pass
+    return WORKSPACE / "output" / "转换输出"
+
+
+DEFAULT_OUT_DIR = _pick_default_out_dir()
+# 旧版本的内置默认值：升级后若设置里仍是它，说明用户从没改过，改用新默认
+LEGACY_DEFAULT_OUT_DIRS = {
+    str(WORKSPACE / "output" / "转换输出"),
+    str(WORKSPACE / "output"),
+}
+try:
+    _lap = os.environ.get("LOCALAPPDATA")
+    if _lap:
+        _old_ws = Path(_lap) / "墨香电子书转换工坊"
+        LEGACY_DEFAULT_OUT_DIRS.add(str(_old_ws / "output" / "转换输出"))
+        LEGACY_DEFAULT_OUT_DIRS.add(str(_old_ws / "output"))
+except Exception:
+    pass
 
 STATUS_TEXT = {
     "pending": "待处理",
@@ -48,6 +121,8 @@ KIND_TEXT = {"convert": "转换", "merge": "TXT 合并"}
 
 DEFAULT_SETTINGS = {
     "out_dir": str(DEFAULT_OUT_DIR),
+    # 用户是否亲手指定过输出目录；False 表示一直用内置默认位置
+    "out_dir_custom": False,
     "format": "txt",
     "speech": True,
     "font_scale": 1.0,
@@ -69,21 +144,74 @@ def _atomic_json(path: Path, data):
     os.replace(tmp, path)
 
 
-def load_settings():
-    s = dict(DEFAULT_SETTINGS)
+def _read_settings_file(path):
+    """读一份设置，返回 (内容, 修改时间)；读不到返回 (None, 0)。"""
     try:
-        if SETTINGS_FILE.is_file():
-            s.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8")) or {}
+            if isinstance(raw, dict):
+                return raw, path.stat().st_mtime
     except Exception:
         pass
+    return None, 0.0
+
+
+def _derive_custom(raw):
+    """这份设置里的输出目录是不是用户亲手指定的。"""
+    if not isinstance(raw, dict):
+        return False
+    if "out_dir_custom" in raw:
+        return bool(raw.get("out_dir_custom"))
+    # 旧版本没有该标记：存过路径且不是旧内置默认值，就认定是用户自己选的
+    saved = str(raw.get("out_dir") or "").strip()
+    return bool(saved) and saved not in LEGACY_DEFAULT_OUT_DIRS
+
+
+def load_settings():
+    s = dict(DEFAULT_SETTINGS)
+    # ---- 多处设置里挑一份最该沿用的 ----
+    # 覆盖安装、卸载重装、换安装目录之后，主设置文件可能不存在或还是旧的；
+    # 这里在所有候选位置里挑「用户自己选过输出目录、且保存时间最新」的那份，
+    # 保证升级后仍然默认沿用上次保存的文件夹。
+    found = []
+    for p in _settings_candidates():
+        raw, mt = _read_settings_file(p)
+        if raw is not None:
+            found.append((1 if _derive_custom(raw) else 0, mt, p, raw))
+    raw = {}
+    src = None
+    if found:
+        best = max(found, key=lambda it: (it[0], it[1]))
+        src = best[2]
+        raw = best[3]
+        s.update(raw)
+    # ---- 输出目录迁移 ----
+    s["out_dir_custom"] = _derive_custom(raw)
+    if not s["out_dir_custom"]:
+        s["out_dir"] = str(DEFAULT_OUT_DIR)
+    # 沿用的是镜像/旧安装目录里的设置时，顺手补写回主位置与镜像，
+    # 免得下次升级又要靠运气找回来
+    if raw and src is not None and src != SETTINGS_FILE:
+        try:
+            save_settings(s)
+        except Exception:
+            pass
     return s
 
 
 def save_settings(s):
+    ok = False
     try:
         _atomic_json(SETTINGS_FILE, s)
+        ok = True
     except Exception:
         pass
+    for d in _stable_settings_dirs():
+        try:
+            _atomic_json(d / "settings.json", s)
+        except Exception:
+            pass
+    return ok
 
 
 def probe_encrypted_pdf(path) -> bool:
@@ -376,12 +504,17 @@ class QueueManager:
         with self.lock:
             return sum(1 for t in self.tasks if merge.is_mergeable(t.source))
 
-    def set_out_dir(self, path):
+    def set_out_dir(self, path, user=True):
+        """记录输出目录。user=True 表示这是用户亲手选的（浏览窗口 / 手输），
+        以后升级也不会被新的内置默认值覆盖。"""
         self.settings["out_dir"] = str(path)
+        if user:
+            self.settings["out_dir_custom"] = True
         save_settings(self.settings)
 
     def out_dir(self) -> Path:
-        p = Path(self.settings.get("out_dir") or DEFAULT_OUT_DIR)
+        raw = str(self.settings.get("out_dir") or "").strip()
+        p = Path(raw) if raw else DEFAULT_OUT_DIR
         try:
             p.mkdir(parents=True, exist_ok=True)
         except Exception:
