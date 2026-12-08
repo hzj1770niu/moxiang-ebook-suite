@@ -831,6 +831,25 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 meta["mode"] = "html"
             else:
                 return None, err or "HTML 读取失败"
+        elif ext in getattr(core, "WPS_INPUT_EXTS", (".wps", ".wpt")):
+            # WPS 文字文档：与转换工坊同一个模块判内核、同一套后续流程，
+            # 读出来的顺序与排版和转换工坊导出的完全一致。
+            import shutil
+            import tempfile
+            import moxiang_wps as WPS
+            wps_tmp = tempfile.mkdtemp(prefix="moxiang_wps_read_")
+            try:
+                doc, note, werr = WPS.to_docx(path, wps_tmp, say)
+                if not doc:
+                    return None, werr or "这个 .wps 读不出来"
+                meta["warnings"].append("源文件是 WPS 文档：%s" % note)
+                say("读取 WPS 文档...", 0.1)
+                ok = _load_via_calibre(doc, b, meta, say, font_size, faithful,
+                                       title=Path(path).name)
+                if not ok:
+                    return None, meta.get("error") or "WPS 文档读取失败"
+            finally:
+                shutil.rmtree(wps_tmp, ignore_errors=True)
         else:
             # Calibre 系列：先转 EPUB 再按图文解析
             ok = _load_via_calibre(path, b, meta, say, font_size, faithful)
@@ -1232,10 +1251,20 @@ def _load_pdf(path, b, meta, say, font_size,
                     LAY = None
                 els = None
                 if LAY is not None and lines:
-                    # 同一套版面重建：按跨栏横条切带、带内分栏、栏内合并自然段，
-                    # 无线框表格按行对齐，插图只裁不含正文的块
-                    gray = img[:, :, 0] if img.ndim == 3 else img
-                    page_els = LAY.build_page(lines, pix.width, pix.height, gray=gray)
+                    # 同一套版面重建：跨页拼版先按中缝切左右两页，再按跨栏横条
+                    # 切带、带内分栏、栏内合并自然段；竖排按列右→左。切块函数与
+                    # 转换工坊共用，两个软件读同一页的结果必须一致。
+                    page_els = []
+                    for bl_lines, bl_img, _bl_cb, bl_w, bl_x0 in core._spread_blocks(
+                            lines, img, None, pix.width, pix.height):
+                        bl_gray = bl_img[:, :, 0] if getattr(bl_img, "ndim", 0) == 3 else bl_img
+                        sub = LAY.build_page(bl_lines, bl_w, pix.height,
+                                             gray=bl_gray, img_boxes=[],
+                                             vertical=LAY.is_vertical_layout(bl_lines))
+                        for _k, _v in sub:
+                            if _k == "img" and bl_x0:
+                                _v = (_v[0] + bl_x0, _v[1], _v[2] + bl_x0, _v[3])
+                            page_els.append((_k, _v))
                     els = []
                     for kind, val in page_els:
                         if kind == "img":
@@ -1302,14 +1331,18 @@ def _load_pdf(path, b, meta, say, font_size,
         return False
 
 
-def _load_via_calibre(path, b, meta, say, font_size, faithful=False):
-    """MOBI/AZW3/CHM/DOC/DOCX/RTF/MHT 等：转 EPUB 再按图文解析。"""
+def _load_via_calibre(path, b, meta, say, font_size, faithful=False, title=None):
+    """MOBI/AZW3/CHM/DOC/DOCX/RTF/MHT 等：转 EPUB 再按图文解析。
+
+    title：书内标题用的文件名。WPS 文档会先转成临时 .docx，读的虽然是临时
+    文件，标题仍要用用户原来的文件名，不能把中转文件名显示出来。
+    """
     import tempfile
     tmp = tempfile.mkdtemp(prefix="moxiang_reader_")
     epub_path = os.path.join(tmp, "converted.epub")
-    say("转换中：%s" % Path(path).name, 0.05)
+    say("转换中：%s" % (title or Path(path).name), 0.05)
     out, err = core.calibre_to_epub(path, epub_path, progress=None)
-    b.heading(Path(path).name)
+    b.heading(title or Path(path).name)
     if not out or not os.path.exists(str(out)):
         # DOC/DOCX/RTF/MHT 可用 Word COM 兜底
         html_path = os.path.join(tmp, "converted.html")

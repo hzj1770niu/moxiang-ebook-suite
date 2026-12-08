@@ -394,12 +394,9 @@ MF_GRAYED = 0x00000001
 MF_CHECKED = 0x00000008   # 菜单项前的勾选标记，读屏会念「已勾选」
 
 INPUT_EXTS = core.INPUT_EXTS
-FILE_FILTER = (
-    "支持的电子书 (*.pdf;*.epub;*.txt;*.html;*.htm;*.xhtml;*.mobi;*.azw;*.azw3;"
-    "*.prc;*.fb2;*.chm;*.doc;*.docx;*.rtf;*.mht;*.odt;*.djvu)|"
-    "*.pdf;*.epub;*.txt;*.html;*.htm;*.xhtml;*.mobi;*.azw;*.azw3;*.prc;*.fb2;"
-    "*.chm;*.doc;*.docx;*.rtf;*.mht;*.odt;*.djvu|所有文件 (*.*)|*.*"
-)
+# 打开对话框的过滤器与转换工坊共用同一份，新增格式只改 core.INPUT_EXTS 一处，
+# 两个软件不会再出现「一边能打开、另一边看不到」的格式差异。
+FILE_FILTER = core.input_file_filter()
 TXT_FILTER = "TXT 文本 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0\0"
 
 

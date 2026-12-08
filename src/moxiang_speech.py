@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import queue
 import threading
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 _SENTINEL = object()
@@ -17,6 +19,42 @@ _SENTINEL = object()
 # 读屏检测缓存：NVDA 可能在本程序启动之后才启动，缓存 10 秒即可兼顾
 # 「迟早能发现」与「不必每条播报都去调一次 DLL」。
 _SR_CACHE = {"at": 0.0, "on": False}
+
+
+def _nvda_test_if_running() -> bool:
+    """探测 NVDA 是否在运行，用完立刻 FreeLibrary 释放 DLL。
+
+    这里绝不能用 ctypes.WinDLL / LoadLibrary 之后就把句柄留在进程里：
+    Windows 会把已载入的 DLL 文件锁到进程退出，导致覆盖安装或补丁更新时
+    「无法复制文件 / 拒绝访问 / 错误 5」。这个错误跟用户用不用 NVDA 无关，
+    只要程序启动过就会发生——因为探测本身就会加载这个 DLL。
+    """
+    k32 = ctypes.windll.kernel32
+    k32.LoadLibraryW.argtypes = [wintypes.LPCWSTR]
+    k32.LoadLibraryW.restype = wintypes.HMODULE
+    k32.GetProcAddress.argtypes = [wintypes.HMODULE, wintypes.LPCSTR]
+    k32.GetProcAddress.restype = ctypes.c_void_p
+    k32.FreeLibrary.argtypes = [wintypes.HMODULE]
+    k32.FreeLibrary.restype = wintypes.BOOL
+
+    path = str(Path(__file__).with_name("nvdaControllerClient64.dll"))
+    if not os.path.isfile(path):
+        return False
+    h = k32.LoadLibraryW(path)
+    if not h:
+        return False
+    try:
+        p = k32.GetProcAddress(h, b"nvdaController_testIfRunning")
+        if not p:
+            return False
+        fn = ctypes.CFUNCTYPE(ctypes.c_long)(p)
+        return fn() == 0
+    finally:
+        # 无论探测成功失败，都必须释放；否则 DLL 会一直锁住文件。
+        try:
+            k32.FreeLibrary(h)
+        except Exception:
+            pass
 
 
 def screen_reader_running() -> bool:
@@ -29,12 +67,8 @@ def screen_reader_running() -> bool:
     now = time.monotonic()
     if now - _SR_CACHE["at"] < 10.0:
         return _SR_CACHE["on"]
-    on = False
     try:
-        dll = ctypes.WinDLL(str(Path(__file__).with_name(
-            "nvdaControllerClient64.dll")))
-        dll.nvdaController_testIfRunning.restype = ctypes.c_long
-        on = dll.nvdaController_testIfRunning() == 0
+        on = _nvda_test_if_running()
     except Exception:
         on = False
     _SR_CACHE["at"] = now

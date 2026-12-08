@@ -32,6 +32,11 @@ TRAY_CMD_SHOW = 5998
 TRAY_CMD_HIDE = 5999
 TRAY_CMD_STATUS = 5997                 # 灰显状态行，点击忽略
 TRAY_CMD_EXIT = 5004                   # == MID["file_exit"] / MID_FILE_EXIT
+# 转换控制：托盘右键直接暂停/继续/停止/取消，不必先恢复主窗口。
+TRAY_CMD_PAUSE = 5996
+TRAY_CMD_RESUME = 5995
+TRAY_CMD_STOP = 5994
+TRAY_CMD_CANCEL = 5993
 
 # ---- Shell_NotifyIcon 常量 ----
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
@@ -174,9 +179,16 @@ class Tray:
         self.on_restore = on_restore
         self.added = False
         self.hidden = False
+        self.running = False      # 是否正在转换：决定右键菜单是否显示控制项
+        self.paused = False       # 已暂停时「暂停」变为「继续」
         self._host = 0
         self._make_host()
         self.add()
+
+    def set_state(self, running, paused=False):
+        """主界面同步「是否在转换、是否已暂停」，右键菜单据此切换文案。"""
+        self.running = bool(running)
+        self.paused = bool(paused)
 
     # ---- 菜单宿主：窗口隐藏时也需要一个可见的前台窗口承载弹出菜单 ----
     def _make_host(self):
@@ -317,6 +329,24 @@ class Tray:
             win32gui.AppendMenu(m, MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_SHOW, "显示主窗口(&S)")
         win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_HIDE, "隐藏窗口(&H)\tEsc")
+        win32gui.AppendMenu(m, MF_SEPARATOR, 0, "")
+        # 转换控制放顶层：窗口隐藏时右键就能暂停/停止，不用先恢复界面。
+        # 未运行时灰显，避免用户点了没反应。
+        if not self.running:
+            win32gui.AppendMenu(m, MF_STRING | MF_GRAYED, TRAY_CMD_PAUSE,
+                                "暂停(&P)")
+            win32gui.AppendMenu(m, MF_STRING | MF_GRAYED, TRAY_CMD_STOP,
+                                "停止(&T)")
+            win32gui.AppendMenu(m, MF_STRING | MF_GRAYED, TRAY_CMD_CANCEL,
+                                "仅取消未开始任务(&C)")
+        else:
+            if self.paused:
+                win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_RESUME, "继续(&R)")
+            else:
+                win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_PAUSE, "暂停(&P)")
+            win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_STOP, "停止(&T)")
+            win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_CANCEL,
+                                "仅取消未开始任务(&C)")
         win32gui.AppendMenu(m, MF_SEPARATOR, 0, "")
         # 主界面 Alt 菜单的完整副本：每一个顶层菜单作为一个子菜单挂进来。
         hmenu = 0

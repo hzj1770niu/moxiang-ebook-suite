@@ -16,13 +16,27 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.41"
+APP_VERSION = "2.0.42"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
 CALIBRE_INPUT_EXTS = (".mobi", ".azw", ".azw3", ".prc", ".fb2", ".lit", ".pdb",
                       ".chm", ".doc", ".docx", ".rtf", ".mht", ".odt", ".djvu")
-INPUT_EXTS = (".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml") + CALIBRE_INPUT_EXTS
+# WPS 文字文档 .wps/.wpt：两种内核（Word 内核 / WPS 私有内核），由 moxiang_wps
+# 判内核后分别处理，详见该模块说明。
+WPS_INPUT_EXTS = (".wps", ".wpt")
+INPUT_EXTS = (((".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml")
+               + CALIBRE_INPUT_EXTS + WPS_INPUT_EXTS))
+
+
+def input_file_filter():
+    """两个软件共用的「打开文件」过滤器串（竖线分隔）。
+
+    转换工坊与阅读器都从 INPUT_EXTS 生成，新增格式只改一处，两端不会走样；
+    阅读器会把竖线换成 NUL 交给 OPENFILENAMEW。
+    """
+    exts = ";".join("*" + e for e in INPUT_EXTS)
+    return "支持的电子书 (%s)|%s|所有文件 (*.*)|*.*" % (exts, exts)
 
 # 全部输出格式。前三种由本程序直接写出；其余由内置 Calibre 从 EPUB 转出。
 # 转换工坊的下拉框、菜单与阅读器「导出为」共用这一张表，确保两端格式一致。
@@ -2361,6 +2375,89 @@ def _ensure_mp_executable():
 
 _OCR_WORKER = None   # 每个子进程内缓存一个引擎实例
 
+def _dedup_page_marker(els):
+    """跨页切分后两半各带一个 ("page", n)，合并成一个并放到页尾。
+
+    一页两个分章标记会让 EPUB 把同一页切成两章（后一章只剩右半边），
+    所以只留最后一个；位置留在页尾，跨页接缝仍被认作页界。
+    """
+    marks = [e for e in els if e[0] == "page"]
+    if len(marks) <= 1:
+        return els
+    out = [e for e in els if e[0] != "page"]
+    out.append(marks[-1])
+    return out
+
+
+def _spread_blocks(lines, img, cboxes, w, h):
+    """横排跨页拼版拆成左右两块，返回 [(lines, img, cboxes, sub_w)]。
+
+    平摊扫描的一页图里有两个书页，横排时左右页同一高度的行会被当分栏，
+    栏内合并段落会把两页的句子接成一句（跨页串行）。切开后每半各走一遍
+    分栏，左页读完再读右页。
+
+    不切的情况一律原样返回一块（调用方不需要分支）：
+      · 无文字 / 版面模块缺失 / 判不出中缝
+      · 竖排页：按列右→左输出，右页天然在前，不存在跨页合并
+    """
+    one = [(lines, img, cboxes, w, 0)]
+    if not lines:
+        return one
+    try:
+        import moxiang_layout_pro as LAY
+        if LAY.is_vertical_layout(lines):
+            return one
+        xc = LAY.detect_spread(lines, w, h)
+    except Exception:
+        return one
+    if not xc:
+        return one
+    ci = int(round(xc))
+    if ci < 0.30 * w or ci > 0.70 * w:
+        return one
+    L, R = [], []
+    for l in lines:
+        try:
+            cx = (float(l[0]) + float(l[2])) / 2.0
+        except Exception:
+            continue
+        if cx < ci:
+            L.append(list(l))
+        else:
+            row = list(l)
+            row[0] = float(row[0]) - ci
+            row[2] = float(row[2]) - ci
+            R.append(row)
+    if not L or not R:
+        return one
+    out = []
+    for sub_lines, x0 in ((L, 0), (R, ci)):
+        sub_w = ci if x0 == 0 else w - ci
+        if img is None:
+            sub_img = None
+        elif getattr(img, 'ndim', 0) >= 2:
+            sub_img = img[:, x0:x0 + sub_w]
+        else:
+            sub_img = img
+        sub_cb = []
+        for b in (cboxes or []):
+            try:
+                cx = (float(b[0]) + float(b[2])) / 2.0
+                inside = (cx < ci) if x0 == 0 else (cx >= ci)
+                if not inside:
+                    continue
+                if x0:
+                    sub_cb.append((float(b[0]) - x0, float(b[1]),
+                                   float(b[2]) - x0, float(b[3])))
+                else:
+                    sub_cb.append((float(b[0]), float(b[1]),
+                                   float(b[2]), float(b[3])))
+            except Exception:
+                continue
+        out.append((sub_lines, sub_img, sub_cb, sub_w, x0))
+    return out
+
+
 def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
     """多进程 worker：处理单页扫描 OCR（模块级函数，可被 pickle）"""
     global _OCR_WORKER
@@ -2368,7 +2465,7 @@ def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
         loaded = load_ocr_engine()
         _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
         if _OCR_WORKER is None:
-            return ""
+            return "", False
     import fitz
     import numpy as np
     doc = fitz.open(src)
@@ -2384,14 +2481,19 @@ def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
             import moxiang_layout_pro as LAY
         except Exception:
             LAY = None
+        vert = bool(lines) and _is_vertical_layout(lines)
         if LAY is not None and lines:
             # 与 EPUB 同一套版面重建：按栏合并成自然段，读屏不再一行一顿
-            return LAY.page_text(LAY.build_page(lines, pix.width, pix.height,
-                                                ad_filter=ad_filter))
+            parts = []
+            for bl in _spread_blocks(lines, img, None, pix.width, pix.height):
+                parts.append(LAY.page_text(LAY.build_page(bl[0], bl[3], pix.height,
+                                                          ad_filter=ad_filter,
+                                                          vertical=vert)))
+            return "\n".join(p for p in parts if p), vert
         scale = pix.width / float(page.rect.width or 1)
         tables = detect_page_tables(page, scale=scale, img=img)
         ordered = layout_order_lines(lines, width=pix.width, tables=tables)
-        return "\n".join(ordered)
+        return "\n".join(ordered), vert
     finally:
         doc.close()
 
@@ -2408,7 +2510,7 @@ def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
         loaded = load_ocr_engine()
         _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
         if _OCR_WORKER is None:
-            return []
+            return [], False
     import fitz
     import numpy as np
     doc = fitz.open(src)
@@ -2420,7 +2522,8 @@ def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
             img = img[:, :, :3]
         lines = _ocr_result_to_lines(run_ocr(_OCR_WORKER, img))
         if not lines:
-            return []
+            return [], False
+        vert = False
         try:
             import moxiang_layout_pro as LAY
         except Exception:
@@ -2430,29 +2533,33 @@ def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
             tables = detect_page_tables(page, scale=pix.width / float(page.rect.width or 1),
                                         img=img)
             return [("text", t) for t in layout_order_lines(
-                lines, width=pix.width, tables=tables)]
-        gray = img[:, :, 0] if img.ndim == 3 else img
+                lines, width=pix.width, tables=tables)], False
+        vert = LAY.is_vertical_layout(lines)
         try:
             cboxes = detect_image_regions(img)
         except Exception:
             cboxes = []
-        els = LAY.build_page(lines, pix.width, pix.height,
-                            page_no=page_index + 1, gray=gray,
-                            img_boxes=cboxes, ad_filter=ad_filter)
         out = []
         fig_no = 0
-        for kind, val in els:
-            if kind == "img":
-                jpg = _crop_figure_jpeg(img, val)
-                if not jpg:
-                    continue
-                fig_no += 1
-                out.append(("img", ("p%d_f%d" % (page_index, fig_no), jpg, "jpg")))
-            elif kind == "table":
-                out.append(("table", list(val)))
-            else:
-                out.append((kind, val))
-        return out
+        for bl_lines, bl_img, bl_cb, bl_w, _x0 in _spread_blocks(
+                lines, img, cboxes, pix.width, pix.height):
+            bl_gray = bl_img[:, :, 0] if bl_img.ndim == 3 else bl_img
+            els = LAY.build_page(bl_lines, bl_w, pix.height,
+                                 page_no=page_index + 1, gray=bl_gray,
+                                 img_boxes=bl_cb, ad_filter=ad_filter,
+                                 vertical=vert)
+            for kind, val in els:
+                if kind == "img":
+                    jpg = _crop_figure_jpeg(bl_img, val)
+                    if not jpg:
+                        continue
+                    fig_no += 1
+                    out.append(("img", ("p%d_f%d" % (page_index, fig_no), jpg, "jpg")))
+                elif kind == "table":
+                    out.append(("table", list(val)))
+                else:
+                    out.append((kind, val))
+        return _dedup_page_marker(out), vert
     finally:
         doc.close()
 
@@ -2471,40 +2578,44 @@ def _page_elements_inproc(doc, i, dpi, ocr_engine):
         img = img[:, :, :3]
     lines = _ocr_result_to_lines(run_ocr(ocr_engine, img))
     if not lines:
-        return []
+        return [], False
     try:
         import moxiang_layout_pro as LAY
     except Exception:
         LAY = None
     if LAY is None:
-        return [("text", t) for t in layout_order_lines(lines, width=pix.width)]
-    gray = img[:, :, 0] if img.ndim == 3 else img
+        return [("text", t) for t in layout_order_lines(lines, width=pix.width)], False
+    vert = LAY.is_vertical_layout(lines)
     try:
         cboxes = detect_image_regions(img)
     except Exception:
         cboxes = []
-    els = LAY.build_page(lines, pix.width, pix.height, page_no=i + 1,
-                         gray=gray, img_boxes=cboxes)
     out, fig_no = [], 0
-    for kind, val in els:
-        if kind == "img":
-            jpg = _crop_figure_jpeg(img, val)
-            if not jpg:
-                continue
-            fig_no += 1
-            out.append(("img", ("p%d_f%d" % (i, fig_no), jpg, "jpg")))
-        elif kind == "table":
-            out.append(("table", list(val)))
-        else:
-            out.append((kind, val))
-    return out
+    for bl_lines, bl_img, bl_cb, bl_w, _x0 in _spread_blocks(
+            lines, img, cboxes, pix.width, pix.height):
+        bl_gray = bl_img[:, :, 0] if bl_img.ndim == 3 else bl_img
+        els = LAY.build_page(bl_lines, bl_w, pix.height, page_no=i + 1,
+                             gray=bl_gray, img_boxes=bl_cb, vertical=vert)
+        for kind, val in els:
+            if kind == "img":
+                jpg = _crop_figure_jpeg(bl_img, val)
+                if not jpg:
+                    continue
+                fig_no += 1
+                out.append(("img", ("p%d_f%d" % (i, fig_no), jpg, "jpg")))
+            elif kind == "table":
+                out.append(("table", list(val)))
+            else:
+                out.append((kind, val))
+    return _dedup_page_marker(out), vert
 
 
 def _layout_page_items(page, engine, dpi=200):
-    """单页 OCR + 版面排序，返回 (阅读顺序全文, [(text, x0,y0,x1,y1)])。
+    """单页 OCR + 版面排序，返回 (阅读顺序全文, [(text, x0,y0,x1,y1)], 是否竖排)。
 
     第二个元素供「原版式 PDF」写不可见文字层用：bbox 为图像坐标，
     与 layout_order_lines 的输出顺序严格一致，读屏按序朗读不串栏。
+    第三个元素是竖排标记：竖排页写文字层时不做「短标题归页尾」重排。
     """
     pix = page.get_pixmap(dpi=dpi)
     import numpy as np
@@ -2512,10 +2623,24 @@ def _layout_page_items(page, engine, dpi=200):
     if pix.n == 4:
         img = img[:, :, :3]
     lines = _ocr_result_to_lines(run_ocr(engine, img))
-    scale = pix.width / float(page.rect.width or 1)
-    tables = detect_page_tables(page, scale=scale, img=img)
-    ordered = layout_order_lines(lines, width=pix.width, tables=tables)
-    return "\n".join(ordered), _text_layer_items(lines, ordered)
+    vert = bool(lines) and _is_vertical_layout(lines)
+    blocks = _spread_blocks(lines, img, None, pix.width, pix.height)
+    if len(blocks) == 1:
+        scale = pix.width / float(page.rect.width or 1)
+        tables = detect_page_tables(page, scale=scale, img=img)
+        ordered = layout_order_lines(lines, width=pix.width, tables=tables)
+        return ("\n".join(ordered), _text_layer_items(lines, ordered), vert)
+    # 横排跨页：每半各排一次，bbox 加回半页偏移，文字层与画面位置仍然对得上
+    texts, items = [], []
+    for bl_lines, bl_img, _cb, bl_w, x0 in blocks:
+        ordered = layout_order_lines(bl_lines, width=bl_w)
+        texts.append("\n".join(ordered))
+        for it in _text_layer_items(bl_lines, ordered):
+            a1, a3 = it[1], it[3]
+            if x0 and a1 is not None and a3 is not None:
+                a1, a3 = a1 + x0, a3 + x0
+            items.append((it[0], a1, it[2], a3, it[4]))
+    return ("\n".join(t for t in texts if t), items, vert)
 
 
 def _ocr_page_layout_worker(src, page_index, dpi=200, ad_filter=True):
@@ -3105,6 +3230,10 @@ def word_to_html(src, dst_html, progress=None):
     """
     if progress:
         progress("调用 Word 转换文档格式（保留插图）...", 0.02)
+    # Word 的自动化接口只认绝对路径：传相对路径会报「很抱歉，找不到您的文件」，
+    # 明明文件就在那里（命令行/脚本调用最容易踩到）。
+    src = os.path.abspath(str(src))
+    dst_html = os.path.abspath(str(dst_html))
     app = None
     last_err = ""
     for attempt in range(2):
@@ -3117,6 +3246,13 @@ def word_to_html(src, dst_html, progress=None):
                 pass          # 残留实例可能拒绝设置该属性，忽略即可
             try:
                 app.DisplayAlerts = 0
+            except Exception:
+                pass
+            try:
+                # 扩展名与内容不符的文件（.wps 改名成 .doc、老式 WPS 存盘等）会被
+                # Word 的文件校验拦下，报「Office 检测到此文件存在一个问题」；
+                # 跳过校验才能打开。
+                app.FileValidation = 1
             except Exception:
                 pass
             doc = app.Documents.Open(str(src), ReadOnly=True,
@@ -5102,7 +5238,8 @@ def _text_layer_items(lines, ordered):
     return items
 
 
-def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
+def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None,
+                     vertical_pages=None):
     """原版式 PDF：在原 PDF 页上补写「不可见但可选中、可朗读」的文字层。
 
     页面画面原封不动（矢量文字、分栏、表格线、插图、广告、页码全部留在原位），
@@ -5115,6 +5252,8 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
     「保留原排版」保真副本三条入口共用本函数，效果完全一致。
     page_items: {页码: [(text, ...), ...]} —— 元素顺序即阅读顺序；bbox 可带可不带，
     一律忽略（隐藏文字不可见，落点不影响画面）。不重新渲染页面，体积几乎不增加。
+    vertical_pages: 竖排页页码集合。这些页**不做**「栏间短标题归页尾」重排——
+    竖排每段本来就短，挪动会把整段甩到页尾、顺序全乱。横排页照旧。
     """
     try:
         import fitz
@@ -5146,8 +5285,10 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None):
                         lines.append(seg.strip())
             if not lines:
                 continue
-            # 栏间短标题／广告短句归页尾，读屏念到的是连贯句子
-            lines = _reading_order_for_speech(lines)
+            # 栏间短标题／广告短句归页尾，读屏念到的是连贯句子。
+            # 竖排页跳过：竖排每段都短，挪动会把整段甩到页尾、顺序全乱。
+            if not (vertical_pages and i in vertical_pages):
+                lines = _reading_order_for_speech(lines)
             top = 16.0
             bottom = max(top + 1.0, ph - 16.0)
             step = (bottom - top) / float(len(lines))
@@ -5241,6 +5382,7 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
     import numpy as np
     import fitz
     page_items = {}
+    vpages = set()
     try:
         doc = fitz.open(src)
     except Exception as e:
@@ -5256,6 +5398,8 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
                 lines = _ocr_result_to_lines(run_ocr(engine, img))
                 if not lines:
                     continue
+                if _is_vertical_layout(lines):
+                    vpages.add(i)
                 scale = pix.width / float(doc[i].rect.width or 1)
                 tables = detect_page_tables(doc[i], scale=scale, img=img)
                 boxes = detect_image_regions(img)
@@ -5281,7 +5425,8 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
             return str(out_path), None, 0
         except Exception as e:
             return None, "复制原 PDF 失败：%s" % e, 0
-    ret, err = write_pdf_layout(src, out_path, page_items, dpi=dpi, progress=progress)
+    ret, err = write_pdf_layout(src, out_path, page_items, dpi=dpi,
+                                progress=progress, vertical_pages=vpages)
     return ret, err, len(page_items)
 
 
@@ -5292,6 +5437,9 @@ def _reading_order_for_speech(lines):
     （<=12 字、无句末标点）夹在两句较长的正文行之间、且前一行不是句末、
     后一行不是句首标点时才移动；连排的栏目标题不会被误伤。这样双栏版面
     里被版面分析误插进句子中间的短标题不会把一句话念成两截。
+
+    竖排页不调用本函数（由 write_pdf_layout 的 vertical_pages 排除）：
+    竖排每段本来就短，短行是正文而不是栏间标题，挪动会把整段甩到页尾。
     """
     END = "。！？；：…．!?;:」』》）】\"'\u201d\u2019"
     LEAD_BAN = "，。！？；：、…）」』】>》\"'\u201c\u2018"
@@ -5313,7 +5461,7 @@ def _reading_order_for_speech(lines):
 
 def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
                            scanned_pages=None, page_texts=None,
-                           main_output=None, main_fmt=None):
+                           main_output=None, main_fmt=None, vertical_pages=None):
     """「保留原排版」：另存一份原页画面原封不动的保真副本。
 
     与主转换流程完全隔离——不重排、不过滤广告、不合并段落、不重建目录、
@@ -5356,7 +5504,8 @@ def write_keep_layout_copy(src, out_dir, safe, orig_ext, dpi=200, progress=None,
                 # 的动作统一由 write_pdf_layout 完成，三条原排版入口效果一致。
                 items[int(i)] = [(s,) for s in lines]
         if items:
-            ret, err = write_pdf_layout(src, out, items, dpi=dpi, progress=progress)
+            ret, err = write_pdf_layout(src, out, items, dpi=dpi, progress=progress,
+                                        vertical_pages=vertical_pages)
             if ret:
                 return str(out), (
                     "保留原排版：已另存 %s（原页画面未改动，%d 个扫描页补可朗读"
@@ -5563,12 +5712,38 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     raw = ""
     page_elements = {}   # EPUB / 图文重排 PDF 的图文元素
     layout_pages = {}    # 原版式 PDF：每页的阅读顺序文字与 bbox
+    vertical_pages = set()   # 竖排页页码：只供 PDF 文字层跳过朗读重排，不影响正文
     html_data = None     # HTML 结构化数据（保留图片与标题层级）
     ocr_idx = []         # 扫描页页号（「保留原排版」副本据此补隐藏文字层）
     parts = []           # 逐页原始识别文本（未重排、未纠错、未过滤）
 
     orig_ext = Path(src).suffix.lower()
     ext = orig_ext
+    orig_src = src          # .wps 会被换成中转文件，对外仍报原始路径与文件名
+    wps_stem = None
+    wps_temp = None
+    wps_dir = None
+
+    # WPS 文字文档：判内核后换成可读文档，其余流程（分章、竖排、跨页切版、
+    # 广告过滤、Word 模板…）与 .doc/.docx 完全共用，两个软件行为一致。
+    if orig_ext in WPS_INPUT_EXTS:
+        try:
+            import moxiang_wps as WPS
+        except Exception as e:
+            return ConvertResult(src, "", 0, "unsupported", 0, 0, 0, 0,
+                                 time.time()-start, ["WPS 模块不可用：%s" % e])
+        import tempfile as _tf
+        wps_dir = _tf.mkdtemp(prefix="moxiang_wps_")   # 放系统临时目录，不弄脏输出目录
+        wps_path, wps_note, wps_err = WPS.to_docx(src, wps_dir, progress)
+        if not wps_path:
+            return ConvertResult(src, "", 0, "unsupported", 0, 0, 0, 0,
+                                 time.time()-start, [wps_err or "这个 .wps 读不出来"])
+        wps_stem = Path(src).stem
+        wps_temp = wps_path
+        warnings.append("源文件是 WPS 文档：%s" % wps_note)
+        src = wps_path
+        ext = Path(wps_path).suffix.lower()
+        orig_ext = ext
 
     # Kindle/CHM/Word/RTF/MHT 等格式：先用 Calibre 转成保留插图的 EPUB，再走 EPUB 路径
     if ext in CALIBRE_INPUT_EXTS:
@@ -5741,7 +5916,20 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 progress(f"并行OCR：{n} 个进程处理 {total} 页", 0.02)
 
             def store_page(i, r):
-                """统一落库：三种 OCR worker 的返回值分别存入对应结构。"""
+                """统一落库：三种 OCR worker 的返回值分别存入对应结构。
+
+                worker 统一在返回值尾部附带竖排标记（bool）：竖排页单独记账，
+                供 PDF 文字层跳过「短标题归页尾」重排；横排页标记为 False，
+                走原有逻辑，一行不变。
+                """
+                vflag = False
+                if isinstance(r, tuple):
+                    if len(r) == 2 and isinstance(r[1], bool):
+                        r, vflag = r[0], r[1]
+                    elif len(r) == 3 and isinstance(r[2], bool):
+                        r, vflag = (r[0], r[1]), r[2]
+                if vflag:
+                    vertical_pages.add(i)
                 if want_layout:
                     text_i, items = r
                     parts[i] = text_i
@@ -5839,11 +6027,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                              time.time()-start, ["任务已停止"])
                     if want_layout:
-                        text_i, items = _layout_page_items(doc[i], ocr_engine, dpi)
+                        text_i, items, _v = _layout_page_items(doc[i], ocr_engine, dpi)
                         parts[i] = text_i
                         layout_pages[i] = items
+                        if _v:
+                            vertical_pages.add(i)
                     elif want_imgs:
-                        pe = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        if _v:
+                            vertical_pages.add(i)
                         page_elements[i] = pe
                         parts[i] = "\n".join(
                             str(v) if kk in ("p", "h", "text") else "\n".join(map(str, v))
@@ -5866,13 +6058,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                              time.time()-start, ["任务已停止"])
                     if want_imgs:
-                        pe = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        if _v:
+                            vertical_pages.add(i)
                         page_elements[i] = pe
                         parts[i] = "\n".join(
                             str(v) if kk in ("p", "h", "text") else "\n".join(map(str, v))
                             for kk, v in pe if kk in ("p", "h", "text", "table"))
                     elif want_layout:
-                        text_i, items = _layout_page_items(doc[i], ocr_engine, dpi)
+                        text_i, items, _v = _layout_page_items(doc[i], ocr_engine, dpi)
                         parts[i] = text_i
                         layout_pages[i] = items
                     else:
@@ -6006,8 +6200,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             "请确认 OCR 已启用；若是纯图片页，属正常。建议打开输出核对。")
     # EPUB→EPUB 清洗重建时正文由 epub_repair 重新解析，主流程这条 text 用不上，
     # 报「疑似缺字」只会误导用户（正文其实好好的）
+    # 计数里混了两类：「方框缺字」是扫描件真的缺字，「异常空格」多半只是
+    # EPUB/HTML 原始排版的空格。早先一律报成「N 处疑似缺字，已用□标记」，
+    # 结果纯文本源明明一个字没缺（EPUB→Word 实测报 1191 处，正文里 0 个□），
+    # 用户会以为输出坏了。现在分开报，纯文本源且没有□时不再提示。
     if suspicious and not (repair_epub and str(fmt).lower() == "epub" and ext == ".epub"):
-        warnings.append(f"发现 {suspicious} 处疑似缺字，已用□标记供核对")
+        n_box = text.count("□")
+        if n_box:
+            warnings.append("发现 %d 处方框缺字（□），已在正文标注，请打开输出核对" % n_box)
+        elif mode != "text-layer":
+            warnings.append("发现 %d 处异常空格（OCR 断字），正文未改动，建议打开输出抽查" % suspicious)
 
     # 非 PDF 源要输出 PDF（图文重排 / 原版式）时，必须先把原书的图文元素
     # 按阅读顺序读出来；只拿文字会让 EPUB / HTML / Word / Kindle 源的插图全丢。
@@ -6022,7 +6224,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if n_img:
             warnings.append("已按原书位置保留 %d 张插图" % n_img)
 
-    stem = Path(src).stem
+    stem = wps_stem or Path(src).stem   # .wps 用原文件名，别用中转文件名
     safe = re.sub(r'[\\/:*?"<>|]', "_", out_name or stem)
     # MOBI/AZW3/DOCX 等先走已验证的 EPUB 路径，最后一步交给内置 Calibre
     base_fmt = "epub" if fmt in CALIBRE_OUTPUT_KEYS else fmt
@@ -6035,7 +6237,6 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                          if fmt in CALIBRE_OUTPUT_KEYS else f"{safe}.epub")
         if calibre_epub:
             # Kindle 格式：Calibre 转出的 EPUB 已完美保留插图与原位置，直接使用
-            import shutil
             shutil.copyfile(calibre_epub, out)
             ret, err = str(out), None
             try:
@@ -6050,7 +6251,6 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             ret, rwarns = epub_repair(src, str(out))
             warnings.extend(rwarns or [])
         elif epub_passthrough:
-            import shutil
             try:
                 shutil.copyfile(src, str(out))
                 ret, err = str(out), None
@@ -6149,10 +6349,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if layout_pages:
             # 原版式：保留原页画面，补写不可见可朗读文字层
             ret, err = write_pdf_layout(src, out, layout_pages, dpi=dpi,
-                                        progress=progress)
+                                        progress=progress,
+                                        vertical_pages=vertical_pages)
         elif orig_ext == ".pdf":
             # 没有需要补写的页：全书都有现成文字层，原件本就是「原版式 + 可读文本」
-            import shutil
             try:
                 shutil.copyfile(src, str(out))
                 ret, err = str(out), None
@@ -6240,14 +6440,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 src, out_dir, safe, orig_ext, dpi=dpi,
                 progress=_keep_progress,
                 scanned_pages=ocr_idx, page_texts=parts,
-                main_output=ret, main_fmt=fmt)
+                main_output=ret, main_fmt=fmt, vertical_pages=vertical_pages)
             if kl_note:
                 warnings.append(kl_note)
         except Exception as e:
             warnings.append("保留原排版副本未生成：%s" % e)
 
+    if wps_dir:
+        shutil.rmtree(wps_dir, ignore_errors=True)   # WPS 中转文件用完即删
     return ConvertResult(
-        source=src, output=str(ret) if ret else "", pages=pages, mode=mode,
+        source=orig_src, output=str(ret) if ret else "", pages=pages, mode=mode,
         chars=len(text), paragraphs=len([p for p in text.split("\n\n") if p.strip()]),
         repaired=fixed, suspicious=suspicious, elapsed=round(time.time()-start, 2),
         warnings=warnings, layout_copy=layout_copy,
