@@ -519,6 +519,14 @@ def apply_patch(zip_path, target_dir, progress=None):
                     raise RuntimeError("补丁包内含非法文件名：%s" % name)
                 if name not in names:
                     raise RuntimeError("补丁包缺少文件：%s" % name)
+                # 二进制资源（DLL/PYD/EXE）不随补丁更新：运行时会被本进程或
+                # 其它进程加载并锁住，os.replace 必然 WinError 5（拒绝访问），
+                # 进而导致整包回滚。这类文件由安装程序 onlyifdoesntexist
+                # 单独管理，各版本一致；显式跳过，杜绝「无法替换」提示。
+                if name.lower().endswith((".dll", ".pyd", ".exe")):
+                    if progress:
+                        progress(i + 1, total, name)
+                    continue
                 data = z.read(name)
                 want = str(item.get("sha256") or "").lower()
                 got = hashlib.sha256(data).hexdigest().lower()
