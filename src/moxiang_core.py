@@ -3589,11 +3589,39 @@ CHAPTER_PATTERNS = [
 ]
 
 
+# 分章规则只能有一份：阅读器目录、单本导出、批量转 EPUB 必须是同一套，
+# 否则「另一处能切出来、这里切不出来」——目录里就只剩一条「正文」。
+# moxiang_toc.TXT_RULE 是唯一定义处，这里只缓存编译结果，避免逐行重复编译。
+_TOC_RULE = {"tried": False, "mod": None, "pat": None}
+
+
+def _toc_rule_match(line):
+    """这一行是否命中公共分章规则（moxiang_toc.TXT_RULE）。"""
+    if not _TOC_RULE["tried"]:
+        _TOC_RULE["tried"] = True
+        try:
+            import moxiang_toc as _toc
+            _TOC_RULE["mod"] = _toc
+            _TOC_RULE["pat"] = _toc.compile_rule()[0]
+        except Exception:
+            _TOC_RULE["mod"] = None
+            _TOC_RULE["pat"] = None
+    mod, pat = _TOC_RULE["mod"], _TOC_RULE["pat"]
+    if mod is None or pat is None:
+        return False
+    try:
+        return mod._rule_hits(mod.normalize_line(line), pat)
+    except Exception:
+        return False
+
+
 def _is_chapter_line(line):
-    """判断一行是否为章节标题"""
-    s = line.strip()
+    """判断一行是否为章节标题（宽档：公共规则 + 数字/中文序号）"""
+    s = (line or "").strip()
     if not s or len(s) > 45:
         return False
+    if _toc_rule_match(s):
+        return True
     for pat in CHAPTER_PATTERNS:
         if pat.match(s):
             return True
@@ -3613,10 +3641,16 @@ def _is_strong_chapter_line(line):
 
     PDF 目录书签用这一档：普通「1.」列表项也算章节的话，一本散文集
     会生成上百条大纲，iPhone 图书里翻目录反而更难用。
+
+    判据 = 公共分章规则（moxiang_toc.TXT_RULE，含「第十二话」「Chapter 三」
+    「Episode 5」「上卷/中卷」）+ 本模块历史上认的硬标题（自序/结语/引言 等）。
+    取并集，只增不减：旧版能切出来的章节，新版绝不能丢。
     """
     s = (line or "").strip()
     if not s or len(s) > 45:
         return False
+    if _toc_rule_match(s):
+        return True
     return any(pat.match(s) for pat in STRONG_CHAPTER_PATTERNS)
 
 
@@ -4259,8 +4293,10 @@ def _page_mode_toc(chapters, items, heads):
 
     文件仍是一页一个 XHTML（翻页稳定、单文件小），只有目录这一层还原成
     「第几章」。531 页的书原来目录 530 条、读屏要念半小时，现在十条左右。
-    识别不到 3 个硬章节标题（《朱小南妇科经验选》这类无章节书）就保持逐页，
-    免得造出一个只有一个条目的目录。
+
+    **页码永远不进目录**：识别不到 3 个硬章节标题时（《朱小南妇科经验选》
+    这类无章节书），目录只留一条「正文」，不再退化成逐页的「原刊第 N 页」
+    ——读者要翻十几次目录才能越过封面和前言，而页码本身不带任何信息。
 
     返回 book.toc 的列表；每条都挂在真实 EpubHtml 上（锚点 id 唯一），
     不另外造 Link——否则 NCX 里多条 navPoint 会撞成同一个 id。
@@ -4272,8 +4308,6 @@ def _page_mode_toc(chapters, items, heads):
             groups.append(cur)
         elif cur is None:
             front.append(item)
-    if len(groups) < 3:
-        return list(items)
 
     def retitle(item, title):
         item.title = title
@@ -4284,6 +4318,25 @@ def _page_mode_toc(chapters, items, heads):
         except Exception:
             pass
         return item
+
+    if len(groups) < 3:
+        # 识别到的真章节不足：只列已有的章节（有就列，没有就一条「正文」），
+        # 未识别到的页仍然在书里，顺着翻就能读到，只是不占目录条目。
+        if groups:
+            toc = []
+            if front:
+                toc.append(retitle(front[0], "正文前"))
+            for title, first in groups:
+                toc.append((retitle(first, title), []))
+            return toc
+        if not items:
+            return []
+        # 页级文件自身的标题也一并改掉：Calibre 再转 MOBI/AZW3 时不会
+        # 拿「原刊第 N 页」当章节名去生成新目录。
+        first_page = retitle(items[0], "正文")
+        for it in items[1:]:
+            retitle(it, "正文")
+        return [first_page]
 
     toc = []
     if front:
@@ -4760,11 +4813,17 @@ p.mx-page { text-align: center; font-size: 0.8em; color: #999; text-indent: 0;
 
     items = []
     for n, (ctitle, parts) in enumerate(chapters, 1):
-        c = epub.EpubHtml(title=ctitle or ("第 %d 节" % n),
+        # 一页一章时不要把「原刊第 N 页」写进 XHTML 的标题：目录已聚合成章节名，
+        # 但部分阅读器与再转换工具（Calibre 转 MOBI/AZW3）会拿文件标题当章节名，
+        # 页码就又冒出来了。正文一个字不动，只把标题换成中性名。
+        shown = str(ctitle or "正文")
+        if page_mode and shown.startswith("原刊第"):
+            shown = "正文"
+        c = epub.EpubHtml(title=shown or ("第 %d 节" % n),
                           file_name="chap%04d.xhtml" % n, lang="zh-CN")
         c.content = ("<html><head><title>%s</title>"
                      "<link rel='stylesheet' href='style/main.css'/></head>"
-                     "<body>%s</body></html>" % (htmlmod.escape(ctitle or "正文"), "".join(parts)))
+                     "<body>%s</body></html>" % (htmlmod.escape(shown or "正文"), "".join(parts)))
         book.add_item(c)
         items.append(c)
 
