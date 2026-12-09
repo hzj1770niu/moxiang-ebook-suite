@@ -357,6 +357,7 @@ MID_SPEECH_RATEDN  = 5062   # 语速减慢
 MID_SPEECH_VOICEN  = 5063   # 下一个语音库
 MID_SPEECH_VOICEP  = 5064   # 上一个语音库
 MID_SPEECH_RELOAD  = 5071   # 重新扫描语音库（装/删语音包后不用重启）
+MID_SPEECH_VOICETEST = 5072  # 语音库试听（含争渡读屏官方接口）
 # 学习笔记 / 摘录 / 阅读统计（5080 段，不与 5100/5200/5300/5400 段重叠）
 MID_NOTE_ADD       = 5080
 MID_NOTE_EXCERPT   = 5081
@@ -518,6 +519,8 @@ class SpeechClient:
         self.voices = []
         self.rate = self.RATE_DEFAULT
         self.voice_id = ""
+        # 争渡读屏是否检测到可用；不可用时列表与切换一律跳过争渡条目
+        self.zdsr_ok = False
         self.speaking = False
         self._lock = threading.RLock()
         self._reader = None
@@ -700,22 +703,32 @@ class SpeechClient:
         if not self._send({"cmd": "list"}):
             return []
         got = None
+        zdsr_ev = {}
         for _ in range(80):
             for e in self._events:
                 if e.get("event") == "voices":
                     got = e.get("voices", [])
+                    zdsr_ev = e
             if got is not None:
                 break
             time.sleep(0.1)
         self.voices = got or []
+        # 争渡读屏未检测到（没安装 / 没运行 / 独立通道不可用）：争渡条目
+        # 一律从列表剔除，下拉框、动态菜单、上下切换键都不会停在一个不出声
+        # 的语音库上。list 应答里的 zdsr 是朗读服务的实时探测结果。
+        self.zdsr_ok = bool(zdsr_ev.get("zdsr", False))
+        if not self.zdsr_ok:
+            self.voices = [v for v in self.voices
+                           if v.get("kind") != "zdsr"]
         # 列表里有在线语音就顺手预热一条连接：真正按下切换快捷键时省掉握手。
         if any(v.get("kind") == "edge" for v in self.voices):
             try:
                 self.prewarm()
             except Exception:
                 pass
-        # 持久化里保存的语音库若已被卸载，或首次运行尚未选择，
-        # 自动指向第一个可用语音库，避免朗读时落到「默认语音」。
+        # 持久化里保存的语音库若已被卸载（包括上次在有争渡的机器上选过
+        # 争渡、这次没检测到争渡），或首次运行尚未选择，自动指向第一个
+        # 可用语音库，避免朗读时落到「默认语音」或停在没声音的条目上。
         ids = [v.get("id", "") for v in self.voices]
         if self.voices and self.voice_id not in ids:
             self.voice_id = ids[0]
@@ -764,6 +777,40 @@ class SpeechClient:
                            "rate": self.clamp_rate(self.rate),
                            "prefix": prefix or ""})
 
+    def preview(self, text, voice, rate=None):
+        """用指定语音库朗读一段试听文字，不改变全局当前语音库与朗读位置。
+
+        「语音库试听」窗口用它逐个试听：voice 由窗口直接传入，voice_id /
+        settings 里的 speech_voice 保持原样，用户关掉试听窗口后一切照旧。
+        """
+        if not text or not text.strip():
+            return False
+        with self._lock:
+            self._speak_seq += 1
+            seq = self._speak_seq
+            self._on_done.clear()
+        ok = self._send({"cmd": "speak", "text": text, "voice": voice or {},
+                         "rate": self.clamp_rate(rate if rate is not None
+                                                 else self.rate),
+                         "seq": seq})
+        if ok:
+            self.speaking = True
+        return ok
+
+    def zdsr_status(self):
+        """查争渡语音接口状态（只读、不发声），供试听窗口显示。"""
+        if not self._send({"cmd": "zdsr_status"}):
+            return {}
+        got = None
+        for _ in range(40):
+            for e in self._events:
+                if e.get("event") == "zdsr_status":
+                    got = e.get("status", {})
+            if got is not None:
+                break
+            time.sleep(0.1)
+        return got or {}
+
     def stop(self):
         ok = self._send({"cmd": "stop"})
         self.speaking = False
@@ -790,7 +837,14 @@ class SpeechClient:
                     pass
 
     def voices_by_id(self):
-        return list(self.voices)
+        """当前可切换的语音库：争渡未检测到时跳过争渡条目。
+
+        菜单动态列表、上下切换键、语音库试听窗口统一用这个方法取列表，
+        索引才能对齐；用户不会切到一个没安装 / 没运行的语音库上。
+        """
+        if self.zdsr_ok:
+            return list(self.voices)
+        return [v for v in self.voices if v.get("kind") != "zdsr"]
 
 
 class ExportMonitor:
@@ -1306,6 +1360,7 @@ class ReaderApp:
             item(pm, 0, "（未检测到语音库）", grayed=True)
         sep(pm)
         item(pm, MID_SPEECH_RELOAD, "重新扫描语音库(&S)")
+        item(pm, MID_SPEECH_VOICETEST, "语音库试听(&T)…")
         submenu(m, pm, "朗读(&P)")
 
         # 书签(&K)
@@ -1470,6 +1525,11 @@ class ReaderApp:
                 # 连续按键只排队一次，避免每次都同步重建整套菜单拖慢热键。
                 self._menu_refresh_queued = False
                 self._build_menu()
+                return 0
+            if msg == win32con.WM_APP + 4:
+                # --voice-test：语音库加载完成后自动弹出试听窗口，供实机测试。
+                # 已有实例收到的是同一个消息，单实例语义不变。
+                self.show_voice_test()
                 return 0
             if msg == WM_APP_SPEECH_NOTICE:
                 self._status(getattr(self, "_speech_notice", "") or "")
@@ -2750,6 +2810,8 @@ class ReaderApp:
             self.speech_voice(-1)
         elif cid == MID_SPEECH_RELOAD:
             self.reload_voices()
+        elif cid == MID_SPEECH_VOICETEST:
+            self.show_voice_test()
         elif MID_SPEECH_VOICE_BASE <= cid < MID_SPEECH_VOICE_BASE + 100:
             self.speech_voice_pick(cid - MID_SPEECH_VOICE_BASE)
 
@@ -3044,6 +3106,11 @@ class ReaderApp:
 
     def _switch_voice(self, v):
         """切换语音库：正在朗读时立即用新库从当前位置续读，不重读标题。"""
+        # 兜底：万一切到一个没检测到争渡的条目，直接跳过，绝不停在没声音
+        # 的语音库上（用户 2026-12-09 明确要求「经过争渡接口就直接跳过」）。
+        if v.get("kind") == "zdsr" and not self.speech.zdsr_ok:
+            self._announce_speech("未检测到争渡读屏，已跳过争渡语音库。")
+            return
         self.speech.voice_id = v.get("id", "")
         self.settings["speech_voice"] = self.speech.voice_id
         data.save_settings(self.settings)
@@ -3401,6 +3468,12 @@ class ReaderApp:
         if dlg.result_message:
             self._status(dlg.result_message)
 
+    def show_voice_test(self):
+        """语音库试听：把争渡读屏、微软在线、系统语音库摆在同一原生窗口实测。"""
+        dlg = ui.VoiceTestDialog(self)
+        dlg.run()
+        self._refresh_menus()
+
     def show_keys(self):
         text = (
             "菜单栏：按 Alt 或 F10 激活；Alt+F / V / P / K / N / L / S / H "
@@ -3415,6 +3488,8 @@ class ReaderApp:
             "Ctrl+N 为选中文本写笔记　Ctrl+J 摘录选中文本　Ctrl+M 管理笔记与摘录\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
             "「设置 → 阅读」可选择识别性能档与 GPU 加速；GPU 加速用本机显卡，不联网。\n"
+            "「朗读 → 语音库试听」可逐个试听争渡读屏、微软在线与系统语音库；"
+            "争渡走独立通道，与读屏主通道互不干扰。\n"
             "Esc（主界面）：隐藏窗口到通知区域，后台朗读继续，不需要任何开关。\n"
             "通知区域：Win+B 选中「电子书阅读器」图标，回车或双击恢复窗口；"
             "右键（或 Shift+F10）打开操作菜单，内容与 Alt 菜单一致，"
@@ -3902,6 +3977,23 @@ def main():
     # 就是用它——单本书直接由阅读器导出成指定格式，不需要转换工坊。
     _argv_export = any(a.lower() in ("--export", "/export")
                        for a in sys.argv[1:])
+    # --voice-test：启动后自动弹出「语音库试听」，不改任何设置、不打包。
+    _argv_voice_test = any(a.lower() in ("--voice-test", "/voice-test")
+                           for a in sys.argv[1:])
+    if _argv_voice_test:
+        # 已有实例：让它自己弹窗，避免第二个实例抢不到朗读热键。
+        try:
+            h = win32gui.FindWindow("MoxiangReader", None)
+        except Exception:
+            h = 0
+        if h:
+            win32gui.PostMessage(h, win32con.WM_APP + 4, 0, 0)
+            try:
+                win32gui.ShowWindow(h, win32con.SW_RESTORE)
+                win32gui.SetForegroundWindow(h)
+            except Exception:
+                pass
+            return
     # 已有实例：转交文件并退出，避免第二个实例抢不到朗读热键
     if _forward_to_existing(_argv_path, _argv_export):
         return
@@ -3914,6 +4006,8 @@ def main():
             win32gui.PostMessage(app.hwnd, win32con.WM_APP + 1, 0, 0)
         except Exception:
             pass
+        if _argv_voice_test:
+            win32gui.PostMessage(app.hwnd, win32con.WM_APP + 4, 0, 0)
     threading.Thread(target=_load_voices, daemon=True).start()
     user32 = ctypes.windll.user32
     # 全局热键必须在消息循环里派发；RegisterHotKey 把 WM_HOTKEY 投递到窗口，
