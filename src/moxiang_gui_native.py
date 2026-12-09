@@ -339,8 +339,11 @@ def system_dpi():
 
 # ---- 现代浅色外观：整窗白底、单线边框。高对比度开启时全部交还系统绘制。
 UI_BG = 0x00FFFFFF           # COLORREF（BGR）：纯白
-UI_TEXT = 0x00343434         # #343434
-UI_TEXT_OFF = 0x009B9B9B     # 禁用文字灰
+# Win11 主题/高对比度跟随：文字与输入框底色取系统色，不再硬编码。
+# 浅色下观感基本一致，深色与高对比度自动获得足够对比度；纯颜色变化，
+# 不新增/替换任何控件，MSAA 名称、Tab 顺序与键盘焦点完全不受影响。
+UI_TEXT = ctypes.windll.user32.GetSysColor(8)      # COLOR_WINDOWTEXT
+UI_TEXT_OFF = ctypes.windll.user32.GetSysColor(17) # COLOR_GRAYTEXT
 WM_CTLCOLOREDIT_MSG = 0x0133
 WM_CTLCOLORLISTBOX_MSG = 0x0134
 WM_CTLCOLORSTATIC_MSG = 0x0138
@@ -490,7 +493,8 @@ class NativeApp:
         self._bg_color = u32.GetSysColor(15) if not self._hc else 0
         self._br_bg = (_gdi.CreateSolidBrush(self._bg_color) & 0xFFFFFFFF
                        ) if not self._hc else 0
-        self._br_white = (_gdi.CreateSolidBrush(0x00FFFFFF) & 0xFFFFFFFF
+        self._win_color = u32.GetSysColor(5) if not self._hc else 0  # COLOR_WINDOW
+        self._br_white = (_gdi.CreateSolidBrush(self._win_color) & 0xFFFFFFFF
                           ) if not self._hc else 0
         self._br_accent = (_gdi.CreateSolidBrush(ACCENT) & 0xFFFFFFFF
                            ) if not self._hc else 0
@@ -1560,7 +1564,7 @@ class NativeApp:
                     white = (msg in (WM_CTLCOLOREDIT_MSG, WM_CTLCOLORLISTBOX_MSG)
                              or win32gui.GetDlgCtrlID(ctl) == ID["status"])
                     brush = self._br_white if white else self._br_bg
-                    gdi.SetBkColor(wparam, 0x00FFFFFF if white else self._bg_color)
+                    gdi.SetBkColor(wparam, self._win_color if white else self._bg_color)
                     gdi.SetTextColor(
                         wparam, UI_TEXT if u32.IsWindowEnabled(ctl) else UI_TEXT_OFF)
                     return brush

@@ -7,19 +7,18 @@
   "reader": {
    "name": "电子书阅读器",
    "latest_release": {
-    "version": "1.4.20",
-    "date": "2026-12-08",
-    "file": "电子书阅读器_安装包_v1.4.20.exe",
-    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.20/ebook-reader-setup-v1.4.20-x64.exe",
-    "size": 707500206,
-    "sha256": "6efa71d3eb2bd2d118c70b5bc2e43f21a03bce7183e633be1d4234ca9f3f2376",
+    "version": "1.4.21",
+    "date": "2026-12-09",
+    "file": "电子书阅读器_安装包_v1.4.21.exe",
+    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.21/ebook-reader-setup-v1.4.21-x64.exe",
+    "size": 707511144,
+    "sha256": "4e275cbbbd6833d56418ed605a2f2e7bf38780b9b013abf60d876abdf8293294",
     "pending": false,
     "mirrors": [
-     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.20/ebook-reader-setup-v1.4.20-x64.exe",
-     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.20/ebook-reader-setup-v1.4.20-x64.exe",
-     "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.20/ebook-reader-setup-v1.4.20-x64.exe"
+     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.21/ebook-reader-setup-v1.4.21-x64.exe",
+     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.21/ebook-reader-setup-v1.4.21-x64.exe"
     ],
-    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.20",
+    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.21",
     "patch": {
      "file": "",
      "url": "",
@@ -29,6 +28,17 @@
     }
    },
    "releases": [
+    {
+     "version": "1.4.21",
+     "date": "2026-12-09",
+     "notes": [
+      "学习效率功能首次打包发布：Ctrl+N 写笔记、Ctrl+J 摘录选中原文、Ctrl+M 笔记管理（编辑/删除/跳转到原文/导出为 TXT），另有阅读统计。",
+      "书库、最近阅读、收藏夹右侧显示封面：EPUB 读真实封面，无封面 TXT 生成文字封面；封面画在父窗口背景，零新增读屏节点，高对比度只用系统色。",
+      "自绘文字与封面底色改取系统颜色，Win11 浅色/深色/高对比度主题自动跟随；纯颜色变化，读屏名称、Tab 顺序与键盘焦点一字未改。",
+      "安装包补上代码签名；完整走完安装向导并清理旧版残留临时文件与过期卸载项，消除兼容性助手「可能未正确安装」弹窗。",
+      "自绘封面网格、触控板多指手势/缩放、替换 RichEdit 阅读区控件三项因会影响无障碍一律未做；滚轮、鼠标拖选、Tab 顺序保持原样。"
+     ]
+    },
     {
      "version": "1.4.20",
      "date": "2026-12-08",
@@ -478,19 +488,18 @@
   "converter": {
    "name": "墨香电子书转换工坊",
    "latest_release": {
-    "version": "2.0.43",
-    "date": "2026-12-08",
-    "file": "墨香电子书转换工坊_安装包_v2.0.43.exe",
-    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.43/moxiang-converter-setup-v2.0.43-x64.exe",
-    "size": 701726922,
-    "sha256": "1970b4226ecb3a7d79dfe25710cb1f46b7b73a90899a6308a99765b06b7e1824",
+    "version": "2.0.44",
+    "date": "2026-12-09",
+    "file": "墨香电子书转换工坊_安装包_v2.0.44.exe",
+    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.44/moxiang-converter-setup-v2.0.44-x64.exe",
+    "size": 701737408,
+    "sha256": "1e1a53fd3cd2ce69261ad0974302626e36b0a1407569cde5c5b044fd7154f7e9",
     "pending": false,
     "mirrors": [
-     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.43/moxiang-converter-setup-v2.0.43-x64.exe",
-     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.43/moxiang-converter-setup-v2.0.43-x64.exe",
-     "https://mirror.ghproxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.43/moxiang-converter-setup-v2.0.43-x64.exe"
+     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.44/moxiang-converter-setup-v2.0.44-x64.exe",
+     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.44/moxiang-converter-setup-v2.0.44-x64.exe"
     ],
-    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.43",
+    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.44",
     "patch": {
      "file": "",
      "url": "",
@@ -500,6 +509,17 @@
     }
    },
    "releases": [
+    {
+     "version": "2.0.44",
+     "date": "2026-12-09",
+     "notes": [
+      "多 TXT 合并默认改为「按文件分章」：一个 TXT 对应一个目录项，顺序跟随任务列表；修复章名序号跳号；实测 EPUB/MOBI/AZW3/PDF/DOCX 目录跳转全部保留。",
+      "阅读器笔记、摘录、笔记管理、阅读统计与书架封面同步打包发布，全部原生控件、Tab 全程可达、状态朗读，封面零新增读屏节点。",
+      "黑框补丁不再静默吞异常；主界面自绘文字与底色改取系统颜色，Win11 主题与高对比度自动跟随，纯颜色变化不影响读屏。",
+      "安装包补上代码签名；完整走完安装向导并清理旧版残留，消除兼容性助手弹窗；版本清单清理已失效的转发镜像。",
+      "按无障碍硬约束不做的三项（自绘封面网格、多指手势/缩放、替换阅读区控件）与 DPI 系统级感知均保持原样。"
+     ]
+    },
     {
      "version": "2.0.43",
      "date": "2026-12-08",

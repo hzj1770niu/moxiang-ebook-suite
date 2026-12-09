@@ -1373,6 +1373,8 @@ SPI_GETHIGHCONTRAST = 0x0042
 HCF_HIGHCONTRASTON = 0x0001
 COLOR_BTNFACE = 15
 COLOR_BTNTEXT = 18
+COLOR_WINDOW = 5
+COLOR_WINDOWTEXT = 8
 
 
 def _high_contrast_on():
@@ -1579,11 +1581,11 @@ class CoverListDialog(ListDialog):
             g.SetBkMode(hdc, 1)
             g.SetTextColor(hdc, g.GetSysColor(COLOR_BTNTEXT))
         else:
-            br = g.CreateSolidBrush(0x00F2EFE9)
-            u.FillRect(hdc, ctypes.byref(rect), br)
-            g.DeleteObject(br)
+            # 底色/文字取系统窗口色：Win11 浅色、深色与高对比度主题自动跟随；
+            # 纯颜色变化，不新增任何控件，读屏名称与键盘焦点不受影响。
+            u.FillRect(hdc, ctypes.byref(rect), g.GetSysColorBrush(COLOR_WINDOW))
             g.SetBkMode(hdc, 1)
-            g.SetTextColor(hdc, 0x00303030)
+            g.SetTextColor(hdc, g.GetSysColor(COLOR_WINDOWTEXT))
 
         # 真实封面：画成功就直接返回
         if self._cover_bytes and not hc:

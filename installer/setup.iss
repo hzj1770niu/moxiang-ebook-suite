@@ -2,7 +2,7 @@
 ; 生成真正的 Windows 安装向导（许可协议 / 选择路径 / 快捷方式 / 控制面板卸载）
 
 #define MyAppName "墨香电子书转换工坊"
-#define MyAppVersion "2.0.43"
+#define MyAppVersion "2.0.44"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "墨香电子书转换工坊"
 
