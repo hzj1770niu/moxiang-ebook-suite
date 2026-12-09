@@ -7,18 +7,18 @@
   "reader": {
    "name": "电子书阅读器",
    "latest_release": {
-    "version": "1.4.22",
+    "version": "1.4.23",
     "date": "2026-12-09",
-    "file": "电子书阅读器_安装包_v1.4.22.exe",
-    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.22/ebook-reader-setup-v1.4.22-x64.exe",
-    "size": 705470592,
-    "sha256": "258d1f5b5db3e2c35120d9cec2ea9e15466f14631ffe4f308a9be0049a5008b4",
+    "file": "电子书阅读器_安装包_v1.4.23.exe",
+    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.23/ebook-reader-setup-v1.4.23-x64.exe",
+    "size": 705477816,
+    "sha256": "b7d081b1d2cecbac137797ed6fcfd34435497eed01de53658bd9ebbe405e1517",
     "pending": false,
     "mirrors": [
-     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.22/ebook-reader-setup-v1.4.22-x64.exe",
-     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.22/ebook-reader-setup-v1.4.22-x64.exe"
+     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.23/ebook-reader-setup-v1.4.23-x64.exe",
+     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.23/ebook-reader-setup-v1.4.23-x64.exe"
     ],
-    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.22",
+    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.23",
     "patch": {
      "file": "",
      "url": "",
@@ -28,6 +28,18 @@
     }
    },
    "releases": [
+    {
+     "version": "1.4.23",
+     "date": "2026-12-09",
+     "notes": [
+      "新增「争渡读屏语音库」语音源：通过争渡读屏官方 Web 接口 / ZDSRAPI 接口调用争渡里已安装的任意语音库，走独立通道朗读；只要阅读器与读屏用的不是同一套语音库就互不干扰，不联网、不上传文档。",
+      "微软在线语音、公开在线语音、系统 OneCore / SAPI 语音库全部保留，一条未删；可在「朗读」菜单、语音库切换快捷键或「语音库试听」窗口自由切换比较。",
+      "「朗读 → 语音库试听」新增原生窗口：逐个试听、查看争渡接口连接状态与已装语音库；全原生控件、MSAA 名称与帮助文本、Tab / 方向键 / 空格 / 回车全程可用，关闭时自动停止试听，不碰阅读区焦点。",
+      "未安装争渡、争渡未运行、接口未授权或独立通道不可用时，争渡条目自动从语音库列表跳过，切换语音库不会停在没有声音的条目；设置里残留的争渡语音也会自动回退到第一个可用库。",
+      "按无障碍硬约束，自绘封面网格、触控板多指手势、替换 RichEdit 阅读区控件三项仍未做；滚轮、鼠标拖选、双击选词、Tab 顺序保持原样。",
+      "本次仅阅读器更新；转换工坊 2.0.45 无任何改动，无需重装。"
+     ]
+    },
     {
      "version": "1.4.22",
      "date": "2026-12-09",
