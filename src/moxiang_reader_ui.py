@@ -1049,3 +1049,584 @@ class IntroDialog(ModalDialog):
     def on_command(self, cid, code, lparam):
         if cid == self.CID_CLOSE:
             self.close(False)
+
+
+# ==================== 学习笔记 / 摘录 ====================
+def export_notes_file(items):
+    """把笔记/摘录写成固定路径的 UTF-8 BOM 文本，返回 (路径, 错误)。
+
+    用固定文件 + 自动打开，避免再引入一个另存为对话框（那样会多一套
+    焦点与读屏状态）；用户可在记事本里另存到任意位置。
+    """
+    import time as _time
+    lines = [data.APP_NAME + " - 笔记与摘录导出",
+             "导出时间：" + _time.strftime("%Y-%m-%d %H:%M:%S"),
+             "共 %d 条" % len(items), "=" * 40, ""]
+    for i, it in enumerate(items, 1):
+        kind = "笔记" if it.get("kind") == "note" else "摘录"
+        lines.append("第 %d 条 [%s] %s" % (i, kind, it.get("title", "")))
+        lines.append("书籍路径：%s" % it.get("path", ""))
+        lines.append("位置：第 %d 字　时间：%s" %
+                     (int(it.get("pos", 0)), it.get("time", "")))
+        lines.append("选中原文：%s" % it.get("quote", ""))
+        lines.append("笔记内容：%s" % it.get("text", ""))
+        lines.append("-" * 40)
+    out = data.DATA_DIR / "笔记与摘录导出.txt"
+    try:
+        data.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        out.write_text("\r\n".join(lines), encoding="utf-8-sig")
+        return out, None
+    except Exception as e:
+        return None, str(e)
+
+
+class NoteEditDialog(ModalDialog):
+    """为选中文本写笔记：原生多行 Edit，Tab / 方向键 / 回车全程可达。
+
+    原文框只读，笔记框可编辑；两个控件都有名称与帮助文本。这里完全不碰
+    阅读区的 RichEdit 与它的焦点模型，所以不影响原有读屏与键盘操作。
+    """
+    W, H = 720, 500
+    CID_QUOTE = 2201
+    CID_TEXT = 2202
+    CID_OK = 1
+    CID_CANCEL = 2
+
+    def __init__(self, app, quote, text="", title=None):
+        super().__init__(app, title or (data.APP_NAME + " - 写笔记"))
+        self.quote = str(quote or "")
+        self.result_text = str(text or "")
+        self.saved = False
+        self._build()
+
+    def _build(self):
+        self.label("选中的原文（只读；按 Tab 键切换到笔记输入框）：",
+                   16, 12, 680, 22)
+        st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+              win32con.WS_VSCROLL | win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
+        q = self.ctl("Edit", "", 16, 38, 680, 150, self.CID_QUOTE, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(q, name="选中的原文（只读）",
+                          help_text="选中的原文，只读；按 Tab 键进入笔记内容输入框。")
+        except Exception:
+            pass
+        win32gui.SendMessage(q, 0x00C5, 0, 200000)   # EM_LIMITTEXT
+        self.set_text(self.CID_QUOTE, self.quote or "（没有选中文字）")
+        win32gui.SendMessage(q, 0x00B1, 0, 0)        # EM_SETSEL 光标在开头
+
+        self.label("笔记内容（可输入多行；Ctrl+回车 或 点「保存」保存，Esc 取消）：",
+                   16, 198, 680, 22)
+        st2 = (win32con.ES_MULTILINE | win32con.ES_WANTRETURN |
+               win32con.WS_VSCROLL | win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
+        t = self.ctl("Edit", "", 16, 224, 680, 190, self.CID_TEXT, st2,
+                     win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(t, name="笔记内容",
+                          help_text="在这里输入笔记；Ctrl 加回车保存，Esc 取消。"
+                                    "可用方向键、PageUp、PageDown 浏览已输入的内容。")
+        except Exception:
+            pass
+        win32gui.SendMessage(t, 0x00C5, 0, 200000)
+        self.set_text(self.CID_TEXT, self.result_text)
+        win32gui.SendMessage(t, 0x00B1, 0, 0)
+
+        self.button("保存(&S)", 470, 424, 110, self.CID_OK, default=True)
+        self.button("取消(&C)", 590, 424, 106, self.CID_CANCEL)
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_TEXT]
+
+    def _save(self):
+        self.result_text = self.edit_text(self.CID_TEXT).strip()
+        self.saved = True
+        self.close(True)
+
+    def on_key(self, hwnd, vk):
+        ctrl = bool(win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
+        if ctrl and vk == win32con.VK_RETURN:
+            self._save()
+            return True
+        return False
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OK:
+            self._save()
+        elif cid == self.CID_CANCEL:
+            self.close(False)
+
+
+class NotesDialog(ListDialog):
+    """笔记与摘录管理：直接复用 ListDialog 已验证的键盘、连选、右键菜单
+    与读屏通知逻辑，只替换数据来源与条目文字。
+
+    条目文字包含类型、书名、位置、内容摘要与时间，读屏朗读的内容不因
+    新增功能而改变；列表仍是原生 ListBox，没有自绘、没有新增 UIA 节点。
+    """
+    W, H = 700, 520
+    CID_EDIT = 3101
+    CID_EXPORT = 3102
+    CID_ALL = 3103
+    CID_MENU_EDIT2 = 3104
+    CID_MENU_EXPORT = 3105
+
+    def __init__(self, app, path=None):
+        self.book_path = path
+        self.show_all = True
+        # 传空列表让基类 _build 的首次 _fill 安全跑完，随后换成真实数据。
+        super().__init__(app, data.APP_NAME + " - 笔记与摘录管理", [], "note")
+        self.items = data.notes_for(None)
+        self._build_extra()
+        self._fill()
+
+    def _build_extra(self):
+        # 基类在 kind 不是 bookmark/favorite/library 时不建删除按钮，这里补上。
+        self.button("删除选中项(&D)", 16, 376, 120, self.CID_DEL)
+        self.button("编辑内容(&E)", 16, 420, 120, self.CID_EDIT)
+        self.button("导出(&X)", 146, 420, 110, self.CID_EXPORT)
+        self.checkbox("显示全部书籍的笔记(&A)", 270, 420, 230,
+                      self.CID_ALL, True)
+        self.label("回车跳转到原文，Delete 删除，Shift+F10 或右键打开操作菜单，Ctrl+A 全选。",
+                   16, 458, 660, 22)
+
+    def _fill(self):
+        lb = self.hwnds[self.CID_LIST]
+        win32gui.SendMessage(lb, 0x0184, 0, 0)      # LB_RESETCONTENT
+        for it in self.items:
+            kind = "笔记" if it.get("kind") == "note" else "摘录"
+            body = (it.get("text") or it.get("quote") or "")
+            body = body.replace("\r", " ").replace("\n", " ")
+            txt = "[%s] %s ｜ 位置 %d ｜ %s ｜ %s" % (
+                kind, it.get("title") or Path(str(it.get("path", ""))).name,
+                int(it.get("pos", 0)), body[:36], it.get("time", ""))
+            win32gui.SendMessage(lb, LB_ADDSTRING, 0, txt)
+        if self.items:
+            win32gui.SendMessage(lb, 0x0186, 0, 0)  # LB_SETCURSEL
+            win32gui.SendMessage(lb, LB_SETSEL, 1, 0)
+
+    def open_selected(self):
+        i, it = self._selected()
+        if not it:
+            self.app._status("请先选择一条笔记或摘录。")
+            return
+        path, pos = str(it.get("path", "")), int(it.get("pos", 0))
+        if not os.path.isfile(path):
+            self.app._status("笔记对应的书已不存在：" + path)
+            return
+        kind = "笔记" if it.get("kind") == "note" else "摘录"
+        self.close(True)
+        if self.app.current_path != path:
+            self.app.open_document(path, jump=pos)
+        else:
+            self.app.goto_position(pos)
+        detail = (it.get("text") or it.get("quote") or "").strip()
+        self.app._say("已跳转到第 %d 字。%s内容：%s" %
+                      (pos, kind, detail[:160]))
+
+    def edit_selected(self):
+        i, it = self._selected()
+        if not it:
+            self.app._status("请先选择一条笔记或摘录。")
+            return
+        dlg = NoteEditDialog(self.app, it.get("quote", ""), it.get("text", ""),
+                             data.APP_NAME + " - 编辑笔记")
+        dlg.run()
+        if dlg.saved:
+            data.update_note(it.get("id"), dlg.result_text)
+            self.items = data.notes_for(None if self.show_all else self.book_path)
+            self._fill()
+            notify_a11y(self.hwnds[self.CID_LIST])
+            self.app._say("笔记已保存。共 %d 条。" % len(self.items))
+
+    def delete_selected(self):
+        idxs = self._selected_indices()
+        ids = [self.items[i].get("id") for i in idxs
+               if 0 <= i < len(self.items)]
+        if not ids:
+            return
+        n = data.remove_notes(ids)
+        chosen = set(idxs)
+        self.items = [it for i, it in enumerate(self.items) if i not in chosen]
+        self._fill()
+        notify_a11y(self.hwnds[self.CID_LIST])
+        self.app._status("已删除 %d 条笔记或摘录。" % n)
+
+    def toggle_scope(self):
+        self.show_all = self.is_checked(self.CID_ALL)
+        self.items = data.notes_for(None if self.show_all else self.book_path)
+        self._fill()
+        notify_a11y(self.hwnds[self.CID_LIST])
+        self.app._status("已切换为%s，共 %d 条。" % (
+            "显示全部书籍的笔记与摘录" if self.show_all else "仅当前这本书",
+            len(self.items)))
+
+    def export_notes(self):
+        items = list(self.items)
+        if not items:
+            self.app._status("当前没有可导出的笔记或摘录。")
+            return
+        out, err = export_notes_file(items)
+        if err:
+            self.app._say("导出笔记失败：" + err)
+            return
+        self.app._say("已导出 %d 条到 %s，已打开该文件。" %
+                      (len(items), out))
+        try:
+            os.startfile(str(out))
+        except Exception:
+            pass
+
+    def copy_paths(self):
+        # 重写为复制笔记内容，避免基类把 dict 当 4 元组解包。
+        i, it = self._selected()
+        if not it:
+            return
+        text = ((it.get("text") or "") + "\r\n" +
+                (it.get("quote") or ""))
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.GlobalAlloc.restype = wintypes.HGLOBAL
+            k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            k32.GlobalLock.restype = wintypes.LPVOID
+            k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            buf = text.encode("utf-16-le") + b"\x00\x00"
+            if not u32.OpenClipboard(0):
+                return
+            try:
+                u32.EmptyClipboard()
+                h = k32.GlobalAlloc(GMEM_MOVEABLE, len(buf))
+                p = k32.GlobalLock(h)
+                ctypes.memmove(p, buf, len(buf))
+                k32.GlobalUnlock(h)
+                u32.SetClipboardData(CF_UNICODETEXT, h)
+            finally:
+                u32.CloseClipboard()
+            self.app._status("已复制该条笔记与原文。")
+        except Exception:
+            self.app._status("复制失败。")
+
+    def show_context_menu(self, from_keyboard=False):
+        has = bool(self._selected_indices())
+        flags = MF_STRING | (0 if has else MF_GRAYED)
+        menu = win32gui.CreatePopupMenu()
+        win32gui.AppendMenu(menu, flags, self.CID_MENU_OPEN,
+                            "跳转到原文(&O)\t回车")
+        win32gui.AppendMenu(menu, flags, self.CID_MENU_EDIT2,
+                            "编辑笔记内容(&E)")
+        win32gui.AppendMenu(menu, flags, self.CID_MENU_DEL,
+                            "删除选中项(&D)\tDelete")
+        win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
+        win32gui.AppendMenu(menu, MF_STRING, self.CID_MENU_EXPORT,
+                            "导出全部(&X)")
+        win32gui.AppendMenu(menu, MF_STRING, self.CID_MENU_ALL,
+                            "全选(&A)\tCtrl+A")
+        win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
+        win32gui.AppendMenu(menu, MF_STRING, self.CID_MENU_CLOSE, "关闭(&C)")
+        if from_keyboard:
+            lb = self.hwnds.get(self.CID_LIST)
+            if lb:
+                l, t, _, _ = win32gui.GetWindowRect(lb)
+                pt = (l + 120, t + 80)
+            else:
+                l, t, _, _ = win32gui.GetWindowRect(self.hwnd)
+                pt = (l + 120, t + 80)
+        else:
+            p = wintypes.POINT()
+            u32.GetCursorPos(ctypes.byref(p))
+            pt = (p.x, p.y)
+        try:
+            win32gui.TrackPopupMenu(menu, 0x0002, pt[0], pt[1], 0,
+                                    self.hwnd, None)
+        finally:
+            win32gui.DestroyMenu(menu)
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OPEN or (cid == self.CID_LIST and code == LBN_DBLCLK):
+            self.open_selected()
+        elif cid == self.CID_LIST and code == LBN_SELCHANGE:
+            if not (win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000):
+                self._sel_anchor = win32gui.SendMessage(
+                    self.hwnds[self.CID_LIST], LB_GETCURSEL, 0, 0)
+        elif cid == self.CID_DEL or cid == self.CID_MENU_DEL:
+            self.delete_selected()
+        elif cid == self.CID_CLOSE or cid == self.CID_MENU_CLOSE:
+            self.close(False)
+        elif cid == self.CID_EDIT or cid == self.CID_MENU_EDIT2:
+            self.edit_selected()
+        elif cid == self.CID_EXPORT or cid == self.CID_MENU_EXPORT:
+            self.export_notes()
+        elif cid == self.CID_ALL:
+            self.toggle_scope()
+        elif cid == self.CID_MENU_OPEN:
+            self.open_selected()
+        elif cid == self.CID_MENU_ALL:
+            self.select_all()
+        elif cid == self.CID_MENU_COPY:
+            self.copy_paths()
+
+
+# ==================== 书架封面（装饰性背景，零新增 UIA 节点） ====================
+WM_APP_COVER_READY = 0x8000 + 21
+SPI_GETHIGHCONTRAST = 0x0042
+HCF_HIGHCONTRASTON = 0x0001
+COLOR_BTNFACE = 15
+COLOR_BTNTEXT = 18
+
+
+def _high_contrast_on():
+    """系统是否处于高对比度模式；此时封面一律用系统颜色，不画彩色与图片。"""
+    class HIGHCONTRAST(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT),
+                    ("dwFlags", wintypes.DWORD),
+                    ("lpszDefaultScheme", wintypes.LPWSTR)]
+    try:
+        hc = HIGHCONTRAST()
+        hc.cbSize = ctypes.sizeof(HIGHCONTRAST)
+        ok = ctypes.windll.user32.SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST, ctypes.sizeof(HIGHCONTRAST),
+            ctypes.byref(hc), 0)
+        return bool(ok and (hc.dwFlags & HCF_HIGHCONTRASTON))
+    except Exception:
+        return False
+
+
+def _epub_cover_bytes(path):
+    """EPUB 直接读 zip 里的封面图，纯 Python、毫秒级、不启外部进程。"""
+    try:
+        import re, zipfile
+        with zipfile.ZipFile(str(path)) as z:
+            cand = [n for n in z.namelist()
+                    if re.search(r"(^|/)cover[^/]*\.(jpe?g|png|webp)$",
+                                 n, re.I)]
+            if not cand:
+                return None
+            b = z.read(cand[0])
+            return b if len(b) > 1024 else None
+    except Exception:
+        return None
+
+
+def _extract_cover_bytes(path, timeout=8):
+    """任意格式封面：EPUB 走 zip 快路径，其余交给 Calibre 的 ebook-meta。
+
+    只在后台线程里跑，主线程绝不等待；失败一律返回 None，由界面显示
+    「文字封面」，与 Apple Books / 微信读书对无封面书的处理一致。
+    """
+    if str(path).lower().endswith(".epub"):
+        b = _epub_cover_bytes(path)
+        if b:
+            return b
+    try:
+        import shutil, subprocess, tempfile, hashlib
+        meta = r"C:\Program Files\Calibre2\ebook-meta.exe"
+        if not os.path.isfile(meta):
+            meta = shutil.which("ebook-meta")
+        if not meta:
+            return None
+        key = hashlib.md5(str(path).encode("utf-8")).hexdigest()[:12]
+        tmp = Path(tempfile.gettempdir()) / ("moxiang_cover_%s.jpg" % key)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        subprocess.run([meta, str(path), "--get-cover", str(tmp)],
+                       timeout=timeout,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW",
+                                             0x08000000))
+        if tmp.exists() and tmp.stat().st_size > 1024:
+            return tmp.read_bytes()
+    except Exception:
+        pass
+    return None
+
+
+def _cover_bmp(data, w, h):
+    """把封面字节缩放成精确尺寸的 24 位 BMP，返回 (临时路径, 宽, 高)。"""
+    import io, tempfile
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im.thumbnail((w, h))
+    canvas = Image.new("RGB", (w, h), (240, 240, 240))
+    canvas.paste(im, ((w - im.width) // 2, (h - im.height) // 2))
+    fd, name = tempfile.mkstemp(prefix="moxiang_cv_", suffix=".bmp")
+    os.close(fd)
+    canvas.save(name, "BMP")
+    return Path(name), w, h
+
+
+class CoverListDialog(ListDialog):
+    """书库 / 最近阅读 / 收藏夹：右侧显示封面，左侧列表一字不改。
+
+    无障碍约束（动手前评估结论）：
+      · 封面画在父窗口背景上，不新建任何子控件，UIA/MSAA 树零新增节点；
+      · 列表位置、宽度、条目文字与 MSAA 名称保持原样，Tab 焦点顺序不变；
+      · 选中项仍由原生 ListBox 朗读，封面变化不抢焦点、不发朗读通知；
+      · 封面提取放后台线程，主线程绝不等待，读屏键盘响应不受影响；
+      · 高对比度模式只用系统颜色，不用硬编码颜色，也不显示图片。
+    """
+    W, H = 960, 520
+    COVER_RECT = (690, 40, 940, 340)
+    _cache = {}          # 书籍路径 -> 封面字节 or None
+
+    def __init__(self, app, title, items, kind):
+        self._cover_bytes = None
+        self._cover_path = None
+        self._cover_seq = 0
+        super().__init__(app, title, items, kind)
+        self._request_cover_for_current()
+
+    # ---------- 封面请求（后台线程，不阻塞读屏） ----------
+    def _request_cover_for_current(self):
+        lb = self.hwnds[self.CID_LIST]
+        idx = win32gui.SendMessage(lb, LB_GETCURSEL, 0, 0)
+        if idx < 0 or idx >= len(self.items):
+            self._cover_path = None
+            self._cover_bytes = None
+            self._invalidate_cover()
+            return
+        path = str(self.items[idx][0])
+        self._cover_path = path
+        if path in CoverListDialog._cache:
+            self._cover_bytes = CoverListDialog._cache[path]
+            self._invalidate_cover()
+            return
+        self._cover_bytes = None
+        self._invalidate_cover()      # 先画文字封面，立即可见
+        self._cover_seq += 1
+        seq = self._cover_seq
+
+        def work():
+            b = _extract_cover_bytes(path)
+            CoverListDialog._cache[path] = b
+            try:
+                win32gui.PostMessage(self.hwnd, WM_APP_COVER_READY, seq, 0)
+            except Exception:
+                pass
+
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+
+    def _invalidate_cover(self):
+        x0, y0, x1, y1 = self.COVER_RECT
+        try:
+            win32gui.InvalidateRect(self.hwnd, (x0, y0, x1, y1), True)
+        except Exception:
+            pass
+
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == WM_APP_COVER_READY:
+            if (int(wparam) == self._cover_seq
+                    and self._cover_path in CoverListDialog._cache):
+                self._cover_bytes = CoverListDialog._cache[self._cover_path]
+                self._invalidate_cover()
+            return 0
+        if msg == win32con.WM_PAINT:
+            hdc, ps = win32gui.BeginPaint(hwnd)
+            try:
+                self._paint_cover(hdc)
+            except Exception:
+                pass
+            win32gui.EndPaint(hwnd, ps)
+            return 0
+        return super().on_msg(hwnd, msg, wparam, lparam)
+
+    def on_command(self, cid, code, lparam):
+        super().on_command(cid, code, lparam)
+        if cid == self.CID_LIST and code == LBN_SELCHANGE:
+            self._request_cover_for_current()
+
+    # ---------- 纯背景绘制 ----------
+    def _paint_cover(self, hdc):
+        x0, y0, x1, y1 = self.COVER_RECT
+        w, h = x1 - x0, y1 - y0
+        g = ctypes.windll.gdi32
+        u = ctypes.windll.user32
+        g.CreateSolidBrush.argtypes = [wintypes.DWORD]
+        g.CreateSolidBrush.restype = wintypes.HBRUSH
+        g.GetSysColorBrush.argtypes = [ctypes.c_int]
+        g.GetSysColorBrush.restype = wintypes.HBRUSH
+        g.GetSysColor.argtypes = [ctypes.c_int]
+        g.GetSysColor.restype = wintypes.DWORD
+        g.SetBkMode.argtypes = [wintypes.HDC, ctypes.c_int]
+        g.SetTextColor.argtypes = [wintypes.HDC, wintypes.DWORD]
+        g.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        g.SelectObject.restype = wintypes.HGDIOBJ
+        g.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        g.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        g.CreateCompatibleDC.restype = wintypes.HDC
+        g.DeleteDC.argtypes = [wintypes.HDC]
+        g.BitBlt.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int,
+                             ctypes.c_int, ctypes.c_int, wintypes.HDC,
+                             ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+        u.FillRect.argtypes = [wintypes.HDC, ctypes.POINTER(wintypes.RECT),
+                               wintypes.HBRUSH]
+        u.DrawTextW.argtypes = [wintypes.HDC, wintypes.LPCWSTR, ctypes.c_int,
+                                ctypes.POINTER(wintypes.RECT), wintypes.UINT]
+        u.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
+                                 wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                                 wintypes.UINT]
+        u.LoadImageW.restype = wintypes.HANDLE
+
+        hc = _high_contrast_on()
+        rect = wintypes.RECT(x0, y0, x1, y1)
+        if hc:
+            # 高对比度：只用系统颜色，不显示图片、不用硬编码颜色。
+            u.FillRect(hdc, ctypes.byref(rect),
+                       g.GetSysColorBrush(COLOR_BTNFACE))
+            g.SetBkMode(hdc, 1)
+            g.SetTextColor(hdc, g.GetSysColor(COLOR_BTNTEXT))
+        else:
+            br = g.CreateSolidBrush(0x00F2EFE9)
+            u.FillRect(hdc, ctypes.byref(rect), br)
+            g.DeleteObject(br)
+            g.SetBkMode(hdc, 1)
+            g.SetTextColor(hdc, 0x00303030)
+
+        # 真实封面：画成功就直接返回
+        if self._cover_bytes and not hc:
+            tmp = None
+            try:
+                tmp, bw, bh = _cover_bmp(self._cover_bytes, w - 8, h - 8)
+                hbmp = u.LoadImageW(None, str(tmp), win32con.IMAGE_BITMAP,
+                                    0, 0, win32con.LR_LOADFROMFILE)
+                if hbmp:
+                    mem = g.CreateCompatibleDC(hdc)
+                    old = g.SelectObject(mem, hbmp)
+                    g.BitBlt(hdc, x0 + 4, y0 + 4, bw, bh, mem, 0, 0,
+                             0x00CC0020)   # SRCCOPY
+                    g.SelectObject(mem, old)
+                    g.DeleteDC(mem)
+                    g.DeleteObject(hbmp)
+                    return
+            except Exception:
+                pass
+            finally:
+                if tmp:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+
+        # 文字封面：无封面 / TXT / 提取失败时，画书名与说明（装饰性，
+        # 不进 UIA 树；读屏仍只朗读左侧列表里的书名条目）。
+        idx = win32gui.SendMessage(self.hwnds[self.CID_LIST], LB_GETCURSEL, 0, 0)
+        if 0 <= idx < len(self.items):
+            name = str(self.items[idx][2] or Path(str(self.items[idx][0])).name)
+            ext = Path(str(self.items[idx][0])).suffix.upper().lstrip(".") or "未知格式"
+        else:
+            name, ext = "", ""
+        if not name:
+            return
+        text = "%s\n\n格式：%s\n\n本机未检测到封面，已用文字封面代替。" % (
+            name[:60], ext)
+        tr = wintypes.RECT(x0 + 18, y0 + 60, x1 - 18, y1 - 60)
+        font = int(getattr(self.app, "f_base", 0) or 0)
+        oldf = g.SelectObject(hdc, font) if font else 0
+        u.DrawTextW(hdc, text, -1, ctypes.byref(tr),
+                    win32con.DT_CENTER | win32con.DT_WORDBREAK |
+                    win32con.DT_NOPREFIX)
+        if oldf:
+            g.SelectObject(hdc, oldf)

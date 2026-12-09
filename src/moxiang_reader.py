@@ -357,6 +357,12 @@ MID_SPEECH_RATEDN  = 5062   # 语速减慢
 MID_SPEECH_VOICEN  = 5063   # 下一个语音库
 MID_SPEECH_VOICEP  = 5064   # 上一个语音库
 MID_SPEECH_RELOAD  = 5071   # 重新扫描语音库（装/删语音包后不用重启）
+# 学习笔记 / 摘录 / 阅读统计（5080 段，不与 5100/5200/5300/5400 段重叠）
+MID_NOTE_ADD       = 5080
+MID_NOTE_EXCERPT   = 5081
+MID_NOTE_MANAGE    = 5082
+MID_NOTE_EXPORT    = 5083
+MID_NOTE_STATS     = 5084
 MID_SPEECH_VOICE_BASE = 5300  # 5300..5399 语音库动态列表
 MID_RECENT_BASE    = 5100   # 5100..5119 最近打开
 MID_BOOKMARK_BASE  = 5200   # 5200..5219 书签快捷跳转
@@ -1315,6 +1321,18 @@ class ReaderApp:
             item(bm, 0, "（还没有书签）", grayed=True)
         submenu(m, bm, "书签(&K)")
 
+        # 笔记(&N)：全部走原生菜单 + 助记符 + 快捷键，读屏可逐项朗读。
+        # 不新增任何自绘控件，也不改动正文 RichEdit 的焦点与选区模型。
+        nm = pop()
+        item(nm, MID_NOTE_ADD, "为选中文本写笔记(&W)...\tCtrl+N")
+        item(nm, MID_NOTE_EXCERPT, "摘录选中文本(&X)\tCtrl+J")
+        sep(nm)
+        item(nm, MID_NOTE_MANAGE, "管理笔记与摘录(&M)...\tCtrl+M")
+        item(nm, MID_NOTE_EXPORT, "导出笔记与摘录(&E)...")
+        sep(nm)
+        item(nm, MID_NOTE_STATS, "阅读统计(&S)...")
+        submenu(m, nm, "笔记(&N)")
+
         # 书库(&L)
         lm = pop()
         item(lm, MID_LIB_OPEN, "打开书库(&L)...\tCtrl+L")
@@ -1558,6 +1576,7 @@ class ReaderApp:
                 # 却没投递，进程会残留在后台，表现为「Alt+F4 关不掉」。
                 try:
                     self._save_current_position()
+                    self._flush_read_time()
                     # 朗读中也退出的情况：把「念到第几个字」留下来，
                     # 下次打开按 Ctrl+P 就接着念，不再从头开始。
                     if self.speech.speaking:
@@ -2286,6 +2305,11 @@ class ReaderApp:
 
     def _poll_pending(self):
         """主线程定时器：轮询后台加载结果并刷新界面。"""
+        # 阅读时长静默累计：只做时间比较，不弹任何提示，不抢焦点。
+        try:
+            self._tick_read_time()
+        except Exception:
+            _log_exception("read_time_tick")
         try:
             self._toc_apply_pending()
         except Exception:
@@ -2657,6 +2681,16 @@ class ReaderApp:
             self._status("正在停止后台识别，已识别的内容会保留。")
         elif cid == MID_BM_ADD:
             self.add_bookmark_here()
+        elif cid == MID_NOTE_ADD:
+            self.note_on_selection()
+        elif cid == MID_NOTE_EXCERPT:
+            self.excerpt_selection()
+        elif cid == MID_NOTE_MANAGE:
+            self.show_notes()
+        elif cid == MID_NOTE_EXPORT:
+            self.export_notes()
+        elif cid == MID_NOTE_STATS:
+            self.show_reading_stats()
         elif cid == MID_LIB_OPEN:
             self.show_library()
         elif cid == MID_LIB_FAVORITES:
@@ -3161,6 +3195,136 @@ class ReaderApp:
         ui.ListDialog(self, data.APP_NAME + " - 书签管理", items, "bookmark").run()
         self._refresh_menus()
 
+    # ---------------- 学习笔记 / 摘录 / 阅读统计 ----------------
+    def _selected_quote(self):
+        """返回 (起点, 终点, 选中文字)；没有选区时朗读提示并返回 None。
+
+        只读取 RichEdit 原生选区（EM_GETSEL 的长文档形式），既不设置也不
+        清除选区，鼠标拖选、Shift+方向键、Ctrl+A 的行为完全不变。
+        """
+        if not self.current_path:
+            self._say("请先打开一本书，再使用笔记功能。")
+            return None
+        rich = self.hwnds[ID["rich"]]
+        start, end = rich_get_sel(rich)
+        if end <= start:
+            self._say("请先用鼠标拖选，或在正文里按住 Shift 加方向键选中一段文字，"
+                      "再按 Ctrl+N 写笔记、Ctrl+J 摘录。")
+            return None
+        full = get_text(rich)
+        quote = full[start:end].strip()
+        if not quote:
+            self._say("选中的区域没有文字，请重新选择。")
+            return None
+        return start, end, quote[:4000]
+
+    def note_on_selection(self):
+        got = self._selected_quote()
+        if not got:
+            return
+        start, end, quote = got
+        dlg = ui.NoteEditDialog(self, quote, "",
+                                data.APP_NAME + " - 写笔记")
+        dlg.run()
+        if not dlg.saved:
+            self._say("已取消，未保存笔记。")
+            return
+        _it, count = data.add_note(self.current_path, start, end, quote,
+                                   dlg.result_text, "note")
+        self._refresh_menus()
+        self._say("已保存笔记：第 %d 字，本书共 %d 条笔记与摘录。" %
+                  (start, count))
+
+    def excerpt_selection(self):
+        got = self._selected_quote()
+        if not got:
+            return
+        start, end, quote = got
+        _it, count = data.add_note(self.current_path, start, end, quote,
+                                   "", "excerpt")
+        self._refresh_menus()
+        self._say("已摘录第 %d 到 %d 字，共 %d 字。本书共 %d 条笔记与摘录。" %
+                  (start, end, len(quote), count))
+
+    def show_notes(self):
+        ui.NotesDialog(self, self.current_path).run()
+        self._refresh_menus()
+
+    def export_notes(self):
+        items = data.notes_for(None)
+        if not items:
+            self._say("还没有任何笔记或摘录。先选中一段文字，再按 Ctrl+N 写笔记。")
+            return
+        out, err = ui.export_notes_file(items)
+        if err:
+            self._say("导出笔记失败：" + err)
+            return
+        self._say("已导出 %d 条到 %s，已打开该文件。" % (len(items), out))
+        try:
+            os.startfile(str(out))
+        except Exception:
+            pass
+
+    def show_reading_stats(self):
+        cur, today, total, nn, ne, books = data.reading_summary(self.current_path)
+
+        def fmt(sec):
+            h, rem = divmod(int(sec), 3600)
+            m, s = divmod(rem, 60)
+            return ("%d 小时 %d 分" % (h, m)) if h else ("%d 分 %d 秒" % (m, s))
+
+        lines = [
+            data.APP_NAME + " - 阅读统计",
+            "=" * 36,
+            "本书累计阅读：%s" % fmt(cur),
+            "今日阅读：%s" % fmt(today),
+            "累计阅读：%s" % fmt(total),
+            "有阅读记录的书：%d 本" % books,
+            "笔记：%d 条" % nn,
+            "摘录：%d 条" % ne,
+            "",
+            "说明：打开书后自动累计阅读时长，每分钟落盘一次；",
+            "全程静默，不弹提示、不抢焦点、不打断朗读。",
+            "方向键 / PageUp / PageDown 滚动，按 Esc 或点「关闭」返回阅读。",
+        ]
+        ui.IntroDialog(self, data.APP_NAME + " - 阅读统计",
+                       "\r\n".join(lines),
+                       "阅读统计（方向键滚动，Esc 关闭）").run()
+
+    def _tick_read_time(self):
+        """每分钟静默累计一次阅读时长；不播报、不抢焦点、不打断朗读。"""
+        now = time.monotonic()
+        last = getattr(self, "_read_tick", None)
+        if last is None:
+            self._read_tick = now
+            self._read_path = self.current_path
+            return
+        if now - last < 60.0:
+            return
+        elapsed = int(min(now - last, 120))
+        self._read_tick = now
+        path = getattr(self, "_read_path", None) or self.current_path
+        if path:
+            try:
+                data.add_read_time(path, elapsed)
+            except Exception:
+                pass
+        self._read_path = self.current_path
+
+    def _flush_read_time(self):
+        """退出时把不足一分钟的尾巴也落盘。"""
+        last = getattr(self, "_read_tick", None)
+        if last is None:
+            return
+        elapsed = int(min(time.monotonic() - last, 120))
+        self._read_tick = time.monotonic()
+        path = getattr(self, "_read_path", None) or self.current_path
+        if path and elapsed > 0:
+            try:
+                data.add_read_time(path, elapsed)
+            except Exception:
+                pass
+
     # ---------------- 书库 ----------------
     def show_library(self):
         d = data.load_library()
@@ -3169,7 +3333,9 @@ class ReaderApp:
         if not items:
             self._status("书库中暂无书籍。")
             return
-        ui.ListDialog(self, data.APP_NAME + " - 书库（最近打开）", items, "library").run()
+        # 书库/最近阅读用带封面的列表：封面只画在父窗口背景，不影响读屏。
+        ui.CoverListDialog(self, data.APP_NAME + " - 书库（最近打开）",
+                           items, "library").run()
 
     def show_favorites(self):
         d = data.load_library()
@@ -3178,7 +3344,8 @@ class ReaderApp:
         if not items:
             self._status("收藏夹还是空的。可在「文件」菜单加入当前书。")
             return
-        ui.ListDialog(self, data.APP_NAME + " - 收藏夹", items, "favorite").run()
+        ui.CoverListDialog(self, data.APP_NAME + " - 收藏夹",
+                           items, "favorite").run()
         self._refresh_menus()
 
     def add_favorite_here(self):
@@ -3231,7 +3398,8 @@ class ReaderApp:
 
     def show_keys(self):
         text = (
-            "菜单栏：按 Alt 或 F10 激活；Alt+F / V / K / L / S / H 直接打开对应菜单；"
+            "菜单栏：按 Alt 或 F10 激活；Alt+F / V / P / K / N / L / S / H "
+            "直接打开对应菜单（N 是「笔记」）；"
             "Esc 退出菜单。\n\n"
             "Alt+F 菜单中的「导出为」子菜单：支持 TXT/EPUB/PDF/MOBI/AZW3 等"
             "全部格式，方向键选中后回车，再在保存对话框选择路径。\n"
@@ -3239,6 +3407,7 @@ class ReaderApp:
             "其它格式在识别完成后一次写出并朗读结果。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
             "Ctrl+L 书库　F5 目录　F6 回到当前章\n"
+            "Ctrl+N 为选中文本写笔记　Ctrl+J 摘录选中文本　Ctrl+M 管理笔记与摘录\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
             "Esc（主界面）：隐藏窗口到通知区域，后台朗读继续，不需要任何开关。\n"
             "通知区域：Win+B 选中「电子书阅读器」图标，回车或双击恢复窗口；"
@@ -3269,6 +3438,15 @@ class ReaderApp:
             "管理书签 / 书库（最近打开）/ 收藏夹：上下方向键选择，"
             "Shift+方向键连选，Ctrl+A 全选，Delete 删除选中项，"
             "Shift+F10 或右键打开操作菜单（打开、删除、全选、复制路径）。\n\n"
+            "笔记 / 摘录：先用鼠标拖选或 Shift+方向键选中正文文字，"
+            "Ctrl+N 写笔记、Ctrl+J 直接摘录，不选中文字时会朗读提示。\n"
+            "写笔记窗口：Tab 在「选中原文（只读）」与「笔记内容」之间切换，"
+            "Ctrl+回车保存，Esc 取消；两个输入框读屏都能逐字朗读。\n"
+            "管理笔记与摘录：上下方向键选择，回车跳回原文并朗读笔记内容，"
+            "Delete 删除，Shift+F10 或右键打开操作菜单，Ctrl+A 全选；"
+            "「显示全部书籍的笔记」复选框用空格切换。\n"
+            "阅读统计：显示本书、今日、累计阅读时长与笔记、摘录条数，"
+            "方向键滚动，Esc 关闭。统计全程静默，不弹提示、不打断朗读。\n\n"
             "查找框内按回车查找下一个；窗口内按 F1 打开帮助文档。"
         )
         win32gui.MessageBox(self.hwnd, text, data.APP_NAME + " - 快捷键说明",
@@ -3544,6 +3722,9 @@ def _handle_hotkey(app, msg):
         ord("D"): MID_BM_ADD,
         ord("B"): MID_BM_MANAGE,   # 唯一书签列表入口，见「书签」菜单
         ord("L"): MID_LIB_OPEN,
+        ord("N"): MID_NOTE_ADD,     # 为选中文本写笔记
+        ord("J"): MID_NOTE_EXCERPT,  # 摘录选中文本
+        ord("M"): MID_NOTE_MANAGE,   # 管理笔记与摘录
         # 菜单项为灰色时快捷键也必须失效，否则会给出「正在停止」的假反馈。
         ord("Q"): (MID_VIEW_STOP if getattr(app, "loading", False) else None),
         0xBB: MID_VIEW_FONTUP,     # VK_OEM_PLUS  Ctrl+=

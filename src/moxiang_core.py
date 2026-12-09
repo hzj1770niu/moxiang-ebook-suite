@@ -2358,6 +2358,7 @@ def load_ocr_engine(threads=None):
 
 
 _MP_NOCONSOLE_PATCHED = False
+_MP_PATCH_ERROR = ""       # 补丁失败原因，供界面与诊断读取，绝不静默吞掉
 
 
 def _patch_mp_no_console():
@@ -2369,7 +2370,7 @@ def _patch_mp_no_console():
     子进程加 CREATE_NO_WINDOW；不改主程序其它 CreateProcess，也不碰
     stdout/stderr 管道（OCR 多进程靠管道回传识别结果，不能被 detach 掉）。
     """
-    global _MP_NOCONSOLE_PATCHED
+    global _MP_NOCONSOLE_PATCHED, _MP_PATCH_ERROR
     if _MP_NOCONSOLE_PATCHED:
         return
     try:
@@ -2397,7 +2398,19 @@ def _patch_mp_no_console():
         object.__setattr__(_psw, "_winapi", _NoConsoleWinapi(_psw._winapi))
         _MP_NOCONSOLE_PATCHED = True
     except Exception:
-        pass
+        # 补丁失败时黑色终端窗口会悄悄回来，必须留下可查的痕迹。
+        # 写进用户数据目录的诊断日志，并把原因留在模块变量里供界面播报。
+        import traceback
+        _MP_PATCH_ERROR = traceback.format_exc()
+        try:
+            import time as _time
+            _d = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
+            _d.mkdir(parents=True, exist_ok=True)
+            with open(_d / "mp_patch_error.log", "a", encoding="utf-8") as _f:
+                _f.write("[%s] %s\n" % (
+                    _time.strftime("%Y-%m-%d %H:%M:%S"), _MP_PATCH_ERROR))
+        except Exception:
+            pass
 
 
 def _ensure_mp_executable():

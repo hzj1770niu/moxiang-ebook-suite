@@ -603,3 +603,115 @@ def assoc_status():
         return True
     except Exception:
         return False
+
+
+# ---------------- 学习笔记 / 摘录 ----------------
+# 全部纯本地 JSON，结构与书签一致地按「书籍路径」关联；每条记录带选区
+# 起止位置，点击列表即可跳回原文。读屏只接触原生列表项文字，不接触任何
+# 自绘标注，所以新增笔记功能不影响原有朗读与键盘操作。
+NOTES_FILE = DATA_DIR / "notes.json"
+STATS_FILE = DATA_DIR / "reading_stats.json"
+
+
+def _new_note_id():
+    import uuid
+    return uuid.uuid4().hex[:16]
+
+
+def load_notes():
+    d = load_json(NOTES_FILE, {})
+    if not isinstance(d.get("notes"), list):
+        d["notes"] = []
+    return d
+
+
+def save_notes(d):
+    return save_json(NOTES_FILE, d)
+
+
+def add_note(path, pos, end, quote, text, kind="note"):
+    """新增一条笔记或摘录，返回 (条目, 本书当前条数)。"""
+    d = load_notes()
+    it = {
+        "id": _new_note_id(),
+        "path": str(path),
+        "title": Path(str(path)).name,
+        "pos": int(pos),
+        "end": int(end),
+        "quote": str(quote or "")[:4000],
+        "text": str(text or "")[:8000],
+        "kind": kind if kind in ("note", "excerpt") else "note",
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    d["notes"].insert(0, it)
+    save_notes(d)
+    return it, len([x for x in d["notes"] if x.get("path") == str(path)])
+
+
+def update_note(note_id, text):
+    d = load_notes()
+    for it in d["notes"]:
+        if str(it.get("id", "")) == str(note_id):
+            it["text"] = str(text or "")[:8000]
+            it["time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            save_notes(d)
+            return True
+    return False
+
+
+def remove_notes(ids):
+    d = load_notes()
+    s = {str(i) for i in ids}
+    before = len(d["notes"])
+    d["notes"] = [x for x in d["notes"]
+                  if str(x.get("id", "")) not in s]
+    save_notes(d)
+    return before - len(d["notes"])
+
+
+def notes_for(path=None):
+    items = load_notes()["notes"]
+    if path:
+        items = [x for x in items if x.get("path") == str(path)]
+    return items
+
+
+# ---------------- 阅读统计 ----------------
+def load_stats():
+    d = load_json(STATS_FILE, {})
+    if not isinstance(d.get("books"), dict):
+        d["books"] = {}
+    return d
+
+
+def add_read_time(path, seconds):
+    """累计阅读秒数（按天），返回本书累计秒数。"""
+    seconds = int(seconds)
+    if seconds <= 0 or not path:
+        return 0
+    d = load_stats()
+    key = str(path)
+    b = d["books"].setdefault(
+        key, {"seconds": 0, "days": {}, "title": Path(key).name})
+    b["seconds"] = int(b.get("seconds", 0)) + seconds
+    day = time.strftime("%Y-%m-%d")
+    days = b.setdefault("days", {})
+    days[day] = int(days.get(day, 0)) + seconds
+    if len(days) > 400:          # 只保留最近 400 天，避免文件无限增长
+        for k in sorted(days)[:-400]:
+            days.pop(k, None)
+    save_json(STATS_FILE, d)
+    return b["seconds"]
+
+
+def reading_summary(path=None):
+    """返回 (本书秒数, 今日秒数, 累计秒数, 笔记数, 摘录数, 有记录书数)。"""
+    day = time.strftime("%Y-%m-%d")
+    books = load_stats().get("books", {})
+    total = sum(int(v.get("seconds", 0)) for v in books.values())
+    today = sum(int(v.get("days", {}).get(day, 0)) for v in books.values())
+    cur = int(books.get(str(path), {}).get("seconds", 0)) if path else 0
+    ns = notes_for(path)
+    nn = len([x for x in ns if x.get("kind") == "note"])
+    ne = len([x for x in ns if x.get("kind") == "excerpt"])
+    return cur, today, total, nn, ne, len(books)

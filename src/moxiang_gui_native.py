@@ -1354,7 +1354,10 @@ class NativeApp:
                      st.get("merge_name") or self._default_merge_name())
         finally:
             self._name_setting = False
-        split = st.get("merge_split", merge.SPLIT_RULE)
+        # 合并输出默认「按文件分章」：一个 TXT 正好一个目录项，顺序完全
+        # 跟随任务列表（拖放 / 上移下移后的顺序）。需要跨文件整篇识别章节时
+        # 再手动切到「按内置规则识别章节」。
+        split = st.get("merge_split", merge.SPLIT_FILE)
         self._set_radio(ID["split_rule"], split != merge.SPLIT_FILE)
         self._set_radio(ID["split_file"], split == merge.SPLIT_FILE)
         cover = st.get("merge_cover", merge.COVER_NONE)

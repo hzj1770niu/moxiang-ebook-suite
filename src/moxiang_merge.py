@@ -383,9 +383,11 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
     if fmt == "txt":
         chapters = [("正文", _join_texts(texts))]
     elif split_mode == SPLIT_FILE:
-        # 按文件分章：读一个文件写一章，不依赖后面的文件，可以边读边写
-        for idx, p, text in texts:
-            chapters.extend(chapters_by_file(p, text, idx, width))
+        # 按文件分章：读一个文件写一章，不依赖后面的文件，可以边读边写。
+        # 章名序号用「连续序号」而不是原列表序号：某个文件读取失败被跳过时，
+        # 原序号会变成 01、03、04，读屏念目录容易误以为漏了一章。
+        for seq, (_idx, p, text) in enumerate(texts):
+            chapters.extend(chapters_by_file(p, text, seq, width))
     else:
         # 按内置规则分章：必须先把全部文件合并成整篇，再统一识别章节，
         # 这样跨文件的同一章不会被切断、章节序号也不会错乱。
@@ -397,8 +399,8 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
             # 整篇里没有章节结构（例如一堆各自独立的短篇）：退回按文件分章，
             # 至少保证每个文件都在书里，并明确告知用户
             chapters = []
-            for idx, p, text in texts:
-                chapters.extend(chapters_by_file(p, text, idx, width))
+            for seq, (_idx, p, text) in enumerate(texts):
+                chapters.extend(chapters_by_file(p, text, seq, width))
             res.warnings.append("全文未识别到章节标题，已按文件分章输出")
             if progress:
                 progress("未识别到章节标题，已按文件分章", 0.58)
