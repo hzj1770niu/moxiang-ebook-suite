@@ -571,6 +571,17 @@ class SettingsDialog(ModalDialog):
                       self.CID_SPK_RESET, win32con.BS_PUSHBUTTON)
         self.page_ctl(3, "Static", "提示：若快捷键与其它软件冲突，可在此修改；修改后重新注册。",
                       X, 344, W, 22, _auto_id(), tabstop=False)
+        # 争渡读屏语音库：只加说明文字（Static，不进 Tab 顺序），入口在
+        # 「朗读 → 语音库试听」菜单，避免嵌套模态对话框抢焦点。
+        self.page_ctl(3, "Static",
+                      "争渡读屏语音库：朗读菜单选「争渡读屏语音库（独立通道）」即可调用其官方接口；",
+                      X, 372, W, 22, _auto_id(), tabstop=False)
+        self.page_ctl(3, "Static",
+                      "在争渡设置 → 通道设置 → 通道语音方案设置里给独立通道选任意已装语音库，与读屏主通道用不同库即互不干扰。",
+                      X, 394, W, 22, _auto_id(), tabstop=False)
+        self.page_ctl(3, "Static",
+                      "原有语音一律保留；未检测到争渡时自动跳过，不会切到没声音的库；「朗读 → 语音库试听」可逐个试听。",
+                      X, 416, W, 22, _auto_id(), tabstop=False)
 
         # --- 文件关联 ---
         self.page_ctl(4, "Static",
@@ -1667,3 +1678,270 @@ class CoverListDialog(ListDialog):
                     win32con.DT_NOPREFIX)
         if oldf:
             g.SelectObject(hdc, oldf)
+
+
+# ---------------------------------------------------------------------------
+# 语音库试听（含争渡读屏官方接口）
+# ---------------------------------------------------------------------------
+def uia_say(hwnd, text):
+    """标准 UIA 通知：状态变化时读屏直接念出来，不抢焦点、不打断朗读。"""
+    if not text or not hwnd:
+        return
+    try:
+        uia = ctypes.windll.uiautomationcore
+        uia.UiaHostProviderFromHwnd.argtypes = [
+            wintypes.HWND, ctypes.POINTER(ctypes.c_void_p)]
+        uia.UiaHostProviderFromHwnd.restype = ctypes.c_long
+        p = ctypes.c_void_p()
+        if uia.UiaHostProviderFromHwnd(hwnd, ctypes.byref(p)) == 0 and p.value:
+            uia.UiaRaiseNotificationEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                wintypes.LPCWSTR, wintypes.LPCWSTR]
+            # NotificationKind_ActionCompleted=2, Processing_All=2
+            uia.UiaRaiseNotificationEvent(p, 2, 2, str(text), "")
+    except Exception:
+        pass
+
+
+CB_RESETCONTENT = 0x014B
+
+
+class VoiceTestDialog(ModalDialog):
+    """语音库试听：把争渡读屏、微软在线、系统语音库摆进同一个原生窗口。
+
+    用户按 Tab / 上下方向键 / 空格 / 回车就能逐项试听、停止、重扫与查看
+    争渡接口状态；所有控件都是原生控件并带 MSAA 名称与帮助文本，状态变化
+    用 UIA 通知主动朗读。全程不碰阅读区 RichEdit、不改主窗口焦点顺序。
+    """
+
+    W, H = 720, 476
+    CID_VOICE = 2401
+    CID_TEXT = 2402
+    CID_STATUS = 2403
+    CID_PLAY = 2404
+    CID_STOP = 2405
+    CID_RELOAD = 2406
+    CID_ZSTATUS = 2407
+    CID_CLOSE = 2408
+
+    DEFAULT_TEXT = (
+        "这是一段语音库试听文字。争渡读屏的语音库通过官方接口调用，"
+        "使用独立通道朗读，与读屏主通道互不干扰；"
+        "微软在线语音和系统语音库也都在列表里，可以随时切换比较。")
+
+    def __init__(self, app):
+        super().__init__(app, data.APP_NAME + " - 语音库试听")
+        self.voices = []
+        self._build()
+
+    def _build(self):
+        self.label("语音库试听：用上下方向键选语音库，按「试听」朗读下面的文字。",
+                   16, 12, 688, 22)
+        self.label("语音库(&V)：", 16, 44, 100, 22)
+        combo = self.ctl("ComboBox", "", 116, 40, 576, 220, self.CID_VOICE,
+                         win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(
+                combo, name="语音库",
+                help_text="下拉列表：全部可用语音库，含微软在线语音、系统语音库"
+                          "和争渡读屏语音库；未检测到争渡读屏时会自动跳过争渡条目。"
+                          "用上下方向键选择，按 Tab 移到试听文本。")
+        except Exception:
+            pass
+
+        self.label("试听文本(&X)：", 16, 76, 688, 22)
+        st = (win32con.ES_MULTILINE | win32con.ES_WANTRETURN |
+              win32con.WS_VSCROLL | win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
+        e = self.ctl("Edit", "", 16, 100, 688, 92, self.CID_TEXT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(e, name="试听文本",
+                          help_text="可编辑多行文本框：输入要用选中语音库朗读的文字。"
+                                    "按 Ctrl 加回车立即试听，按 Tab 移到状态框。")
+        except Exception:
+            pass
+        self.set_text(self.CID_TEXT, self.DEFAULT_TEXT)
+
+        self.label("状态(&S)：", 16, 200, 688, 22)
+        st2 = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+               win32con.WS_VSCROLL | win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
+        s = self.ctl("Edit", "", 16, 224, 688, 104, self.CID_STATUS, st2,
+                     win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(s, name="状态",
+                          help_text="只读文本框：显示争渡接口检测结果、已安装语音库"
+                                    "与朗读状态。按 Tab 可到达，用方向键浏览内容。")
+        except Exception:
+            pass
+
+        self.button("试听(&T)", 16, 338, 108, self.CID_PLAY, default=True)
+        self.button("停止(&P)", 132, 338, 108, self.CID_STOP)
+        self.button("重新扫描(&R)", 248, 338, 132, self.CID_RELOAD)
+        self.button("争渡状态(&Z)", 388, 338, 132, self.CID_ZSTATUS)
+        self.button("关闭(&C)", 528, 338, 108, self.CID_CLOSE)
+        self.label("争渡语音库走独立通道，与读屏主通道可用不同语音库，互不干扰；原有语音库一律保留。",
+                   16, 380, 688, 22)
+        self.label("在争渡设置 → 通道设置 → 通道语音方案设置里，可给独立通道选任意已装语音库。",
+                   16, 402, 688, 22)
+        self.label("Esc 关闭本窗口；关闭时会停止当前试听，不影响阅读器正文朗读。",
+                   16, 424, 688, 22)
+
+        self._fill(self.app.speech.voices_by_id())
+        self._show_zdsr_status()
+
+    # ---------- 状态与列表 ----------
+    def _status(self, detail, say=None):
+        self.set_text(self.CID_STATUS, detail)
+        # 状态变化用标准 UIA 通知主动朗读；不发伪造的焦点事件，避免读屏
+        # 把「状态更新」误当成「焦点跳到状态框」。
+        uia_say(self.hwnd, say or detail.split("\n")[0])
+
+    def _fill(self, voices):
+        self.voices = list(voices or [])
+        h = self.hwnds[self.CID_VOICE]
+        win32gui.SendMessage(h, CB_RESETCONTENT, 0, 0)
+        for v in self.voices:
+            win32gui.SendMessage(h, win32con.CB_ADDSTRING, 0,
+                                 v.get("name", "语音"))
+        if not self.voices:
+            return
+        cur = getattr(self.app.speech, "voice_id", "")
+        idx = next((i for i, v in enumerate(self.voices)
+                    if v.get("id") == cur), 0)
+        win32gui.SendMessage(h, win32con.CB_SETCURSEL, idx, 0)
+
+    def _reload(self):
+        self._status("正在重新扫描语音库，请稍候…", "正在重新扫描语音库。")
+        try:
+            voices = self.app.speech.refresh_voices()
+        except Exception:
+            voices = []
+        self._fill(voices)
+        kinds = {}
+        for v in self.voices:
+            k = v.get("kind", "其它")
+            kinds[k] = kinds.get(k, 0) + 1
+        zok = bool(getattr(self.app.speech, "zdsr_ok", False))
+        detail = ("语音库已刷新，共 %d 个。\n"
+                  "微软在线 %d 个、公开在线 %d 个、系统新版 OneCore %d 个、"
+                  "系统 SAPI %d 个、争渡读屏 %d 个。\n"
+                  "原有语音源全部保留，可直接上下方向键切换比较。\n"
+                  "%s" %
+                  (len(self.voices), kinds.get("edge", 0),
+                   kinds.get("cloud", 0) + kinds.get("baidu", 0),
+                   kinds.get("winrt", 0), kinds.get("sapi", 0),
+                   kinds.get("zdsr", 0),
+                   "争渡读屏已检测到，争渡语音库在列表末尾。" if zok else
+                   "未检测到争渡读屏，已自动跳过争渡语音库，切换不会停在没有声音的语音库上。"))
+        self._status(detail, "语音库已刷新，共 %d 个。" % len(self.voices))
+
+    def _show_zdsr_status(self):
+        try:
+            stt = self.app.speech.zdsr_status()
+        except Exception:
+            stt = {}
+        if not stt:
+            self._status("朗读服务尚未就绪，按「争渡状态」可重新查询。",
+                         "朗读服务尚未就绪。")
+            return
+        libs = stt.get("installed") or []
+        avail = bool(stt.get("available", True))
+        lines = [
+            "争渡读屏检测：%s" % (
+                "已检测到，争渡语音库可用" if avail else
+                "未检测到（未安装或未运行），语音库列表已自动跳过争渡条目"),
+            "争渡 Web 接口：%s" % ("已连接" if stt.get("web")
+                                 else "未开启（自动改用官方接口 DLL）"),
+            "朗读通道：%s" % stt.get("channel", "独立通道"),
+            "独立通道：%s" % ("就绪" if stt.get("ready") else
+                          "待首次朗读时初始化（状态代码 %s）" % stt.get("code")),
+            "争渡接口已安装语音库 %d 套：%s" %
+            (len(libs), "、".join(libs) if libs else "未检测到"),
+            "在争渡里给独立通道选任意一套，本窗口试听立即生效。",
+        ]
+        if stt.get("message"):
+            lines.append("提示：%s" % stt["message"])
+        say = ("争渡读屏%s，独立通道%s，检测到 %d 套语音库。" %
+               ("已检测到" if avail else "未检测到，已跳过争渡语音库",
+                "就绪" if stt.get("ready") else "待初始化", len(libs)))
+        self._status("\n".join(lines), say)
+
+    # ---------- 操作 ----------
+    def _play(self):
+        if not self.voices:
+            self._status("还没有语音库，请先按「重新扫描」。",
+                         "还没有语音库，请先按重新扫描语音库。")
+            return
+        idx = win32gui.SendMessage(self.hwnds[self.CID_VOICE],
+                                   win32con.CB_GETCURSEL, 0, 0)
+        if idx < 0 or idx >= len(self.voices):
+            self._status("请先用上下方向键选择一个语音库。",
+                         "请先选择一个语音库。")
+            return
+        v = self.voices[idx]
+        if (v.get("kind") == "zdsr"
+                and not getattr(self.app.speech, "zdsr_ok", False)):
+            self._status("未检测到争渡读屏，已跳过争渡语音库，请改用其它语音库。",
+                         "未检测到争渡读屏，已跳过争渡语音库。")
+            return
+        text = self.edit_text(self.CID_TEXT).strip()
+        if not text:
+            self._status("试听文本是空的，请输入要朗读的文字。",
+                         "试听文本是空的。")
+            return
+        try:
+            ok = self.app.speech.preview(text, v)
+        except Exception as e:
+            ok = False
+            self._status("试听启动失败：%s" % e, "试听启动失败。")
+            return
+        name = v.get("name", "语音库")
+        if ok:
+            extra = ("\n争渡语音库走独立通道，读屏主通道的播报不会被打断；"
+                     "按「停止」结束试听。" if v.get("kind") == "zdsr" else
+                     "\n按「停止」结束试听，或改用其它语音库再试听。")
+            self._status("正在用「%s」朗读。%s" % (name, extra),
+                         "正在用%s试听。" % name)
+        else:
+            self._status("朗读服务未就绪，请稍后重试或按「重新扫描」。",
+                         "朗读服务未就绪。")
+
+    def _stop(self):
+        try:
+            self.app.speech.stop()
+        except Exception:
+            pass
+        self._status("已停止试听。", "已停止试听。")
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_PLAY:
+            self._play()
+        elif cid == self.CID_STOP:
+            self._stop()
+        elif cid == self.CID_RELOAD:
+            self._reload()
+        elif cid == self.CID_ZSTATUS:
+            self._show_zdsr_status()
+        elif cid == self.CID_CLOSE:
+            self.close(False)
+
+    def on_key(self, hwnd, vk):
+        ctrl = bool(win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
+        if ctrl and vk == win32con.VK_RETURN:
+            self._play()
+            return True
+        return False
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_VOICE]
+
+    def close(self, ok=True):
+        # 关窗时停掉本次试听，避免窗口消失后声音还在念。
+        try:
+            self.app.speech.stop()
+        except Exception:
+            pass
+        super().close(ok)
