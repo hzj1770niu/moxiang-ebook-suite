@@ -7,18 +7,18 @@
   "reader": {
    "name": "电子书阅读器",
    "latest_release": {
-    "version": "1.4.21",
+    "version": "1.4.22",
     "date": "2026-12-09",
-    "file": "电子书阅读器_安装包_v1.4.21.exe",
-    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.21/ebook-reader-setup-v1.4.21-x64.exe",
-    "size": 707511144,
-    "sha256": "4e275cbbbd6833d56418ed605a2f2e7bf38780b9b013abf60d876abdf8293294",
+    "file": "电子书阅读器_安装包_v1.4.22.exe",
+    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.22/ebook-reader-setup-v1.4.22-x64.exe",
+    "size": 705478328,
+    "sha256": "bcbf05fc7ea05846eccff4dbed2e9e879713940e78216fc252b9d3cb5db8da67",
     "pending": false,
     "mirrors": [
-     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.21/ebook-reader-setup-v1.4.21-x64.exe",
-     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.21/ebook-reader-setup-v1.4.21-x64.exe"
+     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.22/ebook-reader-setup-v1.4.22-x64.exe",
+     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.22/ebook-reader-setup-v1.4.22-x64.exe"
     ],
-    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.21",
+    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.22",
     "patch": {
      "file": "",
      "url": "",
@@ -28,6 +28,18 @@
     }
    },
    "releases": [
+    {
+     "version": "1.4.22",
+     "date": "2026-12-09",
+     "notes": [
+      "「设置 → 阅读」新增识别性能档下拉框（自动 / 4 线程 / 8 线程 / 多进程）与「GPU 加速」复选框：全部原生控件，Tab、方向键、空格、读屏均可操作，只新增 2 个 Tab 停靠点。",
+      "边识别边读现在按所选性能档分配线程，不再固定吃满 8 线程；勾选 GPU 后后台 OCR 改走显卡，前台朗读与读屏不再被抢 CPU。",
+      "GPU 加速使用 Windows 自带 DirectML，直接调用独显 / 核显，不需要 CUDA、不联网、不上传文档；无可用显卡时自动回退 CPU 并如实提示。",
+      "模糊 / 低对比扫描页自动做图像增强后二次识别，只取更清晰的结果；清晰页零额外开销。",
+      "繁体词库与繁体术语补齐，博物馆繁体竖排的形近错字也能修；新增简繁硬保护，简体与繁体互不串改。",
+      "整包 onnxruntime 换成 DirectML 版；自绘封面网格、多指手势、替换阅读区控件三项按无障碍硬约束仍未做。"
+     ]
+    },
     {
      "version": "1.4.21",
      "date": "2026-12-09",
@@ -488,18 +500,18 @@
   "converter": {
    "name": "墨香电子书转换工坊",
    "latest_release": {
-    "version": "2.0.44",
+    "version": "2.0.45",
     "date": "2026-12-09",
-    "file": "墨香电子书转换工坊_安装包_v2.0.44.exe",
-    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.44/moxiang-converter-setup-v2.0.44-x64.exe",
-    "size": 701737408,
-    "sha256": "1e1a53fd3cd2ce69261ad0974302626e36b0a1407569cde5c5b044fd7154f7e9",
+    "file": "墨香电子书转换工坊_安装包_v2.0.45.exe",
+    "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.45/moxiang-converter-setup-v2.0.45-x64.exe",
+    "size": 699704656,
+    "sha256": "a218bbe6c55256916b5923200b5f54508ad36f7605acda126881be2a8be67d8a",
     "pending": false,
     "mirrors": [
-     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.44/moxiang-converter-setup-v2.0.44-x64.exe",
-     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.44/moxiang-converter-setup-v2.0.44-x64.exe"
+     "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.45/moxiang-converter-setup-v2.0.45-x64.exe",
+     "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.45/moxiang-converter-setup-v2.0.45-x64.exe"
     ],
-    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.44",
+    "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.45",
     "patch": {
      "file": "",
      "url": "",
@@ -509,6 +521,19 @@
     }
    },
    "releases": [
+    {
+     "version": "2.0.45",
+     "date": "2026-12-09",
+     "notes": [
+      "新增「GPU 加速」复选框（设置 → 选项）：调用 Windows 自带 DirectML 直接吃独显 / 核显，不需要 CUDA、不联网、不上传文档；无可用显卡时自动回退 CPU 并如实提示。",
+      "启用 GPU 后 OCR 的 CPU 线程从 8~10 降到 1，转换不再吃满 CPU 卡死；神经网络推理全部在显卡上跑，PDF 渲染与文本解析仍走 CPU（非瓶颈）。",
+      "模糊、发灰、低对比度扫描页自动做灰度 / 自动对比度 / 锐化增强后二次识别，只取有效行更多的结果；清晰页只跑一次，零额外开销。",
+      "繁体词库（12079 条）与繁体古籍 / 中医术语补齐，博物馆繁体竖排的形近错字也能修；新增简繁硬保护，任何纠错都不会把繁体改成简体或简繁混改。",
+      "神经校错模型（120MB）在勾选 GPU 加速时改由显卡运行；整包 onnxruntime 换成 DirectML 版，安装包体积不增反减。",
+      "回归：清晰页识别结果一字不变，简体 / 繁体正确段落零误改；新控件为原生复选框，带读屏名称、帮助文本与空格状态朗读，Tab 顺序不变。",
+      "按无障碍硬约束未做的三项（自绘封面网格、触控板多指手势、替换阅读区控件）保持原样。"
+     ]
+    },
     {
      "version": "2.0.44",
      "date": "2026-12-09",

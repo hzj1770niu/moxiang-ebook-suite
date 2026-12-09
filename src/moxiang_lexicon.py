@@ -22,7 +22,47 @@
 """
 import os
 import re
+import ctypes
+from ctypes import wintypes
 from collections import Counter
+
+# Windows 自带 LCMapStringEx：简体↔繁体，纯本地、零联网、零额外体积。
+_LCMAP_TRADITIONAL_CHINESE = 0x04000000
+_k32 = None
+
+
+def _s2t(s):
+    """简体转繁体；非 Windows 或调用失败时原样返回，绝不抛异常。"""
+    global _k32
+    if not s:
+        return s
+    try:
+        if _k32 is None:
+            _k32 = ctypes.windll.kernel32
+            _k32.LCMapStringEx.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                                         wintypes.LPCWSTR, ctypes.c_int,
+                                         wintypes.LPWSTR, ctypes.c_int,
+                                         ctypes.c_void_p, ctypes.c_void_p,
+                                         ctypes.c_void_p]
+            _k32.LCMapStringEx.restype = ctypes.c_int
+        n = _k32.LCMapStringEx("zh-CN", _LCMAP_TRADITIONAL_CHINESE,
+                              s, -1, None, 0, None, None, None)
+        if n <= 0:
+            return s
+        buf = ctypes.create_unicode_buffer(n)
+        _k32.LCMapStringEx("zh-CN", _LCMAP_TRADITIONAL_CHINESE,
+                           s, -1, buf, n, None, None, None)
+        return buf.value
+    except Exception:
+        return s
+
+
+def is_simp_trad_pair(a, b):
+    """a、b 是否互为简繁异体。纠错层必须拦住这类替换：
+    繁体书里一个字都不能被「顺手」改成简体，反之亦然。"""
+    if not a or not b or a == b:
+        return False
+    return _s2t(a) == b or _s2t(b) == a
 
 # ---------------------------------------------------------------------------
 # 形近易混字组（只收中文 OCR 里真正高发的组，宁少勿滥）
@@ -175,6 +215,12 @@ def load_terms_extra():
                                 if 2 <= len(ln.strip()) <= 8}
         except Exception:
             continue
+    # 繁体竖排/古籍：内置术语同样要能用繁体写法命中
+    try:
+        BUILTIN |= {t for t in (_s2t(w) for w in BUILTIN)
+                   if 2 <= len(t) <= 8}
+    except Exception:
+        pass
     return BUILTIN
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")
@@ -301,6 +347,8 @@ def load_biglex(extra_paths=None):
         os.path.join(here, "..", "models", "lexicon", "dict.txt"),
         os.path.join(here, "..", "lexicon", "dict.txt"),
         os.path.join(here, "data", "dict.txt"),
+        os.path.join(here, "..", "lexicon", "dict_trad.txt"),
+        os.path.join(here, "data", "dict_trad.txt"),
     ]
     try:
         import jieba  # 装了就有，没装就算了
@@ -322,8 +370,6 @@ def load_biglex(extra_paths=None):
                             _LEX[w] = max(_LEX.get(w, 0), int(n))
                         except ValueError:
                             continue
-            if _LEX:
-                return True
         except Exception:
             continue
     return bool(_LEX)
@@ -446,16 +492,22 @@ def context_repair(text, max_ratio=0.005, log=None, use_lex=True):
             # 交给神经模型那条路，规则层不动。
             alt_L, alt_f = _best_word(text, i, best)
             cur_L, cur_f = _best_word(text, i, cur)
-            if alt_L >= 2 and alt_f >= 100 and cur_f == 0:
+            if alt_L >= 2 and alt_f >= 30 and cur_f == 0:
                 ok = True
+        # 繁体书绝不能被改成简体，简体书也不能被改成繁体
+        if ok and is_simp_trad_pair(cur, best):
+            ok = False
         if ok:
             changes.append((i, cur, best))
             chars[i] = best
 
     if not changes:
         return text, 0, []
-    # 安全阀：改动比例异常（多半是词表学歪了）就整体放弃
-    if len(changes) > max(len(text), 1) * max_ratio:
+    # 安全阀：改动比例异常（多半是词表学歪了）就整体放弃。
+    # 短文本（单页摘录、测试用例）按 0.5% 只算得出 2 处，正常的 3~4 处纠错
+    # 会被误判成异常、整轮一个字不改；给一个绝对下限，长文本仍按原比例封顶。
+    limit = max(20, int(len(text) * max_ratio))
+    if len(changes) > limit:
         if log:
             log("上下文纠错改动比例异常 %.2f%%，已放弃本轮", 100.0 * len(changes) / len(text))
         return text, 0, []

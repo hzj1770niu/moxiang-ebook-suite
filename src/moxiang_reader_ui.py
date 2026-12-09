@@ -364,7 +364,7 @@ def _auto_id():
 
 # ==================== 设置（选项卡） ====================
 class SettingsDialog(ModalDialog):
-    W, H = 640, 500
+    W, H = 640, 560
 
     CID_FONT = 1101
     CID_FOCUS_BODY = 1102
@@ -376,6 +376,8 @@ class SettingsDialog(ModalDialog):
     CID_REPAIR = 1202
     CID_OCR_LIMIT = 1203
     CID_SKIP_BLANK = 1204
+    CID_PERF = 1205
+    CID_GPU = 1206
     CID_LIB_OPEN = 1301
     CID_LIB_CLEAR = 1302
     CID_LIB_INFO = 1303
@@ -395,14 +397,16 @@ class SettingsDialog(ModalDialog):
     CID_SPK_RESET = 1508
     CID_OK, CID_CANCEL, CID_APPLY = 1, 2, 3
 
-    def __init__(self, app):
+    def __init__(self, app, perf_labels=None):
         super().__init__(app, data.APP_NAME + " - 设置")
         self.s = data.load_settings()
+        self.perf_labels = perf_labels or ["自动（推荐）"]
         self.result_message = ""
         self._build()
 
     def _build(self):
-        self.create_tabs(["常规", "阅读", "书库", "朗读", "文件关联"])
+        self.create_tabs(["常规", "阅读", "书库", "朗读", "文件关联"],
+                         h=396)
         X, W = 26, 566
 
         # --- 常规 ---
@@ -481,6 +485,30 @@ class SettingsDialog(ModalDialog):
                       win32con.WS_EX_CLIENTEDGE)
         self.page_ctl(1, "Static", "老期刊合订本上千页时，可设为 100 先看前几期。",
                       X + 264, 318, 300, 22, _auto_id(), tabstop=False)
+        # 性能档与 GPU 加速：原生下拉框 + 原生复选框，Tab / 方向键 / 空格 / 读屏全可操作。
+        # 只新增 2 个 Tab 停靠点，已有控件的相对顺序与默认焦点一律不变。
+        self.page_ctl(1, "Static", "识别性能档：", X, 352, 150, 22,
+                      _auto_id(), tabstop=False)
+        combo = self.page_ctl(1, "ComboBox", "", X + 156, 348, 260, 200,
+                              self.CID_PERF,
+                              win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL)
+        for lab in self.perf_labels:
+            win32gui.SendMessage(combo, win32con.CB_ADDSTRING, 0, lab)
+        cur = int(self.s.get("perf", 0) or 0)
+        win32gui.SendMessage(combo, win32con.CB_SETCURSEL,
+                             max(0, min(len(self.perf_labels) - 1, cur)), 0)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(combo, name="识别性能档",
+                          help_text="下拉列表：边阅读边识别时使用的并行线程数。"
+                                    "使用上下方向键选择，按 Tab 移到下一个控件。")
+        except Exception:
+            pass
+        self.page_ctl(1, "Button",
+                      "GPU 加速：调用显卡识别文字，不联网（默认关闭）",
+                      X, 382, W, 24, self.CID_GPU, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_GPU], BM_SETCHECK,
+                             1 if self.s.get("gpu", False) else 0, 0)
 
         # --- 书库 ---
         self.page_ctl(2, "Static", "书库数据文件夹：", X, 56, W, 22,
@@ -565,9 +593,9 @@ class SettingsDialog(ModalDialog):
         self._refresh_assoc_info()
 
         # --- 底部按钮（始终可见）---
-        self.button("确定", 356, 404, 84, self.CID_OK, default=True)
-        self.button("取消", 448, 404, 84, self.CID_CANCEL)
-        self.button("应用", 540, 404, 84, self.CID_APPLY)
+        self.button("确定", 356, 464, 84, self.CID_OK, default=True)
+        self.button("取消", 448, 464, 84, self.CID_CANCEL)
+        self.button("应用", 540, 464, 84, self.CID_APPLY)
 
     def _first_focus(self):
         return self._tab
@@ -613,6 +641,11 @@ class SettingsDialog(ModalDialog):
             rate = rate // 5 * 5
         except Exception:
             rate = 20
+        try:
+            pi = int(win32gui.SendMessage(self.hwnds[self.CID_PERF],
+                                          win32con.CB_GETCURSEL, 0, 0))
+        except Exception:
+            pi = 0
         hotkeys = {
             "toggle": self.edit_text(self.CID_SPK_TOGGLE).strip() or "Ctrl+P",
             "rate_up": self.edit_text(self.CID_SPK_RATEUP).strip() or "Ctrl+Shift+Up",
@@ -633,6 +666,8 @@ class SettingsDialog(ModalDialog):
             "max_recent": mr,
             "speech_rate": rate,
             "speech_hotkeys": hotkeys,
+            "perf": max(0, pi),
+            "gpu": self.is_checked(self.CID_GPU),
         }
 
     def apply(self):

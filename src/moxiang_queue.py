@@ -820,7 +820,8 @@ class QueueExecutor:
                                    keep_layout=bool(self.m.settings.get("keep_layout", False)),
                                    ad_filter=bool(self.m.settings.get("ad_filter", False)),
                                    abbyy=bool(self.m.settings.get("abbyy", False)),
-                                   workers=workers, threads=threads)
+                                   workers=workers, threads=threads,
+                                   use_dml=bool(self.m.settings.get("gpu", False)))
                 output = res.output
                 if not output:
                     raise RuntimeError("; ".join(res.warnings or []) or "未生成输出文件")

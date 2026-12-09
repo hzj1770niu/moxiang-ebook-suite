@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.21"
+APP_VER = "1.4.22"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -38,6 +38,8 @@ DEFAULT_SETTINGS = {
     "skip_blank_lines": True,
     "repair_garbled": True,    # 自动修复老式 PDF 损坏的中文文字层（改用 OCR）
     "ocr_page_limit": 0,       # 单次最多重新识别的页数，0 = 不限（整本）
+    "perf": 0,                 # 识别性能档索引（0 = 自动（推荐））
+    "gpu": False,              # GPU 加速（Windows DirectML），默认关闭
     "restore_position": True,  # 恢复上次阅读位置
     "remember_recent": True,
     "max_recent": 12,

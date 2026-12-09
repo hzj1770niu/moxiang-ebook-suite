@@ -2973,11 +2973,13 @@ class NativeApp:
                     "keep": OptionsDialog.CID_KEEP,
                     "ad": OptionsDialog.CID_AD,
                     "abbyy": OptionsDialog.CID_ABYY,
+                    "gpu": OptionsDialog.CID_GPU,
                     "fmt": OptionsDialog.CID_FMT}.get(focus)
                    if focus else None),
             lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
             deep_ready=deep_ready, keep_layout=s.get("keep_layout", False),
-            ad_filter=s.get("ad_filter", False), abbyy=s.get("abbyy", False))
+            ad_filter=s.get("ad_filter", False), abbyy=s.get("abbyy", False),
+            gpu=s.get("gpu", False))
         res = dlg.run()
         if not res:
             return
@@ -2991,6 +2993,7 @@ class NativeApp:
         s["keep_layout"] = bool(res["keep_layout"])
         s["ad_filter"] = bool(res["ad_filter"])
         s["abbyy"] = bool(res["abbyy"])
+        s["gpu"] = bool(res["gpu"])
         mq.save_settings(s)
         self.speech.set_enabled(s["speech"])
         self._refresh_menus()

@@ -3,7 +3,7 @@
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.4.21"
+#define MyAppVersion "1.4.22"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 
@@ -55,7 +55,7 @@ Name: "csc"; Description: "神经纠错模型 115 MB：朗读前语义复核，�
 ; 许可界面语音简介：必须放在 [Files] 最前面并禁用压缩，保证许可页立即发声
 Source: "D:\墨香电子书转换工坊工作区\installer\reader_intro.wav"; Flags: dontcopy nocompression
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Excludes: "Doc\*"
-Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt, nvdaControllerClient64.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt, data\dict_trad.txt, nvdaControllerClient64.dll, _patch_backup_*.py"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; nvdaControllerClient64.dll 会被运行中的程序用 LoadLibrary 加载并锁住。
 ; 旧脚本每次升级都覆盖它，只要用户没关软件就报「无法复制 / 拒绝访问 / 错误 5」，
 ; 与是否安装 NVDA 完全无关。此 DLL 是 NVDA 官方 controller client，各版本字节一致，
@@ -65,6 +65,7 @@ Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*
 ; 以下三项是可选的词库与模型：不勾就不装，朗读时自动只用基础规则。
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict.txt"; DestDir: "{app}\lexicon"; Components: lex; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\tcm.txt"; DestDir: "{app}\lexicon"; Components: tcm; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict_trad.txt"; DestDir: "{app}\lexicon"; Components: lex; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\model_quantized.onnx"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\vocab.txt"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -73,6 +74,14 @@ Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_�
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 
+
+[InstallDelete]
+; 升级安装时先清掉旧版 CPU 版 onnxruntime（含 dist-info），否则
+; Python313 的 onlyifdoesntexist 不会覆盖，新版的 DirectML 执行器不生效。
+; 这些是纯运行库文件，不含任何用户数据；全新安装时此段为空操作。
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime"
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-1.32.0.dist-info"
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-*.dist-info"
 
 [UninstallDelete]
 Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"

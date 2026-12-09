@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.44"
+APP_VERSION = "2.0.45"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2268,6 +2268,51 @@ def run_ocr(engine, img):
     return out or []
 
 
+def _ocr_line_quality(result, score_threshold=0.5):
+    """统计 (有效行数, 低置信行数)，用来判断这一页是否模糊/低对比扫描。"""
+    good = low = 0
+    for item in result or []:
+        try:
+            if not str(item[1]).strip():
+                continue
+            if float(item[2]) >= score_threshold:
+                good += 1
+            else:
+                low += 1
+        except Exception:
+            continue
+    return good, low
+
+
+def run_ocr_enhanced(engine, img):
+    """低质量扫描页二次识别：先正常识别；只有整页无有效行或低置信行较多时，
+    才把图像做灰度/自动对比度/轻度锐化增强后重试，取有效行更多的结果。
+
+    清晰页只跑一次，零额外开销；只对模糊、发灰、对比度不足的页重试。
+    增强仅用于第二次识别，不改写原图，也不改变图像尺寸（版面坐标不受影响）。
+    """
+    first = run_ocr(engine, img)
+    good, low = _ocr_line_quality(first)
+    if good > 0 and low < 2:
+        return first
+    try:
+        import numpy as np
+        from PIL import Image, ImageOps, ImageEnhance, ImageFilter
+        src = img[:, :, :3] if getattr(img, "ndim", 0) == 3 else img
+        im = Image.fromarray(src)
+        if im.mode != "L":
+            im = im.convert("L")
+        im = ImageOps.autocontrast(im, cutoff=1)
+        im = ImageEnhance.Contrast(im).enhance(1.35)
+        im = im.filter(ImageFilter.UnsharpMask(radius=1.2, percent=140, threshold=2))
+        arr = np.asarray(im.convert("RGB"))
+        second = run_ocr(engine, arr)
+    except Exception:
+        return first
+    good2, _ = _ocr_line_quality(second)
+    return second if good2 > good else first
+
+
 def _ocr_result_to_lines(result, score_threshold=0.5):
     """把 OCR 结果（v3/v6 统一格式）转换为 (x0,y0,x1,y1,text) 行列表"""
     lines = []
@@ -2293,7 +2338,7 @@ def ocr_pdf_page(page, ocr_engine, dpi=200):
     img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
     if pix.n == 4:
         img = img[:, :, :3]
-    result = run_ocr(ocr_engine, img)
+    result = run_ocr_enhanced(ocr_engine, img)
     lines = _ocr_result_to_lines(result)
     scale = pix.width / float(page.rect.width or 1)
     tables = detect_page_tables(page, scale=scale, img=img)
@@ -2320,41 +2365,123 @@ def _v6_candidate_dirs():
     return [d for d in dirs if os.path.isdir(d)]
 
 
-def load_ocr_engine(threads=None):
+# GPU 加速状态：'' 未请求 / 'ok' 已生效 / 'fallback' 静默回退 CPU（不中断转换）
+OCR_DML_STATUS = ""
+OCR_DML_PROBE_ERR = ""
+# 多进程 worker 的引擎参数（spawn 子进程通过 initializer 注入）
+_OCR_WORKER_CFG = {"threads": None, "use_dml": False}
+
+
+def _dml_probe_load(factory, params):
+    """构造引擎期间监听实际创建的 ORT 会话，读回真正生效的 provider。
+
+    RapidOCR 3.x 把会话藏在 C 扩展对象里，递归 vars() 取不到；
+    包装 onnxruntime.InferenceSession 才能可靠戳破「静默回退 CPU」。
+    """
+    import onnxruntime as ort
+    created = []
+    orig = ort.InferenceSession
+
+    def spy(*args, **kwargs):
+        sess = orig(*args, **kwargs)
+        try:
+            created.append(list(sess.get_providers()))
+        except Exception:
+            pass
+        return sess
+
+    ort.InferenceSession = spy
+    try:
+        eng = factory(params=params)
+    finally:
+        ort.InferenceSession = orig
+    return eng, created
+
+
+def _ocr_worker_init(threads=None, use_dml=False):
+    """ProcessPoolExecutor 子进程初始化：把性能档与 GPU 开关带进子进程。"""
+    global _OCR_WORKER_CFG
+    _OCR_WORKER_CFG = {"threads": threads, "use_dml": bool(use_dml)}
+
+
+def load_ocr_engine(threads=None, use_dml=False):
     """加载本地 OCR 引擎：优先 PP-OCRv6，回退 PP-OCRv3。
     返回 (engine, version) 二元组，兼容旧代码只取第一个值。
     threads: 引擎内推理线程数，None 用自适应值。
+    use_dml: 启用 Windows DirectML（调用独显/核显 GPU），不联网、不需要 CUDA。
     """
-    # 1) 尝试 PP-OCRv6（rapidocr 3.x，独立环境）
-    for env_dir in _v6_candidate_dirs():
-        if env_dir not in sys.path:
-            sys.path.insert(0, env_dir)
+    global OCR_DML_STATUS, OCR_DML_PROBE_ERR
+    OCR_DML_STATUS = ""
+    OCR_DML_PROBE_ERR = ""
+    # GPU 模式下神经网络在显卡上跑，CPU 只需 1 线程做前后处理；
+    # 仍吃满 8~10 线程正是转换时「CPU 卡死」的根因。
+    eff_threads = 1 if use_dml else int(threads or HW.get("threads", 8))
+    # DML 会静默回退 CPU。必须赶在 import rapidocr 之前挂监听：引擎子模块用
+    # from onnxruntime import InferenceSession 绑定类，之后再改模块属性就抓不到。
+    created, ort_mod, orig_is = [], None, None
+    if use_dml:
         try:
-            from rapidocr import RapidOCR as RapidOCR6
-            # 关键：提高检测分辨率上限。默认2000会把宽版面压缩一半，
-            # 导致相邻栏文字粘成一个框（串栏）。4000保留原始分辨率。
-            # 引擎内部多线程：单进程内用满物理核，避免多进程各自加载模型
-            # 造成内存翻倍+换页（实测多进程反而慢 2.5 倍）。8~10 线程最优。
-            eng = RapidOCR6(params={
-                "Global.max_side_len": 4000,
-                "Global.text_score": 0.5,
-                "EngineConfig.onnxruntime.intra_op_num_threads":
-                    int(threads or HW.get("threads", 8)),
-            })
-            setattr(eng, "_moxiang_version", "PP-OCRv6")
-            return eng, "PP-OCRv6"
-        except Exception as e:
-            _last_err = str(e)
-            if env_dir in sys.path:
-                sys.path.remove(env_dir)
-    # 2) 回退 PP-OCRv3
+            import onnxruntime as ort_mod
+            orig_is = ort_mod.InferenceSession
+
+            def _spy(*a, **kw):
+                sess = orig_is(*a, **kw)
+                try:
+                    created.append(list(sess.get_providers()))
+                except Exception:
+                    pass
+                return sess
+
+            ort_mod.InferenceSession = _spy
+        except Exception:
+            ort_mod = None
     try:
-        from rapidocr_onnxruntime import RapidOCR
-        eng = RapidOCR()
-        setattr(eng, "_moxiang_version", "PP-OCRv3")
-        return eng, "PP-OCRv3"
-    except Exception:
-        return None, None
+        # 1) 尝试 PP-OCRv6（rapidocr 3.x，独立环境）
+        for env_dir in _v6_candidate_dirs():
+            if env_dir not in sys.path:
+                sys.path.insert(0, env_dir)
+            try:
+                from rapidocr import RapidOCR as RapidOCR6
+                params = {
+                    "Global.max_side_len": 4000,
+                    "Global.text_score": 0.5,
+                    "EngineConfig.onnxruntime.intra_op_num_threads": eff_threads,
+                }
+                if use_dml:
+                    params["EngineConfig.onnxruntime.use_dml"] = True
+                eng = RapidOCR6(params=params)
+                if use_dml:
+                    # RapidOCR 3.x 的 det/cls/rec 是懒加载：构造时不建会话，
+                    # 必须跑一次极小图把会话真正建出来，才读得到实际 provider。
+                    # 空白图只触发检测模型，日志会有一条「检测结果为空」，属预期。
+                    try:
+                        import numpy as np
+                        eng(np.zeros((64, 64, 3), dtype=np.uint8))
+                    except Exception as we:
+                        OCR_DML_PROBE_ERR = str(we)
+                    provs = [p for s in created for p in s]
+                    OCR_DML_STATUS = (
+                        "ok" if any("DmlExecutionProvider" in p for p in provs)
+                        else "fallback")
+                setattr(eng, "_moxiang_version", "PP-OCRv6")
+                return eng, "PP-OCRv6"
+            except Exception as e:
+                _last_err = str(e)
+                if env_dir in sys.path:
+                    sys.path.remove(env_dir)
+        if use_dml:
+            OCR_DML_STATUS = "fallback"
+        # 2) 回退 PP-OCRv3
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+            eng = RapidOCR()
+            setattr(eng, "_moxiang_version", "PP-OCRv3")
+            return eng, "PP-OCRv3"
+        except Exception:
+            return None, None
+    finally:
+        if ort_mod is not None and orig_is is not None:
+            ort_mod.InferenceSession = orig_is
 
 
 _MP_NOCONSOLE_PATCHED = False
@@ -2520,7 +2647,8 @@ def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
     """多进程 worker：处理单页扫描 OCR（模块级函数，可被 pickle）"""
     global _OCR_WORKER
     if _OCR_WORKER is None:
-        loaded = load_ocr_engine()
+        loaded = load_ocr_engine(_OCR_WORKER_CFG.get("threads"),
+                                 _OCR_WORKER_CFG.get("use_dml", False))
         _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
         if _OCR_WORKER is None:
             return "", False
@@ -2533,7 +2661,7 @@ def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
         img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
         if pix.n == 4:
             img = img[:, :, :3]
-        result = run_ocr(_OCR_WORKER, img)
+        result = run_ocr_enhanced(_OCR_WORKER, img)
         lines = _ocr_result_to_lines(result)
         try:
             import moxiang_layout_pro as LAY
@@ -2565,7 +2693,8 @@ def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
     """
     global _OCR_WORKER
     if _OCR_WORKER is None:
-        loaded = load_ocr_engine()
+        loaded = load_ocr_engine(_OCR_WORKER_CFG.get("threads"),
+                                 _OCR_WORKER_CFG.get("use_dml", False))
         _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
         if _OCR_WORKER is None:
             return [], False
@@ -2578,7 +2707,7 @@ def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
         img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
         if pix.n == 4:
             img = img[:, :, :3]
-        lines = _ocr_result_to_lines(run_ocr(_OCR_WORKER, img))
+        lines = _ocr_result_to_lines(run_ocr_enhanced(_OCR_WORKER, img))
         if not lines:
             return [], False
         vert = False
@@ -2634,7 +2763,7 @@ def _page_elements_inproc(doc, i, dpi, ocr_engine):
     img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
     if pix.n == 4:
         img = img[:, :, :3]
-    lines = _ocr_result_to_lines(run_ocr(ocr_engine, img))
+    lines = _ocr_result_to_lines(run_ocr_enhanced(ocr_engine, img))
     if not lines:
         return [], False
     try:
@@ -2680,7 +2809,7 @@ def _layout_page_items(page, engine, dpi=200):
     img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
     if pix.n == 4:
         img = img[:, :, :3]
-    lines = _ocr_result_to_lines(run_ocr(engine, img))
+    lines = _ocr_result_to_lines(run_ocr_enhanced(engine, img))
     vert = bool(lines) and _is_vertical_layout(lines)
     blocks = _spread_blocks(lines, img, None, pix.width, pix.height)
     if len(blocks) == 1:
@@ -2709,7 +2838,8 @@ def _ocr_page_layout_worker(src, page_index, dpi=200, ad_filter=True):
     """
     global _OCR_WORKER
     if _OCR_WORKER is None:
-        loaded = load_ocr_engine()
+        loaded = load_ocr_engine(_OCR_WORKER_CFG.get("threads"),
+                                 _OCR_WORKER_CFG.get("use_dml", False))
         _OCR_WORKER = loaded[0] if isinstance(loaded, tuple) else loaded
         if _OCR_WORKER is None:
             return "", []
@@ -4889,7 +5019,8 @@ def text_fix_elements(elements):
             try:
                 import moxiang_csc
                 if moxiang_csc.available():
-                    blob2, n2, _ = moxiang_csc.correct(blob)
+                    blob2, n2, _ = moxiang_csc.correct(
+                        blob, use_dml=TEXT_FIX.get("gpu", False))
                     if n2:
                         blob, total = blob2, total + n2
             except Exception:
@@ -5433,7 +5564,8 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
             return str(out_path), None, 0
         except Exception as e:
             return None, "复制原 PDF 失败：%s" % e, 0
-    loaded = load_ocr_engine()
+    loaded = load_ocr_engine(_OCR_WORKER_CFG.get("threads"),
+                             _OCR_WORKER_CFG.get("use_dml", False))
     engine = loaded[0] if isinstance(loaded, tuple) else loaded
     if engine is None:
         return None, "本书含 %d 个扫描页，但本地 OCR 引擎不可用" % len(need), 0
@@ -5453,7 +5585,7 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
                     pix.height, pix.width, pix.n)
                 if pix.n == 4:
                     img = img[:, :, :3]
-                lines = _ocr_result_to_lines(run_ocr(engine, img))
+                lines = _ocr_result_to_lines(run_ocr_enhanced(engine, img))
                 if not lines:
                     continue
                 if _is_vertical_layout(lines):
@@ -5691,7 +5823,8 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
 def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None,
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
             out_name=None, repair_epub=False, lex_fix=True, deep_fix=False,
-            keep_layout=False, ad_filter=False, abbyy=False):
+            keep_layout=False, ad_filter=False, abbyy=False,
+            use_dml=False):
     """转换单个文件，返回 ConvertResult。
     threads: 引擎内推理线程数（主要提速手段）；workers: 进程数（仅内存富余时有用）。
     pause_ctrl: PauseController 实例，用于暂停/继续/停止当前转换。
@@ -5718,6 +5851,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     start = time.time()
     TEXT_FIX["lex"] = bool(lex_fix)
     TEXT_FIX["deep"] = bool(deep_fix)
+    TEXT_FIX["gpu"] = bool(use_dml)
+    global _OCR_WORKER_CFG
+    _OCR_WORKER_CFG = {"threads": threads, "use_dml": bool(use_dml)}
     src = str(src)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -5893,7 +6029,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if ocr_idx and not ocr:
             warnings.append("含扫描页/乱码页且未启用OCR，这些页输出可能为空")
         parts = [""] * pages
-        loaded = load_ocr_engine(threads) if (ocr_idx and ocr) else None
+        loaded = load_ocr_engine(threads, use_dml) if (ocr_idx and ocr) else None
+        if use_dml and OCR_DML_STATUS == "fallback":
+            warnings.append("GPU 加速未生效（本机无可用 DirectML 设备），"
+                           "已自动回退 CPU，识别正常继续。")
         ocr_engine, ocr_version = (loaded if isinstance(loaded, tuple) else (loaded, None))
         if ocr_idx and ocr and ocr_engine is None:
             warnings.append("本地OCR引擎不可用，请检查 rapidocr 安装")
@@ -6014,7 +6153,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
 
             try:
                 _ensure_mp_executable()
-                with ProcessPoolExecutor(max_workers=n) as ex:
+                with ProcessPoolExecutor(
+                        max_workers=n,
+                        initializer=_ocr_worker_init,
+                        initargs=(threads, use_dml)) as ex:
                     # 逐页提交，暂停时不再投递新任务，减少处理器占用
                     futs = {}
                     submitted = 0

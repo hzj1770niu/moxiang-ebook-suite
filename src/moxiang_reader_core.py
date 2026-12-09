@@ -744,7 +744,8 @@ def _load_epub(path, builder, meta, faithful=False):
 # ---------------------------------------------------------------------------
 def load_document(path, progress=None, font_size=24, on_text=None,
                   repair_garbled=True, ocr_page_limit=0, should_stop=None,
-                  faithful=True, page_mode=False, page_rows=0, page_cols=0):
+                  faithful=True, page_mode=False, page_rows=0, page_cols=0,
+                  threads=None, workers=None, use_dml=False):
     """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
     后台线程调用，实现方需自行做线程同步；最终仍返回完整 RTF（含插图）。
 
@@ -776,7 +777,8 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             ok = _load_pdf(path, b, meta, say, font_size,
                            repair_garbled=repair_garbled,
                            ocr_page_limit=ocr_page_limit,
-                           should_stop=should_stop)
+                           should_stop=should_stop,
+                           threads=threads, use_dml=use_dml)
             if not ok:
                 return None, meta.get("error", "PDF 解析失败")
         elif ext == ".txt":
@@ -1108,7 +1110,8 @@ def _pdf_text_page_elements(doc, page):
 
 
 def _load_pdf(path, b, meta, say, font_size,
-              repair_garbled=True, ocr_page_limit=0, should_stop=None):
+              repair_garbled=True, ocr_page_limit=0, should_stop=None,
+              threads=None, use_dml=False):
     try:
         import fitz
     except Exception as e:
@@ -1182,7 +1185,7 @@ def _load_pdf(path, b, meta, say, font_size,
     # 只有存在扫描页时才加载 OCR 引擎
     engine = version = None
     if ocr_pages:
-        loaded = core.load_ocr_engine()
+        loaded = core.load_ocr_engine(threads, use_dml)
         engine, version = (loaded if isinstance(loaded, tuple) else (loaded, None))
         if engine is None:
             doc.close()
@@ -1240,7 +1243,7 @@ def _load_pdf(path, b, meta, say, font_size,
                 img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
                 if pix.n == 4:
                     img = img[:, :, :3]
-                result = core.run_ocr(engine, img)
+                result = core.run_ocr_enhanced(engine, img)
                 lines = core._ocr_result_to_lines(result)
                 imgs = {}
                 deco = []

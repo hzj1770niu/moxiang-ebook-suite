@@ -393,12 +393,14 @@ class OptionsDialog(ModalDialog):
     """
     CID_FMT, CID_PERF, CID_SPEECH, CID_RECURSIVE = 2301, 2302, 2303, 2304
     CID_LEX, CID_DEEP, CID_KEEP, CID_AD, CID_ABYY = 2305, 2306, 2307, 2308, 2309
+    CID_GPU = 2310
     CID_OK, CID_CANCEL = 1, 2
 
     def __init__(self, app, fmt_items, fmt_index, perf_items, perf_index,
                  speech, recursive, focus=None, lex_fix=True, deep_fix=False,
-                 deep_ready=True, keep_layout=False, ad_filter=False, abbyy=False):
-        super().__init__(app, "选项", 540, 474)
+                 deep_ready=True, keep_layout=False, ad_filter=False, abbyy=False,
+                 gpu=False):
+        super().__init__(app, "选项", 540, 512)
         self.fmt_items = fmt_items
         self.perf_items = perf_items
         self.fmt_index = max(0, fmt_index)
@@ -411,6 +413,7 @@ class OptionsDialog(ModalDialog):
         self.keep_layout = bool(keep_layout)
         self.ad_filter = bool(ad_filter)
         self.abbyy = bool(abbyy)
+        self.gpu = bool(gpu)
         self.focus = focus
         self._build()
 
@@ -432,8 +435,10 @@ class OptionsDialog(ModalDialog):
                       self.CID_AD, self.ad_filter)
         self.checkbox("ABBYY 文档结构分析：滤除递增页码/页眉/装饰线（默认关闭）", 20, 296, 500,
                       self.CID_ABYY, self.abbyy)
-        self.button("确定", 320, 352, 90, self.CID_OK, default=True)
-        self.button("取消", 424, 352, 90, self.CID_CANCEL)
+        self.checkbox("GPU 加速：调用显卡识别文字，不联网（默认关闭）", 20, 326, 500,
+                      self.CID_GPU, self.gpu)
+        self.button("确定", 320, 390, 90, self.CID_OK, default=True)
+        self.button("取消", 424, 390, 90, self.CID_CANCEL)
         for cid, name, h in (
                 (self.CID_FMT, "默认输出格式",
                  "新建任务时使用的输出格式；上下方向键选择"),
@@ -454,6 +459,10 @@ class OptionsDialog(ModalDialog):
                  "QQ群、重复的页眉页脚与装饰图。默认关闭：关闭时一行不删、原文照留；"
                  "担心误删正文时关掉即可拿回未过滤版本。长句、完整句、章节标题一律不删。"
                  "按空格键切换勾选状态"),
+                (self.CID_GPU, "GPU 加速",
+                 "按空格键切换勾选状态。勾选后文字识别的神经网络在显卡上运行，"
+                 "CPU 占用大幅下降；没有可用显卡时自动回退 CPU，识别正常继续。"
+                 "使用 Windows 自带的 DirectML，不需要 CUDA，全程离线不上传文档"),
                 (self.CID_ABYY, "ABBYY 文档结构分析",
                  "按 ABBYY 公开文档的整本文档级判定思想，补滤随页递增的页码、位置带内"
                  "跨页重复的页眉页脚、纯符号装饰线；首末页单独识别、目录点线明确保护。"
@@ -468,7 +477,8 @@ class OptionsDialog(ModalDialog):
 
     def on_command(self, cid, code, lparam):
         if cid in (self.CID_SPEECH, self.CID_RECURSIVE, self.CID_LEX,
-                   self.CID_DEEP, self.CID_KEEP, self.CID_AD, self.CID_ABYY):
+                   self.CID_DEEP, self.CID_KEEP, self.CID_AD, self.CID_ABYY,
+                   self.CID_GPU):
             # 复选框状态变化要主动朗读：读屏用户按空格后必须立刻听到
             # 「已勾选／未勾选」，不能只靠焦点名称。外部读屏软件（NVDA）
             # 自己会播报标准复选框状态，这里避免重复发声。
@@ -478,7 +488,8 @@ class OptionsDialog(ModalDialog):
                      self.CID_DEEP: "深度校对",
                      self.CID_KEEP: "保留原排版",
                      self.CID_AD: "广告与水印过滤",
-                     self.CID_ABYY: "ABBYY 文档结构分析"}
+                     self.CID_ABYY: "ABBYY 文档结构分析",
+                     self.CID_GPU: "GPU 加速"}
             try:
                 sp = getattr(self.app, "speech", None)
                 if sp is not None and not getattr(sp, "external_reader", False):
@@ -496,7 +507,8 @@ class OptionsDialog(ModalDialog):
                         "deep_fix": self.is_checked(self.CID_DEEP),
                         "keep_layout": self.is_checked(self.CID_KEEP),
                         "ad_filter": self.is_checked(self.CID_AD),
-                        "abbyy": self.is_checked(self.CID_ABYY)})
+                        "abbyy": self.is_checked(self.CID_ABYY),
+                        "gpu": self.is_checked(self.CID_GPU)})
         elif cid == self.CID_CANCEL:
             self.close(None)
 

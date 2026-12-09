@@ -166,10 +166,11 @@ def download(progress=None, timeout=1200):
 
 
 
-def load(progress=None):
+def load(progress=None, use_dml=False):
     """加载 ONNX 会话；失败返回 (None, 原因)，不抛异常。"""
     with _model_lock:
-        if _state["session"] is not None:
+        if (_state["session"] is not None
+                and bool(_state.get("dml_mode")) == bool(use_dml)):
             return _state["session"], ""
         d = model_dir()
         if not d:
@@ -187,14 +188,30 @@ def load(progress=None):
             so = ort.SessionOptions()
             so.intra_op_num_threads = max(1, min(4, (os.cpu_count() or 4) // 2))
             so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            sess = ort.InferenceSession(os.path.join(d, "model_quantized.onnx"),
-                                        sess_options=so, providers=["CPUExecutionProvider"])
+            model_path = os.path.join(d, "model_quantized.onnx")
+            providers = (["DmlExecutionProvider", "CPUExecutionProvider"]
+                        if use_dml else ["CPUExecutionProvider"])
+            try:
+                sess = ort.InferenceSession(model_path, sess_options=so,
+                                            providers=providers)
+            except Exception:
+                if not use_dml:
+                    raise
+                # DirectML 建会话失败：回退 CPU，绝不中断校对
+                sess = ort.InferenceSession(
+                    model_path, sess_options=so,
+                    providers=["CPUExecutionProvider"])
+            # DML 会静默回退 CPU，必须复核实际生效的执行器
+            dml_status = ("ok" if use_dml and
+                          "DmlExecutionProvider" in sess.get_providers()
+                          else ("fallback" if use_dml else ""))
             vocab = {}
             with open(os.path.join(d, "vocab.txt"), "r", encoding="utf-8") as f:
                 for i, line in enumerate(f):
                     vocab[line.rstrip("\n")] = i
             _state.update(session=sess, vocab=vocab,
-                          inv={v: k for k, v in vocab.items()}, err="")
+                          inv={v: k for k, v in vocab.items()}, err="",
+                          dml_mode=bool(use_dml), dml_status=dml_status)
             return sess, ""
         except Exception as e:
             _state["err"] = str(e)
@@ -224,14 +241,14 @@ def _windows(text, win=170, overlap=24):
 
 
 def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
-            progress=None, log=None, should_stop=None):
+            progress=None, log=None, should_stop=None, use_dml=False):
     """逐窗跑模型，返回 (新文本, 改动数, 明细)。
 
     only_confusable=True 时只采纳「改的字与原文属同一形近字组」的建议。
     神经模型也会提出同义改写（把「商」改成「高」这种语义猜测），那不是
     我们要的——原书一个字都不能换说法，所以默认只认字形层面的替换。
     """
-    sess, err = load()
+    sess, err = load(use_dml=use_dml)
     if sess is None:
         if log:
             log("深度校对跳过：%s", err)
@@ -296,6 +313,11 @@ def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
                     continue
             if chars[idx] == cand:
                 continue
+            # 繁体书一个字都不能被模型「顺手」改成简体，反之亦然。
+            # 这条与 only_confusable 无关，是绝对硬保护。
+            if LX is not None and hasattr(LX, "is_simp_trad_pair"):
+                if LX.is_simp_trad_pair(chars[idx], cand):
+                    continue
             chars[idx] = cand
             changes.append((idx, cand))
         done += 1

@@ -2261,6 +2261,9 @@ class ReaderApp:
                     self._stream_buf.append(s)
 
         def work():
+            _r_labels = _reader_perf_labels()
+            _r_workers, _r_threads = _reader_perf_params(
+                int(self.settings.get("perf", 0) or 0), _r_labels)
             # 后台线程必须先初始化 COM（STA）。解析过程中会动态加载 PIL/lxml/ebooklib/
             # PyMuPDF 等含 COM 依赖的 DLL，若线程未初始化 COM，Windows 会抛出
             # RPC_E_CANTCALLOUT_ININPUTSYNCCALL (0x8001010d) —— 这正是此前
@@ -2288,7 +2291,9 @@ class ReaderApp:
                     should_stop=(lambda: self._cancel_loading),
                     faithful=True,
                     page_mode=_paged,
-                    page_rows=_p_rows, page_cols=_p_cols)
+                    page_rows=_p_rows, page_cols=_p_cols,
+                    threads=_r_threads, workers=_r_workers,
+                    use_dml=bool(self.settings.get("gpu", False)))
                 if rtf is None and isinstance(meta, dict) and "error" not in meta:
                     meta["error"] = "读取失败"
                 self._pending = (rtf, meta)
@@ -3389,7 +3394,7 @@ class ReaderApp:
         self._say(msg2)
 
     def show_settings(self):
-        dlg = ui.SettingsDialog(self)
+        dlg = ui.SettingsDialog(self, perf_labels=_reader_perf_labels())
         dlg.run()
         self._refresh_menus()
         # 确定/应用由对话框内给出统一措辞；取消或清除缓存不再误报「设置已保存」。
@@ -3409,6 +3414,7 @@ class ReaderApp:
             "Ctrl+L 书库　F5 目录　F6 回到当前章\n"
             "Ctrl+N 为选中文本写笔记　Ctrl+J 摘录选中文本　Ctrl+M 管理笔记与摘录\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
+            "「设置 → 阅读」可选择识别性能档与 GPU 加速；GPU 加速用本机显卡，不联网。\n"
             "Esc（主界面）：隐藏窗口到通知区域，后台朗读继续，不需要任何开关。\n"
             "通知区域：Win+B 选中「电子书阅读器」图标，回车或双击恢复窗口；"
             "右键（或 Shift+F10）打开操作菜单，内容与 Alt 菜单一致，"
@@ -3655,6 +3661,27 @@ _SPEECH_CIDS = {
     "rate_down": MID_SPEECH_RATEDN, "voice_next": MID_SPEECH_VOICEN,
     "voice_prev": MID_SPEECH_VOICEP,
 }
+
+
+def _reader_perf_labels():
+    """与转换工具一致的性能档选项（线程数按本机配置自适应）。"""
+    maxth = max(2, core.HW["threads"])
+    labels = ["自动（推荐）"] + [
+        "%d 线程" % k for k in sorted({4, 8, maxth}) if 2 <= k <= maxth]
+    if core.HW["max_workers"] > 1:
+        labels.append("多进程（内存足）")
+    return labels
+
+
+def _reader_perf_params(idx, labels):
+    """把下拉框索引转成 (workers, threads)，与转换工具 current_perf 一致。"""
+    lab = labels[idx] if 0 <= idx < len(labels) else labels[0]
+    if lab.startswith("自动"):
+        return None, None
+    if lab.startswith("多进程"):
+        return core.HW["max_workers"], 8
+    m = re.search(r"(\d+)\s*线程", lab)
+    return None, (int(m.group(1)) if m else None)
 
 
 def parse_hotkey(spec):
