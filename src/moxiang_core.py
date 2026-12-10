@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.45"
+APP_VERSION = "2.0.46"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -4991,7 +4991,7 @@ def epub_repair(src, out, progress=None):
     return str(out), warns
 
 
-TEXT_FIX = {"lex": True, "deep": False}
+TEXT_FIX = {"lex": True, "deep": False, "trad": True}
 
 
 def text_fix_elements(elements):
@@ -5015,6 +5015,10 @@ def text_fix_elements(elements):
     try:
         if TEXT_FIX.get("lex", True):
             blob, total, _ = LX.context_repair(blob)
+        # 繁体书：把 OCR 误认成简体的字回转成繁体；简体书零改动。
+        if TEXT_FIX.get("trad", True):
+            blob, ntrad, _is_trad = LX.restore_traditional(blob)
+            total += ntrad
         if TEXT_FIX.get("deep"):
             try:
                 import moxiang_csc
