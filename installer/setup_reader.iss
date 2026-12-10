@@ -3,7 +3,7 @@
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.4.23"
+#define MyAppVersion "1.4.24"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 
@@ -75,6 +75,12 @@ Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_�
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 
+
+[Registry]
+; 强制本程序的 pythonw.exe 使用高性能 GPU（独立显卡）。
+; 等价于「设置 → 系统 → 显示 → 显示卡 → 高性能」，值名必须是 exe 完整路径。
+; 仅对双显卡笔记本有意义；单显卡机器无影响。卸载时只删本值，不动其他程序。
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\Python313\pythonw.exe"; ValueData: "GpuPreference=2;"; Flags: uninsdeletevalue
 
 [InstallDelete]
 ; 升级安装时先清掉旧版 CPU 版 onnxruntime（含 dist-info），否则
