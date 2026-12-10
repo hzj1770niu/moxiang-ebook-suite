@@ -57,6 +57,75 @@ def _s2t(s):
         return s
 
 
+def _t2s(s):
+    """繁体转简体（LCMAP_SIMPLIFIED_CHINESE）；非 Windows 或失败时原样返回。"""
+    global _k32
+    if not s:
+        return s
+    try:
+        if _k32 is None:
+            _k32 = ctypes.windll.kernel32
+            _k32.LCMapStringEx.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                                         wintypes.LPCWSTR, ctypes.c_int,
+                                         wintypes.LPWSTR, ctypes.c_int,
+                                         ctypes.c_void_p, ctypes.c_void_p,
+                                         ctypes.c_void_p]
+            _k32.LCMapStringEx.restype = ctypes.c_int
+        n = _k32.LCMapStringEx("zh-CN", 0x02000000, s, -1, None, 0, None, None, None)
+        if n <= 0:
+            return s
+        buf = ctypes.create_unicode_buffer(n)
+        _k32.LCMapStringEx("zh-CN", 0x02000000, s, -1, buf, n, None, None, None)
+        return buf.value
+    except Exception:
+        return s
+
+
+# 简体转繁体存在一对多语境的字：机械回转会把「太后→太後」「头发→頭發」改错。
+# 这些字在繁体里有多个合法写法，靠单字映射选错的风险高，一律跳过、保留原字。
+# （宁可漏改几个，绝不把对的改错——与词库纠错同一安全原则。）
+_AMBIGUOUS_S2T = set("后里发面松干系只斗郁范准钟复台云丑升扑占余旋")
+
+
+def restore_traditional(text, min_trad=30, ratio=1.5):
+    """繁体书 OCR 把繁体字认成简体写法时，回转成繁体。
+
+    - 先按「繁体专有字 / 简体专有字」比例判定是不是繁体书；比例不足一律不动，
+      简体书、简繁均衡的书零改动。
+    - 只回转「简体专有字」（s2t 后变成不同字），繁简同形字不动。
+    - 一对多语境字（后/里/发/面…）跳过，绝不把「太后」改成「太後」。
+    - 逐字映射，仅作用于汉字，不动英文/数字/标点/空白。
+    返回 (新文本, 回转字数, 是否判定为繁体书)。
+    """
+
+    if not text:
+        return text, 0, False
+    try:
+        cn = re.findall(r"[\u4e00-\u9fff]", text)
+        if not cn:
+            return text, 0, False
+        simp_chars = [c for c in cn if _s2t(c) != c]
+        trad_chars = [c for c in cn if _t2s(c) != c and _s2t(c) == c]
+        is_trad = (len(trad_chars) >= min_trad
+                   and len(trad_chars) >= len(simp_chars) * ratio)
+        if not is_trad or not simp_chars:
+            return text, 0, is_trad
+        changed = 0
+        out = []
+        for ch in text:
+            f = ch
+            if "\u4e00" <= ch <= "\u9fff" and ch not in _AMBIGUOUS_S2T:
+                f = _s2t(ch)
+            if f != ch:
+                out.append(f)
+                changed += 1
+            else:
+                out.append(ch)
+        return "".join(out), changed, True
+    except Exception:
+        return text, 0, False
+
+
 def is_simp_trad_pair(a, b):
     """a、b 是否互为简繁异体。纠错层必须拦住这类替换：
     繁体书里一个字都不能被「顺手」改成简体，反之亦然。"""
