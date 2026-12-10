@@ -77,6 +77,7 @@ WM_EXITMENULOOP = 0x0212
 # 定义本地常量，兼容所有 pywin32 版本。
 WM_DPICHANGED = 0x02E0
 WM_APP_UPDATE = 0x8000 + 21   # 启动时自动检查更新，发现新版本后提示
+WM_RESTORE_FOCUS = 0x8000 + 22  # Alt+Tab 切回后恢复切走前的控件焦点
 SC_KEYMENU = 0xF100
 
 NM_CUSTOMDRAW = 0xFFFFFFF4
@@ -528,12 +529,22 @@ class NativeApp:
         self._tab_text_bufs = []
         self._menuh = 0
         self._focus_cid = 0
+        # Tab / Shift+Tab 导航atomic标记：IsDialogMessageW 处理 Tab 时会把焦点
+        # 落到单选组首，BS_AUTORADIOBUTTON 随即自动勾选组首并发 BN_CLICKED，
+        # 把用户用左右光标选好的项覆盖（详见 _restore_radio_after_tab）。
+        self._tab_nav_active = False
+        self._tab_radio_before = {}
+        self._radio_cids = frozenset(
+            ID[k] for k in ("mode_files", "mode_merge",
+                            "split_rule", "split_file",
+                            "cover_none", "cover_image", "cover_first"))
         self._last_status_time = 0.0
         self._last_done_desc = ""
         self._busy_dialog = False
         self._menu_active = False
         self._last_progress_say = 0.0
         self._last_progress_msg = ""
+        self._queue_empty = None   # 列表空状态缓存：仅在变化时更新无障碍名称
         self._name_edited = False
         self._name_setting = False
         self._out_setting = False
@@ -1570,6 +1581,30 @@ class NativeApp:
                     return brush
                 except Exception:
                     return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+            if msg == win32con.WM_ACTIVATE:
+                # Alt+Tab / 任务栏切回时，原生对话框管理器不会自动把焦点还给
+                # 切走前所在的控件（实测焦点落到窗口本身，读屏读不到控件）。
+                # 用延时消息恢复 _check_focus 定时记录的焦点控件；激活期间立刻
+                # SetFocus 会被系统后续激活流程覆盖，故 PostMessage 延后一拍。
+                active = win32api.LOWORD(wparam)
+                # 只在键盘激活(Alt+Tab/WA_ACTIVE)时恢复；鼠标点击激活
+                # (WA_CLICKACTIVE)时系统会把焦点交给被点控件，程序不干预，
+                # 避免延迟恢复覆盖用户刚点的控件。
+                if active == win32con.WA_ACTIVE:
+                    cid = getattr(self, "_focus_cid", 0)
+                    if cid and cid in self.hwnds:
+                        h = self.hwnds[cid]
+                        if (win32gui.IsWindow(h) and win32gui.IsWindowEnabled(h)
+                                and win32gui.IsWindowVisible(h)):
+                            win32gui.PostMessage(hwnd, WM_RESTORE_FOCUS, cid, 0)
+                return 0
+            if msg == WM_RESTORE_FOCUS:
+                cid = wparam
+                h = self.hwnds.get(cid)
+                if (h and win32gui.IsWindow(h) and win32gui.IsWindowEnabled(h)
+                        and win32gui.IsWindowVisible(h)):
+                    self._focus(cid)
+                return 0
             if msg == win32con.WM_COMMAND:
                 cid = win32api.LOWORD(wparam)
                 code = win32api.HIWORD(wparam)
@@ -1731,6 +1766,13 @@ class NativeApp:
     # ---------------- 控件命令 ----------------
     def _on_command(self, cid, code, lparam):
         I = ID
+        # Tab/Shift+Tab 导航期间，IsDialogMessageW 会把焦点落到单选组首，
+        # BS_AUTORADIOBUTTON 随即自动勾选组首并发出 BN_CLICKED。这不是用户
+        # 主动选择，直接忽略，交给 _restore_after_tab 在导航结束后恢复勾选
+        # 与焦点，避免把的方向键选好的「合并」覆盖成「单文件」。
+        if (getattr(self, "_tab_nav_active", False)
+                and cid in getattr(self, "_radio_cids", ())):
+            return
         # 托盘右键的转换控制：命令号在 tray 模块定义，转发到与界面按钮
         # 完全相同的方法，保证两条路径的状态提示与日志一致。
         if cid in (tray.TRAY_CMD_PAUSE, tray.TRAY_CMD_RESUME,
@@ -1831,6 +1873,36 @@ class NativeApp:
                 self._ensure_focus_visible()
             except Exception:
                 pass
+
+    def _restore_after_tab(self):
+        """Tab 导航结束后恢复单选勾选与焦点。
+
+        原生对话框管理器在 Tab 回到单选组时把焦点落到「组首」(带 WS_TABSTOP
+        的那一项)，BS_AUTORADIOBUTTON 一获得焦点就自我勾选，于是用户用左右
+        光标选好的「合并为一个文件后转换」被顶回「逐个文件转换」。
+        BN_CLICKED 已在 _on_command 里按 _tab_nav_active 拦下（不改设置、不
+        刷新列表），这里再把勾选状态原样恢复，并把焦点送回真正选中的那项，
+        这样读屏播报的选中项与视觉一致，来回切也不改变已选模式。
+        """
+        try:
+            for cid, was in self._tab_radio_before.items():
+                h = self.hwnds.get(cid)
+                if h and win32gui.SendMessage(h, BM_GETCHECK, 0, 0) != was:
+                    win32gui.SendMessage(h, BM_SETCHECK, 1 if was else 0, 0)
+                    notify_a11y(h, EVENT_OBJECT_STATECHANGE)
+            # 焦点若落在单选组内但不是当前选中项，移到真正选中的那一项。
+            f = win32gui.GetFocus()
+            fid = win32gui.GetDlgCtrlID(f) if f else 0
+            if fid in self._radio_cids:
+                checked = next((c for c, on in self._tab_radio_before.items()
+                                if on and c in self._radio_cids), 0)
+                if checked and checked != fid:
+                    self._focus(checked)
+        except Exception:
+            self._crash_log("[radio] Tab 恢复失败：" + traceback.format_exc())
+        finally:
+            self._tab_nav_active = False
+            self._tab_radio_before = {}
 
     # ---------------- 通用工具 ----------------
     def _combo_index(self, cid):
@@ -2134,6 +2206,16 @@ class NativeApp:
         # 只发一次事件：以前同时发 VALUECHANGE 与 NAMECHANGE，读屏会
         # 把刷新后的列表重复朗读两遍。
         notify_a11y(h, EVENT_OBJECT_VALUECHANGE)
+        # 列表空/非空是读屏用户必须能感知的状态：把「空」写进列表控件名称，
+        # Tab 到列表或对象浏览时读屏会念出「任务列表为空」，相当于资源管理器
+        # 空文件夹的提示。仅在状态翻转时改，避免每次刷新都重复朗读。
+        empty = self.manager.count() == 0
+        if self._queue_empty is not empty:
+            self._queue_empty = empty
+            self.set_acc(ID["queue"],
+                         name="任务列表为空，请按 Ctrl+V 粘贴路径或点添加文件"
+                         if empty else "任务列表")
+            notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
         self._auto_fill_merge_name()
 
     def _selected_indices(self):
@@ -2615,21 +2697,38 @@ class NativeApp:
     def remove_selected(self):
         idxs = self._selected_indices()
         if not idxs:
-            self.set_status("请先选择任务。", announce=True)
+            # 空列表时明确说出来，避免读屏用户按 Delete 后以为没反应。
+            if self.manager.count() == 0:
+                self.set_status("任务列表为空，没有可移除的任务。", announce=True)
+            else:
+                self.set_status("请先选择任务。", announce=True)
             return
+        # 措辞强调「从列表移除、原文件未动」，避免读屏用户误以为磁盘上的
+        # 原文件被删除。单个文件时读出文件名，多个时读条数。
+        snap = self.manager.snapshot()
+        names = [Path(snap[i].source).name for i in idxs
+                 if 0 <= i < len(snap)]
         self.manager.remove(idxs)
         self.refresh_list()
         self._sync_controls()
-        self.set_status("已移除 %d 条任务。" % len(idxs), announce=True)
+        if len(idxs) == 1 and names:
+            self.set_status("已从列表移除 %s，原文件未删除。" % names[0],
+                            announce=True)
+        else:
+            self.set_status("已从列表移除 %d 项任务，原文件未删除。" % len(idxs),
+                            announce=True)
 
     def clear_queue(self):
         if self.executor.running:
             self.set_status("队列正在执行，请先停止。", announce=True)
             return
+        if self.manager.count() == 0:
+            self.set_status("任务列表已经是空的。", announce=True)
+            return
         self.manager.clear()
         self.refresh_list()
         self._sync_controls()
-        self.set_status("队列已清空。", announce=True)
+        self.set_status("任务列表已清空，原文件未删除。", announce=True)
 
     def choose_mode(self, mode):
         """切换输出方式（files / merge）。不改变列表内容。"""
@@ -4000,9 +4099,22 @@ def main():
             continue
         if _handle_hotkey(app, msg):
             continue
+        # 裸 Tab / Shift+Tab：进入对话框管理器前快照单选状态并标记导航中，
+        # 返回后恢复。避免 BS_AUTORADIOBUTTON 在焦点落到组首时自我勾选，
+        # 把用户用左右光标选好的模式顶回默认项（详见 _restore_after_tab）。
+        tab_key = (msg.message == win32con.WM_KEYDOWN
+                   and msg.wParam == win32con.VK_TAB)
+        if tab_key:
+            app._tab_nav_active = True
+            app._tab_radio_before = {
+                c: (win32gui.SendMessage(app.hwnds[c], BM_GETCHECK, 0, 0) == 1)
+                for c in app._radio_cids if c in app.hwnds
+            }
         if not user32.IsDialogMessageW(app.hwnd, ctypes.byref(msg)):
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
+        if tab_key:
+            app._restore_after_tab()
 
 
 if __name__ == "__main__":
