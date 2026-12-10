@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.24",
+        "version": "1.4.25",
         "date": "2026-12-10",
-        "file": "电子书阅读器_安装包_v1.4.24.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.24/ebook-reader-setup-v1.4.24-x64.exe",
-        "size": 705480656,
-        "sha256": "493666e9c8c7108199f07d9a84cdda9918faed28fab6366b4ca340d03872ff56",
+        "file": "电子书阅读器_安装包_v1.4.25.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.25/ebook-reader-setup-v1.4.25-x64.exe",
+        "size": 705503048,
+        "sha256": "11cdbfedcb338d4a8fad947255641785e4a3b5cd63ad6bb9c477abc1bf782b7d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.24/ebook-reader-setup-v1.4.24-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.24/ebook-reader-setup-v1.4.24-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.25/ebook-reader-setup-v1.4.25-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.25/ebook-reader-setup-v1.4.25-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.24",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.25",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,16 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.25",
+          "date": "2026-12-10",
+          "notes": [
+            "修复打开超大电子书窗口长时间无响应：RTF 超过 8MB（约 100 万字）时改用纯文本通道装入阅读区，实测 511 万字的合集从约 6 分钟降到约 18 秒；目录、书签、查找、朗读、导出不受影响。",
+            "修复双击第二本书弹出「语音库试听」窗口、主窗口点不动：两个功能的消息号撞在一起，现在各有各的通道。",
+            "超大文档调整字号（Ctrl+= / Ctrl+-）改为整篇设置字符格式，不再整篇重灌文字，几百万字一次完成。",
+            "普通大小的书仍走原 RTF 通道，排版、插图、字号与 1.4.24 一致；朗读、语音库、目录、书签、笔记、导出、托盘菜单未改动。"
+          ]
+        },
         {
           "version": "1.4.24",
           "date": "2026-12-10",
@@ -521,18 +531,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.46",
+        "version": "2.0.47",
         "date": "2026-12-10",
-        "file": "墨香电子书转换工坊_安装包_v2.0.46.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.46/moxiang-converter-setup-v2.0.46-x64.exe",
-        "size": 699707248,
-        "sha256": "3b66823f1877600dcfbc6ed7a4a3b543a6761ad2a2995fcb4aa145f3181c4a24",
+        "file": "墨香电子书转换工坊_安装包_v2.0.47.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.47/moxiang-converter-setup-v2.0.47-x64.exe",
+        "size": 699730680,
+        "sha256": "524c8423a29e95ec4a6ac3db5af4ae73828811b3b687b36d9d6f59df8b9b5ed4",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.46/moxiang-converter-setup-v2.0.46-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.46/moxiang-converter-setup-v2.0.46-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.47/moxiang-converter-setup-v2.0.47-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.47/moxiang-converter-setup-v2.0.47-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.46",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.47",
         "patch": {
           "file": "",
           "url": "",
@@ -542,6 +552,17 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.47",
+          "date": "2026-12-10",
+          "notes": [
+            "任务列表新增文件改为按光标位置插入：「添加文件…」「添加文件夹…」、Ctrl+V 粘贴、拖入窗口四条入口同一规则，新文件排在当前选中项之后，添加完光标停在本批最后一个新文件上；状态提示念出「已插入到第 N 项之后」。",
+            "任务列表删除、清空、空列表提示改为简短书面语：删单项念「已删除第 3 项：文件名」，删多项念「已删除 N 项」，随后报「剩余 N 项」或「列表为空」；清空念「已清空 N 项。列表为空」。",
+            "修复合并 TXT 时 Tab 进不去「章节划分」、书名与作者也被整段跳过的问题：现由程序按系统 Tab 链移动焦点，单选组停在组内选中项，左右或上下方向键在同组两项间切换并立即生效，每组只停一次。",
+            "修复「任务队列 / 转换日志」标签条的焦点问题：左右光标只切标签、焦点留在标签条上，不再滑进日志正文；上下光标也只切标签。窗口变矮出现滚动条后标签条固定在顶部，页面控件不再盖住它；转换中追加日志也不会再把正在看旧内容的光标拽回末尾。",
+            "其他功能、识别结果、无障碍朗读与 Tab 顺序均未改动；阅读器 1.4.25 同批发布。"
+          ]
+        },
         {
           "version": "2.0.46",
           "date": "2026-12-10",

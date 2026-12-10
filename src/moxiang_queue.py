@@ -358,8 +358,16 @@ class QueueManager:
 
     def add_paths(self, paths, fmt: Optional[str] = None,
                   kind: str = "convert", title: str = "",
-                  recursive: bool = True) -> dict:
-        """追加到队列末尾，按完整路径去重。返回统计供界面提示。"""
+                  recursive: bool = True, at: Optional[int] = None) -> dict:
+        """把文件加入队列，按完整路径去重。返回统计供界面提示。
+
+        at 为插入位置（新文件插在该索引之前）；None、负数或超出范围时
+        追加到末尾。界面按「光标所在项之后」传入 at，用户先在列表里点
+        好位置再粘贴/添加时，新文件就落在那里，而不是被丢到最末尾。
+
+        返回值里的 start 是本批第一个文件的实际索引，count 是本批条数，
+        界面据此把光标停在最后一个新文件上。
+        """
         fmt = fmt or self.settings.get("format", "txt")
         # TXT 合并以「文件夹」为任务单位：合并函数本身接收目录并递归读取，
         # 不能先用 _expand 把目录展开成单本书，否则每条任务只剩一个 TXT。
@@ -373,6 +381,11 @@ class QueueManager:
         added, dup, unsupported, encrypted = [], 0, 0, []
         with self.lock:
             existing = {os.path.normcase(os.path.abspath(t.source)) for t in self.tasks}
+            # 同名不同格式的输出名去重表：本批新任务也算进去，否则一次
+            # 加进来的 a.pdf、a.docx 会抢同一个输出名。
+            taken = {safe_stem(x.out_name or Path(x.source).stem) + "." + x.fmt
+                     for x in self.tasks if x.kind == "convert"}
+            new_tasks = []
             for p in files:
                 key = os.path.normcase(os.path.abspath(str(p)))
                 if key in existing:
@@ -390,17 +403,24 @@ class QueueManager:
                          title=title or (p.name if kind == "merge" else ""))
                 # 同一队列中同名不同格式的文件，预先区分输出名，避免互相覆盖
                 if kind == "convert":
-                    taken = {safe_stem(x.out_name or Path(x.source).stem) + "." + x.fmt
-                             for x in self.tasks if x.kind == "convert"}
                     if safe_stem(p.stem) + "." + fmt in taken:
                         t.out_name = p.stem + "_" + p.suffix.lstrip(".").lower()
-                self.tasks.append(t)
+                    taken.add(safe_stem(t.out_name or p.stem) + "." + fmt)
+                new_tasks.append(t)
                 added.append(t)
                 if need:
                     encrypted.append(t)
+            # 位置按插入前的列表长度判断，避免插入后索引整体后移
+            if at is None or at < 0 or at > len(self.tasks):
+                pos = len(self.tasks)
+            else:
+                pos = int(at)
+            if new_tasks:
+                self.tasks[pos:pos] = new_tasks
         self.save()
         return {"added": added, "duplicate": dup,
-                "unsupported": unsupported, "encrypted": encrypted}
+                "unsupported": unsupported, "encrypted": encrypted,
+                "start": pos, "count": len(new_tasks)}
 
     # ---------- 查询与修改 ----------
     def snapshot(self):

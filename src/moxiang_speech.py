@@ -57,6 +57,51 @@ def _nvda_test_if_running() -> bool:
             pass
 
 
+def nvda_say(text: str) -> bool:
+    """请 NVDA 直接朗读一句话；已经交给 NVDA 朗读时返回 True。
+
+    为什么不能只靠 UIA 通知：UIA 的 Notification 事件要不要朗读，取决于
+    读屏软件的实现和用户的设置，实测有的环境里被静默丢弃——用户按 Delete
+    删除任务后一句提示也听不到。NVDA 官方控制器接口是「请你朗读这句话」的
+    显式请求，返回值就是已排进朗读队列的确认，界面反馈以它为主通道。
+
+    与探测函数一样，DLL 用完立刻 FreeLibrary：句柄留在进程里会锁住文件，
+    导致覆盖安装时「无法复制文件 / 拒绝访问」。
+    """
+    if not text:
+        return False
+    # 先看缓存：NVDA 没在跑就不必每次去加载 DLL
+    if not screen_reader_running():
+        return False
+    k32 = ctypes.windll.kernel32
+    k32.LoadLibraryW.argtypes = [wintypes.LPCWSTR]
+    k32.LoadLibraryW.restype = wintypes.HMODULE
+    k32.GetProcAddress.argtypes = [wintypes.HMODULE, wintypes.LPCSTR]
+    k32.GetProcAddress.restype = ctypes.c_void_p
+    k32.FreeLibrary.argtypes = [wintypes.HMODULE]
+    k32.FreeLibrary.restype = wintypes.BOOL
+
+    path = str(Path(__file__).with_name("nvdaControllerClient64.dll"))
+    if not os.path.isfile(path):
+        return False
+    h = k32.LoadLibraryW(path)
+    if not h:
+        return False
+    try:
+        p = k32.GetProcAddress(h, b"nvdaController_speakText")
+        if not p:
+            return False
+        fn = ctypes.CFUNCTYPE(ctypes.c_long, wintypes.LPCWSTR)(p)
+        return fn(str(text)) == 0
+    except Exception:
+        return False
+    finally:
+        try:
+            k32.FreeLibrary(h)
+        except Exception:
+            pass
+
+
 def screen_reader_running() -> bool:
     """当前是否有 NVDA 在运行。
 
@@ -98,15 +143,17 @@ class SpeechEngine:
         except queue.Empty:
             pass
 
-    def say(self, text: str):
+    def say(self, text: str) -> bool:
+        """把一句话交给内置语音；真的排进朗读队列时返回 True。"""
         if not self.enabled or not text:
-            return
-        # 读屏在运行：同一句状态已经由 UIA 通知说出来了，这里不再重复。
+            return False
+        # 读屏在运行：读屏会朗读同一句，这里让位，避免两个声音重叠。
         if screen_reader_running():
             self.external_reader = True
-            return
+            return False
         self.external_reader = False
         self.q.put(str(text))
+        return True
 
     def shutdown(self):
         self.q.put(_SENTINEL)

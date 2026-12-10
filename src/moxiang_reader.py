@@ -171,6 +171,9 @@ WM_APP_FOCUS_BODY = win32con.WM_APP + 2
 WM_APP_SPEECH_NOTICE = win32con.WM_APP + 3   # 朗读服务提示回主线程写状态栏
 WM_APP_OPEN_FILE = win32con.WM_APP + 4       # 另一个实例转交「打开这本书」
 WM_APP_UPDATE = win32con.WM_APP + 7          # 启动时自动检查更新，发现新版本后提示
+# --voice-test 专用。以前错用了 WM_APP+4，和「转交打开这本书」撞号：双击第二本书
+# 时窗口过程先命中试听分支，弹出的模态试听窗挡住主窗口，看着像卡死、书也不换。
+WM_APP_VOICE_TEST = win32con.WM_APP + 8      # 语音库加载完后弹出「语音库试听」
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -246,6 +249,49 @@ def stream_in_rtf(hwnd, rtf_text):
                          ctypes.addressof(st), ctypes.addressof(buf))
     _user32.SendMessageW(hwnd, EM_SETREADONLY, 1, 0)
     return len(data)
+
+
+def stream_in_text(hwnd, text):
+    """用 EM_SETTEXTEX + Unicode(1200) 把纯文本直接灌进 RichEdit。
+
+    超大文档（RTF 超过 core.PLAIN_TEXT_RTF_LIMIT）走这条路：RichEdit 解析
+    几千万字节的 RTF（每个汉字都是 \\uNNNN 转义）要几分钟，主线程被占满，
+    窗口就成了「未响应」。同样的文字用 UTF-16 缓冲基本瞬间完成，字符位置与
+    RTF 渲染结果逐字相同，字数、目录跳转、书签、查找、朗读全都不受影响，
+    只是没有粗体标题和插图。
+    """
+    buf = ctypes.create_unicode_buffer(text)
+    st = SETTEXTEX()
+    st.flags = 0
+    st.codepage = 1200          # CP_UNICODE：lParam 指向 UTF-16 缓冲
+    _user32.SendMessageW(hwnd, EM_SETREADONLY, 0, 0)
+    _user32.SendMessageW(hwnd, EM_SETTEXTEX, ctypes.addressof(st),
+                         ctypes.cast(buf, ctypes.c_void_p).value)
+    _user32.SendMessageW(hwnd, EM_SETREADONLY, 1, 0)
+    return len(text)
+
+
+class CHARFORMATW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwMask", wintypes.DWORD),
+                ("dwEffects", wintypes.DWORD), ("yHeight", ctypes.c_long),
+                ("yOffset", ctypes.c_long), ("crTextColor", wintypes.DWORD),
+                ("bCharSet", wintypes.BYTE), ("bPitchAndFamily", wintypes.BYTE),
+                ("szFaceName", wintypes.WCHAR * 32)]
+
+
+def set_all_font_size(hwnd, font_size):
+    """把控件里全部文字的字号改成 font_size（半点，24 = 12 磅）。
+
+    纯文本模式没有 \\fs 标记，字号由字符格式决定。整篇设一次字符格式，
+    比重新灌一遍文字快得多，几百万字也不会再卡。
+    """
+    cf = CHARFORMATW()
+    cf.cbSize = ctypes.sizeof(CHARFORMATW)
+    cf.dwMask = 0x80000000             # CFM_SIZE
+    cf.yHeight = int(font_size) * 10   # 半点 -> twips
+    _user32.SendMessageW(hwnd, 0x0444, 0x0004,  # EM_SETCHARFORMAT / SCF_ALL
+                         ctypes.addressof(cf))
+
 
 class CHARRANGE(ctypes.Structure):
     _fields_ = [("cpMin", ctypes.c_long), ("cpMax", ctypes.c_long)]
@@ -1526,7 +1572,7 @@ class ReaderApp:
                 self._menu_refresh_queued = False
                 self._build_menu()
                 return 0
-            if msg == win32con.WM_APP + 4:
+            if msg == WM_APP_VOICE_TEST:
                 # --voice-test：语音库加载完成后自动弹出试听窗口，供实机测试。
                 # 已有实例收到的是同一个消息，单实例语义不变。
                 self.show_voice_test()
@@ -2520,6 +2566,7 @@ class ReaderApp:
             pass
         rich = self.hwnds[ID["rich"]]
         if rtf is None:
+            self._plain_text = None
             err = meta.get("error", "读取失败") if isinstance(meta, dict) else str(meta)
             win32gui.SendMessage(rich, EM_SETREADONLY, 1, 0)
             self._status("读取失败：" + str(err))
@@ -2544,7 +2591,22 @@ class ReaderApp:
                 stream_pos = rich_get_sel(rich)[0]
             except Exception:
                 pass
-        stream_in_rtf(rich, rtf)
+        # 超大文档：core 会给一段与 RTF 逐字相同的纯文本，直接灌进去。
+        # 走 RTF 的话 RichEdit 要解析几十 MB 的 \uNNNN 转义，主线程被堵几分钟。
+        plain = meta.get("plain_text") if isinstance(meta, dict) else None
+        self._plain_text = plain or None
+        if plain:
+            # 灌入这几百万字期间界面不处理消息，先把提示画出来，
+            # 否则读屏用户会只听到「正在加载」，然后几分钟没有任何反馈。
+            self._status("正在排版 %d 万字，请稍候…" % (len(plain) // 10000))
+            try:
+                win32gui.UpdateWindow(rich)
+                win32gui.UpdateWindow(self.hwnds[ID["status"]])
+            except Exception:
+                pass
+            stream_in_text(rich, plain)
+        else:
+            stream_in_rtf(rich, rtf)
         # 插入点优先级：书签跳转 > 增量预览时用户翻到的位置 > 上次阅读位置 > 开头
         pos = getattr(self, "_jump_to", None)
         if pos is None and stream_pos:
@@ -2568,7 +2630,8 @@ class ReaderApp:
         desc += "｜%d 字" % chars
         if imgs:
             desc += "｜%d 张插图" % imgs
-        desc += "。" + BODY_HINT
+        desc += "。" + ("纯文本模式（本书字数过多，为避免卡顿不保留排版与插图）。"
+                        if plain else "") + BODY_HINT
         self.meta = meta
         self._open_tick = win32api.GetTickCount()
         self._status(desc)
@@ -2612,6 +2675,11 @@ class ReaderApp:
     def change_font(self, delta):
         self.font_size = max(12, min(48, self.font_size + delta))
         rich = self.hwnds[ID["rich"]]
+        if getattr(self, "_plain_text", None):
+            # 纯文本模式没有 \fs 标记：整篇改一次字符格式即可，不必重新灌文字
+            set_all_font_size(rich, self.font_size)
+            self._status("字号已调整：%d 磅" % (self.font_size // 2))
+            return
         rtf = getattr(self, "_last_rtf", None)
         if rtf:
             # 原先用的 EM_SETFONTSIZE(WM_USER+107) 并非 RichEdit 有效消息，
@@ -3987,7 +4055,7 @@ def main():
         except Exception:
             h = 0
         if h:
-            win32gui.PostMessage(h, win32con.WM_APP + 4, 0, 0)
+            win32gui.PostMessage(h, WM_APP_VOICE_TEST, 0, 0)
             try:
                 win32gui.ShowWindow(h, win32con.SW_RESTORE)
                 win32gui.SetForegroundWindow(h)
@@ -4007,7 +4075,7 @@ def main():
         except Exception:
             pass
         if _argv_voice_test:
-            win32gui.PostMessage(app.hwnd, win32con.WM_APP + 4, 0, 0)
+            win32gui.PostMessage(app.hwnd, WM_APP_VOICE_TEST, 0, 0)
     threading.Thread(target=_load_voices, daemon=True).start()
     user32 = ctypes.windll.user32
     # 全局热键必须在消息循环里派发；RegisterHotKey 把 WM_HOTKEY 投递到窗口，

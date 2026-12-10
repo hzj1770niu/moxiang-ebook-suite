@@ -132,6 +132,7 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 WM_MOUSEMOVE = 0x0200
 LB_SETCARETINDEX = 0x019E
+LB_SETTOPINDEX = 0x0197
 STM_SETIMAGE = 0x0172
 LRESULT = ctypes.c_ssize_t
 WNDPROCTYPE = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT,
@@ -145,6 +146,10 @@ u32.SetWindowLongW.restype = ctypes.c_long
 u32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
 u32.GetWindowLongW.restype = ctypes.c_long
 u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+# Tab 顺序交给系统算：IsDialogMessage 在自绘主窗口上会跳过部分原生单选组，
+# 这里用同一个 API 自己取下一个可停留控件。
+u32.GetNextDlgTabItem.restype = wintypes.HWND
+u32.GetNextDlgTabItem.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.BOOL]
 u32.LoadImageW.restype = ctypes.c_void_p
 u32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
                           wintypes.UINT, ctypes.c_int, ctypes.c_int,
@@ -152,6 +157,7 @@ u32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
 
 BM_GETCHECK = 0x00F0
 BM_SETCHECK = 0x00F1
+EM_GETSEL = 0x00B0          # 取编辑框选区，高/低字分别是起止位置
 CB_ADDSTRING = 0x0143
 CB_GETCURSEL = 0x0147
 CB_SETCURSEL = 0x014E
@@ -235,6 +241,8 @@ HELP_KEYS_TEXT = (
     "Alt 或 F10 激活菜单栏；方向键遍历菜单项；回车执行；Esc 退出菜单。\n"
     "Ctrl+1 逐个文件转换　Ctrl+3 合并为一个文件后转换\n"
     "Ctrl+O 添加文件　Ctrl+V 粘贴文件路径（任务列表获得焦点时）\n"
+    "添加文件时按光标位置插入：新文件排在当前光标所在文件之后，"
+    "光标之后的旧文件依次顺移；列表为空或没有选中时排在末尾。\n"
     "Ctrl+Shift+O 打开转换完成后保存文件的所在文件夹（选中已完成任务时直接定位到该文件）\n"
     "Ctrl+A 全选任务　Delete 移除选中任务　Ctrl+S 开始队列\n"
     "Tab / Shift+Tab 顺次遍历当前选项卡内控件；Ctrl+Tab / Ctrl+Shift+Tab 切换选项卡。\n"
@@ -713,7 +721,7 @@ class NativeApp:
     # ---------------- 控件辅助 ----------------
     def _ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0,
              font=None, tabstop=True, page=None):
-        base = win32con.WS_CHILD | win32con.WS_VISIBLE
+        base = win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_CLIPSIBLINGS
         if tabstop and cls != "Static":
             base |= win32con.WS_TABSTOP
         self._geom[cid] = (x, y, w, h)
@@ -767,34 +775,38 @@ class NativeApp:
                group_first=False):
         """原生单选按钮。
 
-        group_first=True 的项带 WS_GROUP，表示一组从这里开始；对话框管理器
-        按组处理方向键，读屏可读出「第几项 / 共几项」与当前是否选中。
+        group_first=True 的项带 WS_TABSTOP | WS_GROUP，表示一组从这里开始；
+        对话框管理器按组处理 Tab 与方向键，读屏能读出「第几项 / 共几项」
+        与当前是否选中。
+
+        注意：WS_TABSTOP 是 0x00010000，WS_GROUP 是 0x00020000，两者不是
+        同一位。只给组首设 TABSTOP 而不设 GROUP，IsDialogMessage 会把相邻
+        几个单选组当成同一组，整组只在第一项停一次——「章节划分」因此曾被
+        Tab 跳过，只能靠读屏的控件浏览找到。
         """
-        # WS_GROUP 与 WS_TABSTOP 在 Win32 里同为 0x00010000：组的第一项
-        # 带这一位表示「组从这里开始」，组内后续项必须不带，方向键才会
-        # 在同组单选之间切换（Tab 也只在该组停一次）。
         style = win32con.BS_AUTORADIOBUTTON
         if group_first:
-            style |= win32con.WS_TABSTOP
+            style |= win32con.WS_TABSTOP | win32con.WS_GROUP
         h = self._ctl("Button", text, x, y, w, 22, cid, style,
                       font=self.f_base, page=page, tabstop=group_first)
         win32gui.SendMessage(h, BM_SETCHECK, 1 if checked else 0, 0)
         return h
 
     def _fix_radio_group(self, first_cid, other_cids):
-        """校正一组单选的组边界位（WS_GROUP/TABSTOP 同为 0x10000）。
+        """校正一组单选的组边界位（WS_TABSTOP | WS_GROUP）。
 
-        组首项带这一位，组内后续项必须清掉；否则 Tab 会在每个选项上多停
-        一次，方向键也不会在同组内切换。
+        组首项两位都带，组内后续项两位都清；否则 Tab 会在每个选项上多停
+        一次，或整组被当作延续上一组而直接跳过。
         """
         GWL_STYLE = -16
+        MASK = 0x00010000 | 0x00020000      # WS_TABSTOP | WS_GROUP
         try:
             for cid, on in [(first_cid, True)] + [(c, False) for c in other_cids]:
                 h = self.hwnds.get(cid)
                 if not h:
                     continue
                 st = u32.GetWindowLongW(h, GWL_STYLE) & 0xFFFFFFFF
-                want = (st | 0x00010000) if on else (st & ~0x00010000)
+                want = (st | MASK) if on else (st & ~MASK)
                 if want != st:
                     u32.SetWindowLongW(h, GWL_STYLE, want)
         except Exception:
@@ -1000,6 +1012,12 @@ class NativeApp:
         u32.SendMessageW(tab, TCM_SETCURSEL, idx, 0)
         self._place_tab_bar(idx)
         notify_a11y(tab, EVENT_OBJECT_SELECTION)
+        # 换页时控件大面积显示/隐藏，隐藏后原位置会留下上一页的像素残影
+        # （例如任务页那行「任务列表…」的半个字），整窗重画一次最稳。
+        try:
+            win32gui.InvalidateRect(self.hwnd, None, True)
+        except Exception:
+            pass
         if keep_tab_focus:
             # 焦点本来就在选项卡标题上，保持不动，允许左右键连续切换标签。
             self._focus(ID["tab"])
@@ -1048,7 +1066,11 @@ class NativeApp:
                 if cid in self._shift_ids:
                     Y -= shift
                 bottom = max(bottom, Y + H)
-                Y += top - self._scroll_y
+                if cid in self._pin_ids:
+                    # 固定行：只跟菜单栏下移，不吃滚动偏移，永远停在顶部
+                    Y = self._s(y) + top
+                else:
+                    Y += top - self._scroll_y
                 try:
                     win32gui.MoveWindow(hwnd, X, Y, W, H, True)
                 except Exception:
@@ -1056,8 +1078,28 @@ class NativeApp:
             self._content_h = bottom + top + self._s(12)
             self._sync_scrollbar(ch - top)
             self._place_tab_bar(self._cur_page if self._cur_page >= 0 else 0)
+            # 内容上移时会从标签条底下穿过，标签条本身不动，必须显式重画，
+            # 否则旧像素被页面控件刷白，看起来「标签条没了」。
+            self._repaint_tab_strip()
+            # 标签条上沿到菜单栏之间是主窗口自己的背景，控件滑走后会留残影
+            try:
+                cw2 = win32gui.GetClientRect(self.hwnd)[2]
+                win32gui.InvalidateRect(
+                    self.hwnd, (0, 0, cw2, top + self._s(38)), True)
+            except Exception:
+                pass
         finally:
             self._syncing = False
+
+    def _repaint_tab_strip(self):
+        """重画固定在顶部的标签条（滚动/缩放后调用）。"""
+        try:
+            for cid in (ID["tab"], ID["tabbar"]):
+                h = self.hwnds.get(cid)
+                if h and win32gui.IsWindowVisible(h):
+                    win32gui.InvalidateRect(h, None, True)
+        except Exception:
+            pass
 
     def _sync_scrollbar(self, view_h):
         """内容比可视区高就出现纵向滚动条，够高就隐藏。"""
@@ -1113,6 +1155,138 @@ class NativeApp:
         except Exception:
             pass
 
+    # ---------------- 键盘焦点导航（Tab 与单选组） ----------------
+    def _radio_group_first(self, h):
+        """返回 h 所在单选组的组首。
+
+        沿创建顺序向前找，遇到非单选、带 WS_GROUP 的上一组组首、或不可见
+        不可用的控件就停。
+        """
+        first = h
+        try:
+            prev = win32gui.GetWindow(h, win32con.GW_HWNDPREV)
+            while prev:
+                st = win32gui.GetWindowLong(prev, -16) & 0xFFFFFFFF
+                if (st & 0xF) != win32con.BS_AUTORADIOBUTTON:
+                    break
+                if st & win32con.WS_GROUP:
+                    break
+                if (not win32gui.IsWindowVisible(prev)
+                        or not win32gui.IsWindowEnabled(prev)):
+                    break
+                first = prev
+                prev = win32gui.GetWindow(prev, win32con.GW_HWNDPREV)
+        except Exception:
+            pass
+        return first
+
+    def _radio_pick(self, h):
+        """Tab 落到单选组时，停在该组当前选中项；组内没选中项就停组首。"""
+        try:
+            st = win32gui.GetWindowLong(h, -16) & 0xFFFFFFFF
+            if (st & 0xF) != win32con.BS_AUTORADIOBUTTON:
+                return h
+            first = self._radio_group_first(h)
+            cur = first
+            while cur:
+                cst = win32gui.GetWindowLong(cur, -16) & 0xFFFFFFFF
+                if (cst & 0xF) != win32con.BS_AUTORADIOBUTTON:
+                    break
+                if cur != first and (cst & win32con.WS_GROUP):
+                    break
+                if win32gui.SendMessage(cur, BM_GETCHECK, 0, 0) == 1:
+                    return cur
+                cur = win32gui.GetWindow(cur, win32con.GW_HWNDNEXT)
+            return first
+        except Exception:
+            return h
+
+    def tab_move(self, delta):
+        """Tab（delta=1）/ Shift+Tab（delta=-1）移动焦点。
+
+        IsDialogMessage 在这套自绘主窗口上会跳过「章节划分」与书名、作者
+        三处控件（实测 Tab 与方向键都进不去，只能靠读屏对象浏览），所以
+        用系统的 GetNextDlgTabItem 自己算下一个可停留控件，并对单选组落到
+        组内选中项——与标准对话框的语义一致。
+        """
+        try:
+            focus = win32gui.GetFocus() or 0
+            if focus == self.hwnd:
+                focus = 0
+            # 下拉框展开时先收起，再移动焦点，和标准对话框一致。
+            if focus and win32gui.GetClassName(focus) == "ComboBox":
+                if win32gui.SendMessage(focus, 0x0147, 0, 0):   # CB_GETDROPPEDSTATE
+                    win32gui.SendMessage(focus, 0x014F, 0, 0)   # CB_SHOWDROPDOWN
+
+            target = u32.GetNextDlgTabItem(self.hwnd, focus, 1 if delta < 0 else 0)
+            if not target:
+                return True
+            target = self._radio_pick(target)
+            win32gui.SetFocus(target)
+            self._focus_cid = win32gui.GetDlgCtrlID(target)
+            self._ensure_focus_visible()
+        except Exception:
+            self._crash_log("[tab] 焦点移动失败：" + traceback.format_exc())
+        return True
+
+    def tab_key(self, key):
+        """标签条上的方向键：自己切页，焦点始终留在标签条上。
+
+        以前依赖原生标签条自己处理左右键，切页后偶尔把焦点送进页面里的
+        编辑框（读屏会立刻跳到日志正文，用户感觉被编辑框锁住），上下键也
+        可能被对话框管理器当成「组内跳转」。这里全部接管：
+        左右/上下切换上一个、下一个标签，Home/End 到首尾，切不动就什么
+        都不做。切页由 _apply_page(keep_tab_focus=True) 完成，不移动焦点。
+        """
+        try:
+            tab = self.hwnds[ID["tab"]]
+            idx = int(u32.SendMessageW(tab, TCM_GETCURSEL, 0, 0))
+        except Exception:
+            tab, idx = 0, self._cur_page
+        n = len(PAGE_NAMES)
+        if idx < 0:
+            idx = 0
+        if key in (win32con.VK_LEFT, win32con.VK_UP):
+            new = idx - 1
+        elif key in (win32con.VK_RIGHT, win32con.VK_DOWN):
+            new = idx + 1
+        elif key == win32con.VK_HOME:
+            new = 0
+        elif key == win32con.VK_END:
+            new = n - 1
+        else:
+            return True
+        if new < 0 or new >= n or new == idx:
+            # 到头了：保持原样，但把焦点按回标签条，绝不让它掉进编辑框
+            self._focus(ID["tab"])
+            return True
+        self._apply_page(new, keep_tab_focus=True)
+        self.set_status("当前选项卡：" + PAGE_NAMES[new])
+        return True
+
+    def radio_step(self, h, step):
+        """方向键在单选组内切换，效果与点击下一项相同。"""
+        cur = h
+        while True:
+            cur = win32gui.GetWindow(
+                cur, win32con.GW_HWNDNEXT if step > 0 else win32con.GW_HWNDPREV)
+            if not cur:
+                return False
+            st = win32gui.GetWindowLong(cur, -16) & 0xFFFFFFFF
+            if (st & 0xF) != win32con.BS_AUTORADIOBUTTON:
+                return False
+            # 正向遇到带 WS_GROUP 的项说明已到下一组；反向时它是本组组首，
+            # 仍可选中，所以只在正向拦截。
+            if step > 0 and (st & win32con.WS_GROUP):
+                return False
+            if (not win32gui.IsWindowVisible(cur)
+                    or not win32gui.IsWindowEnabled(cur)):
+                continue
+            win32gui.SetFocus(cur)
+            win32gui.SendMessage(cur, win32con.BM_CLICK, 0, 0)
+            self._focus_cid = win32gui.GetDlgCtrlID(cur)
+            return True
+
     def _on_resize(self):
         """窗口尺寸变化：重排并记住新尺寸（下次启动原样恢复）。"""
         self._reflow()
@@ -1163,6 +1337,7 @@ class NativeApp:
                      help_text="文件列表。同一份列表：一条文件就是单文件转换，多条文件就是批量。"
                                "默认按文件名里的数字由小到大排列，没有数字的按字母排列；"
                                "可鼠标拖拽调整顺序，或用「上移」「下移」按钮。"
+                               "添加文件时，新文件插在光标所在项之后，原光标之后的文件顺移。"
                                "上下方向键浏览，Shift 连选，Ctrl 点选，Ctrl+A 全选，Delete 移除。",
                      shortcut="Ctrl+V 粘贴，Ctrl+A 全选，Delete 移除")
         self._subclass_queue(lb)
@@ -1173,7 +1348,9 @@ class NativeApp:
         self._button("清空列表", 428, 262, 100, I["clear"], P, h=30)
         self._button("↑ 上移", 536, 262, 96, I["up"], P, h=30)
         self._button("↓ 下移", 640, 262, 96, I["down"], P, h=30)
-        self.set_acc(I["add_files"], help_text="打开多选文件对话框，加入任务列表", shortcut="Ctrl+O")
+        self.set_acc(I["add_files"], help_text="打开多选文件对话框，加入任务列表；"
+                     "新文件排在列表光标所在项之后，没有选中时排在末尾",
+                     shortcut="Ctrl+O")
         self.set_acc(I["add_folder"], help_text="选择文件夹，把其中的电子书加入任务列表")
         self.set_acc(I["remove"], help_text="移除任务列表中选中的任务", shortcut="Delete")
         self.set_acc(I["clear"], help_text="清空整个任务列表")
@@ -1352,6 +1529,23 @@ class NativeApp:
         self.set_acc(I["log"], name="转换日志",
                      help_text="只读日志，使用方向键与翻页键浏览")
         self.set_acc(I["clearlog"], help_text="清空转换日志")
+        self._raise_tab_strip()
+
+    def _raise_tab_strip(self):
+        """把标签条抬到子窗口最上层。
+
+        页面控件是后创建的，Z 序本来就在标签条之上；内容向上滚动时它们会
+        盖住标签条（点标签变成点编辑框）。这里把标签条与强调条重新提到最前，
+        先抬标签、再抬强调条，保证强调条仍压在标签上沿可见。
+        """
+        try:
+            s = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+            for cid in (ID["tab"], ID["tabbar"]):
+                h = self.hwnds.get(cid)
+                if h:
+                    win32gui.SetWindowPos(h, win32con.HWND_TOP, 0, 0, 0, 0, s)
+        except Exception:
+            pass
 
     def _restore_merge_ui(self):
         """恢复上次的输出方式与合并参数（队列与界面保持一致）。"""
@@ -1938,19 +2132,59 @@ class NativeApp:
         set_text(self.hwnds[ID["status"]], text)
         self._last_status_time = time.monotonic()
         if announce:
-            # UIA 通知本身就会让读屏播报，不要再叠加 MSAA 事件，
-            # 否则同一条状态提示会被朗读两到三遍。
-            self.uia_notify(text, msaa=False)
+            self.announce(text)
         else:
             notify_a11y(self.hwnds[ID["status"]], EVENT_OBJECT_NAMECHANGE)
 
+    def announce(self, text, builtin=True):
+        """主动播报一句话：保证「说一次」，且只走一条通道，不会重复朗读。
+
+        以前只发 UIA 通知事件，读屏是否朗读完全看它自己的实现与设置，实测有
+        环境被静默丢弃——按 Delete 删掉任务后听不到任何反馈，用户以为没生效。
+        现在的顺序：
+          1. NVDA 在跑 → 官方控制器接口显式请求朗读，返回值即确认；
+          2. 没有 NVDA → 内置语音（用户关了语音播报就跳过）；
+          3. 两者都没出声（非 NVDA 读屏把语音关掉的情况）→ UIA 通知兜底。
+        builtin=False 用于调用方已经自己调过 speech.say 的场合，只走读屏通道。
+        """
+        if not text:
+            return
+        try:
+            if speech.nvda_say(text):
+                return
+        except Exception:
+            pass
+        sp = getattr(self, "speech", None)
+        if builtin and sp is not None:
+            try:
+                if sp.say(text):
+                    return
+            except Exception:
+                pass
+        self.uia_notify(text, msaa=False)
+
     def log_msg(self, msg):
+        """追加一行日志。
+
+        焦点在日志里、且用户已经把光标挪到别处看旧内容时，追加完要把选区
+        原样放回去，不能每来一行就把光标拽到末尾（读屏会一直念末尾，用户
+        以为被编辑框锁住了）。只有光标本来就在末尾才自动滚到最新一行。
+        """
         h = self.hwnds[ID["log"]]
         try:
             n = win32gui.SendMessage(h, win32con.WM_GETTEXTLENGTH, 0, 0)
+            keep = None
+            if win32gui.GetFocus() == h:
+                r = int(win32gui.SendMessage(h, EM_GETSEL, 0, 0))
+                s0, s1 = r & 0xFFFF, (r >> 16) & 0xFFFF
+                if s0 < n or s1 < n:
+                    keep = (s0, s1)
             win32gui.SendMessage(h, win32con.EM_SETSEL, n, n)
             win32gui.SendMessage(h, win32con.EM_REPLACESEL, 1, str(msg) + "\r\n")
-            win32gui.SendMessage(h, win32con.EM_SCROLLCARET, 0, 0)
+            if keep:
+                win32gui.SendMessage(h, win32con.EM_SETSEL, keep[0], keep[1])
+            else:
+                win32gui.SendMessage(h, win32con.EM_SCROLLCARET, 0, 0)
             notify_a11y(h, EVENT_OBJECT_VALUECHANGE)
         except Exception:
             pass
@@ -2047,12 +2281,12 @@ class NativeApp:
         if self.manager.move(from_idx, to_idx):
             self.refresh_list()
             self._select_only(to_idx)
-            text = ("已把第 %d 项拖到第 %d 位，当前共 %d 个文件。"
+            text = ("已把第 %d 项拖到第 %d 位，共 %d 个。"
                     % (from_idx + 1, to_idx + 1, self.manager.count()))
             self.set_status(text, announce=True)
             self.log_msg("[顺序] " + text)
         else:
-            self.set_status("当前顺序无法调整（正在执行，或位置没有变化）。",
+            self.set_status("顺序无法调整：正在执行或位置未变。",
                             announce=True)
 
     def _restore_drag_display(self):
@@ -2167,7 +2401,7 @@ class NativeApp:
             win32gui.SendMessage(h, LB_SETCARETINDEX, idx, 0)
 
     def _announce_order(self, idx, text):
-        self.set_status(text + " 当前共 %d 个文件。" % self.manager.count(),
+        self.set_status(text + "共 %d 个。" % self.manager.count(),
                         announce=True)
         self.log_msg("[顺序] " + text)
 
@@ -2175,7 +2409,7 @@ class NativeApp:
         """上移 / 下移按钮：多选时整块移动，序号随之更新。"""
         idxs = self._selected_indices()
         if not idxs:
-            self.set_status("请先选择要移动的文件。", announce=True)
+            self.set_status("未选择任务。", announce=True)
             return
         new = self.manager.move_many(idxs, delta)
         if new == idxs:
@@ -2233,6 +2467,10 @@ class NativeApp:
         self.set_status("已全选 %d 项任务。" % self.manager.count(), announce=True)
 
     def _announce_selected(self):
+        # 程序自己挪光标（删除后落到下一项）时不念「已选中」，
+        # 否则读屏会先念一遍条目、再念删除结果，两句话抢着说。
+        if getattr(self, "_quiet_sel", False):
+            return
         h = self.hwnds[ID["queue"]]
         sel = win32gui.SendMessage(h, LB_GETCURSEL, 0, 0)
         if sel < 0:
@@ -2357,6 +2595,11 @@ class NativeApp:
         # 顺序与间距保持不变。只把进度和状态吸附会出现进度跑到按钮上方。
         self._anchor_b = {cid for cid, (x, y, w, h) in self._geom.items()
                           if y >= 256 and cid not in (ID["log"],)}
+        # 选项卡条与强调条固定在客户区顶部：窗口变矮出现滚动条后，标签条
+        # 必须像标题栏一样定住。否则滚一下标签就跑到客户区外面，页面里的
+        # 编辑框正好盖在原来的位置上——用鼠标点「标签」实际点进编辑框，
+        # 用键盘切页时焦点还停在看不见的标签上，读屏用户会以为被编辑框锁死。
+        self._pin_ids = {ID["tab"], ID["tabbar"]}
 
     def _layout_meta_visibility(self, txt=None, merge_on=None):
         """按输出格式与输出方式决定参数入口是否存在。
@@ -2671,11 +2914,47 @@ class NativeApp:
             pass
         return []
 
+    def _insert_at(self):
+        """新文件插到哪里：选中项之后；列表为空或没有选中时返回 None（末尾）。
+
+        用户在合并 TXT 时常常先放五章、再把光标点回中间，接着又找五章
+        加进来。要是照旧一律追加到末尾，就得手动上移五次；这里把「当前
+        选中项之后」作为插入点，粘完新文件就紧跟在它下面，原来的后续
+        文件整体顺移。
+
+        只看选中项、不看列表的 caret：ListBox 在还没被点过时 caret 默认
+        指在第 1 项，若拿它当「用户光标」，第一次添加就会插到最前面。
+        """
+        n = self.manager.count()
+        idxs = self._selected_indices() if n > 0 else []
+        if not idxs:
+            return None
+        # 多选时插在整块之后，块内顺序不动
+        return min(max(idxs) + 1, n)
+
+    def _focus_new(self, start, count):
+        """把光标停在本批最后一个新文件上，并滚动到可见处。
+
+        光标留在这里，下一次再添加就自然接在后面，符合「六七八九十」
+        那样的连续追加；读屏也能立刻读出新增项，不用手动找。
+        """
+        h = self.hwnds[ID["queue"]]
+        n = int(win32gui.SendMessage(h, LB_GETCOUNT, 0, 0))
+        last = min(start + count - 1, n - 1)
+        if last < 0:
+            return
+        win32gui.SendMessage(h, LB_SETSEL, 0, -1)
+        win32gui.SendMessage(h, LB_SETSEL, 1, last)
+        win32gui.SendMessage(h, LB_SETCARETINDEX, last, 0)
+        win32gui.SendMessage(h, LB_SETTOPINDEX, max(0, last - 3), 0)
+
     def _add(self, paths):
         recursive = bool(self.manager.settings.get("recursive", True))
+        before = self.manager.count()
+        at = self._insert_at()
         res = self.manager.add_paths(
             paths, fmt=self._combo_key(ID["fmt"]), kind="convert",
-            recursive=recursive)
+            recursive=recursive, at=at)
         self.refresh_list()
         self._sync_controls()
         parts = ["新增 %d 个文件" % len(res["added"])]
@@ -2685,11 +2964,19 @@ class NativeApp:
             parts.append("不支持的格式 %d 个" % res["unsupported"])
         if res["encrypted"]:
             parts.append("需要密码 %d 个" % len(res["encrypted"]))
-        msg = "；".join(parts) + "。列表共 %d 个文件。" % self.manager.count()
+        msg = "；".join(parts)
+        # 插在中间时明确说出位置和新的序号范围，否则读屏用户看不到
+        # 列表条目的挪动，会以为文件又跑到了最末尾。
+        if res["count"] and at is not None and at < before:
+            msg += "，已插入到第 %d 项之后（第 %d 到第 %d 位）" % (
+                at, res["start"] + 1, res["start"] + res["count"])
+        msg += "。共 %d 个。" % self.manager.count()
         if len(res["added"]) > 1:
             msg += "已按文件名中的数字由小到大排列，可拖拽或上移下移调整。"
         self.set_status(msg, announce=True)
         self.log_msg("[列表] " + msg)
+        if res["count"]:
+            self._focus_new(res["start"], res["count"])
         if res["encrypted"]:
             names = "、".join(Path(t.source).name for t in res["encrypted"][:3])
             self.uia_notify("以下文件需要密码，已单独标记：" + names)
@@ -2697,38 +2984,58 @@ class NativeApp:
     def remove_selected(self):
         idxs = self._selected_indices()
         if not idxs:
-            # 空列表时明确说出来，避免读屏用户按 Delete 后以为没反应。
+            # 空列表和未选中分开说，读屏用户按 Delete 后能分清是哪种情况。
             if self.manager.count() == 0:
-                self.set_status("任务列表为空，没有可移除的任务。", announce=True)
+                self.set_status("列表为空。", announce=True)
             else:
-                self.set_status("请先选择任务。", announce=True)
+                self.set_status("未选择任务。", announce=True)
             return
-        # 措辞强调「从列表移除、原文件未动」，避免读屏用户误以为磁盘上的
-        # 原文件被删除。单个文件时读出文件名，多个时读条数。
+        # 只说结果，不加「原文件还在」这类解释——那属于帮助文档的内容，
+        # 每次都念一遍太啰嗦。单个文件读出文件名，多个读条数。
         snap = self.manager.snapshot()
         names = [Path(snap[i].source).name for i in idxs
                  if 0 <= i < len(snap)]
+        first = min(idxs)
         self.manager.remove(idxs)
         self.refresh_list()
         self._sync_controls()
+        left = self.manager.count()
+        # 删除后把光标落到原来位置上的那一项，和资源管理器一致：连续按
+        # Delete 可以顺着往下删，读屏用户也不用再找刚才删到哪儿了。
+        pos = -1
+        if left:
+            pos = min(first, left - 1)
+            h = self.hwnds[ID["queue"]]
+            self._quiet_sel = True
+            try:
+                win32gui.SendMessage(h, LB_SETSEL, 0, -1)
+                win32gui.SendMessage(h, LB_SETSEL, 1, pos)
+                win32gui.SendMessage(h, LB_SETCARETINDEX, pos, 0)
+                win32gui.SendMessage(h, LB_SETTOPINDEX, max(0, pos - 3), 0)
+            except Exception:
+                pass
+            finally:
+                self._quiet_sel = False
+        # 只说结果：删了哪个（序号+文件名）、还剩多少或已空。
         if len(idxs) == 1 and names:
-            self.set_status("已从列表移除 %s，原文件未删除。" % names[0],
-                            announce=True)
+            msg = "已删除第 %d 项：%s。" % (first + 1, names[0])
         else:
-            self.set_status("已从列表移除 %d 项任务，原文件未删除。" % len(idxs),
-                            announce=True)
+            msg = "已删除 %d 项。" % len(idxs)
+        msg += ("剩余 %d 项。" % left) if left else "列表为空。"
+        self.set_status(msg, announce=True)
 
     def clear_queue(self):
         if self.executor.running:
             self.set_status("队列正在执行，请先停止。", announce=True)
             return
         if self.manager.count() == 0:
-            self.set_status("任务列表已经是空的。", announce=True)
+            self.set_status("列表为空。", announce=True)
             return
+        n = self.manager.count()
         self.manager.clear()
         self.refresh_list()
         self._sync_controls()
-        self.set_status("任务列表已清空，原文件未删除。", announce=True)
+        self.set_status("已清空 %d 项。列表为空。" % n, announce=True)
 
     def choose_mode(self, mode):
         """切换输出方式（files / merge）。不改变列表内容。"""
@@ -2765,25 +3072,25 @@ class NativeApp:
         fmt = self._combo_key(ID["fmt"])
         self.manager.set_all_format(fmt)
         self.refresh_list()
-        self.set_status("整队列输出格式已设为 %s。" % dict(zip(FORMAT_KEYS, FORMAT_ITEMS))[fmt],
+        self.set_status("全部任务格式已设为 %s。" % dict(zip(FORMAT_KEYS, FORMAT_ITEMS))[fmt],
                         announce=True)
 
     def apply_format_selected(self):
         idxs = self._selected_indices()
         if not idxs:
             # 与「移除」入口区分，读屏用户能听出是哪个操作没做成。
-            self.set_status("请先选择要设置格式的任务。", announce=True)
+            self.set_status("未选择任务。", announce=True)
             return
         fmt = self._combo_key(ID["fmt"])
         self.manager.set_format(idxs, fmt)
         self.refresh_list()
-        self.set_status("已为 %d 条任务设置 %s 格式。" % (len(idxs), fmt.upper()),
+        self.set_status("已将 %d 项格式设为 %s。" % (len(idxs), fmt.upper()),
                         announce=True)
 
     def format_dialog(self):
         idxs = self._selected_indices()
         if len(idxs) != 1:
-            self.set_status("请选择一条任务。", announce=True)
+            self.set_status("请选择一项。", announce=True)
             return
         t = self.manager.get(idxs[0])
         if not t:
@@ -2792,7 +3099,7 @@ class NativeApp:
         if fmt:
             self.manager.set_format([idxs[0]], fmt)
             self.refresh_list()
-            self.set_status("任务 %d 输出格式已设为 %s。" % (idxs[0] + 1, fmt.upper()),
+            self.set_status("第 %d 项格式已设为 %s。" % (idxs[0] + 1, fmt.upper()),
                             announce=True)
 
     def set_default_format(self, fmt):
@@ -2809,7 +3116,7 @@ class NativeApp:
                              FORMAT_KEYS.index(fmt), 0)
         self.manager.set_all_format(fmt)
         self.refresh_list()
-        self.set_status("整队列输出格式已设为 %s。" % dict(zip(FORMAT_KEYS, FORMAT_ITEMS))[fmt],
+        self.set_status("全部任务格式已设为 %s。" % dict(zip(FORMAT_KEYS, FORMAT_ITEMS))[fmt],
                         announce=True)
 
     # ---------------- EPUB 自检 ----------------
@@ -3747,11 +4054,10 @@ class NativeApp:
         state = ("任务 %d 处理完毕：%s，结果：%s。输出位置：%s。" %
                  (idx + 1, Path(t.source).name, speech.result_text(t),
                   t.output or "无"))
-        # 有读屏时 built-in 播报已静音，把完整三步信息交给 UIA 通知，
-        # 保证读屏用户听到的内容与内置播报一致，且不会两个声音重叠。
-        self.set_status(state, announce=not self.speech.external_reader)
-        if self.speech.external_reader:
-            self.uia_notify(text, msaa=False)
+        # 有读屏时内置播报已静音，把完整三步信息交给读屏，保证读屏用户听到
+        # 的内容与内置播报一致，且不会两个声音重叠。
+        self.set_status(state)
+        self.announce(text, builtin=False)
         self.log_msg("[结果] " + state)
         # 每一条任务结束（成功、失败、跳过、取消、需要密码）都发系统通知；
         # 中途完成的每一条单独通知，不必等到整条队列结束。
@@ -3809,9 +4115,8 @@ class NativeApp:
             text = merge.report_text(res)
             text += "按 Ctrl+Shift+O 或点「打开文件夹」可打开保存位置。"
             self.speech.say(text)
-            self.set_status(text, announce=not self.speech.external_reader)
-            if self.speech.external_reader:
-                self.uia_notify(text, msaa=False)
+            self.set_status(text)
+            self.announce(text, builtin=False)
             self.log_msg("[合并结果] " + text)
             for name, why in (res.failed or []):
                 self.log_msg("[跳过] %s：%s" % (name, why))
@@ -4006,6 +4311,32 @@ def _handle_hotkey(app, msg):
             # 因此与 Ctrl+V / Ctrl+A 一样限定只在任务列表有焦点时生效。
             app.choose_mode(MODE_KEYS[key])
             return True
+    # 标签条上的方向键全部自己处理：切页后焦点留在标签条上，不会被页面里的
+    # 编辑框抢走；上下键也不会被对话框管理器当成组内跳转。
+    if (not ctrl and not alt and focus
+            and focus == app.hwnds[ID["tab"]]
+            and key in (win32con.VK_LEFT, win32con.VK_RIGHT,
+                        win32con.VK_UP, win32con.VK_DOWN,
+                        win32con.VK_HOME, win32con.VK_END)):
+        return app.tab_key(key)
+    # 裸 Tab / Shift+Tab：自己按系统 Tab 链移动焦点。自绘主窗口上
+    # IsDialogMessage 会跳过「章节划分」「书名」「作者」这几处控件，
+    # 读屏用户只能靠对象浏览找到它们。
+    if key == win32con.VK_TAB and not ctrl and not alt:
+        return app.tab_move(-1 if shift else 1)
+    # 单选组内的方向键：原生按钮的组切换逻辑在同一批控件上同样失效，
+    # 这里补上，与标准对话框一致（←/↑ 上一项，→/↓ 下一项）。
+    if (not ctrl and not alt and focus
+            and key in (win32con.VK_UP, win32con.VK_DOWN,
+                        win32con.VK_LEFT, win32con.VK_RIGHT)):
+        try:
+            st = win32gui.GetWindowLong(focus, -16) & 0xFFFFFFFF
+        except Exception:
+            st = 0
+        if (st & 0xF) == win32con.BS_AUTORADIOBUTTON:
+            step = 1 if key in (win32con.VK_DOWN, win32con.VK_RIGHT) else -1
+            if app.radio_step(focus, step):
+                return True
     if alt and on_list and key in (win32con.VK_UP, win32con.VK_DOWN):
         # Alt+向上 / Alt+向下：与「上移」「下移」按钮等效，纯键盘也能排序
         app.move_selected(-1 if key == win32con.VK_UP else 1)

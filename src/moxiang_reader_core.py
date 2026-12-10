@@ -32,6 +32,11 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # ---------------------------------------------------------------------------
 # RTF 工具
 # ---------------------------------------------------------------------------
+# RTF 体积达到这个量（字节）就改用纯文本灌入 RichEdit，避免解析几百万元素
+# 的 \uNNNN 转义把主线程堵死。8MB 约合 100 万字，正常单本书远达不到。
+PLAIN_TEXT_RTF_LIMIT = 8 * 1024 * 1024
+
+
 def rtf_escape(text):
     """把普通文本转义为 RTF 正文内容。"""
     out = []
@@ -192,6 +197,11 @@ class RtfBuilder:
         # 就是这些文本），目录跳转据此把「第几页 / 第几个文件」换算成插入点。
         self.plain_len = 0
         self.marks = {}
+        # 控件里最终会出现的纯文本（含首行缩进的空格、页码行），逐字累积。
+        # 超大文档不走 RTF（RichEdit 解析几千万字节的 \uNNNN 转义要好几分钟，
+        # 主线程被占满、窗口像卡死），改用这里的纯文本直接灌进去，字符位置与
+        # RTF 渲染结果完全一致，书签/目录/朗读都对得上。
+        self.text_chunks = []
 
     def mark(self, name, value):
         """记下当前插入点对应的「位置标记」（如页号、文件序号）。"""
@@ -228,12 +238,14 @@ class RtfBuilder:
             "{\\pard\\qc\\sb240\\brdrb\\brdrs\\brdrw6\\brsp80\\sa240\\fs%d %s\\par}"
             % (max(16, self.font_size - 4), rtf_escape(label)))
         self.plain_len += len(label) + 1
+        self.text_chunks.append(label + "\n")
         self.page_marks.append((self.page_no, self.plain_len))
         self._rows_used = 2
 
     def _emit(self, s):
         if s:
             self.plain_len += len(s)
+            self.text_chunks.append(s)
         if self.on_text and s:
             try:
                 self.on_text(s)
@@ -298,6 +310,7 @@ class RtfBuilder:
         if first and self.space_indent and align not in ("center", "right"):
             pad = "\u3000" * max(1, int(round(first)))
             self.plain_len += len(pad)   # 控件里确实多了缩进字符，书签/跳转要对得上
+            self.text_chunks.append(pad)
         self._emit(plain + "\n")
         props = ["\\pard"]
         props.append({"center": "\\qc", "right": "\\qr",
@@ -353,6 +366,10 @@ class RtfBuilder:
         self._emit("[插图]\n")
         self.parts.append(
             "{\\pard\\qc\\sa160 %s\\par}" % _pict(hexdata, width_px, height_px, tag))
+
+    def plain_text(self):
+        """控件里最终的纯文本（与 RTF 渲染出的文字逐字相同）。"""
+        return "".join(self.text_chunks)
 
     def build(self):
         header = (
@@ -861,6 +878,11 @@ def load_document(path, progress=None, font_size=24, on_text=None,
         rtf = b.build()
         meta["page_marks"] = list(b.page_marks)
         meta["page_count"] = b.page_no if b.page_mode else 0
+        # 超大文档（RTF 超过 8MB，约 100 万字以上）附带纯文本：阅读器改用它直接
+        # 灌进 RichEdit。RichEdit 解析这种体量的 \uNNNN 转义要几分钟，主线程被
+        # 占满就成了「打开电子书卡死」。普通书不附带，省内存、保留排版和插图。
+        if len(rtf) >= PLAIN_TEXT_RTF_LIMIT:
+            meta["plain_text"] = b.plain_text()
         return rtf, meta
     except Exception as e:
         return None, "%s\n%s" % (e, traceback.format_exc(limit=3))
