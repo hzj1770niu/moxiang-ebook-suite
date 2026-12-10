@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.25",
+        "version": "1.4.26",
         "date": "2026-12-10",
-        "file": "电子书阅读器_安装包_v1.4.25.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.25/ebook-reader-setup-v1.4.25-x64.exe",
-        "size": 705503048,
-        "sha256": "11cdbfedcb338d4a8fad947255641785e4a3b5cd63ad6bb9c477abc1bf782b7d",
+        "file": "电子书阅读器_安装包_v1.4.26.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.26/ebook-reader-setup-v1.4.26-x64.exe",
+        "size": 705503648,
+        "sha256": "77cad0e4f35fc363d3ad2ad2e0120863fcc0c228d5d7fe8c535140147cadebcb",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.25/ebook-reader-setup-v1.4.25-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.25/ebook-reader-setup-v1.4.25-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.26/ebook-reader-setup-v1.4.26-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.26/ebook-reader-setup-v1.4.26-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.25",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.26",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,15 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.26",
+          "date": "2026-12-10",
+          "notes": [
+            "修复单本（逐个文件）导出 EPUB 时，章节规则、书名、作者、封面被整段禁用、Tab 切不到的问题：这些入口过去只在「合并为一个文件」模式下才可用，单本转换只能靠读屏控件浏览找到。现改为只要输出格式不是 TXT 就全部可用；「按文件分章」仍只在合并时有意义，单本时保持置灰。",
+            "方向键在单选组内切换改为标准行为：→/↓ 到组末后循环回组首，←/↑ 到组首后循环到组末，跳过禁用或不可见的项。",
+            "与转换工坊 2.0.48 同批发布：两套安装包同时更新，在线版本清单同步为 1.4.26，检查更新可直接升级。"
+          ]
+        },
         {
           "version": "1.4.25",
           "date": "2026-12-10",
@@ -531,18 +540,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.47",
+        "version": "2.0.48",
         "date": "2026-12-10",
-        "file": "墨香电子书转换工坊_安装包_v2.0.47.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.47/moxiang-converter-setup-v2.0.47-x64.exe",
-        "size": 699730680,
-        "sha256": "524c8423a29e95ec4a6ac3db5af4ae73828811b3b687b36d9d6f59df8b9b5ed4",
+        "file": "墨香电子书转换工坊_安装包_v2.0.48.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.48/moxiang-converter-setup-v2.0.48-x64.exe",
+        "size": 699731296,
+        "sha256": "837f81b9e4d9db5a301d2465b2f0c1b5028e135b1d41d64bf6ea457dcb19dbc4",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.47/moxiang-converter-setup-v2.0.47-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.47/moxiang-converter-setup-v2.0.47-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.48/moxiang-converter-setup-v2.0.48-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.48/moxiang-converter-setup-v2.0.48-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.47",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.48",
         "patch": {
           "file": "",
           "url": "",
@@ -552,6 +561,16 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.48",
+          "date": "2026-12-10",
+          "notes": [
+            "修复单本（逐个文件）转换时，章节规则、书名、作者、封面被整段禁用、Tab 切不到的问题：这些入口过去只在「合并为一个文件」模式下才可用，单本转换只能靠读屏控件浏览找到。现改为只要输出格式不是 TXT 就全部可用，单本转换也能填书名作者、按内置规则识别章节、设置封面；「按文件分章」仍只在合并时有意义，单本时保持置灰。",
+            "方向键在单选组内切换改为标准行为：→/↓ 到组末后循环回组首，←/↑ 到组首后循环到组末，跳过禁用或不可见的项；输出方式、章节划分、封面三组单选在单本与合并模式下都能用方向键切换并即时生效。",
+            "修复窗口启动瞬间 _list_h 未初始化就触发重排的报错：_reflow 加守卫，控件建好前直接返回，不再向崩溃日志写无害的 AttributeError。",
+            "其他功能、识别结果、无障碍朗读与 Tab 顺序均未改动；阅读器 1.4.26 同批发布。"
+          ]
+        },
         {
           "version": "2.0.47",
           "date": "2026-12-10",

@@ -1034,6 +1034,10 @@ class NativeApp:
         """
         if self._syncing or not getattr(self, "hwnd", 0):
             return
+        # 启动早期窗口会先收到 WM_SIZE/WM_DPICHANGED，此时控件还没建好，
+        # _list_h 尚未赋值；直接返回，等 _build_controls 建好后再重排。
+        if not getattr(self, "_list_h", 0):
+            return
         self._syncing = True
         try:
             cr = win32gui.GetClientRect(self.hwnd)
@@ -1265,27 +1269,46 @@ class NativeApp:
         return True
 
     def radio_step(self, h, step):
-        """方向键在单选组内切换，效果与点击下一项相同。"""
-        cur = h
-        while True:
-            cur = win32gui.GetWindow(
-                cur, win32con.GW_HWNDNEXT if step > 0 else win32con.GW_HWNDPREV)
-            if not cur:
-                return False
-            st = win32gui.GetWindowLong(cur, -16) & 0xFFFFFFFF
+        """方向键在单选组内切换，效果与点击下一项相同。
+
+        与标准对话框一致：正向（→/↓）到组末后循环回组首，反向（←/↑）
+        到组首后循环到组末；禁用/不可见的项跳过。找不到可用的下一项
+        才返回 False。
+        """
+        first = self._radio_group_first(h)
+        if not first:
+            return False
+        # 收集本组内所有可见可用的单选按钮（沿创建顺序）
+        members = []
+        cur = first
+        while cur:
+            st = win32gui.GetWindowLong(cur, -16) & 0x0FFFFFFFF
             if (st & 0xF) != win32con.BS_AUTORADIOBUTTON:
-                return False
-            # 正向遇到带 WS_GROUP 的项说明已到下一组；反向时它是本组组首，
-            # 仍可选中，所以只在正向拦截。
-            if step > 0 and (st & win32con.WS_GROUP):
-                return False
-            if (not win32gui.IsWindowVisible(cur)
-                    or not win32gui.IsWindowEnabled(cur)):
-                continue
-            win32gui.SetFocus(cur)
-            win32gui.SendMessage(cur, win32con.BM_CLICK, 0, 0)
-            self._focus_cid = win32gui.GetDlgCtrlID(cur)
-            return True
+                break
+            if cur != first and (st & win32con.WS_GROUP):
+                break
+            if (win32gui.IsWindowVisible(cur)
+                    and win32gui.IsWindowEnabled(cur)):
+                members.append(cur)
+            cur = win32gui.GetWindow(cur, win32con.GW_HWNDNEXT)
+        if not members:
+            return False
+        # 找到当前项在 members 中的位置
+        try:
+            idx = members.index(h)
+        except ValueError:
+            idx = 0
+        new_idx = (idx + step) % len(members)
+        if new_idx == idx:
+            return False
+        target = members[new_idx]
+        try:
+            win32gui.SetFocus(target)
+        except Exception:
+            pass
+        win32gui.SendMessage(target, win32con.BM_CLICK, 0, 0)
+        self._focus_cid = win32gui.GetDlgCtrlID(target)
+        return True
 
     def _on_resize(self):
         """窗口尺寸变化：重排并记住新尺寸（下次启动原样恢复）。"""
@@ -2656,25 +2679,32 @@ class NativeApp:
             self._reflow()
 
     def _sync_merge_controls(self):
-        """合并参数区的可用性与可见性：不支持的入口整块隐藏，不参与的置灰。"""
+        """合并参数区的可用性与可见性：不支持的入口整块隐藏，不参与的置灰。
+
+        书名、作者、章节规则（内置规则）与封面在单本转换时同样有意义：
+        单本导 EPUB 也要能填作者、按内置规则分章、设封面，所以只要不是
+        TXT 就可用，不绑在合并模式上。
+        「按文件分章」只在合并时有意义（单本是按文件逐个转换，没有
+        「每个文件成一章」的概念），单本时置灰。
+        合并输出文件名只在合并模式有意义，逐个文件转换时隐藏。
+        """
         merge_on = self._merge_checked()
         running = self.executor.running
         fmt = self._combo_key(ID["fmt"])
         txt = (fmt == "txt")
-        meta_on = merge_on and not running
-        split_on = meta_on and not txt
-        cover_on = meta_on and not txt
+        meta_on = (not txt) and not running
+        split_file_on = meta_on and merge_on
         self._layout_meta_visibility(txt=txt, merge_on=merge_on)
         self._enable(ID["title"], meta_on)
         self._enable(ID["author"], meta_on)
-        for cid in (ID["split_rule"], ID["split_file"]):
-            self._enable(cid, split_on)
+        self._enable(ID["split_rule"], meta_on)
+        self._enable(ID["split_file"], split_file_on)
         for cid in (ID["cover_none"], ID["cover_image"], ID["cover_first"]):
-            self._enable(cid, cover_on)
-        img = cover_on and self._radio_checked(ID["cover_image"])
+            self._enable(cid, meta_on)
+        img = meta_on and self._radio_checked(ID["cover_image"])
         self._enable(ID["coverpath"], img)
         self._enable(ID["pickcover"], img)
-        self._enable(ID["merge_name"], meta_on)
+        self._enable(ID["merge_name"], merge_on and not running)
 
         ready = self.manager.mergeable_count()
         total = self.manager.count()
