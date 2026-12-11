@@ -885,6 +885,32 @@ class ListDialog(ModalDialog):
         win32gui.SendMessage(lb, LB_SETCURSEL, nxt, 0)
         win32gui.SendMessage(lb, LB_SETTOPINDEX, nxt, 0)
         notify_a11y(lb, child=nxt + 1)
+        # Shift 连选 / 单选都主动报「已选中」：与转换工坊任务列表一致，
+        # 光标每落到一项，读屏就念「文件名 已选中（共选中 N 项）」。
+        # 光标落到未选中项时不念（不提示「未选择」）。
+        self._announce_selection_state(lb, nxt)
+
+    def _announce_selection_state(self, lb, idx):
+        """播报当前项是否已选中：选中念「xx 已选中」，未选中保持安静。
+
+        书库 / 书签 / 收藏夹列表共用。用 LB_GETSEL 判断当前光标项是否在
+        选区里——按住 Shift 连选时每项都被系统标为选中，光标每挪一项就念
+        一次；松开 Shift 后光标到未选中项自然安静。
+        """
+        try:
+            if not win32gui.SendMessage(lb, LB_GETSEL, idx, 0):
+                return
+            ln = win32gui.SendMessage(lb, LB_GETTEXTLEN, idx, 0)
+            buf = ctypes.create_unicode_buffer(max(1, ln + 1))
+            u32.SendMessageW(lb, LB_GETTEXT, idx, ctypes.addressof(buf))
+            name = buf.value
+            selcount = win32gui.SendMessage(lb, LB_GETSELCOUNT, 0, 0)
+            if selcount > 1:
+                self.app._status("%s 已选中，共 %d 项。" % (name, selcount))
+            else:
+                self.app._status("%s 已选中。" % name)
+        except Exception:
+            pass
 
     def copy_paths(self):
         idxs = self._selected_indices()
@@ -925,6 +951,22 @@ class ListDialog(ModalDialog):
         flags = MF_STRING | (0 if has else MF_GRAYED)
         menu = win32gui.CreatePopupMenu()
         win32gui.AppendMenu(menu, flags, self.CID_MENU_OPEN, "打开选中项(&O)\t回车")
+        # 书库模式：标为已读 / 未读、加入收藏夹、移出当前收藏夹
+        if getattr(self, "kind", "") == "library":
+            win32gui.AppendMenu(menu, flags, self.CID_MENU_READ,
+                                "标为已读(&R)")
+            win32gui.AppendMenu(menu, flags, self.CID_MENU_UNREAD,
+                                "标为未读(&U)")
+            win32gui.AppendMenu(menu, flags, self.CID_MENU_TOCOLL,
+                                "移动到收藏夹(&C)…")
+            if self._cat not in (self.CAT_ALL, self.CAT_READ, self.CAT_UNREAD):
+                win32gui.AppendMenu(menu, flags, self.CID_MENU_RMCOLL,
+                                    "移出「%s」(&M)" % self._cat)
+                win32gui.AppendMenu(menu, flags, self.CID_MENU_DELCOLL,
+                                    "删除收藏夹「%s」(&K)" % self._cat)
+            win32gui.AppendMenu(menu, flags, self.CID_MENU_OPENFOLD,
+                                "打开所在文件夹(&F)")
+            win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(menu, flags, self.CID_MENU_DEL, "删除选中项(&D)\tDelete")
         win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(menu, MF_STRING, self.CID_MENU_ALL, "全选(&A)\tCtrl+A")
@@ -1038,6 +1080,12 @@ class ListDialog(ModalDialog):
             if not (win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000):
                 self._sel_anchor = win32gui.SendMessage(
                     self.hwnds[self.CID_LIST], LB_GETCURSEL, 0, 0)
+            # 鼠标点击选中：也报「已选中」（与键盘 Shift 连选一致）。
+            # 键盘走 _move_selection 已播报，不重复；这里只补鼠标路径。
+            self._announce_selection_state(
+                self.hwnds[self.CID_LIST],
+                win32gui.SendMessage(self.hwnds[self.CID_LIST],
+                                     LB_GETCURSEL, 0, 0))
         elif cid == self.CID_DEL:
             self.delete_selected()
         elif cid == self.CID_CLOSE:
@@ -1518,13 +1566,162 @@ class CoverListDialog(ListDialog):
     W, H = 960, 520
     COVER_RECT = (690, 40, 940, 340)
     _cache = {}          # 书籍路径 -> 封面字节 or None
+    # 书库模式（kind="library"）的额外控件 ID
+    CID_CAT = 2501       # 分类下拉：全部 / 已读 / 未读 / 各收藏夹
+    CID_SORT = 2502      # 排序下拉：按名称 / 按最近打开 / 按进度
+    CID_CLEAR = 2503     # 清除分类（回到全部）
+    CID_SEARCH = 2504    # 搜索框：按书名 / 文件名即时过滤
+    # 书库菜单命令（标为已读/未读、移动到收藏夹）
+    CID_MENU_READ = 3101
+    CID_MENU_UNREAD = 3102
+    CID_MENU_TOCOLL = 3103
+    CID_MENU_RMCOLL = 3104
+    CID_MENU_NEWCOLL = 3105
+    CID_MENU_OPENFOLD = 3106
+    CID_MENU_DELCOLL = 3107
+    # 收藏夹子菜单偏移（CID_MENU_TOCOLL + i）
+    # 分类值
+    CAT_ALL = "全部"
+    CAT_READ = "已读"
+    CAT_UNREAD = "未读"
+    # 排序值
+    SORT_RECENT = "recent"
+    SORT_NAME = "name"
+    SORT_PROG = "prog"
 
     def __init__(self, app, title, items, kind):
         self._cover_bytes = None
         self._cover_path = None
         self._cover_seq = 0
+        self._cat = self.CAT_ALL          # 当前分类
+        self._sort = "recent"             # recent=按最近打开；name=按名称；prog=按进度
+        self._keyword = ""                # 搜索关键词（按书名/文件名）
+        self._library_meta = {}           # 路径 -> {"status","percent","collections"}
+        if kind == "library":
+            # 书库模式：保存全量元数据，供分类/排序/已读未读使用
+            for it in data.library_items():
+                self._library_meta[str(it["path"])] = it
         super().__init__(app, title, items, kind)
+        if kind == "library":
+            self._add_library_controls()
+            self.items = self._filtered_items()   # 按分类/排序填列表
+            self._fill()                          # 应用分类与排序
         self._request_cover_for_current()
+
+    # ---------- 书库模式：分类 / 排序控件 ----------
+    def _add_library_controls(self):
+        """在列表上方加分类下拉、排序下拉与「清除分类」按钮，并把列表下移。
+
+        书库是「书库」菜单的主视图：分类（全部/已读/未读/收藏夹）、
+        排序（按名称/按最近打开）都常驻，用户用 Tab 就能到达，读屏逐项朗读。
+        """
+        lb = self.hwnds[self.CID_LIST]
+        win32gui.SetWindowPos(lb, 0, 16, 118, 656, 242,
+                              win32con.SWP_NOZORDER)
+        # 搜索框：按书名/文件名即时过滤（标准书库都有搜索）
+        self.ctl("Static", "搜索：", 16, 86, 52, 22, _auto_id(), tabstop=False)
+        self.search = self.ctl("Edit", "", 68, 82, 200, 26, self.CID_SEARCH,
+                               win32con.ES_AUTOHSCROLL,
+                               win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(self.search, name="搜索书库",
+                          help_text="按书名或文件名过滤书库；输入即筛选，"
+                                    "按 Tab 移到分类下拉。")
+        except Exception:
+            pass
+        # 分类：下拉列出「全部 / 已读 / 未读」+ 各收藏夹
+        self.ctl("Static", "分类：", 276, 56, 52, 22, _auto_id(), tabstop=False)
+        self.cat = self.ctl("ComboBox", "", 328, 52, 200, 200, self.CID_CAT,
+                            win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL)
+        names = [self.CAT_ALL, self.CAT_READ, self.CAT_UNREAD]
+        names += data.list_collections()
+        for nm in names:
+            win32gui.SendMessage(self.cat, CB_ADDSTRING, 0, nm)
+        win32gui.SendMessage(self.cat, CB_SETCURSEL, 0, 0)
+        self.button("清除分类(&C)", 536, 52, 110, self.CID_CLEAR)
+        # 排序：按名称（ABC）或按最近打开、按进度
+        self.ctl("Static", "排序：", 396, 86, 52, 22, _auto_id(), tabstop=False)
+        self.sort = self.ctl("ComboBox", "", 448, 82, 200, 200, self.CID_SORT,
+                             win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL)
+        for nm in ("按最近打开", "按名称", "按进度"):
+            win32gui.SendMessage(self.sort, CB_ADDSTRING, 0, nm)
+        win32gui.SendMessage(self.sort, CB_SETCURSEL, 0, 0)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(self.cat, name="分类",
+                          help_text="筛选书库：全部、已读、未读或某个收藏夹。"
+                                    "用上下方向键选择，按 Tab 离开。")
+            a11y.annotate(self.sort, name="排序",
+                          help_text="书库排序：按最近打开（最后打开的在前）、"
+                                    "按名称（字母顺序）、按进度（读得最多的在前）。"
+                                    "用上下方向键选择。")
+            a11y.annotate(self.hwnds[self.CID_CLEAR], name="清除分类",
+                          help_text="清除当前分类筛选，回到显示全部书籍。")
+        except Exception:
+            pass
+
+    def _filtered_items(self):
+        """按当前分类 + 搜索 + 排序返回要显示的条目 (path, pos, label, time)。"""
+        allit = list(getattr(self, "_library_meta", {}).values())
+        # 分类过滤
+        if self._cat == self.CAT_READ:
+            allit = [x for x in allit if x.get("status") == "read"]
+        elif self._cat == self.CAT_UNREAD:
+            allit = [x for x in allit if x.get("status") != "read"]
+        elif self._cat not in (self.CAT_ALL, ""):
+            allit = [x for x in allit if self._cat in x.get("collections", [])]
+        # 搜索过滤：按书名或文件名（大小写不敏感）
+        kw = (getattr(self, "_keyword", "") or "").strip().lower()
+        if kw:
+            allit = [x for x in allit
+                     if kw in str(x.get("title", "")).lower()
+                     or kw in str(x.get("path", "")).lower()]
+        # 排序：按名称（ABC）或按最近打开、按进度
+        if self._sort == self.SORT_NAME:
+            allit = sorted(allit, key=lambda x: x.get("title", "").lower())
+        elif self._sort == self.SORT_PROG:
+            allit = sorted(allit, key=lambda x: int(x.get("percent", 0) or 0),
+                           reverse=True)
+        else:
+            allit = sorted(allit, key=lambda x: x.get("time", ""), reverse=True)
+        return [(x["path"], 0, x["title"], x.get("time", "")) for x in allit]
+
+    def _rebuild_library(self):
+        """按当前分类/排序重建列表。"""
+        self.items = self._filtered_items()
+        self._fill()
+        self._request_cover_for_current()
+        if self.items:
+            self.app._status("书库 %s：%d 本。" % (
+                self._cat, len(self.items)))
+        else:
+            self.app._status("书库 %s：暂无书籍。" % self._cat)
+
+    def _fill(self):
+        """填充列表；书库模式额外显示「已读 / 未读 + 进度百分比」，
+        让读屏念条目文字时就知道这本书读到多少、是否读完。"""
+        lb = self.hwnds[self.CID_LIST]
+        win32gui.SendMessage(lb, 0x0184, 0, 0)   # LB_RESETCONTENT
+        islib = self.kind == "library" and self._library_meta
+        for p, pos, label, tm in self.items:
+            name = Path(p).name
+            if islib:
+                m = self._library_meta.get(str(p), {})
+                st = m.get("status", "unread")
+                pct = int(m.get("percent", 0) or 0)
+                mark = "已读" if st == "read" else "未读"
+                # 状态（已读/未读）在前，进度百分比随后，读屏一次听全
+                txt = "%s ｜ %s ｜ %s ｜ 进度 %d%% ｜ %s" % (
+                    name, label[:28], mark, pct, tm)
+            elif self.kind == "bookmark":
+                txt = "%s ｜ 位置 %d ｜ %s ｜ %s" % (name, pos, label[:22], tm)
+            else:
+                txt = "%s ｜ %s ｜ %s" % (name, label[:28], tm)
+            win32gui.SendMessage(lb, LB_ADDSTRING, 0, txt)
+        if self.items:
+            win32gui.SendMessage(lb, LB_SETCURSEL, 0, 0)
+            win32gui.SendMessage(lb, LB_SETSEL, 1, 0)
 
     # ---------- 封面请求（后台线程，不阻塞读屏） ----------
     def _request_cover_for_current(self):
@@ -1585,6 +1782,191 @@ class CoverListDialog(ListDialog):
         super().on_command(cid, code, lparam)
         if cid == self.CID_LIST and code == LBN_SELCHANGE:
             self._request_cover_for_current()
+            return
+        # ---- 书库模式：分类 / 排序 / 清除分类 ----
+        if cid == self.CID_CAT and code == CBN_SELCHANGE:
+            n = win32gui.SendMessage(self.hwnds[self.CID_CAT],
+                                       CB_GETCURSEL, 0, 0)
+            if n >= 0:
+                ln = win32gui.SendMessage(self.hwnds[self.CID_CAT],
+                                          CB_GETLBTEXTLEN, n, 0)
+                buf = ctypes.create_unicode_buffer(max(1, ln + 1))
+                # lParam 是指针：必须传缓冲区地址，不能传 buffer 对象
+                u32.SendMessageW(self.hwnds[self.CID_CAT], CB_GETLBTEXT, n,
+                                 ctypes.addressof(buf))
+                self._cat = buf.value or self.CAT_ALL
+                self._rebuild_library()
+        elif cid == self.CID_SORT and code == CBN_SELCHANGE:
+            n = win32gui.SendMessage(self.hwnds[self.CID_SORT],
+                                       CB_GETCURSEL, 0, 0)
+            if n == 1:
+                self._sort = self.SORT_NAME
+            elif n == 2:
+                self._sort = self.SORT_PROG
+            else:
+                self._sort = self.SORT_RECENT
+            self._rebuild_library()
+        elif cid == self.CID_SEARCH and code == win32con.EN_CHANGE:
+            # 搜索框即时过滤：按书名/文件名（在 _filtered_items 里做）
+            self._keyword = self.edit_text(self.CID_SEARCH)
+            self._rebuild_library()
+        elif cid == self.CID_CLEAR:
+            # 清除分类：回到「全部」；也清空搜索框
+            self._cat = self.CAT_ALL
+            self._keyword = ""
+            try:
+                win32gui.SendMessage(self.hwnds[self.CID_CAT], CB_SETCURSEL, 0, 0)
+                self.set_text(self.CID_SEARCH, "")
+            except Exception:
+                pass
+            self._rebuild_library()
+            self.app._status("已清除分类与搜索，显示全部书籍。")
+        elif cid == self.CID_MENU_READ:
+            self._set_read_status(True)
+        elif cid == self.CID_MENU_UNREAD:
+            self._set_read_status(False)
+        elif cid == self.CID_MENU_TOCOLL:
+            self._move_to_collection()
+        elif cid == self.CID_MENU_RMCOLL:
+            self._remove_from_collection()
+        elif cid == self.CID_MENU_NEWCOLL:
+            self._new_collection_and_add()
+        elif cid == self.CID_MENU_OPENFOLD:
+            self._open_selected_folder()
+        elif cid == self.CID_MENU_DELCOLL:
+            self._delete_current_collection()
+
+    # ---------- 书库模式：已读 / 未读 / 收藏夹 ----------
+    def _set_read_status(self, read):
+        """把选中项标为已读或未读。"""
+        idxs = self._selected_indices()
+        chosen = [i for i in idxs if 0 <= i < len(self.items)]
+        if not chosen:
+            return
+        for i in chosen:
+            data.set_book_status(self.items[i][0],
+                                 "read" if read else "unread")
+            m = self._library_meta.get(str(self.items[i][0]))
+            if m:
+                m["status"] = "read" if read else "unread"
+        word = "已读" if read else "未读"
+        self._rebuild_library()
+        self.app._status("已标为%s：%d 本。" % (word, len(chosen)))
+
+    def _move_to_collection(self):
+        """把选中项加入一个收藏夹（输入收藏夹名，可新建）。"""
+        idxs = self._selected_indices()
+        chosen = [i for i in idxs if 0 <= i < len(self.items)]
+        if not chosen:
+            return
+        dlg = CollectNameDialog(self, "把选中书籍加入收藏夹：")
+        name = dlg.result()
+        if not name:
+            return
+        n = 0
+        for i in chosen:
+            p = self.items[i][0]
+            data.add_book_collection(p, name)
+            m = self._library_meta.get(str(p))
+            if m and name not in m.get("collections", []):
+                m.setdefault("collections", []).append(name)
+            n += 1
+        self.app._status("已加入收藏夹「%s」：%d 本。" % (name, n))
+        # 分类下拉里补上新收藏夹
+        win32gui.SendMessage(self.hwnds[self.CID_CAT], CB_ADDSTRING, 0, name)
+        self._rebuild_library()
+
+    def _remove_from_collection(self):
+        """把选中项移出当前分类所对应的收藏夹。"""
+        if self._cat in (self.CAT_ALL, self.CAT_READ, self.CAT_UNREAD):
+            self.app._status("请先选择某个收藏夹作为分类，再移出书籍。")
+            return
+        idxs = self._selected_indices()
+        chosen = [i for i in idxs if 0 <= i < len(self.items)]
+        if not chosen:
+            return
+        n = 0
+        for i in chosen:
+            p = self.items[i][0]
+            data.remove_book_collection(p, self._cat)
+            m = self._library_meta.get(str(p))
+            if m:
+                m["collections"] = [c for c in m.get("collections", [])
+                                    if c != self._cat]
+            n += 1
+        self._rebuild_library()
+        self.app._status("已从收藏夹「%s」移出：%d 本。" % (self._cat, n))
+
+    def _new_collection_and_add(self):
+        """新建收藏夹并立刻把选中书放进去。"""
+        idxs = self._selected_indices()
+        chosen = [i for i in idxs if 0 <= i < len(self.items)]
+        if not chosen:
+            return
+        dlg = CollectNameDialog(self, "新建收藏夹并加入选中书籍：")
+        name = dlg.result()
+        if not name:
+            return
+        data.add_collection(name)
+        n = 0
+        for i in chosen:
+            p = self.items[i][0]
+            data.add_book_collection(p, name)
+            m = self._library_meta.get(str(p))
+            if m and name not in m.get("collections", []):
+                m.setdefault("collections", []).append(name)
+            n += 1
+        win32gui.SendMessage(self.hwnds[self.CID_CAT], 0x0143, 0, name)
+        self._rebuild_library()
+        self.app._status("已新建收藏夹「%s」并加入 %d 本。" % (name, n))
+
+    def _open_selected_folder(self):
+        """在资源管理器中打开选中书所在的文件夹，并选中该文件。
+
+        标准书库都有这个入口（苹果图书「显示所在文件夹」、Kindle
+        「打开所在文件夹」）：用户在书库里找不到文件路径时靠它。
+        """
+        idxs = self._selected_indices()
+        path = None
+        for i in idxs:
+            if 0 <= i < len(self.items):
+                path = str(self.items[i][0])
+                break
+        if not path:
+            return
+        folder = str(Path(path).parent)
+        try:
+            os.startfile(folder)
+            self.app._status("已在资源管理器中打开：%s" % Path(path).name)
+        except Exception:
+            self.app._status("无法打开所在文件夹：" + folder)
+
+    def _delete_current_collection(self):
+        """删除当前分类所对应的收藏夹（书本身仍在书库里，不被删除）。"""
+        if self._cat in (self.CAT_ALL, self.CAT_READ, self.CAT_UNREAD):
+            self.app._status("请先选择某个收藏夹作为分类，再删除它。")
+            return
+        name = self._cat
+        # 确认：删除收藏夹会把它里面的书从这个收藏夹移出，但书还在书库。
+        MB_YESNO = 0x00000004
+        MB_ICONQUESTION = 0x00000020
+        ans = win32gui.MessageBox(
+            self.hwnd,
+            "确定删除收藏夹「%s」吗？\n\n收藏夹里的书不会被删除，"
+            "只是不再属于这个收藏夹；书库中仍然保留。" % name,
+            data.APP_NAME + " - 书库", MB_YESNO | MB_ICONQUESTION)
+        if ans != 6:      # IDYES
+            return
+        data.remove_collection(name)
+        # 分类下拉里去掉这一项
+        try:
+            win32gui.SendMessage(self.hwnds[self.CID_CAT], 0x0145, 0, name)  # CB_DELETESTRING
+        except Exception:
+            pass
+        self._cat = self.CAT_ALL
+        win32gui.SendMessage(self.hwnds[self.CID_CAT], CB_SETCURSEL, 0, 0)
+        self._rebuild_library()
+        self.app._status("已删除收藏夹「%s」。" % name)
 
     # ---------- 纯背景绘制 ----------
     def _paint_cover(self, hdc):
@@ -1681,6 +2063,66 @@ class CoverListDialog(ListDialog):
 
 
 # ---------------------------------------------------------------------------
+# 收藏夹命名输入框
+# ---------------------------------------------------------------------------
+class CollectNameDialog(ModalDialog):
+    """输入收藏夹名（新建 / 加入时用）。回车确认，Esc 取消。
+
+    原生单行 Edit，Tab / 方向键 / 回车全程可达，读屏逐项朗读。
+    """
+    W, H = 420, 190
+    CID_NAME = 2601
+    CID_OK = 1
+    CID_CANCEL = 2
+
+    def __init__(self, parent, title):
+        super().__init__(parent.app, title)
+        self.parent = parent
+        self.name = ""
+        self._build()
+
+    def _build(self):
+        self.label("收藏夹名称：", 16, 20, 380, 22)
+        e = self.ctl("Edit", "", 16, 46, 380, 28, self.CID_NAME,
+                     win32con.ES_AUTOHSCROLL, win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(e, name="收藏夹名称",
+                          help_text="输入收藏夹名称；按回车确认，Esc 取消。")
+        except Exception:
+            pass
+        self.button("确定(&O)", 200, 92, 100, self.CID_OK, default=True)
+        self.button("取消(&C)", 310, 92, 90, self.CID_CANCEL)
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_NAME]
+
+    def result(self):
+        """运行模态框并返回输入的收藏夹名（取消/空返回空串）。"""
+        self.run()
+        return (self.name or "").strip()
+
+    def _confirm(self):
+        self.name = self.edit_text(self.CID_NAME).strip()
+        if not self.name:
+            self.app._status("收藏夹名称不能为空。")
+            return
+        self.close(True)
+
+    def on_key(self, hwnd, vk):
+        if vk == win32con.VK_RETURN:
+            self._confirm()
+            return True
+        return False
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OK:
+            self._confirm()
+        elif cid == self.CID_CANCEL:
+            self.close(False)
+
+
+# ---------------------------------------------------------------------------
 # 语音库试听（含争渡读屏官方接口）
 # ---------------------------------------------------------------------------
 def uia_say(hwnd, text):
@@ -1703,7 +2145,14 @@ def uia_say(hwnd, text):
         pass
 
 
+CB_ADDSTRING = 0x0143
+CB_GETCOUNT = 0x0146
+CB_GETCURSEL = 0x0147
+CB_GETLBTEXT = 0x0148
+CB_GETLBTEXTLEN = 0x0149
 CB_RESETCONTENT = 0x014B
+CB_SETCURSEL = 0x014E
+CBN_SELCHANGE = 1
 
 
 class VoiceTestDialog(ModalDialog):

@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.26"
+APP_VER = "1.4.29"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -156,13 +156,26 @@ def all_bookmarks():
 
 
 # ---------------- 书库 / 最近打开 ----------------
-# 结构：{"recent": [{"path":..,"title":..,"time":..}], "favorites": [..]}
+# 结构：{"recent": [{"path":..,"title":..,"time":..}], "favorites": [..],
+#        "collections": [收藏夹名, ...]}
+# 每本书的 recent 条目可含：
+#   status      "read" / "unread"（缺省 unread）
+#   percent     阅读进度百分比（0~100，整数）
+#   collections [收藏夹名, ...]（一本书可属多个收藏夹）
+# 与苹果图书 / Kindle / 微信读书一致：已读、未读、自定义收藏夹、
+# 按名称或按最近打开排序、读屏可读进度。
 def load_library():
     d = load_json(LIBRARY_FILE, {})
     if "recent" not in d:
         d["recent"] = []
     if "favorites" not in d:
         d["favorites"] = []
+    if "collections" not in d:
+        d["collections"] = []
+    for it in d["recent"]:
+        it.setdefault("status", "unread")
+        it.setdefault("percent", 0)
+        it.setdefault("collections", [])
     return d
 
 
@@ -171,17 +184,130 @@ def save_library(d):
 
 
 def touch_recent(path, title=None, max_items=12):
+    """打开书时写入「最近打开」表头；保留已有的状态/进度/收藏夹字段。"""
     d = load_library()
     p = str(path)
+    old = None
+    for it in d["recent"]:
+        if str(it.get("path", "")) == p:
+            old = it
+            break
+    entry = {"path": p, "title": title or Path(p).name,
+             "time": time.strftime("%Y-%m-%d %H:%M"),
+             "status": (old or {}).get("status", "unread"),
+             "percent": (old or {}).get("percent", 0),
+             "collections": list((old or {}).get("collections", []))}
     d["recent"] = [it for it in d["recent"] if str(it.get("path", "")) != p]
-    d["recent"].insert(0, {"path": p, "title": title or Path(p).name,
-                           "time": time.strftime("%Y-%m-%d %H:%M")})
+    d["recent"].insert(0, entry)     # 最后打开的书排最前
     d["recent"] = d["recent"][:max(1, int(max_items))]
     save_library(d)
     return d
 
 
+def set_book_status(path, status):
+    """标为已读 / 未读；status 传 "read" 或 "unread"。"""
+    d = load_library()
+    for it in d["recent"]:
+        if str(it.get("path", "")) == str(path):
+            it["status"] = "read" if status == "read" else "unread"
+            save_library(d)
+            return True
+    return False
+
+
+def set_book_percent(path, percent):
+    """更新阅读进度百分比（0~100 整数），并联动状态：
+    读到 100% 自动标为已读。"""
+    d = load_library()
+    p = str(path)
+    for it in d["recent"]:
+        if str(it.get("path", "")) == p:
+            it["percent"] = max(0, min(100, int(percent)))
+            if it["percent"] >= 100:
+                it["status"] = "read"
+            save_library(d)
+            return True
+    # 不在最近列表里（可能被挤出去了）也要能记录，供书库全量展示
+    d["recent"].append({"path": p, "title": Path(p).name,
+                        "time": time.strftime("%Y-%m-%d %H:%M"),
+                        "status": "read" if int(percent) >= 100 else "unread",
+                        "percent": max(0, min(100, int(percent))),
+                        "collections": []})
+    save_library(d)
+    return True
+
+
+def add_book_collection(path, name):
+    """把书加入一个收藏夹；收藏夹不存在则自动创建。"""
+    d = load_library()
+    p = str(path)
+    name = str(name or "").strip()
+    if not name:
+        return False
+    if name not in d["collections"]:
+        d["collections"].append(name)
+    for it in d["recent"]:
+        if str(it.get("path", "")) == p:
+            cols = list(it.get("collections", []))
+            if name not in cols:
+                cols.append(name)
+                it["collections"] = cols
+                save_library(d)
+                return True
+    d["recent"].append({"path": p, "title": Path(p).name,
+                        "time": time.strftime("%Y-%m-%d %H:%M"),
+                        "status": "unread", "percent": 0,
+                        "collections": [name]})
+    save_library(d)
+    return True
+
+
+def remove_book_collection(path, name):
+    """把书移出一个收藏夹；收藏夹空了也不删（由用户显式删除）。"""
+    d = load_library()
+    p = str(path)
+    for it in d["recent"]:
+        if str(it.get("path", "")) == p:
+            it["collections"] = [c for c in it.get("collections", [])
+                                 if c != name]
+            save_library(d)
+            return True
+    return False
+
+
+def list_collections():
+    """返回全部自定义收藏夹名（含「全部」「已读」「未读」之外的）。"""
+    return list(load_library().get("collections", []))
+
+
+def add_collection(name):
+    """新建一个收藏夹。"""
+    d = load_library()
+    name = str(name or "").strip()
+    if not name:
+        return False
+    if name in d["collections"]:
+        return False
+    d["collections"].append(name)
+    save_library(d)
+    return True
+
+
+def remove_collection(name):
+    """删除一个收藏夹（只删收藏夹名，书本身仍在书库）。"""
+    d = load_library()
+    if name in d.get("collections", []):
+        d["collections"] = [c for c in d["collections"] if c != name]
+        for it in d["recent"]:
+            it["collections"] = [c for c in it.get("collections", [])
+                                 if c != name]
+        save_library(d)
+        return True
+    return False
+
+
 def add_favorite(path, title=None):
+    """旧「收藏夹」兼容：仍写入 favorites 扁平列表。"""
     d = load_library()
     p = str(path)
     if any(str(it.get("path", "")) == p for it in d["favorites"]):
@@ -206,6 +332,33 @@ def clear_recent():
     d = load_library()
     d["recent"] = []
     return save_library(d)
+
+
+# ---------------- 书库条目查询 ----------------
+def library_items():
+    """把书库展平成条目列表，供 UI 展示。
+
+    返回 [{"path", "title", "time", "status", "percent", "collections", "pos"}]
+    其中 status 为 "read"/"unread"（未标记时按 percent>=95 判为已读）。
+    """
+    d = load_library()
+    out = []
+    for it in d.get("recent", []):
+        p = str(it.get("path", ""))
+        percent = int(it.get("percent", 0) or 0)
+        st = it.get("status", "unread")
+        if st not in ("read", "unread"):
+            st = "read" if percent >= 95 else "unread"
+        out.append({
+            "path": p,
+            "title": it.get("title", "") or Path(p).name,
+            "time": it.get("time", ""),
+            "status": st,
+            "percent": percent,
+            "collections": list(it.get("collections", [])),
+            "pos": 0,
+        })
+    return out
 
 
 # ---------------- 阅读位置 ----------------

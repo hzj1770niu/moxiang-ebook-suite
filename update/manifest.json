@@ -1,24 +1,24 @@
 {
   "schema": 1,
-  "updated": "2026-12-10",
+  "updated": "2026-12-11",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.26",
-        "date": "2026-12-10",
-        "file": "电子书阅读器_安装包_v1.4.26.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.26/ebook-reader-setup-v1.4.26-x64.exe",
-        "size": 705503648,
-        "sha256": "77cad0e4f35fc363d3ad2ad2e0120863fcc0c228d5d7fe8c535140147cadebcb",
+        "version": "1.4.29",
+        "date": "2026-12-11",
+        "file": "电子书阅读器_安装包_v1.4.29.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.29/ebook-reader-setup-v1.4.29-x64.exe",
+        "size": 705509824,
+        "sha256": "273b8455c3901c815fcea5b929777cbc97decbf9dc99a8214f0503719b5e38be",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.26/ebook-reader-setup-v1.4.26-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.26/ebook-reader-setup-v1.4.26-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.29/ebook-reader-setup-v1.4.29-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.29/ebook-reader-setup-v1.4.29-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.26",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.29",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,36 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.29",
+          "date": "2026-12-11",
+          "notes": [
+            "书库大升级，向主流阅读器（苹果图书、微信读书、Kindle）看齐：新增分类筛选——全部 / 已读 / 未读，以及用户自定义收藏夹；点「清除分类」回到显示全部。",
+            "新增三种排序：按最近打开（最后打开的在前）、按名称（字母顺序）、按进度（读得最多的在前）。",
+            "新增搜索框：按书名或文件名即时过滤，输入即筛选。",
+            "书库列表每条显示已读/未读状态 + 阅读进度百分比（如「第X章 ｜ 已读 ｜ 进度 45%」），读屏一次念全，阅读中每 5 秒自动记录进度。",
+            "新增收藏夹管理：右键菜单可标为已读/未读、移动到收藏夹（可新建）、移出当前收藏夹、删除收藏夹（书本身保留在书库）；新增「打开所在文件夹」。",
+            "书库列表支持 Shift 连选播报：按住 Shift 移光标，每条念「文件名 已选中，共 N 项」，松开后光标停在未选中项保持安静。",
+            "全部新控件均为原生 Win32 控件并带读屏名称与帮助文本，键盘（Tab / 方向键 / 回车 / Delete / Shift+F10）全程可达。",
+            "与转换工坊 2.0.51 同批发布：两套安装包同时更新。"
+          ]
+        },
+        {
+          "version": "1.4.28",
+          "date": "2026-12-11",
+          "notes": [
+            "内置分章规则新增识别「第X计／讲／课／折／幕／场／辑／编／册」等常见标题格式，TXT 导出 EPUB 选「按内置规则识别章节」能正确切章并生成目录。",
+            "与转换工坊 2.0.50 同批发布：两套安装包同时更新。"
+          ]
+        },
+        {
+          "version": "1.4.27",
+          "date": "2026-12-11",
+          "notes": [
+            "输出为「PDF（原版式·可朗读）」的文件内容完整、每页文字齐全、跨页文章正常衔接；在说明文档补充小屏设备阅读提醒：iPhone、安卓手机等小屏设备上阅读多栏杂志 PDF 时因固定版式放大需左右拖动、阅读路径易断，这是小屏设备固有局限而非文件缺字；iPad 横屏双页与电脑 PDF 阅读器显示正常，建议手机上阅读时改用「PDF（图文重排）」或 EPUB。",
+            "与转换工坊 2.0.49 同批发布：两套安装包同时更新。"
+          ]
+        },
         {
           "version": "1.4.26",
           "date": "2026-12-10",
@@ -540,18 +570,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.48",
-        "date": "2026-12-10",
-        "file": "墨香电子书转换工坊_安装包_v2.0.48.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.48/moxiang-converter-setup-v2.0.48-x64.exe",
-        "size": 699731296,
-        "sha256": "837f81b9e4d9db5a301d2465b2f0c1b5028e135b1d41d64bf6ea457dcb19dbc4",
+        "version": "2.0.51",
+        "date": "2026-12-11",
+        "file": "墨香电子书转换工坊_安装包_v2.0.51.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.51/moxiang-converter-setup-v2.0.51-x64.exe",
+        "size": 699738048,
+        "sha256": "1f445d7be3329125a231ed0c4af5ae9eea51c39c757d7dc3dc7910d41cb060ee",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.48/moxiang-converter-setup-v2.0.48-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.48/moxiang-converter-setup-v2.0.48-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.51/moxiang-converter-setup-v2.0.51-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.51/moxiang-converter-setup-v2.0.51-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.48",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.51",
         "patch": {
           "file": "",
           "url": "",
@@ -561,6 +591,34 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.51",
+          "date": "2026-12-11",
+          "notes": [
+            "任务列表多选播报完善：按住 Shift 连选、Ctrl 点选、Ctrl+A 全选时，主动播报「已选中：文件名。共选中 N 项，包含 …」，不再漏报数量。",
+            "删除时按规范播报：单文件删除念「已删除第 N 项：文件名」；多文件或全选删除只念「已删除 / 已清空 N 项」，不逐个罗列文件名，避免冗余。",
+            "TXT 分章规则扩展（v2.0.50 引入，本轮回归确认《三十六计》36 章带目录、标准「第X章」书识别 255/425 章不受影响）。",
+            "阅读器 1.4.29 同批发布。"
+          ]
+        },
+        {
+          "version": "2.0.50",
+          "date": "2026-12-11",
+          "notes": [
+            "修复 TXT 导出 EPUB 时选「按内置规则识别章节」却生成不出真正目录的问题：内置分章规则新增识别「第X计／讲／课／折／幕／场／辑／编／册」等常见标题格式，这类书现在能正确切出章节并生成目录。",
+            "转换主流程 TXT→EPUB 补齐「未识别到章节标题时按篇幅切成第 N 部分」的兜底，保证长书至少有一份可跳转的目录。",
+            "实测《三十六计》（第X计格式）由 1 章修复为识别 36 章并带目录，标准「第X章」书识别 255/425 章不受影响。",
+            "阅读器 1.4.28 同批发布。"
+          ]
+        },
+        {
+          "version": "2.0.49",
+          "date": "2026-12-11",
+          "notes": [
+            "输出为「PDF 原版式·可朗读」的文件内容完整、每页文字齐全、跨页文章正常衔接；在说明文档补充小屏设备阅读提醒：iPhone、安卓手机等小屏设备上阅读多栏杂志 PDF 时因固定版式放大需左右拖动、阅读路径易断，这是小屏设备固有局限而非文件缺字；iPad 横屏双页与电脑 PDF 阅读器显示正常，建议手机上阅读时改用「PDF 图文重排」或 EPUB。",
+            "其他功能、识别结果、无障碍朗读与 Tab 顺序均未改动；阅读器 1.4.27 同批发布。"
+          ]
+        },
         {
           "version": "2.0.48",
           "date": "2026-12-10",

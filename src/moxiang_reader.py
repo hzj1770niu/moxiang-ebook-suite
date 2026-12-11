@@ -1160,6 +1160,9 @@ class ReaderApp:
         # 启动后 3.5 秒再自动检查更新：等窗口与正文都就绪，不拖慢启动；
         # 是否检查由「设置 → 常规 → 启动时自动检查更新」决定。
         ctypes.windll.user32.SetTimer(self.hwnd, 5, 3500, None)
+        # 阅读进度定时保存：每 5 秒记录一次「已读百分之多少」到书库，
+        # 读屏在书库里能实时读到进度（退出/换书时也会再存一次）。
+        ctypes.windll.user32.SetTimer(self.hwnd, 6, 5000, None)
         self._register_speech_hotkeys()
         # 通知区域图标：主界面按 Esc 隐藏窗口，内置朗读在后台继续。
         # 托盘菜单按当前主菜单逐项复制，含「文件 → 退出」，光标可找到退出。
@@ -1652,6 +1655,11 @@ class ReaderApp:
                         self._build_menu()
                     except Exception:
                         _log_exception("menu_refresh_timer")
+                elif wparam == 6:    # 阅读进度定时落盘（书库读屏可读百分比）
+                    try:
+                        self._save_current_position()
+                    except Exception:
+                        _log_exception("save_progress_timer")
                 elif wparam == 5:    # 启动后自动检查更新（只查一次）
                     ctypes.windll.user32.KillTimer(hwnd, 5)
                     try:
@@ -3306,9 +3314,15 @@ class ReaderApp:
         if not self.current_path or self.loading:
             return
         try:
-            sel = win32gui.SendMessage(self.hwnds[ID["rich"]],
-                                       win32con.EM_GETSEL, 0, 0)
-            data.save_position(self.current_path, sel & 0xFFFF)
+            start, end = rich_get_sel(self.hwnds[ID["rich"]])
+            pos = end if end > start else start
+            data.save_position(self.current_path, pos)
+            # 同步书库进度百分比（读屏可读「已阅读百分之多少」）；
+            # 读到末尾（>=99%）自动标为已读。
+            total = self._text_len()
+            if total > 0:
+                pct = int(round(pos * 100.0 / total))
+                data.set_book_percent(self.current_path, pct)
         except Exception:
             pass
 
@@ -3467,15 +3481,11 @@ class ReaderApp:
 
     # ---------------- 书库 ----------------
     def show_library(self):
-        d = data.load_library()
-        items = [(str(it.get("path", "")), 0, it.get("title", ""), it.get("time", ""))
-                 for it in d.get("recent", [])]
-        if not items:
-            self._status("书库中暂无书籍。")
-            return
-        # 书库/最近阅读用带封面的列表：封面只画在父窗口背景，不影响读屏。
-        ui.CoverListDialog(self, data.APP_NAME + " - 书库（最近打开）",
-                           items, "library").run()
+        # 书库：全量展示（含已读/未读/进度/收藏夹），带分类、排序与封面。
+        # kind="library" 时 CoverListDialog 自行从 library_items() 构建全量数据，
+        # 并按当前分类/排序展示，无需外部传 items。
+        ui.CoverListDialog(self, data.APP_NAME + " - 书库", [], "library").run()
+        self._refresh_menus()
 
     def show_favorites(self):
         d = data.load_library()

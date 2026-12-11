@@ -116,6 +116,7 @@ TCN_SELCHANGE = -551
 LB_ADDSTRING = 0x0180
 LB_RESETCONTENT = 0x0184
 LB_SETSEL = 0x0185
+LB_GETSEL = 0x0187
 LB_GETCURSEL = 0x0188
 LB_GETTEXT = 0x0189
 LB_GETTEXTLEN = 0x018A
@@ -2498,11 +2499,26 @@ class NativeApp:
         sel = win32gui.SendMessage(h, LB_GETCURSEL, 0, 0)
         if sel < 0:
             return
+        # 只报「当前光标这项」的状态，不报其它选中项：
+        #   按住 Shift 连选时，系统会把连选经过的每项都标成选中，
+        #   于是光标每挪一项就念一次「已选中」——006.txt 已选中、007.txt 已选中……
+        #   松开 Shift 后，光标挪到未选中的项时 LB_GETSEL 返回假，直接安静，
+        #   不念「未选择」，用户听得到自己选到了哪、又退出了选区。
         n = win32gui.SendMessage(h, LB_GETTEXTLEN, sel, 0)
         buf = ctypes.create_unicode_buffer(n + 1)
         win32gui.SendMessage(h, LB_GETTEXT, sel, buf)
-        set_text(self.hwnds[ID["status"]], "已选中：" + buf.value)
-        notify_a11y(self.hwnds[ID["status"]], EVENT_OBJECT_NAMECHANGE)
+        name = buf.value
+        selcount = win32gui.SendMessage(h, LB_GETSELCOUNT, 0, 0)
+        if not win32gui.SendMessage(h, LB_GETSEL, sel, 0):
+            # 光标这项不在选区里：不提示，交给读屏按普通列表项朗读
+            return
+        set_text(self.hwnds[ID["status"]],
+                 "已选中：%s。共 %d 项" % (name, selcount))
+        # 念「文件名 已选中」，不再把其它选中项逐个念一遍（太长、冗余）
+        if selcount > 1:
+            self.announce("%s 已选中。共选中 %d 项。" % (name, selcount))
+        else:
+            self.announce("%s 已选中。" % name)
 
     def _enable(self, cid, on):
         """按条件置灰/恢复控件，并把状态变化通知读屏（读屏会读「不可用」）。"""

@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.48"
+APP_VERSION = "2.0.51"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1260,7 +1260,8 @@ def _split_horizontal_bands(lines, width, med_h, h):
 
 
 def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ratio=0.62,
-                       images=None, return_elements=False, tables=None, _banded=False):
+                       images=None, return_elements=False, tables=None, _banded=False,
+                       keep_header=False):
     """
     版面分析排序：消除串栏、串版。
     lines: 每项 (x0, y0, x1, y1, text) —— 文本行的文本框。
@@ -1403,7 +1404,7 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
         # 的行高和正文几乎相同（OCR 框 11 pt vs 正文 10.4 pt），靠「窄行」
         # 判不出来，只能按「贴边 + 不太长」判。正文跨页续读的首行一般在
         # 顶部 5% 以外，不会被误删。
-        if full_page:
+        if full_page and not keep_header:
             rel_t = (float(y0) - top_y) / span_y
             rel_b = (float(y1) - top_y) / span_y
             if (rel_t < 0.035 or rel_b > 0.962) and len(t) <= 20:
@@ -1416,11 +1417,13 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
         # 页码：纯数字、极短、水平居中。有些电子书转出的 PDF 把页码放在
         # 页面上部 9% 处，行高与正文相同（"7" 高 19.4 pt vs 正文 15 pt），
         # 边缘带和窄行两条规则都抓不到，会被当成正文念出来（实测）。
-        bare = t.replace(" ", "").replace("．", "").replace(".", "")
-        if bare.isdigit() and len(bare) <= 4:
-            cx = (float(x0) + float(x1)) / 2.0
-            if abs(cx - w / 2.0) < w * 0.08:
-                continue
+        # keep_header=True 时（原版式 PDF 文字层）页码保留，与画面一致。
+        if not keep_header:
+            bare = t.replace(" ", "").replace("．", "").replace(".", "")
+            if bare.isdigit() and len(bare) <= 4:
+                cx = (float(x0) + float(x1)) / 2.0
+                if abs(cx - w / 2.0) < w * 0.08:
+                    continue
         body.append(ln)
     if not body:
         body = lines
@@ -2815,12 +2818,13 @@ def _layout_page_items(page, engine, dpi=200):
     if len(blocks) == 1:
         scale = pix.width / float(page.rect.width or 1)
         tables = detect_page_tables(page, scale=scale, img=img)
-        ordered = layout_order_lines(lines, width=pix.width, tables=tables)
+        ordered = layout_order_lines(lines, width=pix.width, tables=tables,
+                                     keep_header=True)
         return ("\n".join(ordered), _text_layer_items(lines, ordered), vert)
     # 横排跨页：每半各排一次，bbox 加回半页偏移，文字层与画面位置仍然对得上
     texts, items = [], []
     for bl_lines, bl_img, _cb, bl_w, x0 in blocks:
-        ordered = layout_order_lines(bl_lines, width=bl_w)
+        ordered = layout_order_lines(bl_lines, width=bl_w, keep_header=True)
         texts.append("\n".join(ordered))
         for it in _text_layer_items(bl_lines, ordered):
             a1, a3 = it[1], it[3]
@@ -3894,8 +3898,8 @@ def write_txt(text, out_path):
 # ---------------------------------------------------------------------------
 # 常见中文小说章节标题正则（按优先级排列）
 CHAPTER_PATTERNS = [
-    # 第X章/回/节/卷/部/篇/集 + 可选标题
-    re.compile(r"^\s*第\s*[零〇○一二两三四五六七八九十百千万亿0-9０-９]+\s*[章节回卷部篇集]\s*[^\n]{0,40}$"),
+    # 第X章/回/节/卷/部/篇/集/计/讲/课/折/幕/场/辑/编/册 + 可选标题
+    re.compile(r"^\s*第\s*[零〇○一二两三四五六七八九十百千万亿0-9０-９]+\s*[章节回卷部篇集话计讲课折幕场辑编册]\s*[^\n]{0,40}$"),
     # 卷X / 第X卷
     re.compile(r"^\s*卷\s*[零〇○一二两三四五六七八九十百千万0-9]+\s*[^\n]{0,40}$"),
     # 数字序号：1. / 1、/ 第一章风格的数字
@@ -6496,6 +6500,12 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             if len(chapters) > 1:
                 ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
                 warnings.append(f"正则识别章节 {len(chapters)} 个，已生成目录")
+            elif len(text) > 24000:
+                # 没识别到章节标题：按篇幅切成「第 N 部分」，至少保证有目录、
+                # 单章不超大（Apple Books 翻页闪退主因），与阅读器导出口径一致。
+                chapters = chunk_chapters(text)
+                ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
+                warnings.append(f"未识别到章节标题，已按篇幅自动分成 {len(chapters)} 部分")
             else:
                 ret, err = write_epub(text, out, title or stem)
         else:
@@ -6548,8 +6558,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         else:
             ret, err = write_pdf(text, out)
     elif base_fmt == "pdf_layout":
-        # 与「PDF 图文重排」同名同扩展名，加后缀避免两种 PDF 互相覆盖
-        out = out_dir / f"{safe}（原版式）.pdf"
+        # 用户要求：输出为原 PDF 时保留原文件名，只加 .pdf，不附加任何后缀。
+        # 单次转换只会产出一种主格式，不会与「PDF 图文重排」同目录同时存在。
+        out = out_dir / f"{safe}.pdf"
         if layout_pages:
             # 原版式：保留原页画面，补写不可见可朗读文字层
             ret, err = write_pdf_layout(src, out, layout_pages, dpi=dpi,
