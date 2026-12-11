@@ -1185,8 +1185,27 @@ class NativeApp:
             pass
         return first
 
+    @staticmethod
+    def _radio_stops(h):
+        """焦点能否真的落到 h：必须可见且可用。
+
+        单本模式把「按文件分章」置灰后它仍是组的当前选中项；若把焦点送到
+        这个被禁用的控件上，SetFocus 会报「参数错误」，Tab 就永远卡在前一个
+        控件上（读屏用户只能靠对象浏览才能找到后面的选项）。
+        """
+        try:
+            return (bool(win32gui.IsWindowVisible(h))
+                    and bool(win32gui.IsWindowEnabled(h)))
+        except Exception:
+            return False
+
     def _radio_pick(self, h):
-        """Tab 落到单选组时，停在该组当前选中项；组内没选中项就停组首。"""
+        """Tab 落到单选组时，停在该组当前选中项；组内没选中项就停组首。
+
+        选中项被置灰或隐藏时（例如单本模式下「按文件分章」不可用）不能返回
+        它——SetFocus 会失败、焦点卡在原地；改退到组内第一个可用且可见的项，
+        也就是组首，与标准对话框在禁用项上的行为一致。
+        """
         try:
             st = win32gui.GetWindowLong(h, -16) & 0xFFFFFFFF
             if (st & 0xF) != win32con.BS_AUTORADIOBUTTON:
@@ -1199,7 +1218,19 @@ class NativeApp:
                     break
                 if cur != first and (cst & win32con.WS_GROUP):
                     break
-                if win32gui.SendMessage(cur, BM_GETCHECK, 0, 0) == 1:
+                if (win32gui.SendMessage(cur, BM_GETCHECK, 0, 0) == 1
+                        and self._radio_stops(cur)):
+                    return cur
+                cur = win32gui.GetWindow(cur, win32con.GW_HWNDNEXT)
+            # 选中项不可落：退回组内第一个可用且可见的项（优先组首）
+            cur = first
+            while cur:
+                cst = win32gui.GetWindowLong(cur, -16) & 0xFFFFFFFF
+                if (cst & 0xF) != win32con.BS_AUTORADIOBUTTON:
+                    break
+                if cur != first and (cst & win32con.WS_GROUP):
+                    break
+                if self._radio_stops(cur):
                     return cur
                 cur = win32gui.GetWindow(cur, win32con.GW_HWNDNEXT)
             return first
@@ -1227,6 +1258,21 @@ class NativeApp:
             if not target:
                 return True
             target = self._radio_pick(target)
+            # 兜底：目标被置灰/隐藏时 SetFocus 会报「参数错误」，焦点就永远
+            # 卡在前一个控件上。沿 Tab 链继续找下一个可停留的可用控件。
+            if not self._radio_stops(target):
+                nxt = target
+                while nxt:
+                    nxt = u32.GetNextDlgTabItem(self.hwnd, nxt,
+                                                1 if delta < 0 else 0)
+                    if not nxt:
+                        break
+                    nxt = self._radio_pick(nxt)
+                    if self._radio_stops(nxt):
+                        target = nxt
+                        break
+                else:
+                    return True
             win32gui.SetFocus(target)
             self._focus_cid = win32gui.GetDlgCtrlID(target)
             self._ensure_focus_visible()
@@ -2535,8 +2581,24 @@ class NativeApp:
     def _merge_checked(self):
         return self._radio_checked(ID["mode_merge"])
 
+    def _radio_enabled(self, cid):
+        """当前模式是否可用：被置灰（单本模式下的「按文件分章」）或隐藏时
+        不能当作真实选择，否则残留的选中态会让 _split_mode 误判成按文件分章，
+        TXT→EPUB 就会切错章节规则。"""
+        h = self.hwnds.get(cid)
+        if not h:
+            return False
+        try:
+            return bool(win32gui.IsWindowEnabled(h)) and bool(win32gui.IsWindowVisible(h))
+        except Exception:
+            return True
+
     def _split_mode(self):
-        return merge.SPLIT_FILE if self._radio_checked(ID["split_file"]) else merge.SPLIT_RULE
+        # 只在可用且可见的选项上判断：单本模式「按文件分章」被置灰，
+        # 残留的 checked 不能让它成为真实选择，必须回退到按内置规则。
+        if self._radio_enabled(ID["split_file"]) and self._radio_checked(ID["split_file"]):
+            return merge.SPLIT_FILE
+        return merge.SPLIT_RULE
 
     def _cover_mode(self):
         if self._radio_checked(ID["cover_image"]):
@@ -2715,6 +2777,13 @@ class NativeApp:
         self._enable(ID["author"], meta_on)
         self._enable(ID["split_rule"], meta_on)
         self._enable(ID["split_file"], split_file_on)
+        # 「按文件分章」被置灰时（单本模式）若残留选中态，自动切回「按内置
+        # 规则」，否则界面显示与实际分章方式（_split_mode 只看可用项）不一致，
+        # 用户看到选中了「按文件分章」但实际按内置规则分章。
+        if (not split_file_on and self._radio_checked(ID["split_file"])
+                and self._radio_enabled(ID["split_rule"])):
+            self._set_radio(ID["split_file"], False)
+            self._set_radio(ID["split_rule"], True)
         for cid in (ID["cover_none"], ID["cover_image"], ID["cover_first"]):
             self._enable(cid, meta_on)
         img = meta_on and self._radio_checked(ID["cover_image"])

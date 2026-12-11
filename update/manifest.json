@@ -570,9 +570,9 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.51",
+        "version": "2.0.52",
         "date": "2026-12-11",
-        "file": "墨香电子书转换工坊_安装包_v2.0.51.exe",
+        "file": "墨香电子书转换工坊_安装包_v2.0.52.exe",
         "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.51/moxiang-converter-setup-v2.0.51-x64.exe",
         "size": 699738048,
         "sha256": "1f445d7be3329125a231ed0c4af5ae9eea51c39c757d7dc3dc7910d41cb060ee",
@@ -592,7 +592,7 @@
       },
       "releases": [
         {
-          "version": "2.0.51",
+          "version": "2.0.52",
           "date": "2026-12-11",
           "notes": [
             "任务列表多选播报完善：按住 Shift 连选、Ctrl 点选、Ctrl+A 全选时，主动播报「已选中：文件名。共选中 N 项，包含 …」，不再漏报数量。",
