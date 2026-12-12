@@ -187,6 +187,12 @@ MODE_KEYS = {ord("1"): "files", ord("3"): "merge"}
 FORMAT_ITEMS = list(core.OUTPUT_LABELS)
 FORMAT_KEYS = list(core.OUTPUT_KEYS)
 
+# 哪些输出格式真正会把封面写进成品：EPUB 本体写入 cover-image，
+# Calibre 转出的 mobi/azw3/fb2/docx/rtf/lit/pdb/snb/lrf 从 EPUB 中间文件
+# 继承封面。其余三种（TXT 纯文本、PDF 图文重排、PDF 原版式、Word 样式模板）
+# 的写出函数根本没有封面参数，选了也不会生效——界面就应当不给这个选项。
+COVERABLE_KEYS = frozenset(["epub"]) | core.CALIBRE_OUTPUT_KEYS
+
 ID = {
     "tab": 1000,
     "queue": 1001,
@@ -1626,11 +1632,21 @@ class NativeApp:
         self._set_radio(ID["mode_merge"], merge_on)
         set_text(self.hwnds[ID["title"]], st.get("merge_title") or merge.DEFAULT_TITLE)
         set_text(self.hwnds[ID["author"]], st.get("merge_author", ""))
-        self._name_edited = bool(st.get("merge_name_edited", False))
+        # 输出文件名框：合并模式默认空白（不回填上次使用的文件名/书名，
+        # 用户要求「文件名应该是空白，而非已填写好上一次输出所用的文件名」）；
+        # 单文件（列表 1 个文件）时填该文件在列表里看到的文件名，用户可重命名。
+        # 留空时点「开始合并」会回落到默认名（列表第一个文件名+「合并」），
+        # 用户想自定义再自己填。_name_edited 置 False 表示未手动改过。
+        self._name_edited = False
         self._name_setting = True
         try:
-            set_text(self.hwnds[ID["merge_name"]],
-                     st.get("merge_name") or self._default_merge_name())
+            if not merge_on and self.manager.count() == 1:
+                tasks = self.manager.snapshot()
+                set_text(self.hwnds[ID["merge_name"]],
+                         merge.safe_filename(Path(tasks[0].source).stem)
+                         if tasks else "")
+            else:
+                set_text(self.hwnds[ID["merge_name"]], "")
         finally:
             self._name_setting = False
         # 合并输出默认「按文件分章」：一个 TXT 正好一个目录项，顺序完全
@@ -2702,11 +2718,14 @@ class NativeApp:
         # 用键盘切页时焦点还停在看不见的标签上，读屏用户会以为被编辑框锁死。
         self._pin_ids = {ID["tab"], ID["tabbar"]}
 
-    def _layout_meta_visibility(self, txt=None, merge_on=None):
+    def _layout_meta_visibility(self, txt=None, merge_on=None, fmt=None):
         """按输出格式与输出方式决定参数入口是否存在。
 
         TXT 没有作者、章节和封面，这些入口整块隐藏，Tab 也切不到；
-        EPUB、AZW3、MOBI 等支持封面的格式切换回来后自动恢复。
+        不支持封面的格式（PDF 图文重排 / PDF 原版式 / Word 样式模板）
+        只隐藏封面组，书名作者与章节划分仍然可用——导出 PDF 或 Word
+        时填书名照样有意义。EPUB、AZW3、MOBI 等支持封面的格式切换
+        回来后自动恢复。
         输出文件名只在合并模式有意义，逐个文件转换时隐藏。
         """
         if not getattr(self, "_shift_ids", None):
@@ -2715,17 +2734,33 @@ class NativeApp:
             txt = (self._combo_key(ID["fmt"]) == "txt")
         if merge_on is None:
             merge_on = self._merge_checked()
+        if fmt is None:
+            fmt = self._combo_key(ID["fmt"])
+        # 封面组在「输出格式不支持封面」时整块隐藏：TXT 属于此列，
+        # PDF 图文重排 / 原版式 / Word 样式模板的写出函数也没有封面参数，
+        # 留着选项用户勾了也不生效，不如不给。
+        no_cover = txt or (fmt not in COVERABLE_KEYS)
         hide = set()
         if txt:
             hide.update((ID["title_lab"], ID["title"],
                          ID["author_lab"], ID["author"],
-                         ID["split_box"], ID["split_rule"], ID["split_file"],
-                         ID["cover_box"], ID["cover_none"], ID["cover_image"],
+                         ID["split_box"], ID["split_rule"], ID["split_file"]))
+        if no_cover:
+            hide.update((ID["cover_box"], ID["cover_none"], ID["cover_image"],
                          ID["cover_first"], ID["coverpath_lab"],
-                         ID["coverpath"], ID["pickcover"], ID["coverprev"],
-                         ID["cover_hint"]))
+                         ID["coverpath"], ID["pickcover"],
+                         ID["coverprev"], ID["cover_hint"]))
         if not merge_on:
-            hide.update((ID["name_lab"], ID["merge_name"], ID["name_hint"]))
+            # 单文件（逐个）转换：每个文件用各自源文件名作书名/输出名，
+            # 不需要统一的「书名」「作者」框——填了也不会生效（convert 不读），
+            # 留着只会显示上次合并的书名误导人。整块隐藏。
+            hide.update((ID["title_lab"], ID["title"],
+                         ID["author_lab"], ID["author"]))
+            # 列表只有 1 个文件时保留「输出文件名」框：内容为该文件在列表里
+            # 看到的文件名，用户可重命名（改后写进该任务的 out_name）；
+            # 多个文件排队输出时各自用自己文件名，不需要统一文件名框。
+            if self.manager.count() != 1:
+                hide.update((ID["name_lab"], ID["merge_name"], ID["name_hint"]))
         if self._cur_page != 0:
             return
         hidden_hwnds = []
@@ -2750,8 +2785,9 @@ class NativeApp:
                 self._focus(ID["fmt"])
         except Exception:
             pass
-        # TXT 时整块封面不存在，把下面的行整体上移，避免大片空白。
-        shift = self.TXT_HIDE_SHIFT if txt else 0
+        # 封面组整块不存在时，把下面的行整体上移，避免大片空白。
+        # 不只 TXT：PDF 等不支持封面的格式同样要上移。
+        shift = self.TXT_HIDE_SHIFT if no_cover else 0
         if getattr(self, "_row_shift", 0) != shift:
             self._row_shift = shift
             self._reflow()
@@ -2764,6 +2800,9 @@ class NativeApp:
         TXT 就可用，不绑在合并模式上。
         「按文件分章」只在合并时有意义（单本是按文件逐个转换，没有
         「每个文件成一章」的概念），单本时置灰。
+        封面只在支持封面的输出格式（EPUB 及 Calibre 系列）下提供：TXT、
+        PDF 图文重排 / 原版式 / Word 样式模板的写出函数没有封面参数，
+        勾了也不生效，因此整组隐藏。
         合并输出文件名只在合并模式有意义，逐个文件转换时隐藏。
         """
         merge_on = self._merge_checked()
@@ -2771,8 +2810,10 @@ class NativeApp:
         fmt = self._combo_key(ID["fmt"])
         txt = (fmt == "txt")
         meta_on = (not txt) and not running
+        # 封面只在支持封面的格式下可用（EPUB + Calibre 系列）
+        cover_on = meta_on and (fmt in COVERABLE_KEYS)
         split_file_on = meta_on and merge_on
-        self._layout_meta_visibility(txt=txt, merge_on=merge_on)
+        self._layout_meta_visibility(txt=txt, merge_on=merge_on, fmt=fmt)
         self._enable(ID["title"], meta_on)
         self._enable(ID["author"], meta_on)
         self._enable(ID["split_rule"], meta_on)
@@ -2785,11 +2826,20 @@ class NativeApp:
             self._set_radio(ID["split_file"], False)
             self._set_radio(ID["split_rule"], True)
         for cid in (ID["cover_none"], ID["cover_image"], ID["cover_first"]):
-            self._enable(cid, meta_on)
-        img = meta_on and self._radio_checked(ID["cover_image"])
+            self._enable(cid, cover_on)
+        img = cover_on and self._radio_checked(ID["cover_image"])
         self._enable(ID["coverpath"], img)
         self._enable(ID["pickcover"], img)
-        self._enable(ID["merge_name"], merge_on and not running)
+        # 封面被整体隐藏（格式不支持）时，若残留选中「使用图片/首页」，
+        # 自动切回「无封面」，否则 _cover_mode 会返回一个无效封面模式。
+        if not cover_on and not self._radio_checked(ID["cover_none"]):
+            self._set_radio(ID["cover_none"], True)
+            self._set_radio(ID["cover_image"], False)
+            self._set_radio(ID["cover_first"], False)
+        # 输出文件名框：合并模式始终启用；单文件且列表只有 1 个文件时也启用
+        # （用户可重命名该文件的输出名），多文件排队输出时隐藏且不用。
+        name_on = (merge_on and not running) or (not merge_on and self.manager.count() == 1)
+        self._enable(ID["merge_name"], name_on)
 
         ready = self.manager.mergeable_count()
         total = self.manager.count()
@@ -3339,18 +3389,36 @@ class NativeApp:
         return merge.DEFAULT_TITLE
 
     def _auto_fill_merge_name(self, force=False):
-        """列表变化后刷新默认文件名；用户手动改过就不再覆盖。"""
+        """刷新输出文件名框：单文件用列表文件名，合并留空由用户填。
+
+        单文件（列表 1 个文件，逐个输出）时：内容应为该文件在列表里看到的
+        文件名（源文件 stem），用户可重命名；程序自动挪光标或增删文件时，
+        若用户没亲手改过就同步回该文件名，改过就保留。
+        合并模式：默认空白（不回填上一次输出的文件名/书名），用户想自定义
+        再自己填；留空点「开始合并」会自动用默认名（第一个文件名+「合并」）。
+        force=True 只在开始合并那一刻调用，把空框补成实际要输出的名字。
+        """
         h = self.hwnds.get(ID["merge_name"])
         if not h:
             return
-        if not force and getattr(self, "_name_edited", False):
-            return
-        name = self._default_merge_name()
-        if get_text(h).strip() == name:
+        if getattr(self, "_name_edited", False):
+            # 用户亲手填过：保留，任何时候都不覆盖
             return
         self._name_setting = True
         try:
-            set_text(h, name)
+            if not self._merge_checked() and self.manager.count() == 1:
+                # 单文件输出：用列表里那个文件的文件名（源 stem）
+                tasks = self.manager.snapshot()
+                if tasks:
+                    name = merge.safe_filename(Path(tasks[0].source).stem)
+                    if get_text(h).strip() != name:
+                        set_text(h, name)
+                return
+            if force and not get_text(h).strip():
+                set_text(h, self._default_merge_name())
+            elif not force and get_text(h).strip():
+                # 列表变动（增删、排序、格式变化）且用户没填过：回到空白
+                set_text(h, "")
         finally:
             self._name_setting = False
 
@@ -3359,11 +3427,21 @@ class NativeApp:
 
         输入过程中不改写文本：中文输入法组字期间改写会把组字串打断。
         非法字符在执行前统一清洗，并把清洗后的名字写回框里。
+        合并模式：写入 settings["merge_name"]，供 start_merge 使用。
+        单文件模式（列表 1 个文件）：写入该任务的 out_name，convert 单文件
+        时用 out_name or stem 决定输出名——这样用户重命名真的生效。
         """
         if getattr(self, "_name_setting", False):
             return
+        raw = get_text(h).strip()
         self._name_edited = True
-        self.manager.settings["merge_name"] = get_text(h).strip()
+        if not self._merge_checked() and self.manager.count() == 1:
+            tasks = self.manager.snapshot()
+            if tasks:
+                tasks[0].out_name = raw
+                self.manager.save()
+            return
+        self.manager.settings["merge_name"] = raw
         self.manager.settings["merge_name_edited"] = True
 
     def _merge_filename(self):

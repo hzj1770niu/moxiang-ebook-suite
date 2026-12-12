@@ -372,6 +372,7 @@ class SettingsDialog(ModalDialog):
     CID_MAX_RECENT = 1104
     CID_RESTORE_POS = 1105
     CID_AUTO_UPDATE = 1106
+    CID_ASK_LIB = 1107
     CID_STREAM = 1201
     CID_REPAIR = 1202
     CID_OCR_LIMIT = 1203

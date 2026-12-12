@@ -43,6 +43,9 @@ DEFAULT_SETTINGS = {
     "restore_position": True,  # 恢复上次阅读位置
     "remember_recent": True,
     "max_recent": 12,
+    # 从资源管理器打开的书要不要问一句「加入书库」：有些用户只用它当文档查看器，
+    # 不希望翻过的文件都留在书库里。关闭后一律按 remember_recent 处理（不再询问）。
+    "ask_add_to_library": True,
     # 目录：TXT 分章规则（留空用默认规则）；目录里是否附页码/页码范围
     "toc_rule": "",
     "toc_show_pages": False,
@@ -168,11 +171,19 @@ def load_library():
     d = load_json(LIBRARY_FILE, {})
     if "recent" not in d:
         d["recent"] = []
+    if "library" not in d:
+        # 兼容旧版本：旧版书库和最近打开共用一个 recent 列表，升级后把
+        # 已存在的 recent 视为书库（都是用户打开过的书），最近打开单独维护。
+        d["library"] = []
     if "favorites" not in d:
         d["favorites"] = []
     if "collections" not in d:
         d["collections"] = []
     for it in d["recent"]:
+        it.setdefault("status", "unread")
+        it.setdefault("percent", 0)
+        it.setdefault("collections", [])
+    for it in d["library"]:
         it.setdefault("status", "unread")
         it.setdefault("percent", 0)
         it.setdefault("collections", [])
@@ -183,8 +194,14 @@ def save_library(d):
     return save_json(LIBRARY_FILE, d)
 
 
-def touch_recent(path, title=None, max_items=12):
-    """打开书时写入「最近打开」表头；保留已有的状态/进度/收藏夹字段。"""
+def touch_recent(path, title=None, max_items=12, in_library=None):
+    """打开书时写入「最近打开」表头；保留已有的状态/进度/收藏夹字段。
+
+    in_library 控制这本书是否同时在书库：True=加入书库，False=只在最近打开，
+    None=沿用这本书现有的书库状态（打开过的书不动它在书库里的归属）。
+    书库与最近打开是两个独立列表：最近打开始终记录打开动作，书库是用户
+    明确要保存的书（或按设置自动加入）。
+    """
     d = load_library()
     p = str(path)
     old = None
@@ -192,53 +209,142 @@ def touch_recent(path, title=None, max_items=12):
         if str(it.get("path", "")) == p:
             old = it
             break
+    lib_old = None
+    for it in d.get("library", []):
+        if str(it.get("path", "")) == p:
+            lib_old = it
+            break
     entry = {"path": p, "title": title or Path(p).name,
              "time": time.strftime("%Y-%m-%d %H:%M"),
-             "status": (old or {}).get("status", "unread"),
-             "percent": (old or {}).get("percent", 0),
-             "collections": list((old or {}).get("collections", []))}
+             "status": (old or lib_old or {}).get("status", "unread"),
+             "percent": (old or lib_old or {}).get("percent", 0),
+             "collections": list((old or lib_old or {}).get("collections", []))}
     d["recent"] = [it for it in d["recent"] if str(it.get("path", "")) != p]
     d["recent"].insert(0, entry)     # 最后打开的书排最前
     d["recent"] = d["recent"][:max(1, int(max_items))]
+    # 书库归属：明确要求加入/移除时同步，否则保持原状
+    if in_library is True:
+        add_to_library(d, p, entry)
+    elif in_library is False:
+        remove_from_library(d, p)
     save_library(d)
     return d
 
 
-def set_book_status(path, status):
-    """标为已读 / 未读；status 传 "read" 或 "unread"。"""
+def add_to_library(d, path, entry=None):
+    """把书加入书库（entry 可传已有条目，否则按 path 构造）。
+
+    d 是已 load 的库数据，直接就地修改，由调用方负责 save_library。
+    返回 True 表示真的加进去了（原本不在书库）。
+    """
+    p = str(path)
+    if entry is None:
+        entry = {"path": p, "title": Path(p).name,
+                 "time": time.strftime("%Y-%m-%d %H:%M"),
+                 "status": "unread", "percent": 0, "collections": []}
+    lib = d.setdefault("library", [])
+    old = None
+    for it in lib:
+        if str(it.get("path", "")) == p:
+            old = it
+            break
+    if old is not None:
+        return False
+    # 用 entry 里已带的状态/进度/收藏夹
+    lib.insert(0, dict(entry))
+    return True
+
+
+def remove_from_library(d, path):
+    """把书从书库移除（只移书库，最近打开里仍在）。返回 True 表示真移除了。"""
+    p = str(path)
+    lib = d.setdefault("library", [])
+    n = len(lib)
+    d["library"] = [it for it in lib if str(it.get("path", "")) != p]
+    return len(d["library"]) != n
+
+
+def in_library(path):
+    """这本书当前是否在书库里。"""
     d = load_library()
-    for it in d["recent"]:
-        if str(it.get("path", "")) == str(path):
+    p = str(path)
+    return any(str(it.get("path", "")) == p for it in d.get("library", []))
+
+
+def library_meta(path):
+    """返回书库中某本书的元数据条目；不在书库返回 None。"""
+    d = load_library()
+    p = str(path)
+    for it in d.get("library", []):
+        if str(it.get("path", "")) == p:
+            return it
+    return None
+
+
+def set_book_status(path, status):
+    """标为已读 / 未读；status 传 "read" 或 "unread"。
+
+    同时更新书库与最近打开里这本书的状态；书库没有这本书就只更新最近打开。
+    """
+    d = load_library()
+    p = str(path)
+    hit = False
+    for it in d.get("library", []):
+        if str(it.get("path", "")) == p:
             it["status"] = "read" if status == "read" else "unread"
-            save_library(d)
-            return True
+            hit = True
+            break
+    for it in d["recent"]:
+        if str(it.get("path", "")) == p:
+            it["status"] = "read" if status == "read" else "unread"
+            hit = True
+            break
+    if hit:
+        save_library(d)
+        return True
     return False
 
 
 def set_book_percent(path, percent):
-    """更新阅读进度百分比（0~100 整数），并联动状态：
-    读到 100% 自动标为已读。"""
+    """更新阅读进度百分比（0~100 整数），并联动状态：读到 100% 自动标为已读。
+
+    同时更新书库与最近打开（书库没有这本书就只更新最近打开）。
+    """
     d = load_library()
     p = str(path)
+    pct = max(0, min(100, int(percent)))
+    st = "read" if pct >= 100 else "unread"
+    hit = False
+    for it in d.get("library", []):
+        if str(it.get("path", "")) == p:
+            it["percent"] = pct
+            if pct >= 100:
+                it["status"] = "read"
+            hit = True
+            break
     for it in d["recent"]:
         if str(it.get("path", "")) == p:
-            it["percent"] = max(0, min(100, int(percent)))
-            if it["percent"] >= 100:
+            it["percent"] = pct
+            if pct >= 100:
                 it["status"] = "read"
-            save_library(d)
-            return True
-    # 不在最近列表里（可能被挤出去了）也要能记录，供书库全量展示
+            hit = True
+            break
+    if hit:
+        save_library(d)
+        return True
+    # 不在任何列表里：记到最近打开（供「最近阅读」展示）
     d["recent"].append({"path": p, "title": Path(p).name,
                         "time": time.strftime("%Y-%m-%d %H:%M"),
-                        "status": "read" if int(percent) >= 100 else "unread",
-                        "percent": max(0, min(100, int(percent))),
-                        "collections": []})
+                        "status": st, "percent": pct, "collections": []})
     save_library(d)
     return True
 
 
 def add_book_collection(path, name):
-    """把书加入一个收藏夹；收藏夹不存在则自动创建。"""
+    """把书加入一个收藏夹；收藏夹不存在则自动创建。
+
+    同时更新书库与最近打开里这本书的收藏夹（书库没有就只更新最近打开）。
+    """
     d = load_library()
     p = str(path)
     name = str(name or "").strip()
@@ -246,14 +352,17 @@ def add_book_collection(path, name):
         return False
     if name not in d["collections"]:
         d["collections"].append(name)
-    for it in d["recent"]:
+    hit = False
+    for it in d.get("library", []) + d["recent"]:
         if str(it.get("path", "")) == p:
             cols = list(it.get("collections", []))
             if name not in cols:
                 cols.append(name)
                 it["collections"] = cols
-                save_library(d)
-                return True
+                hit = True
+    if hit:
+        save_library(d)
+        return True
     d["recent"].append({"path": p, "title": Path(p).name,
                         "time": time.strftime("%Y-%m-%d %H:%M"),
                         "status": "unread", "percent": 0,
@@ -263,15 +372,21 @@ def add_book_collection(path, name):
 
 
 def remove_book_collection(path, name):
-    """把书移出一个收藏夹；收藏夹空了也不删（由用户显式删除）。"""
+    """把书移出一个收藏夹；收藏夹空了也不删（由用户显式删除）。
+
+    同时作用于书库与最近打开里这本书（书库没有就只更新最近打开）。
+    """
     d = load_library()
     p = str(path)
-    for it in d["recent"]:
+    hit = False
+    for it in d.get("library", []) + d["recent"]:
         if str(it.get("path", "")) == p:
             it["collections"] = [c for c in it.get("collections", [])
                                  if c != name]
-            save_library(d)
-            return True
+            hit = True
+    if hit:
+        save_library(d)
+        return True
     return False
 
 
@@ -298,7 +413,7 @@ def remove_collection(name):
     d = load_library()
     if name in d.get("collections", []):
         d["collections"] = [c for c in d["collections"] if c != name]
-        for it in d["recent"]:
+        for it in d.get("library", []) + d["recent"]:
             it["collections"] = [c for c in it.get("collections", [])
                                  if c != name]
         save_library(d)
@@ -329,7 +444,10 @@ def remove_favorite(path):
 
 
 def clear_recent():
-    """清空「最近打开的书」，返回清除了多少条（供播报数量使用）。"""
+    """清空「最近打开的书」，返回清除了多少条（供播报数量使用）。
+
+    只清最近打开，不动书库：书库里收藏的书仍然保留。
+    """
     d = load_library()
     n = len(d.get("recent", []))
     d["recent"] = []
@@ -341,8 +459,34 @@ def clear_recent():
 def library_items():
     """把书库展平成条目列表，供 UI 展示。
 
+    书库与最近打开是两个独立列表：这里只返回书库里的书。
     返回 [{"path", "title", "time", "status", "percent", "collections", "pos"}]
     其中 status 为 "read"/"unread"（未标记时按 percent>=95 判为已读）。
+    """
+    d = load_library()
+    out = []
+    for it in d.get("library", []):
+        p = str(it.get("path", ""))
+        percent = int(it.get("percent", 0) or 0)
+        st = it.get("status", "unread")
+        if st not in ("read", "unread"):
+            st = "read" if percent >= 95 else "unread"
+        out.append({
+            "path": p,
+            "title": it.get("title", "") or Path(p).name,
+            "time": it.get("time", ""),
+            "status": st,
+            "percent": percent,
+            "collections": list(it.get("collections", [])),
+            "pos": 0,
+        })
+    return out
+
+
+def recent_items():
+    """把「最近打开」展平成条目列表，供 UI 展示。
+
+    返回与 library_items 相同的结构；只读 recent，与书库无关。
     """
     d = load_library()
     out = []
