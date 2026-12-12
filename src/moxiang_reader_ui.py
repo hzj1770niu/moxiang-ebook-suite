@@ -737,10 +737,14 @@ class SettingsDialog(ModalDialog):
             except Exception as e:
                 self.app._status("打开书库文件夹失败：" + str(e))
         elif cid == self.CID_LIB_CLEAR:
-            data.clear_recent()
+            n = data.clear_recent()
             self._refresh_lib_info()
             self.app._refresh_menus()
-            self.app._status("已清空最近打开的书。")
+            # 与转换工坊任务列表同一套：念清除数量，与「已清空 N 项」一致。
+            if n:
+                self.app._status("已清空 %d 条。列表为空。" % n)
+            else:
+                self.app._status("列表为空。")
         elif cid == self.CID_CACHE_CLEAR:
             st = data.ocr_cache_stats()
             if not st["books"]:
@@ -791,6 +795,10 @@ class ListDialog(ModalDialog):
         self.items = list(items)      # (path, pos, label, time)
         self.kind = kind              # "bookmark" | "library" | "favorite"
         self._sel_anchor = 0          # Shift+方向键连选的锚点
+        # 程序自己挪光标（删除后落回原位）时不念「已选中」：
+        # 否则读屏会先念一遍条目、再念删除结果，两句话抢着说。
+        # 与转换工坊任务列表同一套口径。
+        self._quiet_sel = False
         self._build()
 
     def _build(self):
@@ -856,6 +864,7 @@ class ListDialog(ModalDialog):
         for i in range(len(self.items)):
             win32gui.SendMessage(lb, LB_SETSEL, 1, i)
         notify_a11y(lb, child=1)
+        # 全选播报与转换工坊任务列表口径一致：报项目数。
         self.app._status("已全选 %d 项。" % len(self.items))
 
     def _move_selection(self, vk, extend=False):
@@ -896,17 +905,25 @@ class ListDialog(ModalDialog):
         书库 / 书签 / 收藏夹列表共用。用 LB_GETSEL 判断当前光标项是否在
         选区里——按住 Shift 连选时每项都被系统标为选中，光标每挪一项就念
         一次；松开 Shift 后光标到未选中项自然安静。
+        文案与转换工坊任务列表完全一致：单个念「xx 已选中。」，多个念
+        「xx 已选中。共选中 N 项。」（句号分隔，不用逗号）。
         """
+        # 程序自己挪光标（删除后落回原位）时不念「已选中」，
+        # 否则读屏会先念一遍条目、再念删除结果，两句话抢着说。
+        if getattr(self, "_quiet_sel", False):
+            return
         try:
             if not win32gui.SendMessage(lb, LB_GETSEL, idx, 0):
+                # 光标这项不在选区里：不提示，交给读屏按普通列表项朗读
                 return
             ln = win32gui.SendMessage(lb, LB_GETTEXTLEN, idx, 0)
             buf = ctypes.create_unicode_buffer(max(1, ln + 1))
             u32.SendMessageW(lb, LB_GETTEXT, idx, ctypes.addressof(buf))
             name = buf.value
             selcount = win32gui.SendMessage(lb, LB_GETSELCOUNT, 0, 0)
+            # 念「文件名 已选中」，不再把其它选中项逐个念一遍（太长、冗余）
             if selcount > 1:
-                self.app._status("%s 已选中，共 %d 项。" % (name, selcount))
+                self.app._status("%s 已选中。共选中 %d 项。" % (name, selcount))
             else:
                 self.app._status("%s 已选中。" % name)
         except Exception:
@@ -1047,6 +1064,10 @@ class ListDialog(ModalDialog):
         chosen = {i for i in idxs if 0 <= i < len(self.items)}
         if not chosen:
             return
+        # 先在删除前取好名称快照：删完 self.items 里索引会整体前移，
+        # 用旧索引去取会把「下一条」当成「刚删的那条」念出来。
+        del_names = [Path(self.items[i][0]).name for i in sorted(chosen)
+                     if 0 <= i < len(self.items)]
         if self.kind == "bookmark":
             b = data.load_bookmarks()
             pairs = {(str(self.items[i][0]), int(self.items[i][1]))
@@ -1070,7 +1091,32 @@ class ListDialog(ModalDialog):
         self._fill()
         notify_a11y(self.hwnds[self.CID_LIST])
         self.app._refresh_menus()
-        self.app._status("已删除 %d 项。" % len(chosen))
+        # 删除后把光标落到原来位置上的那一项，和转换工坊任务列表一致：
+        # 连续按 Delete 可以顺着往下删，读屏用户也不用再找刚才删到哪儿了。
+        # 用 _quiet_sel 静音这次挪光标，避免抢在删除结果播报之前念「已选中」。
+        left = len(self.items)
+        if left:
+            pos = min(min(chosen), left - 1)
+            lb = self.hwnds[self.CID_LIST]
+            self._quiet_sel = True
+            try:
+                win32gui.SendMessage(lb, LB_SETSEL, 0, -1)
+                win32gui.SendMessage(lb, LB_SETSEL, 1, pos)
+                win32gui.SendMessage(lb, LB_SETCURSEL, pos, 0)
+                win32gui.SendMessage(lb, LB_SETTOPINDEX, max(0, pos - 3), 0)
+            except Exception:
+                pass
+            finally:
+                self._quiet_sel = False
+        # 只说结果：删了哪个（序号+名称）、还剩多少或已空。与转换工坊
+        # 任务列表同一套：单文件念「已删除第N项：文件名」，多文件只念数量。
+        first = min(chosen)
+        if len(chosen) == 1 and del_names:
+            msg = "已删除第 %d 项：%s。" % (first + 1, del_names[0])
+        else:
+            msg = "已删除 %d 项。" % len(chosen)
+        msg += ("剩余 %d 项。" % left) if left else "列表为空。"
+        self.app._status(msg)
 
     def on_command(self, cid, code, lparam):
         if cid == self.CID_OPEN or (cid == self.CID_LIST and code == LBN_DBLCLK):
@@ -1336,16 +1382,42 @@ class NotesDialog(ListDialog):
 
     def delete_selected(self):
         idxs = self._selected_indices()
-        ids = [self.items[i].get("id") for i in idxs
-               if 0 <= i < len(self.items)]
-        if not ids:
+        chosen = {i for i in idxs if 0 <= i < len(self.items)}
+        if not chosen:
             return
+        ids = [self.items[i].get("id") for i in sorted(chosen)]
+        # 删除前取好名称快照：删完 self.items 索引整体前移，旧索引取不到。
+        del_labels = [str(self.items[i].get("title") or
+                          Path(str(self.items[i].get("path", ""))).name)
+                      for i in sorted(chosen)]
         n = data.remove_notes(ids)
-        chosen = set(idxs)
         self.items = [it for i, it in enumerate(self.items) if i not in chosen]
         self._fill()
         notify_a11y(self.hwnds[self.CID_LIST])
-        self.app._status("已删除 %d 条笔记或摘录。" % n)
+        # 删除后把光标落到原来位置上的那一项（与工坊/基类一致），
+        # 用 _quiet_sel 静音这次挪光标，避免抢在删除结果播报之前念「已选中」。
+        left = len(self.items)
+        if left:
+            pos = min(min(chosen), left - 1)
+            lb = self.hwnds[self.CID_LIST]
+            self._quiet_sel = True
+            try:
+                win32gui.SendMessage(lb, LB_SETSEL, 0, -1)
+                win32gui.SendMessage(lb, LB_SETSEL, 1, pos)
+                win32gui.SendMessage(lb, LB_SETCURSEL, pos, 0)
+                win32gui.SendMessage(lb, LB_SETTOPINDEX, max(0, pos - 3), 0)
+            except Exception:
+                pass
+            finally:
+                self._quiet_sel = False
+        # 只说结果：单条念「已删除第N项：标题」，多条只念数量，与工坊口径一致。
+        first = min(chosen)
+        if len(chosen) == 1 and del_labels:
+            msg = "已删除第 %d 项：%s。" % (first + 1, del_labels[0])
+        else:
+            msg = "已删除 %d 项。" % len(chosen)
+        msg += ("剩余 %d 项。" % left) if left else "列表为空。"
+        self.app._status(msg)
 
     def toggle_scope(self):
         self.show_all = self.is_checked(self.CID_ALL)
@@ -1443,6 +1515,12 @@ class NotesDialog(ListDialog):
             if not (win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000):
                 self._sel_anchor = win32gui.SendMessage(
                     self.hwnds[self.CID_LIST], LB_GETCURSEL, 0, 0)
+            # 鼠标点击选中也报「已选中」：与转换工坊任务列表同一套。
+            # 键盘走 _move_selection 已播报，不重复；这里只补鼠标路径。
+            self._announce_selection_state(
+                self.hwnds[self.CID_LIST],
+                win32gui.SendMessage(self.hwnds[self.CID_LIST],
+                                     LB_GETCURSEL, 0, 0))
         elif cid == self.CID_DEL or cid == self.CID_MENU_DEL:
             self.delete_selected()
         elif cid == self.CID_CLOSE or cid == self.CID_MENU_CLOSE:

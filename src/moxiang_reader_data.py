@@ -329,9 +329,12 @@ def remove_favorite(path):
 
 
 def clear_recent():
+    """清空「最近打开的书」，返回清除了多少条（供播报数量使用）。"""
     d = load_library()
+    n = len(d.get("recent", []))
     d["recent"] = []
-    return save_library(d)
+    save_library(d)
+    return n
 
 
 # ---------------- 书库条目查询 ----------------
