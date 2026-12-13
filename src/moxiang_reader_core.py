@@ -888,16 +888,19 @@ def load_document(path, progress=None, font_size=24, on_text=None,
         return None, "%s\n%s" % (e, traceback.format_exc(limit=3))
 
 
-def _feed_elements(builder, elements, images, meta, recs=None):
+def _feed_elements(builder, elements, images, meta, recs=None, emit=True):
     """把 [("text",..),("img",key/(key,png)/(x0,y0,x1,y1,key)),...] 按顺序灌入 RTF。
 
     recs：可选列表，传入时同步收集「可序列化的页面内容记录」
     （["t", 文本] / ["i", base64图片, 宽, 高]），供 OCR 识别缓存落盘。
+    emit：False 时只收集 recs 与计数、不向 builder 发射（用于先收集再按
+    编辑覆盖决定显示内容的场景）。
     """
     for el in elements:
         # layout_order_lines 在未传 images 时，return_elements=True 仍返回纯字符串
         if isinstance(el, str):
-            builder.text(el)
+            if emit:
+                builder.text(el)
             meta["chars"] += len(el)
             if recs is not None:
                 recs.append(["t", str(el)])
@@ -906,7 +909,8 @@ def _feed_elements(builder, elements, images, meta, recs=None):
             continue
         kind, val = el[0], el[1]
         if kind == "text":
-            builder.text(val)
+            if emit:
+                builder.text(val)
             meta["chars"] += len(str(val))
             if recs is not None:
                 recs.append(["t", str(val)])
@@ -929,9 +933,19 @@ def _feed_elements(builder, elements, images, meta, recs=None):
                 except Exception:
                     pass
             if png:
-                n_before = len(builder.parts)
-                builder.image(png, width, height)
-                if len(builder.parts) > n_before:
+                if emit:
+                    n_before = len(builder.parts)
+                    builder.image(png, width, height)
+                    if len(builder.parts) > n_before:
+                        meta["images"] += 1
+                        if recs is not None:
+                            try:
+                                recs.append(["i", base64.b64encode(bytes(png)).decode("ascii"),
+                                             width, height])
+                            except Exception:
+                                pass
+                else:
+                    # 只收集不发射：仍记插图计数与 recs
                     meta["images"] += 1
                     if recs is not None:
                         try:
@@ -960,6 +974,27 @@ def _replay_page(b, recs, meta):
                     meta["images"] += 1
         except Exception:
             continue
+
+
+def _apply_ocr_edit(recs, edit_text):
+    """把某页的 recs 按用户编辑后的整页文本替换。
+
+    recs 为 [["t", 文本], ["i", 图片, 宽, 高], ...]；编辑后该页的纯文本
+    由 edit_text 完全替代：先放编辑后文本（作为一个文字记录），再保留原有
+    插图（图片不动，只换文字）。返回新 recs。
+    """
+    if edit_text is None:
+        return recs
+    new_recs = []
+    if str(edit_text):
+        new_recs.append(["t", str(edit_text)])
+    for r in recs:
+        try:
+            if r and r[0] == "i":
+                new_recs.append(list(r))
+        except Exception:
+            continue
+    return new_recs
 
 
 # 老式中文 PDF（Adobe PageMaker 6.5C + Acrobat PDFWriter 5.0 等，常见于
@@ -1317,7 +1352,18 @@ def _load_pdf(path, b, meta, say, font_size,
                         lines, width=pix.width, images=deco, tables=tables,
                         return_elements=True)
                 b.mark("page", i + 1)
-                _feed_elements(b, els, imgs, meta, recs=recs)
+                # 先只收集本页 recs（文字+插图），不向 builder 发射；
+                # 再按该页是否有用户编辑覆盖重放：有则显示编辑后文本+保留插图，
+                # 没有则显示引擎识别原文。recs（引擎原文）照常写缓存落盘。
+                _feed_elements(b, els, imgs, meta, recs=recs, emit=False)
+                try:
+                    edit_t = rdata.ocr_edit_get_page(path, i)
+                except Exception:
+                    edit_t = None
+                if edit_t is not None:
+                    _replay_page(b, _apply_ocr_edit(recs, edit_t), meta)
+                else:
+                    _replay_page(b, recs, meta)
                 ocr_done += 1
                 # 每页识别完成立即落盘：中途退出（关窗口 / Ctrl+Q）也不丢进度
                 if rdata is not None:

@@ -380,12 +380,15 @@ MID_VIEW_TOC       = 5017   # 查看 → 目录（F5）
 MID_VIEW_TOC_CUR   = 5018   # 查看 → 回到当前章（F6）
 MID_VIEW_FAITHFUL = 5019   # 查看 → 页内连续（保留原书排版，连续滚动）
 MID_VIEW_PAGED    = 5025   # 查看 → 书页翻页（视觉分页，读屏仍可连读）
+MID_EDIT_TEXT     = 5026   # 编辑 → 编辑识别文字（OCR 结果编辑，写回缓存）
 MID_BM_ADD         = 5020
 MID_BM_MANAGE      = 5021
 MID_LIB_OPEN       = 5030
 MID_LIB_ADD        = 5031
 MID_LIB_FAVORITES  = 5032
 MID_LIB_FOLDER     = 5033
+MID_LIB_TO_LIB     = 5034   # 把当前书加入书库
+MID_LIB_UNLIB      = 5035   # 把当前书从书库移除
 MID_SET_OPTIONS    = 5040
 MID_SET_ASSOC      = 5041
 MID_SET_UNASSOC    = 5042
@@ -1339,13 +1342,14 @@ class ReaderApp:
         # 文件(&F)
         fm = pop()
         item(fm, MID_FILE_OPEN, "打开电子书(&O)...\tCtrl+O")
-        recent = pop()
-        if self._recent_paths:
-            for i, p in enumerate(self._recent_paths):
-                item(recent, MID_RECENT_BASE + i, "&%d %s" % (i + 1, Path(p).name))
-        else:
-            item(recent, 0, "（暂无最近打开的书）", grayed=True)
-        submenu(fm, recent, "最近打开(&R)")
+        if self.settings.get("show_recent", True):
+            recent = pop()
+            if self._recent_paths:
+                for i, p in enumerate(self._recent_paths):
+                    item(recent, MID_RECENT_BASE + i, "&%d %s" % (i + 1, Path(p).name))
+            else:
+                item(recent, 0, "（暂无最近打开的书）", grayed=True)
+            submenu(fm, recent, "最近打开(&R)")
         sep(fm)
         item(fm, MID_LIB_ADD, "把当前书加入收藏夹(&A)")
         sep(fm)
@@ -1377,8 +1381,10 @@ class ReaderApp:
         item(vm, MID_VIEW_TOC_CUR, "回到当前章(&U)\tF6",
              grayed=not getattr(self, "_toc_items", None))
         sep(vm)
-        # 「书签列表」与「书签 → 管理书签」原本是两个入口调用同一个
-        # 对话框，属于重复入口；只保留书签菜单中的唯一入口。
+        # 编辑识别文字：仅扫描版 PDF（走 OCR 识别）可编辑，编辑结果写回 OCR 缓存。
+        _ocr_editable = bool(getattr(self, "_ocr_editable", False))
+        item(vm, MID_EDIT_TEXT, "编辑识别文字(&E)...\tCtrl+E",
+             grayed=not _ocr_editable)
         item(vm, MID_VIEW_STOP, "停止后台识别(&S)\tCtrl+Q",
              grayed=not getattr(self, "loading", False))
         submenu(m, vm, "视图(&V)")
@@ -1442,6 +1448,13 @@ class ReaderApp:
         item(lm, MID_LIB_OPEN, "打开书库(&L)...\tCtrl+L")
         item(lm, MID_LIB_FAVORITES, "收藏夹(&F)...")
         item(lm, MID_LIB_FOLDER, "打开书库文件夹(&D)")
+        sep(lm)
+        # 书库与最近打开是两个独立列表：当前书无论是否在书库，都能在这里
+        # 手动加入 / 移除，无需改动设置。类似微信读书/苹果图书的收藏语义。
+        if self.current_path and data.in_library(self.current_path):
+            item(lm, MID_LIB_UNLIB, "从书库中移除(&M)")
+        else:
+            item(lm, MID_LIB_TO_LIB, "加入书库(&I)")
         submenu(m, lm, "书库(&L)")
 
         # 设置(&S)
@@ -2318,8 +2331,12 @@ class ReaderApp:
         self._progress(0.02)
         win32gui.SetWindowText(self.hwnd, "%s - %s" % (Path(path).name, data.APP_NAME))
         if self.settings.get("remember_recent", True):
+            # 书库与最近打开是两个独立列表：打开始终记到「最近打开」；
+            # 是否同时进书库由设置 ask_add_to_library 决定（默认进书库）。
             data.touch_recent(path, Path(path).name,
-                              self.settings.get("max_recent", 12))
+                              self.settings.get("max_recent", 12),
+                              in_library=bool(
+                                  self.settings.get("ask_add_to_library", True)))
         # 「停止后台识别」的可用性只取决于加载状态，不能放在记住最近打开分支内。
         self._refresh_menus()
 
@@ -2845,6 +2862,26 @@ class ReaderApp:
                 self._status("已在资源管理器中打开书库文件夹。")
             except Exception as e:
                 self._status("打开书库文件夹失败：" + str(e))
+        elif cid == MID_LIB_TO_LIB:
+            # 把当前书加入书库（与最近打开是两个独立列表）
+            if self.current_path:
+                d = data.load_library()
+                if data.add_to_library(d, self.current_path):
+                    data.save_library(d)
+                    self._status("已把《%s》加入书库。" % Path(self.current_path).name)
+                else:
+                    self._status("《%s》已在书库中。" % Path(self.current_path).name)
+                self._refresh_menus()
+        elif cid == MID_LIB_UNLIB:
+            # 把当前书从书库移除（最近打开里仍保留）
+            if self.current_path:
+                d = data.load_library()
+                if data.remove_from_library(d, self.current_path):
+                    data.save_library(d)
+                    self._status("已把《%s》从书库移除。" % Path(self.current_path).name)
+                else:
+                    self._status("《%s》不在书库中。" % Path(self.current_path).name)
+                self._refresh_menus()
         elif cid == MID_VIEW_TOC:
             self._toc_toggle()
         elif cid == MID_VIEW_TOC_CUR:

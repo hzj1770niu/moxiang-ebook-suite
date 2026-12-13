@@ -43,9 +43,11 @@ DEFAULT_SETTINGS = {
     "restore_position": True,  # 恢复上次阅读位置
     "remember_recent": True,
     "max_recent": 12,
-    # 从资源管理器打开的书要不要问一句「加入书库」：有些用户只用它当文档查看器，
-    # 不希望翻过的文件都留在书库里。关闭后一律按 remember_recent 处理（不再询问）。
+    # 从资源管理器打开的书要不要自动加入书库（书库与最近打开是两个独立列表）。
+    # 关闭时打开的书只进「最近打开」，不在书库里，可随时用菜单加入书库。
     "ask_add_to_library": True,
+    # 是否显示「最近打开」列表：关闭后菜单/列表更干净，书库不受影响。
+    "show_recent": True,
     # 目录：TXT 分章规则（留空用默认规则）；目录里是否附页码/页码范围
     "toc_rule": "",
     "toc_show_pages": False,
@@ -626,6 +628,58 @@ def ocr_cache_save_page(d, i, recs):
     return _write_json_atomic(ocr_cache_page_path(d, i), {"recs": recs})
 
 
+# ---------------- OCR 编辑覆盖 ----------------
+# 用户编辑识别文字后，把编辑结果作为「覆盖」单独保存，与识别缓存分离：
+#   识别缓存 = 引擎识别出来的原文（可能错字）
+#   编辑覆盖 = 用户改好的文字（优先显示）
+# 这样清空识别缓存不会弄丢用户的编辑成果；用户也能随时用「还原识别结果」
+# 丢弃覆盖回到引擎原文。覆盖文件为 ocr_cache/<key>/edit.json：
+#   {"pages": {"0": "第0页编辑后文本", "1": "..."}, "updated": "..."}
+def ocr_edit_path(path):
+    return ocr_cache_dir(path) / "edit.json"
+
+
+def ocr_edit_load(path):
+    """读编辑覆盖；没有则返回空 dict（{"pages": {}}）。"""
+    try:
+        with open(ocr_edit_path(path), "r", encoding="utf-8") as f:
+            v = json.load(f)
+        if isinstance(v.get("pages"), dict):
+            return v
+    except Exception:
+        pass
+    return {"pages": {}}
+
+
+def ocr_edit_has(path):
+    """这本书是否已有编辑覆盖。"""
+    return bool(ocr_edit_load(path).get("pages"))
+
+
+def ocr_edit_get_page(path, i):
+    """取某页编辑后的文本；无则返回 None。"""
+    return ocr_edit_load(path).get("pages", {}).get(str(int(i)))
+
+
+def ocr_edit_set_pages(path, pages):
+    """整本覆盖：pages 为 {页码: 文本}。返回是否成功。"""
+    d = ocr_edit_load(path)
+    d["pages"] = dict(pages)
+    d["updated"] = time.strftime("%Y-%m-%d %H:%M")
+    return _write_json_atomic(ocr_edit_path(path), d)
+
+
+def ocr_edit_clear(path):
+    """丢弃编辑覆盖（回到识别原文）。返回是否成功。"""
+    try:
+        p = ocr_edit_path(path)
+        if p.exists():
+            p.unlink()
+        return True
+    except Exception:
+        return False
+
+
 def ocr_cache_save_index(d, path, pages, repair, done, mode, chars, images):
     """每识别完一页就调用：中途退出（关窗口 / Ctrl+Q）也能保留进度。"""
     return _write_json_atomic(d / "index.json", {
@@ -749,6 +803,11 @@ def register_assoc():
                               r"Software\Classes\Applications\%s\shell\open\command" % EXE_NAME) as k:
             winreg.SetValue(k, "", winreg.REG_SZ, cmd)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\Applications\%s" % EXE_NAME) as k:
+            # 中文友好名：资源管理器「打开方式」列表显示「电子书阅读器」，
+            # 而不是英文/ProgID，方便不认识的用户辨认。
+            winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, APP_NAME)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\Applications\%s\SupportedTypes" % EXE_NAME) as k:
             for ext in ASSOC_EXTS:
                 winreg.SetValueEx(k, ext, 0, winreg.REG_SZ, "")
@@ -777,6 +836,57 @@ def register_assoc():
         return True, "已注册 %d 种格式到「打开方式」。右键电子书 → 打开方式 → 电子书阅读器。" % len(ASSOC_EXTS)
     except Exception as e:
         return False, "注册失败：%s" % e
+
+
+def set_default_assoc():
+    """把本阅读器设为这些格式的默认打开程序。
+
+    用 IApplicationAssociationRegistration（Win7+）的 SetAppAsDefaultUser。
+    该接口由系统处理哈希，比直接写 UserChoice 可靠。
+    返回 (是否成功, 说明文字)。
+    """
+    try:
+        ok, msg = register_assoc()
+        if not ok:
+            return False, msg
+    except Exception as e:
+        return False, "设为默认失败：%s" % e
+    try:
+        import ctypes
+        from ctypes import wintypes
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+        # CLSID_ApplicationAssociationRegistration
+        # {591209C7-767B-42B2-9FBA-44EE4615F2C7}
+        clsid = (ctypes.c_ubyte * 16)(
+            0xC7, 0x09, 0x12, 0x59, 0x7B, 0x76, 0xB2, 0x42,
+            0x9F, 0xBA, 0x44, 0xEE, 0x46, 0x15, 0xF2, 0xC7)
+        # IID_ApplicationAssociationRegistration 最后一节 9C8
+        iid = (ctypes.c_ubyte * 16)(
+            0xC8, 0x09, 0x12, 0x59, 0x7B, 0x76, 0xB2, 0x42,
+            0x9F, 0xBA, 0x44, 0xEE, 0x46, 0x15, 0xF2, 0xC7)
+        p_iface = wintypes.LPVOID()
+        ole32.CoInitialize(None)
+        hr = ole32.CoCreateInstance(clsid, None, 0x1, iid,
+                                    ctypes.byref(p_iface))
+        if not p_iface.value:
+            ole32.CoUninitialize()
+            return False, "设为默认失败：无法创建系统关联接口。"
+        # vtable：QueryInterface/AddRef/Release 后第 3 个方法即
+        # SetAppAsDefaultUser(pszAppId, pszSet, pszProgress)
+        vtbl = ctypes.cast(p_iface.value,
+                           ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        SetAppAsDefaultUser = ctypes.WINFUNCTYPE(
+            ctypes.HRESULT, ctypes.c_void_p, ctypes.c_wchar_p,
+            ctypes.c_wchar_p, ctypes.c_wchar_p)(vtbl[3])
+        hr2 = SetAppAsDefaultUser(p_iface.value, PROGID, "Open With", None)
+        ctypes.windll.ole32.CoUninitialize()
+        shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+        if hr2 == 0:
+            return True, "已把「电子书阅读器」设为这些格式的默认打开程序。"
+        return False, "设为默认失败（系统返回码 %d），可手动在「打开方式」里选择。" % hr2
+    except Exception as e:
+        return False, "设为默认失败：%s" % e
 
 
 def unregister_assoc():

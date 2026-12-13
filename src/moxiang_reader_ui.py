@@ -373,6 +373,7 @@ class SettingsDialog(ModalDialog):
     CID_RESTORE_POS = 1105
     CID_AUTO_UPDATE = 1106
     CID_ASK_LIB = 1107
+    CID_SHOW_RECENT = 1108
     CID_STREAM = 1201
     CID_REPAIR = 1202
     CID_OCR_LIMIT = 1203
@@ -426,24 +427,37 @@ class SettingsDialog(ModalDialog):
                       X, 124, W, 24, self.CID_REMEMBER, win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_REMEMBER], BM_SETCHECK,
                              1 if self.s.get("remember_recent") else 0, 0)
+        # 从资源管理器打开时是否自动加入书库（书库与最近打开是两个独立列表；
+        # 关闭时打开的书只进「最近打开」，不在书库里，但可随时用菜单加入书库）
+        self.page_ctl(0, "Button",
+                      "从资源管理器打开文件时，自动加入书库（关闭则只进最近打开，"
+                      "书库需在菜单里手动加入）",
+                      X, 156, W, 24, self.CID_ASK_LIB, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_ASK_LIB], BM_SETCHECK,
+                             1 if self.s.get("ask_add_to_library", True) else 0, 0)
+        # 是否显示「最近打开」列表：关闭后菜单/列表更干净，书库不受影响
+        self.page_ctl(0, "Button", "显示「最近打开」列表（关闭后界面更干净，书库不受影响）",
+                      X, 188, W, 24, self.CID_SHOW_RECENT, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_SHOW_RECENT], BM_SETCHECK,
+                             1 if self.s.get("show_recent", True) else 0, 0)
         self.page_ctl(0, "Button", "打开时恢复到上次阅读位置",
-                      X, 156, W, 24, self.CID_RESTORE_POS, win32con.BS_AUTOCHECKBOX)
+                      X, 220, W, 24, self.CID_RESTORE_POS, win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_RESTORE_POS], BM_SETCHECK,
                              1 if self.s.get("restore_position") else 0, 0)
         self.page_ctl(0, "Button", "启动时自动检查更新（发现新版本时弹窗提示）",
-                      X, 188, W, 24, self.CID_AUTO_UPDATE,
+                      X, 252, W, 24, self.CID_AUTO_UPDATE,
                       win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_AUTO_UPDATE], BM_SETCHECK,
                              1 if self.s.get("auto_check_update", True) else 0, 0)
-        self.page_ctl(0, "Static", "最近记录条数：", X, 226, 110, 22,
+        self.page_ctl(0, "Static", "最近记录条数：", X, 290, 110, 22,
                       _auto_id(), tabstop=False)
-        self.page_ctl(0, "Edit", str(self.s.get("max_recent", 12)), X + 118, 222, 60, 26,
+        self.page_ctl(0, "Edit", str(self.s.get("max_recent", 12)), X + 118, 286, 60, 26,
                       self.CID_MAX_RECENT, win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
                       win32con.WS_EX_CLIENTEDGE)
         self.page_ctl(0, "Static", "按 Alt 键激活菜单栏：文件、视图、书签、书库、设置、帮助。",
-                      X, 262, W, 22, _auto_id(), tabstop=False)
+                      X, 326, W, 22, _auto_id(), tabstop=False)
         self.page_ctl(0, "Static", "按 F10 也可直接跳到菜单栏，Esc 关闭菜单。",
-                      X, 288, W, 22, _auto_id(), tabstop=False)
+                      X, 352, W, 22, _auto_id(), tabstop=False)
 
         # --- 阅读 ---
         self.page_ctl(1, "Button", "扫描版 PDF 边识别边读（识别过程中即可开始朗读）",
@@ -594,10 +608,13 @@ class SettingsDialog(ModalDialog):
                       self.CID_ASSOC_REG, win32con.BS_PUSHBUTTON)
         self.page_ctl(4, "Button", "取消注册", X + 176, 142, 160, 32,
                       self.CID_ASSOC_UNREG, win32con.BS_PUSHBUTTON)
+        self.page_ctl(4, "Button", "设为默认打开程序", X + 352, 142, 160, 32,
+                      self.CID_ASSOC_DEFAULT, win32con.BS_PUSHBUTTON)
         t = [
             "支持 %d 种格式：EPUB / MOBI / AZW3 / FB2 / DJVU / PDF / TXT / DOCX 等。" % len(data.ASSOC_EXTS),
-            "只写入当前用户注册表（HKCU），不需要管理员权限，也不抢系统默认程序。",
-            "注册后：右键电子书 → 打开方式 → 选择「电子书阅读器」。",
+            "只写入当前用户注册表（HKCU），不需要管理员权限。",
+            "「注册为打开方式」：右键电子书 → 打开方式 → 电子书阅读器。",
+            "「设为默认打开程序」：双击这些格式直接用电子书阅读器打开（可随时改回）。",
         ]
         for i, line in enumerate(t):
             self.page_ctl(4, "Static", line, X, 194 + i * 27, W, 22,
@@ -669,6 +686,8 @@ class SettingsDialog(ModalDialog):
             "font_size": pt * 2,
             "focus_body": self.is_checked(self.CID_FOCUS_BODY),
             "remember_recent": self.is_checked(self.CID_REMEMBER),
+            "ask_add_to_library": self.is_checked(self.CID_ASK_LIB),
+            "show_recent": self.is_checked(self.CID_SHOW_RECENT),
             "restore_position": self.is_checked(self.CID_RESTORE_POS),
             "auto_check_update": self.is_checked(self.CID_AUTO_UPDATE),
             "stream_preview": self.is_checked(self.CID_STREAM),
