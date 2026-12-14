@@ -806,6 +806,19 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             b.text(text)
             meta["mode"] = "text"
             meta["chars"] = len(text)
+        elif ext in getattr(core, "IMAGE_INPUT_EXTS", ()):
+            # 单张图片：本地 OCR 识别文字（模糊/手写图自动增强后再识别），
+            # 结果作为可朗读正文，读者可继续用「文件→导出为」导出任意格式。
+            say("正在识别图片文字…", 0.05)
+            text, err = core.read_image(path)
+            b.heading(Path(path).name)
+            if text:
+                b.text(text)
+            meta["mode"] = "image-ocr"
+            meta["chars"] = len(text or "")
+            if err:
+                meta["warning"] = err
+                say(err, 1.0)
         elif ext == ".epub":
             b.heading(Path(path).name)
             ok, err = _load_epub(path, b, meta, faithful=faithful)

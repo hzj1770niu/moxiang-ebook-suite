@@ -60,6 +60,8 @@ ASSOC_EXTS = [
     ".epub", ".mobi", ".azw", ".azw3", ".prc", ".fb2", ".djvu", ".chm",
     ".pdf", ".txt", ".rtf", ".html", ".htm", ".xhtml", ".mht",
     ".odt", ".doc", ".docx",
+    # 图片：单张可用阅读器打开识别文字，也可在转换工坊粘贴多张合并导出
+    ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp",
 ]
 
 

@@ -38,8 +38,9 @@ COVER_CHOICES = ((COVER_NONE, "无封面"),
                  (COVER_FIRST, "使用首页作为封面"))
 COVER_LABEL = dict(COVER_CHOICES)
 
-# 第一版合并只接受 TXT；其余格式在界面上置灰并提示改用逐个转换。
-MERGE_EXTS = (".txt",)
+# TXT 直接合并；图片先本地 OCR 成文字再合并（按列表/文件名顺序），
+# 与多 TXT 合并的命名、分章、导出流程完全一致。其它格式仍置灰。
+MERGE_EXTS = (".txt", ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp")
 COVER_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 COVER_MAX_BYTES = 20 * 1024 * 1024
 COVER_MIN_SIDE = 300
@@ -355,10 +356,21 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
             progress("正在读取第 %d/%d 个文件：%s" % (i + 1, total, p.name),
                      0.45 * (float(i) / total))
         try:
-            raw = p.read_bytes()
-            if not raw.strip():
-                raise ValueError("文件是空的")
-            text, enc = core.decode_bytes(raw)
+            # 图片：先做本地 OCR（run_ocr_enhanced 自动增强模糊/手写图），
+            # 转成文字后与多 TXT 走完全相同的合并/分章/导出流程。
+            if p.suffix.lower() in core.IMAGE_INPUT_EXTS:
+                ocr_text, ocr_err = core.read_image(str(p))
+                if ocr_err and not ocr_text.strip():
+                    raise ValueError(ocr_err)
+                text = ocr_text
+                if progress:
+                    progress("已识别图片 %s：%d 字" % (p.name, len(text)),
+                             0.45 * (float(i + 1) / total))
+            else:
+                raw = p.read_bytes()
+                if not raw.strip():
+                    raise ValueError("文件是空的")
+                text, enc = core.decode_bytes(raw)
             clean, _fixed, suspicious = core.repair_text(text)
             if "\ufffd" in clean:
                 res.warnings.append("%s 存在无法识别的字符" % p.name)

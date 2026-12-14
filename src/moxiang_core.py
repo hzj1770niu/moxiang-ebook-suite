@@ -25,8 +25,11 @@ CALIBRE_INPUT_EXTS = (".mobi", ".azw", ".azw3", ".prc", ".fb2", ".lit", ".pdb",
 # WPS 文字文档 .wps/.wpt：两种内核（Word 内核 / WPS 私有内核），由 moxiang_wps
 # 判内核后分别处理，详见该模块说明。
 WPS_INPUT_EXTS = (".wps", ".wpt")
+# 图片格式：作为「单页扫描件」走本地 OCR 识别（run_ocr_enhanced 会先增强
+# 模糊/手写图再识别），多张按文件名顺序排队，合并/导出流程与多 TXT 一致。
+IMAGE_INPUT_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp")
 INPUT_EXTS = (((".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml")
-               + CALIBRE_INPUT_EXTS + WPS_INPUT_EXTS))
+               + CALIBRE_INPUT_EXTS + WPS_INPUT_EXTS + IMAGE_INPUT_EXTS))
 
 
 def input_file_filter():
@@ -2332,6 +2335,61 @@ def _ocr_result_to_lines(result, score_threshold=0.5):
             except Exception:
                 continue
     return lines
+
+
+def read_image(src, ocr_engine=None):
+    """把一张图片当作单页扫描件做本地 OCR，返回 (识别文本, 错误信息)。
+
+    走 run_ocr_enhanced：清晰图只识别一次；手写 / 模糊 / 低对比图会自动
+    灰度 + 自动对比度 + 轻度锐化后再识别，取有效行更多的结果，用户无感。
+    版面用 layout_order_lines 排序，与 PDF 扫描页识别口径一致。
+    """
+    try:
+        from PIL import Image
+        import numpy as np
+        im = Image.open(str(src))
+        # 手机照片常带 EXIF 旋转，先按方向摆正再识别
+        try:
+            from PIL import ImageOps
+            im = ImageOps.exif_transpose(im)
+        except Exception:
+            pass
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        img = np.asarray(im)
+    except Exception as e:
+        return "", "图片打不开：%s" % e
+
+    if ocr_engine is None:
+        try:
+            loaded = load_ocr_engine()
+            ocr_engine = (loaded[0] if isinstance(loaded, tuple) else loaded)
+        except Exception as e:
+            return "", "本地 OCR 引擎不可用：%s" % e
+    if ocr_engine is None:
+        return "", "本地 OCR 引擎不可用，请检查 rapidocr 安装"
+
+    result = run_ocr_enhanced(ocr_engine, img)
+    lines = _ocr_result_to_lines(result)
+    h, w = img.shape[:2]
+
+    # 单行/少量水平排列文字（如书名、标题图、一行标语）：OCR 会把同一行
+    # 拆成多个文本框，layout_order_lines 的栏位判定偶尔把左右顺序弄反。
+    # 若所有行的纵向中心落在同一条水平带内，直接按 x 排序拼成一行。
+    if lines:
+        centers = [(y0 + y1) / 2.0 for (x0, y0, x1, y1, _t) in lines]
+        band = max(centers) - min(centers)
+        avg_h = sum((y1 - y0) for (x0, y0, x1, y1, _t) in lines) / float(len(lines))
+        if band <= max(8.0, avg_h * 0.6):
+            ordered = [t for (_x0, _y0, _x1, _y1, t)
+                       in sorted(lines, key=lambda L: L[0])]
+            text = " ".join(ordered)
+        else:
+            ordered = layout_order_lines(lines, width=w, tables=None)
+            text = "\n".join(ordered)
+    else:
+        text = ""
+    return text, ("" if text.strip() else "这张图片里没有识别到文字")
 
 
 def ocr_pdf_page(page, ocr_engine, dpi=200):
@@ -5917,6 +5975,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     vertical_pages = set()   # 竖排页页码：只供 PDF 文字层跳过朗读重排，不影响正文
     html_data = None     # HTML 结构化数据（保留图片与标题层级）
     ocr_idx = []         # 扫描页页号（「保留原排版」副本据此补隐藏文字层）
+    ocr_engine = None    # 图片/扫描PDF 共用的本地 OCR 引擎，按需加载
     parts = []           # 逐页原始识别文本（未重排、未纠错、未过滤）
 
     orig_ext = Path(src).suffix.lower()
@@ -6374,6 +6433,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if err:
             warnings.append(err)
         mode = "text-layer"
+    elif ext in IMAGE_INPUT_EXTS:
+        # 图片 = 单页扫描件：走与扫描 PDF 相同的本地 OCR + 增强 + 版面排序。
+        # ocr_engine 在前部已按设置加载（ocr/ocr_idx 分支），这里直接复用；
+        # 若未加载（用户关了 OCR），按需兜底加载一次。
+        if progress:
+            progress("正在识别图片文字…", 0.2)
+        raw, err = read_image(src, ocr_engine if (ocr and ocr_engine) else None)
+        if err:
+            warnings.append(err)
+        mode = "ocr"
     elif ext in (".html", ".htm", ".xhtml"):
         if not html_data:   # Word 兜底路径已预解析时直接复用
             html_data, err = read_html(src_for_read if str(src_for_read) != str(src) else src)
