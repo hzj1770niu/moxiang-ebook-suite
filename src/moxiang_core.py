@@ -5886,6 +5886,41 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
 # ---------------------------------------------------------------------------
 # 主转换流程
 # ---------------------------------------------------------------------------
+def probe_drm_or_corrupt(path):
+    """转换前识别「DRM 加密 / 损坏」文件，返回中文人话提示；正常返回 None。
+
+    与阅读器的 probe_format_error 同一套判据（魔数），但这里返回单行提示，
+    作为 ConvertResult.warnings 给用户，避免英文异常。
+    """
+    try:
+        ext = os.path.splitext(str(path))[1].lower()
+        if ext not in (".pdf", ".epub", ".mobi", ".azw", ".azw3", ".prc"):
+            return None
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except Exception:
+        return None
+    if len(head) < 4:
+        return "文件是空的或已损坏，无法转换。"
+    if ext == ".pdf":
+        ok = head[:4] == b"%PDF"
+    elif ext == ".epub":
+        ok = head[:2] == b"PK"
+    else:
+        ok = b"MOBI" in head or b"BOOKMOBI" in head
+        if not ok:
+            try:
+                with open(path, "rb") as f:
+                    ok = b"MOBI" in f.read(4096)
+            except Exception:
+                pass
+    if ok:
+        return None
+    return ("文件可能已损坏或带有 DRM 加密，无法转换。"
+            "DRM 加密的电子书（Kindle 商店 AZW3/MOBI、Adobe 加密 EPUB/PDF、"
+            "借阅平台加密书）本软件不支持，请提供未加密副本。")
+
+
 def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None,
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
             out_name=None, repair_epub=False, lex_fix=True, deep_fix=False,
@@ -5921,6 +5956,12 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     global _OCR_WORKER_CFG
     _OCR_WORKER_CFG = {"threads": threads, "use_dml": bool(use_dml)}
     src = str(src)
+    # DRM / 损坏文件：转换前先看魔数，直接返回中文说明，避免给用户一堆
+    # 看不懂的英文异常。检测失败（读不到文件）时不拦，交给原流程报错。
+    drm_msg = probe_drm_or_corrupt(src)
+    if drm_msg:
+        return ConvertResult(src, "", 0, "drm_or_corrupt", 0, 0, 0, 0,
+                             time.time() - start, [drm_msg])
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     calibre_epub = None  # Kindle 格式经 Calibre 转出的、保留插图的 EPUB

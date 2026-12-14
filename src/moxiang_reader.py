@@ -2593,8 +2593,25 @@ class ReaderApp:
         if rtf is None:
             self._plain_text = None
             err = meta.get("error", "读取失败") if isinstance(meta, dict) else str(meta)
+            kind = (meta.get("error_kind", "") if isinstance(meta, dict) else "")
+            win32gui.SendMessage(rich, EM_SETREADONLY, 0, 0)   # 允许写入提示文字
+            if kind == "drm_or_corrupt":
+                # DRM / 损坏：把中文说明写进正文区，用户和读屏都能看到，
+                # 而不是对着空白页发懵。用纯文本写入，避免 RTF 转义。
+                try:
+                    stream_in_text(rich, str(err))
+                except Exception:
+                    win32gui.SendMessage(rich, win32con.WM_SETTEXT, 0, str(err))
+                self._status("无法打开：文件可能已损坏或带 DRM 加密。")
+                self._say("无法打开这本书：文件可能已损坏，或者带有 DRM 加密保护。"
+                          "本软件不支持打开或转换 DRM 文件。")
+            else:
+                # 其它失败：给出简短中文概括，英文异常只留在状态栏后半段
+                win32gui.SendMessage(rich, win32con.WM_SETTEXT, 0,
+                                     "这本书打开失败。\n%s" % str(err).split("\n")[0])
+                self._status("读取失败：" + str(err).split("\n")[0])
+                self._say("这本书打开失败，请看屏幕提示。")
             win32gui.SendMessage(rich, EM_SETREADONLY, 1, 0)
-            self._status("读取失败：" + str(err))
             self._progress(0)
             self._resume_speech_after_load = False
             self._focus_body_pending = False   # 打开失败不抢焦点

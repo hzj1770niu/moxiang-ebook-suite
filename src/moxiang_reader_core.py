@@ -759,6 +759,50 @@ def _load_epub(path, builder, meta, faithful=False):
 # ---------------------------------------------------------------------------
 # 内容解析：返回 (rtf 文本, 元信息 dict) 或 (None, 错误说明)
 # ---------------------------------------------------------------------------
+def probe_format_error(path, ext):
+    """打开文件前先看魔数，识别「损坏 / DRM 加密」并给出中文人话提示。
+
+    DRM 加密的文件（Kindle 商店 AZW3、Adobe EPUB/PDF 等）内部数据被加密，
+    扩展名虽对，文件头却不是标准格式；任何软件都无法直接读取正文。与其让
+    用户看到空白页或英文异常，不如这里直接给出可操作的中文说明。
+    返回中文提示字符串；格式正常或无法判定时返回 None（继续正常解析）。
+    """
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except Exception:
+        return None
+    if len(head) < 4:
+        return "这个文件是空的或已损坏，无法打开。"
+    ok = False
+    if ext in (".pdf",):
+        ok = head[:4] == b"%PDF"
+    elif ext in (".epub",):
+        ok = head[:2] == b"PK"          # EPUB 本质是 ZIP
+    elif ext in (".mobi", ".azw", ".azw3", ".prc"):
+        # MOBI/AZW3：头部偏移 60 处是 "MOBI"/"BOOKMOBI"
+        ok = (b"MOBI" in head or b"BOOKMOBI" in head
+              or head[:3] in (b"MOB", b"BOO"))
+        # 有些 Palm 头前 4 字节即标识，放宽：只要能找到 MOBI 字样即认为正常
+        if not ok:
+            try:
+                with open(path, "rb") as f:
+                    ok = b"MOBI" in f.read(4096)
+            except Exception:
+                pass
+    else:
+        return None                      # 其它格式交给原解析器判断
+    if ok:
+        return None
+    return (
+        "打不开这本书：文件可能已损坏，或者带有 DRM 加密保护。\n"
+        "带 DRM 的电子书（如 Kindle 商店购买的 AZW3/MOBI、Adobe 加密的"
+        " EPUB/PDF、借阅平台下载的加密书）内部是加密的，本软件不支持打开"
+        "或转换 DRM 文件，任何阅读软件也无法直接读取。\n"
+        "请在书的来源平台按正规方式去除 DRM，或换一份未加密的副本再打开。"
+    )
+
+
 def load_document(path, progress=None, font_size=24, on_text=None,
                   repair_garbled=True, ocr_page_limit=0, should_stop=None,
                   faithful=True, page_mode=False, page_rows=0, page_cols=0,
@@ -781,6 +825,13 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                    page_mode=page_mode, page_rows=page_rows, page_cols=page_cols)
     meta = {"path": path, "ext": ext, "pages": 0, "chars": 0,
             "images": 0, "mode": "", "warnings": [], "page_marks": []}
+
+    # DRM / 损坏文件：先给人话提示，不让用户对着空白页或英文异常发懵。
+    fmt_err = probe_format_error(path, ext)
+    if fmt_err:
+        meta["error"] = fmt_err
+        meta["error_kind"] = "drm_or_corrupt"
+        return None, meta
 
     def say(msg, ratio=None):
         if progress:
