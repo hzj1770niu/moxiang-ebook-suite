@@ -2837,6 +2837,8 @@ class ReaderApp:
         elif cid == MID_VIEW_STOP:
             self._cancel_loading = True
             self._status("正在停止后台识别，已识别的内容会保留。")
+        elif cid == MID_EDIT_TEXT:
+            self.open_ocr_edit()
         elif cid == MID_BM_ADD:
             self.add_bookmark_here()
         elif cid == MID_NOTE_ADD:
@@ -3545,6 +3547,51 @@ class ReaderApp:
             self._status("已加入收藏夹：%s" % Path(self.current_path).name)
         else:
             self._status("这本书已经在收藏夹里了。")
+
+    # ---------------- OCR 编辑识别文字 ----------------
+    def open_ocr_edit(self):
+        """打开「编辑识别文字」对话框：显示整本 OCR 文本，定位到当前阅读页。"""
+        if not self.current_path:
+            self._status("请先打开一本扫描版电子书。")
+            return
+        path = str(self.current_path)
+        # 取页数与识别模式：只有 OCR 页（或含 OCR 页）才可编辑
+        meta = getattr(self, "meta", {}) or {}
+        pages = int(meta.get("pages") or 0)
+        mode = str(meta.get("mode") or "")
+        if not pages:
+            self._status("当前书不是扫描版，无法编辑识别文字。")
+            return
+        # 读整本按页文本（应用编辑覆盖）
+        try:
+            page_texts = reader.ocr_full_text_pages(
+                path, pages=pages,
+                repair_garbled=bool(self.settings.get("repair_garbled", True)))
+        except Exception as e:
+            self._status("读取识别文字失败：%s" % e)
+            return
+        if not page_texts:
+            self._status("这本书还没有识别文字。请先在阅读时让 OCR 识别，再编辑。")
+            return
+        # 定位当前阅读页：用阅读区光标位置匹配 page_marks
+        cur_page = 0
+        try:
+            rich = self.hwnds[ID["rich"]]
+            cur_off = rich_get_sel(rich)[0]
+            pms = meta.get("page_marks") or []
+            best = 0
+            for (pg, off) in pms:
+                if off <= cur_off:
+                    best = int(pg)
+            cur_page = best
+        except Exception:
+            cur_page = 0
+        # 把当前页传给对话框：打开即定位到这一页，便于快速改错
+        dlg = ui.OcrEditDialog(self, path, page_texts,
+                               data.APP_NAME + " - 编辑识别文字",
+                               start_page=cur_page)
+        dlg.run()
+        self._refresh_menus()
 
     # ---------------- 设置 / 帮助 ----------------
     def toggle_classic_menu(self):

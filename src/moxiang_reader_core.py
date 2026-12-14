@@ -1166,6 +1166,49 @@ def _pdf_text_page_elements(doc, page):
     return els, imgs, text
 
 
+def ocr_full_text_pages(path, pages=None, repair_garbled=True):
+    """读某本扫描版书的 OCR 识别结果，按页返回文本（应用用户编辑覆盖）。
+
+    供「编辑识别文字」对话框使用：每页文本 = 该页所有文字记录拼接；
+    若该页有用户编辑覆盖，用编辑后文本替代。返回 {页码: 文本}。
+    无缓存 / 未识别则返回空 dict。
+    """
+    import moxiang_reader_data as rdata
+    path = str(path)
+    try:
+        if pages is None:
+            import fitz
+            _d = fitz.open(path)
+            pages = len(_d)
+            _d.close()
+    except Exception:
+        return {}
+    try:
+        d, idx = rdata.ocr_cache_load_index(path, int(pages), bool(repair_garbled))
+        if idx is None:
+            return {}
+        done = int(idx.get("done", 0) or 0)
+        out = {}
+        for i in range(min(done, int(pages))):
+            recs = rdata.ocr_cache_load_page(d, i)
+            if not recs:
+                continue
+            txt = "\n".join(str(r[1]) for r in recs
+                            if isinstance(r, (list, tuple)) and len(r) > 1
+                            and r[0] == "t")
+            try:
+                edit_t = rdata.ocr_edit_get_page(path, i)
+                if edit_t is not None:
+                    txt = str(edit_t)
+            except Exception:
+                pass
+            if txt:
+                out[i] = txt
+        return out
+    except Exception:
+        return {}
+
+
 def _load_pdf(path, b, meta, say, font_size,
               repair_garbled=True, ocr_page_limit=0, should_stop=None,
               threads=None, use_dml=False):

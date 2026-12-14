@@ -7,6 +7,7 @@
 """
 import os
 import sys
+import re
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
@@ -67,6 +68,7 @@ WM_CONTEXTMENU = 0x007B
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104
 MF_STRING = 0x00000000
+MF_POPUP = 0x00000010
 MF_GRAYED = 0x00000001
 MF_SEPARATOR = 0x00000800
 CF_UNICODETEXT = 13
@@ -323,6 +325,16 @@ class ModalDialog:
                     break
                 if msg.message == WM_APP_QUIT:
                     break
+                # 有菜单栏的对话框：Alt/F10 交给系统默认过程激活菜单，
+                # 必须在 IsDialogMessageW 之前处理，否则会被当导航键吞掉。
+                if getattr(self, "_has_menu", False) and (
+                        (msg.message == WM_SYSKEYDOWN
+                         and msg.wParam == win32con.VK_MENU)
+                        or (msg.message == WM_KEYDOWN
+                            and msg.wParam == win32con.VK_F10)):
+                    u.TranslateMessage(ctypes.byref(msg))
+                    u.DispatchMessageW(ctypes.byref(msg))
+                    continue
                 # 快捷键与上下文菜单必须在 IsDialogMessage 之前拦截：
                 # 方向键、F10 会被对话框管理器当作导航/菜单键消费掉。
                 if (msg.message in (WM_KEYDOWN, WM_SYSKEYDOWN)
@@ -2492,3 +2504,189 @@ class VoiceTestDialog(ModalDialog):
         except Exception:
             pass
         super().close(ok)
+
+
+class OcrEditDialog(ModalDialog):
+    """编辑识别文字（OCR 结果）。
+
+    显示整本 OCR 纯文本，页间用「────── 第N页 ──────」标记分隔。
+    保存时按标记把整本切回各页，写入 OCR 编辑覆盖缓存（ocr_edit_set_pages）。
+    与识别缓存分离：清识别缓存不丢编辑成果，可随时还原识别结果。
+
+    无障碍：用原生多行 Edit + 读屏注解，Tab / 方向键 / 回车全程可达；
+    退出时若有未保存更改，弹「未保存更改」提示（保存 / 放弃 / 取消）。
+    """
+
+    W, H = 820, 560
+    CID_TEXT = 2301
+    CID_SAVE = 1
+    CID_CANCEL = 2
+    # 菜单命令 ID（用低位段避开文本控件 CID；对话框命令只走自己的 on_command）
+    MID_SAVE = 2302
+    MID_CLOSE = 2303
+    # 页分隔标记（保存时按它切回各页；正文中出现此串的概率极低）
+    PAGE_SEP = "────── 第%d页 ──────"
+
+    def __init__(self, app, path, page_texts, title=None, dirty_note="已修改，尚未保存。",
+                 start_page=None):
+        """page_texts: {页码: 文本}，编辑前的原文（含缓存识别结果与既有覆盖）。
+        start_page: 打开时光标定位到的页码（如用户当前阅读页），便于快速改错。"""
+        super().__init__(app, title or (data.APP_NAME + " - 编辑识别文字"))
+        self.path = str(path)
+        self.page_texts = dict(page_texts)
+        self.start_page = start_page
+        self.saved = False
+        self.dirty_note = str(dirty_note)
+        self._dirty = False
+        self._build()
+
+    # ---------- 构建 ----------
+    def _build(self):
+        # 原生菜单栏：Alt+F 打开「文件」，含「保存更改 / 退出」，
+        # 满足「菜单当中要有保存」；读屏可逐项朗读并用方向键选择。
+        m = win32gui.CreateMenu()
+        fm = win32gui.CreateMenu()
+        win32gui.AppendMenu(fm, MF_STRING, self.MID_SAVE, "保存更改(&S)\tCtrl+S")
+        win32gui.AppendMenu(fm, MF_STRING, self.MID_CLOSE, "退出编辑(&E)\tEsc")
+        win32gui.AppendMenu(m, MF_POPUP, int(fm), "文件(&F)")
+        win32gui.SetMenu(self.hwnd, m)
+        self._menu = m
+        self._has_menu = True
+
+        self.label(
+            "识别出的文字（可直接修改；菜单「文件→保存更改」、Ctrl+S 或点"
+            "「保存更改」保存，Esc 退出）。每页之间用「第N页」标记分隔，保存时按它写回各页：",
+            16, 12, 780, 22)
+        st = (win32con.ES_MULTILINE | win32con.ES_WANTRETURN |
+              win32con.WS_VSCROLL | win32con.WS_HSCROLL |
+              win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
+        t = self.ctl("Edit", "", 16, 40, 780, 400, self.CID_TEXT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(t, name="识别文字内容",
+                          help_text="识别出的文字，可修改；Ctrl 加 S 保存，Esc 退出。"
+                                    "每页之间用第N页标记分隔。")
+        except Exception:
+            pass
+        win32gui.SendMessage(t, 0x00C5, 0, 2000000)   # EM_LIMITTEXT
+        # 组装整本文本：页间插分隔标记
+        lines = []
+        pages = sorted(self.page_texts.keys())
+        for idx, pg in enumerate(pages):
+            if idx:
+                lines.append("")
+                # 显示给人看的页码用 1-based（第一页=第1页），
+                # 内部 page_texts 仍是 0-based；保存时再减回去。
+                lines.append(self.PAGE_SEP % (int(pg) + 1))
+                lines.append("")
+            txt = self.page_texts.get(pg) or ""
+            if txt:
+                lines.append(str(txt).rstrip("\n"))
+        self.set_text(self.CID_TEXT, "\n".join(lines))
+        # 定位到当前页：把光标放到「第N页」分隔符之后，便于立即改这一页
+        if self.start_page is not None:
+            full = self.edit_text(self.CID_TEXT)
+            # start_page 是 0-based，显示标记是 1-based
+            sep = (self.PAGE_SEP % (int(self.start_page) + 1))
+            idx = full.find(sep)
+            if idx >= 0:
+                target = idx + len(sep) + 1
+                win32gui.SendMessage(t, 0x00B1, 0, 0)   # EM_SETSEL 光标在开头
+                u32.SendMessageW(t, 0x00B1, target, target)  # EM_SETSEL 定位到页
+                u32.SendMessageW(t, 0x00B7, 0, 1)        # EM_SCROLLCARET
+            else:
+                win32gui.SendMessage(t, 0x00B1, 0, 0)
+        else:
+            win32gui.SendMessage(t, 0x00B1, 0, 0)   # EM_SETSEL 光标在开头
+
+        self.button("保存更改(&S)", 600, 456, 100, self.CID_SAVE, default=True)
+        self.button("取消(&C)", 706, 456, 96, self.CID_CANCEL)
+        self._orig = self.edit_text(self.CID_TEXT).replace("\r\n", "\n")
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_TEXT]
+
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        # 点窗口 X / Alt+F4 触发 WM_CLOSE，基类会直接 close 掉，
+        # 绕过「未保存更改」提示。这里拦截走统一确认流程。
+        if msg == win32con.WM_CLOSE:
+            self._maybe_close()
+            return 0
+        return super().on_msg(hwnd, msg, wparam, lparam)
+
+    # ---------- 保存 ----------
+    def _current_text(self):
+        # 原生多行 Edit 内部用 \r\n；统一成 \n 再比较/保存，避免写回缓存带 \r。
+        return self.edit_text(self.CID_TEXT).replace("\r\n", "\n")
+
+    def _is_dirty(self):
+        return self._current_text() != self._orig
+
+    def _save(self):
+        txt = self._current_text()
+        # 按页分隔标记切回各页：标记行（含前后空行）是分隔，正文按页归位
+        pages = {}
+        sep_pat = re.compile(r"^\s*%s\s*$" % self.PAGE_SEP.replace("%d", r"(\d+)"),
+                             re.MULTILINE)
+        # 找到所有标记的位置；显示页码是 1-based，存回键是 0-based（pg-1）
+        marks = []
+        for m in sep_pat.finditer(txt):
+            marks.append((m.start(), m.end(), int(m.group(1)) - 1))
+        if marks:
+            # 第一段：开头到第一个标记前 = 第0页
+            first_end = marks[0][0]
+            pages[0] = txt[:first_end].strip("\n")
+            for j, (s, e, pg) in enumerate(marks):
+                seg_start = e
+                seg_end = marks[j + 1][0] if j + 1 < len(marks) else len(txt)
+                if pg >= 0:
+                    pages[pg] = txt[seg_start:seg_end].strip("\n")
+        else:
+            # 没有标记：整本作为第0页
+            pages[0] = txt.strip("\n")
+        ok = data.ocr_edit_set_pages(self.path, pages)
+        if ok:
+            self.saved = True
+            self._dirty = False
+            self._orig = self._current_text()
+            self.app._status("已保存识别文字的编辑。")
+            self.result_message = "已保存识别文字的编辑。"
+            # 保持窗口打开，允许继续编辑；用户可随时再次保存或退出
+        else:
+            self.app._status("保存失败：无法写入编辑覆盖缓存。")
+        return ok
+
+    # ---------- 键盘 ----------
+    def on_key(self, hwnd, vk):
+        ctrl = bool(win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
+        if ctrl and vk == ord("S"):
+            self._save()
+            return True
+        if vk == win32con.VK_ESCAPE:
+            self._maybe_close()
+            return True
+        return False
+
+    def _maybe_close(self):
+        if self._is_dirty():
+            import ctypes
+            res = ctypes.windll.user32.MessageBoxW(
+                self.hwnd,
+                "识别文字已修改，尚未保存。是否保存更改？",
+                data.APP_NAME + " - 未保存更改",
+                0x00000003 | 0x00000040)   # YESNOCANCEL + ICONWARNING
+            if res == 6:      # IDYES：保存
+                if self._save():
+                    self.close(True)
+            elif res == 7:    # IDNO：不保存
+                self.close(True)
+            # IDCANCEL==2：取消，不关闭
+        else:
+            self.close(True)
+
+    def on_command(self, cid, code, lparam):
+        if cid in (self.CID_SAVE, self.MID_SAVE):
+            self._save()
+        elif cid in (self.CID_CANCEL, self.MID_CLOSE):
+            self._maybe_close()
