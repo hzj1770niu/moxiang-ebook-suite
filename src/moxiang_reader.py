@@ -205,6 +205,13 @@ WM_APP_VOICE_TEST = win32con.WM_APP + 8      # 语音库加载完后弹出「语
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
 EM_SETSCROLLPOS = getattr(win32con, "EM_SETSCROLLPOS", win32con.WM_USER + 222)
 EM_REPLACESEL = getattr(win32con, "EM_REPLACESEL", 0x00C2)
+# 取「当前可见的第一行」对应的字符位置：读屏从当前页/行开始读，
+# 内置朗读也要以同一位置为起点（RichEdit 上实测这两个 Edit 消息有效）。
+EM_GETFIRSTVISIBLELINE = 0x00CE
+EM_LINEINDEX = 0x00BB
+# 朗读前词库/深度校对只作用于开头这一段；再长的正文原样拼接，
+# 保证按下朗读键立刻出声，也不会因为校对整本书卡住。
+SPEECH_POLISH_LIMIT = 6000
 
 
 class POINT(ctypes.Structure):
@@ -1142,7 +1149,8 @@ class ReaderApp:
         # 提示音、重读全文，因此无需防抖与合并状态。
         self._speech_is_body = False
         # 朗读位置与朗读前校对的状态（详见 _save_speech_pos / _polish_speech）
-        self._speech_src_len = 0          # 本次朗读的正文长度（不含书名标题）
+        self._speech_src_len = 0          # 全书正文长度（不含书名标题，绝对坐标）
+        self._speech_base_off = 0         # 本次朗读起点在全书正文里的绝对偏移
         self._speech_pos_count = 0        # 定时器计数，用来每 2 秒问一次位置
         self._polish_cache = (None, None)
         self._polish_deep = None          # (key, 已校对全文)：后台算好后放这里
@@ -2996,17 +3004,49 @@ class ReaderApp:
         except Exception:
             pass
 
-    def _speech_body(self):
-        """取当前要朗读的正文（跳过书名标题，与「开始朗读」同一长度上限）。
+    def _speech_body(self, start_off=0):
+        """取从 start_off 开始到结尾的正文（跳过书名标题）。
 
-        朗读前先过一道纠错：形近错字（炙/灸、己/已）念出来是另一个词，
-        光靠听根本听不出原文写错，反而更容易误解。词库这层毫秒级，
-        深度模型这层只在校对好的缓存就绪时才用（见 _polish_speech）。
+        内置朗读以前写死取「开头 6000 字」，不管用户翻到第几页、光标在哪
+        一行，Ctrl+P 都从第一页念起。现在以当前位置为起点，并且一路念到
+        全书结尾（朗读进程本来就是分段合成，长文也没有压力）。
+
+        朗读前的纠错只过开头一段：词库纠正是毫秒级、深度模型只缓存开头
+        6000 字，后面的正文原样拼接，保证按下朗读键立刻出声。
         """
         full = self._speech_text()
         body = self._skip_book_title(full)
-        self._speech_src_len = len(body)
-        return self._polish_speech(body[:6000])
+        self._speech_src_len = len(body)          # 全书正文总长
+        self._speech_base_off = max(0, min(int(start_off), len(body)))
+        rest = body[self._speech_base_off:]
+        head = rest[:SPEECH_POLISH_LIMIT]
+        return self._polish_speech(head) + rest[SPEECH_POLISH_LIMIT:]
+
+    def _speech_start_from_view(self, full, body):
+        """当前该从正文第几个字开始念：读屏的「当前页/当前行」位置。
+
+        两个来源都取，偏大的那个：
+        - 插入点（方向键、PageDown、查找、书签、跳转后与读屏一致）；
+        - 首个可见行的字符位置（只用滚轮/翻页滚到某页、插入点没动时）。
+        取偏大的能覆盖「读屏从当前行开始读」的两种常见用法；两个消息在
+        这个 RichEdit 上都实测有效，读不到就退回 0（从头念）。
+        """
+        title_len = max(0, len(full) - len(body))
+        caret, visible = 0, 0
+        try:
+            rich = self.hwnds[ID["rich"]]
+            caret = rich_get_sel(rich)[0]
+            line = _user32.SendMessageW(rich, EM_GETFIRSTVISIBLELINE, 0, 0)
+            if line and line > 0:
+                idx = _user32.SendMessageW(rich, EM_LINEINDEX, int(line), 0)
+                if idx and idx > 0:
+                    visible = int(idx)
+        except Exception:
+            pass
+        off = max(0, max(caret, visible) - title_len)
+        if off < 20:                  # 还在书名标题或开头几行，视为从头
+            return 0
+        return min(off, max(0, len(body) - 1))
 
     # ---- 朗读前校对（词库 + 可选模型）----
     def _polish_speech(self, text):
@@ -3078,7 +3118,10 @@ class ReaderApp:
         if not key or not key.strip():
             return
         try:
-            off = int(getattr(sp, "pos_offset", 0) or 0)
+            # pos_offset 是「本次朗读文本里读到第几个字」，本次文本是从
+            # _speech_base_off 起的片段，换成全书绝对坐标再存，续读才准。
+            off = int(getattr(self, "_speech_base_off", 0) or 0) + \
+                  int(getattr(sp, "pos_offset", 0) or 0)
             total = int(getattr(self, "_speech_src_len", 0) or 0)
             if off <= 0 or total <= 0:
                 return
@@ -3087,9 +3130,10 @@ class ReaderApp:
             _log_exception("save_speech_pos")
 
     def _resume_speech_offset(self, body):
-        """上次念到哪儿：返回应当在正文里跳过的字数（0 = 从头念）。
+        """上次念到哪儿：返回全书正文里应当跳过的字数（0 = 从当前位置念）。
 
         正文长度和上次差太多（重新识别过、换了版本）就不硬套，宁可从头。
+        body 必须是**全书正文**（不是从某页起的片段），否则绝对坐标会错。
         """
         key = self._speech_pos_key()
         if not key:
@@ -3100,7 +3144,13 @@ class ReaderApp:
             return 0
         if off < 30 or total <= 0:
             return 0
-        if abs(len(body) - total) > max(200, int(total * 0.25)):
+        # 旧版本朗读只取开头 6000 字，存的 total 也是片段长度；那时从
+        # 第一页念起，off 本身就是全书绝对偏移，可以直接沿用，别把用户
+        # 上次听到的位置白白丢掉。
+        old_fragment = (abs(total - SPEECH_POLISH_LIMIT) <= 20 and
+                        len(body) > total + 200)
+        if (not old_fragment and
+                abs(len(body) - total) > max(200, int(total * 0.25))):
             return 0
         if off >= len(body) - 20:      # 上次已经念到结尾，这次从头
             return 0
@@ -3213,22 +3263,36 @@ class ReaderApp:
             self._announce_speech("朗读已停止。")
             self._build_menu()
             return
-        body = self._speech_body()
+        full = self._speech_text()
+        body = self._skip_book_title(full)
         if not body.strip():
             self._announce_speech("正文为空，没有可朗读的内容。")
             return
-        # 上次没念完就退出：这次从断的地方接着念（读屏用户不受影响，
-        # 只有内置语音库才需要，因为它不会自己记位置）。
-        skip = self._resume_speech_offset(body)
-        text = body[skip:] if skip else body
-        start_note = ""
-        if skip:
+        # 起点优先级：读屏当前所在的页/行 > 上次没念完的续读位置 > 开头。
+        # 用户翻到任意一页再按 Ctrl+P，内置语音库就从那一页念起，
+        # 与读屏「从当前位置朗读」完全一致，不再固定从第一页开始。
+        start = self._speech_start_from_view(full, body)
+        resume_used = False
+        if not start:
+            start = self._resume_speech_offset(body)
+            resume_used = bool(start)
+        text = self._speech_body(start)
+        if not text.strip():          # 起点已到书尾：退回开头，别让按键没反应
+            start, resume_used = 0, False
+            text = self._speech_body(0)
+        if resume_used:
+            # 续读时把插入点同步过去，读屏位置与朗读内容一致；
+            # 从当前页开始时不动光标，避免破坏用户已有的选区。
             try:
-                caret = self._speech_caret_for(skip)
+                caret = self._speech_caret_for(start)
                 rich_set_sel(self.hwnds[ID["rich"]], caret, caret)
             except Exception:
                 pass
-            start_note = "从上次听到的位置继续（第 %d 字起）。" % skip
+            start_note = "从上次位置第 %d 字继续朗读，" % start
+        elif start:
+            start_note = "从当前位置第 %d 字开始朗读，" % start
+        else:
+            start_note = "开始朗读，"
         # 先让客户端选定实际语音库（首次运行自动指向第一个），再取名称
         ok = self.speech.speak(text)
         name = next((v.get("name") for v in self.speech.voices
@@ -3236,7 +3300,7 @@ class ReaderApp:
         if ok:
             self._speech_is_body = True
             self._speech_pos_count = 0
-            self._announce_speech("%s开始朗读，语音库：%s，语速 %d。"
+            self._announce_speech("%s语音库：%s，语速 %d。"
                                   % (start_note, name, self.speech.rate))
         else:
             self._announce_speech("朗读服务启动失败。")
