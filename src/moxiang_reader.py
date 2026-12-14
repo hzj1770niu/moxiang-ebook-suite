@@ -91,6 +91,32 @@ def _log_exception(tag):
         pass
 
 
+def _apply_titlebar_brand(hwnd):
+    """标题栏上品牌色，明眼人一眼识别软件；高对比度交还系统配色。
+
+    纯 DWM 视觉属性，不改控件、焦点、Tab 顺序或无障碍树，读屏不受影响。
+    """
+    try:
+        class _HCF(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD),
+                        ("lpszDefaultScheme", wintypes.LPCWSTR)]
+        hc = _HCF(); hc.cbSize = ctypes.sizeof(_HCF)
+        ctypes.windll.user32.SystemParametersInfoW(0x001A, hc.cbSize,
+                                                  ctypes.byref(hc), 0)
+        if hc.dwFlags & 0x0001:      # 高对比度：不动
+            return False
+        dwm = ctypes.windll.dwmapi
+        cap = ctypes.c_uint32(0x00C0630F)     # 强调蓝（COLORREF BBGGRR）
+        dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 35,
+                                  ctypes.byref(cap), ctypes.sizeof(cap))
+        white = ctypes.c_uint32(0x00FFFFFF)
+        dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 36,
+                                  ctypes.byref(white), ctypes.sizeof(white))
+        return True
+    except Exception:
+        return False
+
+
 # 无障碍事件
 OBJID_CLIENT = 0xFFFFFFFC
 EVENT_OBJECT_FOCUS = 0x8005
@@ -1154,6 +1180,8 @@ class ReaderApp:
         if icon:
             for which in (1, 0):   # ICON_BIG / ICON_SMALL
                 _user32.SendMessageW(self.hwnd, win32con.WM_SETICON, which, icon)
+        # 品牌化标题栏（纯视觉：不改控件/焦点/读屏树；高对比度交还系统）
+        _apply_titlebar_brand(self.hwnd)
         self._build_menu()
         # 菜单栏会吃掉客户区顶部 SM_CYMENU 像素，全部子控件整体下移
         self._menuh = ctypes.windll.user32.GetSystemMetrics(15)  # SM_CYMENU

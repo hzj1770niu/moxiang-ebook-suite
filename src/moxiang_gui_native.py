@@ -106,6 +106,32 @@ CDRF_NOTIFYPOSTPAINT = 0x00000010
 CDRF_NOTIFYITEMDRAW = 0x00000020
 ACCENT = 0x00C0630F          # COLORREF：标签选中时的强调蓝
 
+
+def apply_titlebar_brand(hwnd, high_contrast=False):
+    """给窗口标题栏上品牌色，让明眼人一眼认出这是「墨香」软件。
+
+    仅用 DWM 的标题栏颜色属性（Win10 1809+），不改任何控件、焦点、Tab
+    顺序或无障碍树，读屏用户完全不受影响。高对比度模式下直接跳过，
+    交还系统配色——尊重用户的无障碍设置。
+    """
+    if high_contrast:
+        return False
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        # DWMWA_CAPTION_COLOR=35, DWMWA_TEXT_COLOR=36（Win11 22H2+）
+        # COLORREF 是 0x00BBGGRR；用与标签选中一致的强调蓝。
+        cap = ctypes.c_uint32(ACCENT)
+        dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 35,
+                                     ctypes.byref(cap), ctypes.sizeof(cap))
+        # 标题文字改白色，保证与强调蓝的对比（WCAG 非文本 3:1 精神）
+        white = ctypes.c_uint32(0x00FFFFFF)
+        dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 36,
+                                     ctypes.byref(white), ctypes.sizeof(white))
+        return True
+    except Exception:
+        return False
+
+
 TCM_INSERTITEMW = 0x133E
 TCM_GETCURSEL = 0x130B
 TCM_GETITEMRECT = 0x130A
@@ -652,6 +678,12 @@ class NativeApp:
             win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VSCROLL |
             win32con.WS_VISIBLE,
             x, y, w, h, 0, 0, hInst, None)
+        # 品牌化标题栏：明眼人一眼识别这是「墨香」软件；高对比度下跳过，
+        # 交还系统配色（尊重无障碍设置）。纯视觉、不改控件/焦点/Tab/读屏树。
+        try:
+            apply_titlebar_brand(self.hwnd, self._hc)
+        except Exception:
+            pass
         # 记录「设计尺寸」下的客户区，之后窗口怎么缩放都以它为基准算增量。
         # 必须先取基准再缩小窗口，否则小屏幕上增量永远是 0，底部会被切掉。
         cr = win32gui.GetClientRect(self.hwnd)
