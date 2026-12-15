@@ -616,18 +616,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.58",
+        "version": "2.0.59",
         "date": "2026-12-15",
-        "file": "墨香电子书转换工坊_安装包_v2.0.58.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.58/moxiang-converter-setup-v2.0.58-x64.exe",
-        "size": 693805151,
-        "sha256": "2b64ee87f6e51f0946a244b682b1934e9e64721794066fd752b906aeb200f4e3",
+        "file": "墨香电子书转换工坊_安装包_v2.0.59.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.59/moxiang-converter-setup-v2.0.59-x64.exe",
+        "size": 697441807,
+        "sha256": "fb8ccba6a1c7e3c4c921c12ddd83d0128417b7c3103f3adc522972944909c367",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.58/moxiang-converter-setup-v2.0.58-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.58/moxiang-converter-setup-v2.0.58-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.59/moxiang-converter-setup-v2.0.59-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.59/moxiang-converter-setup-v2.0.59-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.58",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.59",
         "patch": {
           "file": "",
           "url": "",
@@ -637,6 +637,19 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.59",
+          "date": "2026-12-15",
+          "notes": [
+            "修复手机拍书页照片 OCR 把上下相邻两行误拼成一行造成的「大量错字」：改用真实行距逐行输出，不再串字；边缘邻页碎片继续自动剔除。",
+            "图片输入现在可选全部 14 种输出格式（TXT/EPUB/PDF/Word 样式模板/MOBI/AZW3 等），多张图片仍逐张识别、边识别边写出；修正 docx_tpl/pdf_layout 等格式的目标扩展名与冲突判定，Word 样式模板不再报错。",
+            "列表全是图片时，封面、书名、作者等无关填写项整块隐藏并播报说明；换成有元数据的输入后自动恢复。",
+            "新增「手机拍照上传」：主窗口按钮与「任务」菜单打开的小窗口显示局域网地址、复制按钮与二维码；手机 Safari/Chrome 既能调系统相机拍照，也能从相册一次勾选几十上百张批量上传，逐张显示进度、可停止与重试；带 6 位配对码、单张 80MB 上限、按文件头校验格式。",
+            "照片存到默认「手机照片」文件夹（按日期分目录），收到后自动加入任务列表并播报，不会自动开始识别，方便先调整顺序；服务只在窗口打开期间运行。",
+            "苹果「原相机格式」HEIC/HEIF 上传后自动转高质量 JPEG（quality 97、4:4:4 无子采样、不缩放、保留拍摄信息与方向），原图另存「原图」子目录；实测转码画质 PSNR 48.7dB。",
+            "本次回归：图片界面与全格式导出 43 项、局域网与 HEIC 转码 48 项、真实图形界面实测全部通过。阅读器保持 1.4.34，本批只发布工坊安装包。"
+          ]
+        },
         {
           "version": "2.0.58",
           "date": "2026-12-15",

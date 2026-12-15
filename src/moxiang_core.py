@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.58"
+APP_VERSION = "2.0.59"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2337,6 +2337,133 @@ def _ocr_result_to_lines(result, score_threshold=0.5):
     return lines
 
 
+def _order_image_ocr_lines(lines, width):
+    """照片类输入的 OCR 行排序（与 PDF 扫描页口径不同，专治「相邻行串行」）。
+
+    手机/相机拍书页时，RapidOCR 通常把「整行文字」给成一个检测框；受透视
+    和倾斜影响，框高忽大忽小，行高中位数会被少数大框拉高。
+    layout_order_lines 用「行高中位数 * 0.62」当同一视觉行容差，容差一旦
+    超过真实行距，_merge_visual_lines 就会把上下相邻两行横向拼成一行，
+    出现「教教学过程是学习者…」「…经营评估主要采用的方法…」这种看似
+    大量错字的串行——单字识别其实是对的，是行序坏了。
+
+    这里改用「相邻行纵向中心差的中位数」估计真实行距，容差取它的一半
+    以内；并且只有 x 上确实不重叠、又紧邻的碎片才允许拼成一行（页眉
+    「职业模块5」+「与」这类被拆开的同行文字仍能正确合起来）。
+    """
+    if not lines:
+        return []
+    ls = sorted(lines, key=lambda L: ((L[1] + L[3]) / 2.0, L[0]))
+    centers = [(L[1] + L[3]) / 2.0 for L in ls]
+    steps = sorted(centers[i + 1] - centers[i]
+                   for i in range(len(centers) - 1)
+                   if centers[i + 1] - centers[i] > 1.0)
+    med_step = steps[len(steps) // 2] if steps else 0.0
+    heights = sorted(L[3] - L[1] for L in ls if L[3] > L[1])
+    med_h = heights[len(heights) // 2] if heights else 20.0
+    # 容差同时受「真实行距」与「行高」约束，取较小者，杜绝容差大于行距
+    tol = (min(max(4.0, med_step * 0.45), max(4.0, med_h * 0.60))
+           if med_step else max(4.0, med_h * 0.45))
+    x_gap = max(12.0, med_h * 1.20)
+    # 允许同行碎片有少量 x 重叠（OCR 框贴合不准），但整行框重叠几百像素
+    # 必须排除：dx = 后一框左边缘 - 前一框右边缘，整行框会是很大的负数。
+    overlap_tol = max(4.0, med_h * 0.35)
+    out, buf, last_cy = [], [], None
+
+    def flush():
+        if buf:
+            buf.sort(key=lambda L: L[0])
+            out.append(_join_fragments([b[4] for b in buf]))
+
+    for L in ls:
+        cy = (L[1] + L[3]) / 2.0
+        dx = L[0] - buf[-1][2] if buf else 0.0
+        near = bool(buf) and (-overlap_tol <= dx <= x_gap)
+        if last_cy is not None and abs(cy - last_cy) <= tol and near:
+            buf.append(L)
+        else:
+            flush()
+            buf, last_cy = [L], cy
+    flush()
+    return out
+
+
+def _drop_margin_fragments(lines, width):
+    """手机拍摊开的书页：剔除画面边缘露出的「相邻页/页边碎片」文字栏。
+
+    拍摄整本书时，镜头常把左边或右边另一页的边缘一起拍进去。这些碎片
+    文字框贴着图像边缘、又短又碎，交给版面排序后会被当成独立一栏，和正
+    文同一视觉行横向拼在一起，出现「标读贵例」「模仿装件分组息系」这类
+    看似大量错字的乱码行——其实单字识别置信度很高，是串栏造成的。
+
+    做法：把文本行的 x 覆盖范围投影到直方图，用「连续空白」找出栏间
+    隙；只剔除紧贴画面左右边缘、宽度很窄、字数远少于主栏的段。真正的
+    双栏排版（两栏都很宽、字数相当）不受影响，PDF 扫描页流程不调用本函数。
+    """
+    n = len(lines)
+    if n < 8 or not width or width <= 0:
+        return lines
+    bins = 60
+    hist = [0] * bins
+    for x0, _y0, x1, _y1, _t in lines:
+        a = max(0, min(bins - 1, int(float(x0) / width * bins)))
+        b = max(0, min(bins - 1, int(float(x1) / width * bins)))
+        for k in range(a, b + 1):
+            hist[k] += 1
+    # 手机拍书页时，相邻页只露出很窄一条，与主栏之间常常只有 1~2 格
+    # （约画面 2~3% 宽）的空隙，阈值不能定得太宽。
+    segs, start = [], None
+    for k in range(bins):
+        if hist[k] == 0:
+            if start is None:
+                start = k
+        else:
+            if start is not None:
+                if k - start >= 1 and start > 0:
+                    segs.append((0, start, k))   # (前段起点, 间隙起点, 间隙终点)
+                start = None
+    if not segs:
+        return lines
+    # 按间隙切分 x 轴，得到 [(bin起, bin止), ...]
+    cuts = [0]
+    for _s, g0, g1 in segs:
+        cuts.extend((g0, g1))
+    cuts.append(bins)
+    ranges = []
+    for i in range(0, len(cuts), 2):
+        lo, hi = cuts[i], cuts[i + 1] if i + 1 < len(cuts) else bins
+        if hi > lo:
+            ranges.append((lo, hi))
+    if len(ranges) < 2:
+        return lines
+    groups = [[] for _ in ranges]
+    for idx, (x0, _y0, x1, _y1, t) in enumerate(lines):
+        cx = (float(x0) + float(x1)) / 2.0
+        k = max(0, min(bins - 1, int(cx / width * bins)))
+        for gi, (lo, hi) in enumerate(ranges):
+            if lo <= k < hi:
+                groups[gi].append(idx)
+                break
+    stat = lambda g: (sum(len(str(lines[i][4])) for i in g), len(g))
+    main = max(groups, key=lambda g: stat(g)[0])
+    main_chars = stat(main)[0]
+    drop = set()
+    for gi, (lo, hi) in enumerate(ranges):
+        g = groups[gi]
+        chars, cnt = stat(g)
+        seg_w = (hi - lo) / float(bins)
+        edge = (lo == 0) or (hi == bins)
+        if (edge and seg_w < 0.20 and cnt >= 3
+                and chars < main_chars * 0.40
+                and sum(float(lines[i][2]) - float(lines[i][0]) for i in g) / cnt
+                < width * 0.25):
+            drop.update(g)
+    # 保险：一次剔掉过半正文，说明判定不可靠，宁可保留原样
+    if not drop or len(drop) > n * 0.45:
+        return lines
+    return [l for i, l in enumerate(lines) if i not in drop]
+
+
 def read_image(src, ocr_engine=None):
     """把一张图片当作单页扫描件做本地 OCR，返回 (识别文本, 错误信息)。
 
@@ -2372,6 +2499,9 @@ def read_image(src, ocr_engine=None):
     result = run_ocr_enhanced(ocr_engine, img)
     lines = _ocr_result_to_lines(result)
     h, w = img.shape[:2]
+    # 拍摊开的书页时，画面边缘的相邻页碎片会被版面排序当成一栏，
+    # 与正文同一行横向拼接，看起来像「错字很多」。先剔除这类边缘碎片栏。
+    lines = _drop_margin_fragments(lines, w)
 
     # 单行/少量水平排列文字（如书名、标题图、一行标语）：OCR 会把同一行
     # 拆成多个文本框，layout_order_lines 的栏位判定偶尔把左右顺序弄反。
@@ -2385,7 +2515,9 @@ def read_image(src, ocr_engine=None):
                        in sorted(lines, key=lambda L: L[0])]
             text = " ".join(ordered)
         else:
-            ordered = layout_order_lines(lines, width=w, tables=None)
+            # 照片类输入走专用排序：用真实行距而不是行高中位数定容差，
+            # 避免把上下相邻两行拼成一行（详见 _order_image_ocr_lines）。
+            ordered = _order_image_ocr_lines(lines, w)
             text = "\n".join(ordered)
     else:
         text = ""

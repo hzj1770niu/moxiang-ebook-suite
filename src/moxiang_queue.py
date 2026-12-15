@@ -134,6 +134,7 @@ DEFAULT_SETTINGS = {
     "keep_layout": False,        # 保留原排版：另存原页画面保真副本，默认关闭
     "ad_filter": False,          # 广告与水印过滤：滤除每页重复引流广告/水印，默认关闭
     "abbyy": False,              # ABBYY 文档结构分析：递增页码/页眉/装饰线，默认关闭
+    "lan_photo_dir": str(WORKSPACE / "手机照片"),  # 手机照片接收文件夹
 }
 
 
@@ -550,7 +551,13 @@ class QueueManager:
             base = safe_stem(t.title or Path(t.source).name)
             return [out / (base + "_合并.txt"), out / (base + "_合并.epub")]
         base = safe_stem(t.out_name or Path(t.source).stem)
-        return [out / (base + "." + t.fmt)]
+        # 输出扩展名必须按格式表取：docx_tpl 实际写 .docx、pdf_layout 写
+        # .pdf、Calibre 系列写各自扩展名。原先直接用 "."+fmt 拼出
+        # xxx.docx_tpl / xxx.pdf_layout 这种不存在的文件，冲突判定和自动
+        # 改名都会看错目标（图片导 Word 样式模板时尤其明显）。
+        ext = core.OUTPUT_EXT.get(t.fmt, "." + t.fmt)
+        suffix = "（样式模板）" if t.fmt == "docx_tpl" else ""
+        return [out / (base + suffix + ext)]
 
     def conflict_targets(self, t: Task):
         return [p for p in self.targets_for(t) if p.exists()]
@@ -567,7 +574,9 @@ class QueueManager:
         else:
             base = t.out_name or Path(t.source).stem
             n = 1
-            while (out / (safe_stem(base + "_%d" % n) + "." + t.fmt)).exists():
+            ext = core.OUTPUT_EXT.get(t.fmt, "." + t.fmt)
+            suffix = "（样式模板）" if t.fmt == "docx_tpl" else ""
+            while (out / (safe_stem(base + "_%d" % n) + suffix + ext)).exists():
                 n += 1
             t.out_name = base + "_%d" % n
 

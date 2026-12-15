@@ -36,7 +36,8 @@ import moxiang_speech as speech
 import moxiang_a11y as a11y
 import moxiang_tray as tray
 from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
-                                 OptionsDialog, OcrProofreadDialog)
+                                 OptionsDialog, OcrProofreadDialog,
+                                 PhoneUploadDialog)
 
 
 class _ICC(ctypes.Structure):
@@ -78,6 +79,7 @@ WM_EXITMENULOOP = 0x0212
 WM_DPICHANGED = 0x02E0
 WM_APP_UPDATE = 0x8000 + 21   # 启动时自动检查更新，发现新版本后提示
 WM_RESTORE_FOCUS = 0x8000 + 22  # Alt+Tab 切回后恢复切走前的控件焦点
+WM_APP_LAN_FILES = 0x8000 + 23  # 局域网手机照片已收到，主线程加入列表
 SC_KEYMENU = 0xF100
 
 NM_CUSTOMDRAW = 0xFFFFFFF4
@@ -233,6 +235,7 @@ ID = {
     "log": 1201, "clearlog": 1202,
     # ---- 列表排序
     "up": 1030, "down": 1031, "proofread": 1034,
+    "phone_upload": 1035,
     # ---- 输出方式（单选）
     "mode_box": 1040, "mode_files": 1041, "mode_merge": 1042,
     # ---- 章节划分（单选）
@@ -268,6 +271,7 @@ MID = {
     "set_fmt_base": 5300,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
     "help_update": 5064, "help_home": 5065,
+    "tool_phone": 5066,          # 手机拍照上传（局域网接收）
 }
 
 HELP_KEYS_TEXT = (
@@ -591,6 +595,8 @@ class NativeApp:
         self._out_setting = False
         self._row_shift = 0
         self._merge_running = False
+        self._lan_service = None      # 手机照片局域网接收服务（仅窗口打开期间存在）
+        self._lan_added = 0           # 本次上传已加入列表的照片数
         # 时长统计：整队开始、当前任务开始，以及最近一次算出的已用/剩余，
         # 供任务页「任务详情」与托盘提示共用。
         self._run_started_at = 0.0
@@ -1456,7 +1462,12 @@ class NativeApp:
         self._button("清空列表", 428, 262, 100, I["clear"], P, h=30)
         self._button("↑ 上移", 536, 262, 96, I["up"], P, h=30)
         self._button("↓ 下移", 640, 262, 96, I["down"], P, h=30)
-        self._button("校对识别文字…", 744, 262, 240, I["proofread"], P, h=30)
+        self._button("校对识别文字…", 744, 262, 140, I["proofread"], P, h=30)
+        self._button("手机上传", 892, 262, 92, I["phone_upload"], P, h=30)
+        self.set_acc(I["phone_upload"], name="手机拍照上传",
+                     help_text="打开手机照片局域网上传窗口，显示访问地址、复制按钮和二维码；"
+                               "手机拍照或从相册批量选照片后，照片自动加入任务列表，不会自动开始识别",
+                     shortcut="")
         self.set_acc(I["add_files"], help_text="打开多选文件对话框，加入任务列表；"
                      "新文件排在列表光标所在项之后，没有选中时排在末尾",
                      shortcut="Ctrl+O")
@@ -1813,6 +1824,7 @@ class NativeApp:
              grayed=not has or running)
         item(tm, MID["task_proof"], "校对选中图片/PDF识别文字(&P)…",
              grayed=not has or running)
+        item(tm, MID["tool_phone"], "手机拍照上传(&H)…", grayed=running)
         sep(tm)
         fmtm = pop()
         # 与「设置 → 默认输出格式」的子项加前缀区分，避免两个菜单里
@@ -1971,6 +1983,9 @@ class NativeApp:
             if msg == WM_APP_UPDATE:
                 self._show_update_prompt()
                 return 0
+            if msg == WM_APP_LAN_FILES:
+                self._on_lan_files()
+                return 0
             if msg == win32con.WM_SETTINGCHANGE:
                 # 系统高对比度 / 字体缩放等设置变化：交由系统颜色与字体响应
                 notify_a11y(hwnd, EVENT_OBJECT_STATECHANGE)
@@ -2123,6 +2138,7 @@ class NativeApp:
             I["up"]: lambda: self.move_selected(-1),
             I["down"]: lambda: self.move_selected(1),
             I["proofread"]: lambda: self.proofread_selected(),
+            I["phone_upload"]: lambda: self.open_phone_upload(),
             I["mode_files"]: lambda: self.choose_mode("files"),
             I["mode_merge"]: lambda: self.choose_mode("merge"),
             I["split_rule"]: lambda: self._on_split_changed("rule"),
@@ -2702,6 +2718,7 @@ class NativeApp:
         editable = not running
         for cid in (ID["queue"], ID["up"], ID["down"], ID["add_files"],
                     ID["add_folder"], ID["remove"], ID["clear"], ID["proofread"],
+                    ID["phone_upload"],
                     ID["mode_files"], ID["mode_merge"], ID["out"],
                     ID["pickout"], ID["fmt"]):
             self._enable(cid, editable)
@@ -2757,14 +2774,29 @@ class NativeApp:
         # 用键盘切页时焦点还停在看不见的标签上，读屏用户会以为被编辑框锁死。
         self._pin_ids = {ID["tab"], ID["tabbar"]}
 
-    def _layout_meta_visibility(self, txt=None, merge_on=None, fmt=None):
-        """按输出格式与输出方式决定参数入口是否存在。
+    def _image_only_list(self):
+        """列表里是否全是图片（照片 / 扫描图）。
+
+        图片本身只是一页画面，没有内嵌书名、作者，也没有「封面」这个
+        概念；把封面图片、作者、书名这些填写项留给图片任务，用户填了也
+        不会写进结果，反而会以为程序出错。这类入口整块隐藏，Tab 也切不到。
+        """
+        tasks = self.manager.snapshot()
+        if not tasks:
+            return False
+        return all(Path(t.source).suffix.lower() in core.IMAGE_INPUT_EXTS
+                   for t in tasks)
+
+    def _layout_meta_visibility(self, txt=None, merge_on=None, fmt=None,
+                                image_only=None):
+        """按输出格式、输出方式与输入类型决定参数入口是否存在。
 
         TXT 没有作者、章节和封面，这些入口整块隐藏，Tab 也切不到；
         不支持封面的格式（PDF 图文重排 / PDF 原版式 / Word 样式模板）
         只隐藏封面组，书名作者与章节划分仍然可用——导出 PDF 或 Word
-        时填书名照样有意义。EPUB、AZW3、MOBI 等支持封面的格式切换
-        回来后自动恢复。
+        时填书名照样有意义。列表全是图片时同样隐藏封面与书名作者：
+        图片没有封面也没有元数据，但章节划分是输出排版规则，仍然保留。
+        EPUB、AZW3、MOBI 等支持封面的格式切换回来后自动恢复。
         输出文件名只在合并模式有意义，逐个文件转换时隐藏。
         """
         if not getattr(self, "_shift_ids", None):
@@ -2775,15 +2807,21 @@ class NativeApp:
             merge_on = self._merge_checked()
         if fmt is None:
             fmt = self._combo_key(ID["fmt"])
+        if image_only is None:
+            image_only = self._image_only_list()
         # 封面组在「输出格式不支持封面」时整块隐藏：TXT 属于此列，
         # PDF 图文重排 / 原版式 / Word 样式模板的写出函数也没有封面参数，
         # 留着选项用户勾了也不生效，不如不给。
-        no_cover = txt or (fmt not in COVERABLE_KEYS)
+        no_cover = txt or image_only or (fmt not in COVERABLE_KEYS)
         hide = set()
         if txt:
             hide.update((ID["title_lab"], ID["title"],
                          ID["author_lab"], ID["author"],
                          ID["split_box"], ID["split_rule"], ID["split_file"]))
+        if image_only:
+            # 章节划分仍然可用（它决定输出怎么分章，与源文件有无元数据无关）
+            hide.update((ID["title_lab"], ID["title"],
+                         ID["author_lab"], ID["author"]))
         if no_cover:
             hide.update((ID["cover_box"], ID["cover_none"], ID["cover_image"],
                          ID["cover_first"], ID["coverpath_lab"],
@@ -2848,13 +2886,17 @@ class NativeApp:
         running = self.executor.running
         fmt = self._combo_key(ID["fmt"])
         txt = (fmt == "txt")
+        image_only = self._image_only_list()
         meta_on = (not txt) and not running
-        # 封面只在支持封面的格式下可用（EPUB + Calibre 系列）
-        cover_on = meta_on and (fmt in COVERABLE_KEYS)
+        # 图片没有书名/作者/封面元数据：这些框隐藏并置灰，避免残留值被写入
+        meta_edit_on = meta_on and not image_only
+        # 封面只在支持封面的输出格式（EPUB + Calibre 系列）且不是纯图片输入时提供
+        cover_on = meta_edit_on and (fmt in COVERABLE_KEYS)
         split_file_on = meta_on and merge_on
-        self._layout_meta_visibility(txt=txt, merge_on=merge_on, fmt=fmt)
-        self._enable(ID["title"], meta_on)
-        self._enable(ID["author"], meta_on)
+        self._layout_meta_visibility(txt=txt, merge_on=merge_on, fmt=fmt,
+                                    image_only=image_only)
+        self._enable(ID["title"], meta_edit_on)
+        self._enable(ID["author"], meta_edit_on)
         self._enable(ID["split_rule"], meta_on)
         self._enable(ID["split_file"], split_file_on)
         # 「按文件分章」被置灰时（单本模式）若残留选中态，自动切回「按内置
@@ -2897,6 +2939,11 @@ class NativeApp:
                    + ("，另有 %d 个不支持合并的文件会被跳过。" % skip if skip else "。")
                    + " 按列表当前顺序合并，图片逐张识别并即时写出，"
                      "可用拖拽或上移下移调整。")
+        # 纯图片列表的说明在任何输出方式/格式下都追加，读屏用户切到提示
+        # 行就能知道「为什么封面和作者不见了、格式却还能任选」。
+        if image_only:
+            tip += ("列表全是图片：图片本身没有封面、书名和作者，这些填写项已隐藏；"
+                    "输出格式仍可任选全部格式，图片逐张识别并即时写出。")
         if get_text(self.hwnds[ID["tip"]]) != tip:
             set_text(self.hwnds[ID["tip"]], tip)
             notify_a11y(self.hwnds[ID["tip"]], EVENT_OBJECT_NAMECHANGE)
@@ -3185,6 +3232,33 @@ class NativeApp:
         if res["encrypted"]:
             names = "、".join(Path(t.source).name for t in res["encrypted"][:3])
             self.uia_notify("以下文件需要密码，已单独标记：" + names)
+
+    def open_phone_upload(self):
+        """「手机拍照上传」入口：打开窗口即启动局域网服务，关窗即停止。"""
+        dlg = PhoneUploadDialog(self)
+        self._lan_service = dlg.svc
+        self._lan_added = 0
+        try:
+            dlg.run()
+        finally:
+            self._lan_service = None
+        self.set_status("手机照片接收服务已停止，本次共收到并加入列表 %d 张照片；"
+                        "照片不会自动开始识别，请在列表里调整顺序后再开始转换。"
+                        % self._lan_added, announce=True)
+
+    def _on_lan_files(self):
+        """服务线程 PostMessage 过来：把新照片在主线程加入任务列表。"""
+        svc = getattr(self, "_lan_service", None)
+        if svc is None:
+            return
+        paths = svc.drain()
+        if not paths:
+            return
+        self._add(paths)
+        self._lan_added = int(getattr(self, "_lan_added", 0)) + len(paths)
+        self.set_status("已收到 %d 张手机照片并加入列表，未自动开始识别。" % len(paths),
+                        announce=True)
+        self.log_msg("[手机照片] 收到 %d 张，已加入列表" % len(paths))
 
     def proofread_selected(self):
         """打开选中图片/PDF 的识别文字校对窗口。"""
@@ -3514,7 +3588,10 @@ class NativeApp:
     def _merge_spec(self):
         sources = self.manager.merge_sources()
         fmt = self._combo_key(ID["fmt"])
-        title = self._merge_title()
+        image_only = self._image_only_list()
+        # 图片没有内嵌书名/作者元数据：用输出文件名当书名，作者留空，
+        # 不读隐藏框里可能残留的上一次合并设置。
+        title = self._merge_filename() if image_only else self._merge_title()
         out_dir = self.manager.out_dir()
         # 输出扩展名必须按格式表取：docx_tpl 的输出是 .docx，不是 .docx_tpl；
         # pdf_layout 也是 .pdf。用 fmt 直接拼扩展名会让 Calibre / Word 导出报
@@ -3526,7 +3603,7 @@ class NativeApp:
             "out_path": str(out_path),
             "fmt": fmt,
             "title": title,
-            "author": get_text(self.hwnds[ID["author"]]).strip(),
+            "author": "" if image_only else get_text(self.hwnds[ID["author"]]).strip(),
             "split_mode": self._split_mode(),
             "cover_mode": self._cover_mode(),
             "cover_path": get_text(self.hwnds[ID["coverpath"]]).strip(),
@@ -4002,6 +4079,8 @@ class NativeApp:
             self.move_selected(1)
         elif cid == M["task_proof"]:
             self.proofread_selected()
+        elif cid == M["tool_phone"]:
+            self.open_phone_upload()
         elif M["task_fmt_base"] <= cid < M["task_fmt_base"] + len(FORMAT_KEYS):
             self.set_queue_format(FORMAT_KEYS[cid - M["task_fmt_base"]])
         elif cid == M["task_fmt_sel"]:

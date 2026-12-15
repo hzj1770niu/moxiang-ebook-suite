@@ -945,3 +945,196 @@ class FormatDialog(ModalDialog):
             self.close(self.keys[max(0, i)])
         elif cid == self.CID_CANCEL:
             self.close(None)
+
+
+# ==================== 手机照片 · 局域网接收 ====================
+class PhoneUploadDialog(ModalDialog):
+    """「手机拍照上传」入口：显示地址、复制、二维码，开关局域网接收服务。
+
+    打开窗口即启动服务，关闭窗口即停止监听，不常驻后台；收到的照片由
+    服务线程通过 PostMessage 通知主窗口加入任务列表，不跨线程碰控件。
+    """
+    CID_ADDR, CID_COPY, CID_QR = 2401, 2402, 2403
+    CID_STAT, CID_TIP = 2404, 2405
+    CID_FOLDER, CID_CLOSE = 2406, 2407
+    WM_TIMER_ID = 7
+
+    def __init__(self, app, folder=None):
+        super().__init__(app, "手机拍照上传", 640, 560)
+        import os
+        import moxiang_lan_server as lan
+        self.lan = lan
+        mgr = getattr(app, "manager", None)
+        default_folder = mgr.settings.get("lan_photo_dir") if mgr is not None else None
+        self.folder = Path(folder or default_folder or
+                           (Path(os.environ.get("USERPROFILE", ".")) / "手机照片"))
+        self.svc = lan.LanUploadService(self.folder, notify=self._notify)
+        self._last_stat = ""
+        self._build()
+        info = self.svc.start()
+        if not info.get("ok"):
+            self.set_text(self.CID_STAT, "服务启动失败：" + info.get("error", ""))
+            self._enable(self.CID_COPY, False)
+            self.set_status("手机照片接收服务启动失败：" + info.get("error", ""),
+                            announce=True)
+        else:
+            self.set_text(self.CID_ADDR, info["url"])
+            self._show_qr(info["url"])
+            self.set_status("手机拍照上传已开启，地址 %s；请把地址复制到手机浏览器，或扫码打开。"
+                            % info["url"], announce=True)
+        self._refresh_stat(force=True)
+        u32.SetTimer(self.hwnd, self.WM_TIMER_ID, 600, None)
+
+    # ---- 控件 ----
+    def _build(self):
+        self.label("用手机浏览器打开下面的地址，或直接用手机扫右侧二维码：",
+                   20, 14, 600, 22)
+        self.label("访问地址：", 20, 46, 80, 22)
+        self.ctl("Edit", "", 100, 42, 380, 26, self.CID_ADDR,
+                 win32con.ES_AUTOHSCROLL | win32con.ES_READONLY,
+                 win32con.WS_EX_CLIENTEDGE)
+        self.button("复制地址", 492, 40, 128, self.CID_COPY)
+        st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+              win32con.WS_VSCROLL | win32con.WS_BORDER)
+        h = self.ctl("Edit", "", 20, 84, 390, 200, self.CID_STAT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        qr = self.ctl("Static", "", 430, 84, 190, 190, self.CID_QR,
+                      win32con.SS_BITMAP, tabstop=False)
+        t = self.ctl("Edit", "", 20, 300, 600, 178, self.CID_TIP, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        tip = [
+            "使用步骤：",
+            "一、点「复制地址」，通过微信文件传输助手发给自己，在手机 Safari 或 Chrome 的地址栏粘贴打开；也可以直接扫右侧二维码。",
+            "二、网页上「拍照」打开系统相机拍一张；「从相册批量选择」可一次勾选几十上百张，逐张上传，页面会显示成功与失败张数。",
+            "三、照片存到默认文件夹（按日期分目录），并自动加入转换工坊列表；不会自动开始识别，请回到电脑上调整顺序后再开始转换。",
+            "注意：手机与电脑需在同一 WiFi；首次开启若弹出 Windows 防火墙提示，请点「允许访问网络」。不要直接在微信内置浏览器里点开链接，拍照按钮可能失效。",
+            "苹果原相机 HEIC 格式会自动转成高质量 JPEG（不改变尺寸、方向与拍摄信息），原图另存到「原图」子目录；其他格式原样保存。",
+        ]
+        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        self.button("打开照片文件夹", 20, 492, 190, self.CID_FOLDER)
+        self.button("关闭并停止服务", 430, 492, 190, self.CID_CLOSE, default=True)
+        self.set_acc(self.hwnds[self.CID_ADDR], name="访问地址",
+                     help_text="手机浏览器要打开的完整地址，含配对码；可用 Tab 选中后 Ctrl+C 复制")
+        self.set_acc(self.hwnds[self.CID_COPY], name="复制地址",
+                     help_text="把完整地址写入剪贴板，可发到微信文件传输助手再粘贴到手机浏览器")
+        self.set_acc(qr, name="访问二维码",
+                     help_text="用手机相机或微信扫一扫直接打开上传页面")
+        self.set_acc(h, name="接收状态", help_text="已收到照片数、已加入列表数与最近文件名")
+        self.set_acc(t, name="使用说明", help_text="手机拍照上传的完整步骤与注意事项")
+        self.set_acc(self.hwnds[self.CID_FOLDER], name="打开照片文件夹",
+                     help_text="在资源管理器中打开接收照片的默认文件夹")
+        self.set_acc(self.hwnds[self.CID_CLOSE], name="关闭并停止服务",
+                     help_text="关闭本窗口并停止局域网监听，已经收到的照片不受影响")
+
+    def _enable(self, cid, on):
+        try:
+            win32gui.EnableWindow(self.hwnds[cid], 1 if on else 0)
+        except Exception:
+            pass
+
+    def _show_qr(self, url):
+        import os
+        p = Path(os.environ.get("TEMP", ".")) / "moxiang_lan_qr.bmp"
+        if not self.lan.qrcode_bmp(url, p, 190):
+            self.set_acc(self.hwnds[self.CID_QR],
+                         name="二维码生成失败，请使用复制地址")
+            return
+        try:
+            _li = u32.LoadImageW
+            _li.restype = ctypes.c_void_p
+            _li.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
+                            wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                            wintypes.UINT]
+            hbmp = _li(None, str(p), 0, 190, 190, 0x10)  # LR_LOADFROMFILE
+            if hbmp:
+                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x0172, 0, hbmp)
+                if old:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+        except Exception:
+            pass
+
+    # ---- 服务通知 ----
+    def _notify(self):
+        try:
+            mid = getattr(self.app, "WM_APP_LAN_FILES", None)
+            if mid:
+                win32gui.PostMessage(self.app.hwnd, mid, 0, 0)
+        except Exception:
+            pass
+
+    def set_status(self, text, announce=False):
+        """借用主窗口的状态播报通道（对话框自己没有状态栏）。"""
+        try:
+            fn = getattr(self.app, "set_status", None)
+            if fn:
+                fn(text, announce=announce)
+        except Exception:
+            pass
+
+    def _refresh_stat(self, force=False):
+        s = self.svc.stats()
+        added = int(getattr(self.app, "_lan_added", 0) or 0)
+        text = ("接收服务：%s\r\n" % ("已开启" if self.svc.running else "已停止")
+                + "访问地址：%s\r\n" % (self.svc.url() if self.svc.running else "（未开启）")
+                + "已收到照片：%d 张\r\n" % s["received"]
+                + "已加入列表：%d 张\r\n" % added
+                + "重复跳过：%d 张\r\n" % s["duplicates"]
+                + "最近文件：%s\r\n" % (s["last_name"] or "（暂无）")
+                + "保存文件夹：%s\r\n" % self.svc.folder
+                + "端口：%d" % self.svc.port)
+        if force or text != self._last_stat:
+            self._last_stat = text
+            self.set_text(self.CID_STAT, text)
+            notify_a11y(self.hwnds[self.CID_STAT], 0x800C)  # NAMECHANGE
+
+    # ---- 消息 ----
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == win32con.WM_TIMER and wparam == self.WM_TIMER_ID:
+            self._refresh_stat()
+            return 0
+        return super().on_msg(hwnd, msg, wparam, lparam)
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_COPY]
+
+    def on_command(self, cid, code, lparam):
+        import os
+        if cid == self.CID_COPY:
+            url = self.svc.url() if self.svc.running else ""
+            if not url:
+                self.set_status("服务未开启，没有可复制的地址。", announce=True)
+                return
+            try:
+                import win32clipboard
+                win32clipboard.OpenClipboard(None)
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, url)
+                finally:
+                    win32clipboard.CloseClipboard()
+                self.set_status("地址已复制到剪贴板：" + url, announce=True)
+                notify_a11y(self.hwnds[self.CID_COPY], 0x800C)
+            except Exception as e:
+                self.set_status("复制失败：%s，可在地址框里按 Ctrl+C 复制。"
+                                % str(e)[:80], announce=True)
+        elif cid == self.CID_FOLDER:
+            try:
+                self.svc.folder.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(self.svc.folder))
+                self.set_status("已打开照片文件夹：" + str(self.svc.folder),
+                                announce=True)
+            except Exception as e:
+                self.set_status("打开文件夹失败：%s" % str(e)[:80], announce=True)
+        elif cid == self.CID_CLOSE:
+            self.close(True)
+
+    def close(self, result=None):
+        try:
+            u32.KillTimer(self.hwnd, self.WM_TIMER_ID)
+        except Exception:
+            pass
+        try:
+            self.svc.stop()
+        except Exception:
+            pass
+        super().close(result)
