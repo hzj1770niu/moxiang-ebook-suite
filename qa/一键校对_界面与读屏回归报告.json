@@ -1,18 +1,1 @@
-{
-  "reader": {
-    "当前页按钮": true,
-    "整本按钮": true,
-    "保存": true,
-    "改动字符数": 3,
-    "NVDA新增": "校对完成：词库与上下文修正 1 处。请检查后保存更改。\r\n"
-  },
-  "converter": {
-    "取消": true,
-    "当前页按钮": true,
-    "整本按钮": true,
-    "保存缓存": true,
-    "改动字符数": 1,
-    "NVDA新增": "正在取消校对。\r\n已取消校对，原文未改动。\r\n校对完成：词库与上下文修正 1 处\r\n"
-  },
-  "errors": []
-}
+ew0KICAicmVhZGVyIjogew0KICAgICLlvZPliY3pobXmjInpkq4iOiB0cnVlLA0KICAgICLmlbTmnKzmjInpkq4iOiB0cnVlLA0KICAgICLkv53lrZgiOiB0cnVlLA0KICAgICLmlLnliqjlrZfnrKbmlbAiOiAzLA0KICAgICJOVkRB5paw5aKeIjogIuagoeWvueWujOaIkO+8muivjeW6k+S4juS4iuS4i+aWh+S/ruatoyAxIOWkhOOAguivt+ajgOafpeWQjuS/neWtmOabtOaUueOAglxyXG4iDQogIH0sDQogICJjb252ZXJ0ZXIiOiB7DQogICAgIuWPlua2iCI6IHRydWUsDQogICAgIuW9k+WJjemhteaMiemSriI6IHRydWUsDQogICAgIuaVtOacrOaMiemSriI6IHRydWUsDQogICAgIuS/neWtmOe8k+WtmCI6IHRydWUsDQogICAgIuaUueWKqOWtl+espuaVsCI6IDEsDQogICAgIk5WREHmlrDlop4iOiAi5q2j5Zyo5Y+W5raI5qCh5a+544CCXHJcbuW3suWPlua2iOagoeWvue+8jOWOn+aWh+acquaUueWKqOOAglxyXG7moKHlr7nlrozmiJDvvJror43lupPkuI7kuIrkuIvmlofkv67mraMgMSDlpIRcclxuIg0KICB9LA0KICAiZXJyb3JzIjogW10NCn0=
