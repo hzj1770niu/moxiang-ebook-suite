@@ -7,6 +7,9 @@ Esc 的标准键盘行为；任何遵循微软 UI Automation 规范的读屏软�
 from __future__ import annotations
 
 import ctypes
+import queue
+import re
+import threading
 from ctypes import wintypes
 from pathlib import Path
 
@@ -256,6 +259,9 @@ class ModalDialog:
     def on_command(self, cid, code, lparam):
         pass
 
+    def on_key(self, hwnd, vk):
+        return False
+
     def close(self, result=None):
         if self.done:
             return
@@ -299,6 +305,9 @@ class ModalDialog:
                     break
                 if msg.message == WM_APP_QUIT:
                     break
+                if (msg.message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
+                        and self.on_key(msg.hwnd, msg.wParam)):
+                    continue
                 if not u.IsDialogMessageW(self.hwnd, ctypes.byref(msg)):
                     u.TranslateMessage(ctypes.byref(msg))
                     u.DispatchMessageW(ctypes.byref(msg))
@@ -382,6 +391,300 @@ class TextDialog(ModalDialog):
     def on_command(self, cid, code, lparam):
         if cid == self.CID_CLOSE:
             self.close(True)
+
+
+# ==================== 图片 / 扫描 PDF 的识别文字校对 ====================
+class OcrProofreadDialog(ModalDialog):
+    """转换工坊：查看并校对选中图片或 PDF 的识别文字，保存后转换自动应用。"""
+    WM_APP_PROOF = win32con.WM_APP + 3
+    CID_TEXT, CID_INFO = 2201, 2202
+    CID_PAGE, CID_ALL, CID_DEEP = 2203, 2204, 2205
+    CID_PROOF_CANCEL = 2206
+    CID_SAVE, CID_CLOSE = 1, 2
+    PAGE_SEP = "────── 第%d页 ──────"
+
+    def __init__(self, app, path):
+        super().__init__(app, "校对识别文字 - " + Path(path).name, 860, 640)
+        self.path = str(path)
+        self.pages = {}
+        self._orig = ""
+        self._q = queue.Queue()
+        self._busy = False
+        self._cancel = None
+        self._build()
+        self._load_pages()
+
+    def _build(self):
+        self.label("识别文字（可直接修改；保存后，下次转换自动应用校对结果）：",
+                   16, 12, 820, 22)
+        st = (win32con.ES_MULTILINE | win32con.ES_WANTRETURN |
+              win32con.WS_VSCROLL | win32con.WS_HSCROLL |
+              win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
+        h = self.ctl("Edit", "", 16, 40, 820, 420, self.CID_TEXT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        win32gui.SendMessage(h, EM_LIMITTEXT, 0, 4000000)
+        self.set_acc(h, name="识别文字内容",
+                     help_text="可修改；Ctrl加S保存，Esc关闭。每页用第N页标记分隔。")
+        self.button("校对当前页", 16, 470, 130, self.CID_PAGE)
+        self.button("校对整本书", 154, 470, 130, self.CID_ALL)
+        self.button("取消校对", 530, 470, 110, self.CID_PROOF_CANCEL)
+        self.checkbox("神经模型复核（较慢）", 292, 472, 220, self.CID_DEEP,
+                      bool(getattr(self.app, "manager", None) and
+                           self.app.manager.settings.get("deep_fix", False)))
+        self.label("正在读取识别文字…", 16, 506, 820, 30, self.CID_INFO)
+        self.button("保存更改", 590, 548, 110, self.CID_SAVE, default=True)
+        self.button("关闭", 714, 548, 110, self.CID_CLOSE)
+        self.set_acc(self.hwnds[self.CID_PAGE], name="一键校对当前页",
+                     help_text="只修改光标所在页，利用整本书上下文纠错")
+        self.set_acc(self.hwnds[self.CID_ALL], name="一键校对整本书",
+                     help_text="统一统计并校对整本书")
+        self.set_acc(self.hwnds[self.CID_DEEP], name="神经模型复核",
+                     help_text="勾选后额外运行本地神经纠错模型，较慢且不联网")
+        self.set_acc(self.hwnds[self.CID_PROOF_CANCEL], name="取消校对",
+                     help_text="停止正在运行的校对，已修改文字保持不变")
+        self._set_proof_busy(False)
+        self._enable_edit(False)
+
+    def _enable_edit(self, on):
+        for cid in (self.CID_TEXT, self.CID_PAGE, self.CID_ALL,
+                    self.CID_DEEP, self.CID_SAVE):
+            try:
+                win32gui.EnableWindow(self.hwnds[cid], bool(on))
+            except Exception:
+                pass
+
+    def _set_proof_busy(self, busy):
+        self._busy = bool(busy)
+        self._enable_edit(not self._busy)
+        try:
+            win32gui.EnableWindow(self.hwnds[self.CID_PROOF_CANCEL], self._busy)
+        except Exception:
+            pass
+        self.set_text(self.CID_PAGE, "校对当前页")
+
+    def _first_focus(self):
+        try:
+            if win32gui.IsWindowEnabled(self.hwnds[self.CID_TEXT]):
+                return self.hwnds[self.CID_TEXT]
+        except Exception:
+            pass
+        return self.hwnds[self.CID_CLOSE]
+
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == self.WM_APP_PROOF:
+            self._drain()
+            return 0
+        if msg == win32con.WM_CLOSE:
+            self._maybe_close()
+            return 0
+        if msg == win32con.WM_KEYDOWN and self.on_key(hwnd, wparam):
+            return 0
+        return super().on_msg(hwnd, msg, wparam, lparam)
+
+    def _post(self, kind, payload=None):
+        self._q.put((kind, payload))
+        try:
+            win32gui.PostMessage(self.hwnd, self.WM_APP_PROOF, 0, 0)
+        except Exception:
+            pass
+
+    def _load_pages(self):
+        def work():
+            try:
+                import moxiang_proofread as PR
+                pages = PR.load_cache(self.path)
+                if pages is None:
+                    pages = PR.read_ocr_pages(
+                        self.path, gpu=bool(self.app.manager.settings.get("gpu", False)),
+                        progress=lambda m, r=None: self._post("load_progress", (m, r)))
+                self._post("loaded", pages)
+            except Exception as e:
+                self._post("error", "读取识别文字失败：%s" % e)
+        threading.Thread(target=work, daemon=True).start()
+
+    def edit_text(self, cid):
+        h = self.hwnds[cid]
+        n = int(u32.SendMessageW(h, win32con.WM_GETTEXTLENGTH, 0, 0))
+        buf = ctypes.create_unicode_buffer(n + 2)
+        u32.SendMessageW(h, win32con.WM_GETTEXT, n + 2, ctypes.addressof(buf))
+        return buf.value
+
+    def _current(self):
+        return self.edit_text(self.CID_TEXT).replace("\r\n", "\n")
+
+    def _selection(self):
+        try:
+            h = self.hwnds[self.CID_TEXT]
+            value = int(win32gui.SendMessage(h, 0x00B0, 0, 0))
+            return value & 0xFFFF
+        except Exception:
+            return 0
+
+    def _set_pages(self, pages, reset_orig=True, caret=None):
+        self.pages = {int(k): str(v or "") for k, v in pages.items()}
+        lines = []
+        for idx, pg in enumerate(sorted(self.pages)):
+            if idx:
+                lines.extend(["", self.PAGE_SEP % (pg + 1), ""])
+            txt = self.pages[pg].rstrip("\n")
+            if txt:
+                lines.append(txt)
+        self.set_text(self.CID_TEXT, "\n".join(lines))
+        if reset_orig:
+            self._orig = self._current()
+        self._enable_edit(True)
+        pos = max(0, int(caret or 0))
+        u32.SendMessageW(self.hwnds[self.CID_TEXT], EM_SETSEL, pos, pos)
+
+    def _split_pages(self, text):
+        out = {}
+        pat = re.compile(r"^\s*%s\s*$" % self.PAGE_SEP.replace("%d", r"(\d+)"),
+                         re.MULTILINE)
+        marks = [(m.start(), m.end(), int(m.group(1)) - 1) for m in pat.finditer(text)]
+        if not marks:
+            return {0: text.strip("\n")}
+        out[0] = text[:marks[0][0]].strip("\n")
+        for j, (_s, e, pg) in enumerate(marks):
+            end = marks[j + 1][0] if j + 1 < len(marks) else len(text)
+            if pg >= 0:
+                out[pg] = text[e:end].strip("\n")
+        return out
+
+    def _caret_page(self):
+        try:
+            h = self.hwnds[self.CID_TEXT]
+            pos = int(win32gui.SendMessage(h, 0x00B0, 0, 0) & 0xFFFF)
+            text = self._current()
+            pg = 0
+            for m in re.finditer(self.PAGE_SEP.replace("%d", r"(\d+)"), text):
+                if m.start() <= pos:
+                    pg = int(m.group(1)) - 1
+                else:
+                    break
+            return max(0, pg)
+        except Exception:
+            return 0
+
+    def cancel_proof(self):
+        if not self._busy:
+            return
+        self._cancel = True
+        self.set_text(self.CID_INFO, "正在取消校对…")
+        self.app.set_status("正在取消校对。", announce=True)
+
+    def start_proof(self, whole):
+        if self._busy:
+            self.cancel_proof()
+            return
+        pages = self._split_pages(self._current())
+        target = None if whole else self._caret_page()
+        deep = self.is_checked(self.CID_DEEP)
+        self._proof_caret = self._selection()
+        self._cancel = False
+        self._set_proof_busy(True)
+        self.set_text(self.CID_INFO, "开始校对…")
+
+        def work():
+            try:
+                import moxiang_proofread as PR
+                fixed, stats = PR.proofread_pages(
+                    pages, target=target, deep=deep,
+                    gpu=bool(self.app.manager.settings.get("gpu", False)),
+                    progress=lambda m, r=None: self._post("progress", (m, r)),
+                    should_stop=lambda: bool(self._cancel))
+                self._post("done", (fixed, stats))
+            except Exception as e:
+                if "cancelled" in str(e).lower() or "cancel" in e.__class__.__name__.lower():
+                    self._post("cancelled")
+                else:
+                    self._post("error", "校对失败：%s" % e)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _drain(self):
+        while True:
+            try:
+                kind, payload = self._q.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "load_progress":
+                self.set_text(self.CID_INFO, str(payload[0]))
+            elif kind == "loaded":
+                self._busy = False
+                self._set_pages(payload)
+                self.set_text(self.CID_INFO, "读取完成，共 %d 页。可校对当前页或整本书。"
+                              % len(self.pages))
+            elif kind == "progress":
+                self.set_text(self.CID_INFO, str(payload[0]))
+            elif kind == "done":
+                fixed, stats = payload
+                self._set_pages(fixed, reset_orig=False,
+                                caret=getattr(self, "_proof_caret", 0))
+                self._set_proof_busy(False)
+                msg = "校对完成：词库与上下文修正 %d 处" % stats.get("lex_changed", 0)
+                if stats.get("deep_used"):
+                    msg += "，神经模型修正 %d 处" % stats.get("deep_changed", 0)
+                self.set_text(self.CID_INFO, msg + "。请检查后保存更改。")
+                self.app.set_status(msg, announce=True)
+            elif kind == "cancelled":
+                self._set_proof_busy(False)
+                self._enable_edit(bool(self.pages))
+                self.set_text(self.CID_INFO, "已取消校对，原文未改动。")
+                self.app.set_status("已取消校对，原文未改动。", announce=True)
+            elif kind == "error":
+                self._set_proof_busy(False)
+                self._enable_edit(bool(self.pages))
+                self.set_text(self.CID_INFO, str(payload))
+                self.app.set_status(str(payload), announce=True)
+
+    def _save(self):
+        if self._busy:
+            self.app.set_status("正在校对，请先等待完成或取消。", announce=True)
+            return False
+        pages = self._split_pages(self._current())
+        import moxiang_proofread as PR
+        if PR.save_cache(self.path, pages):
+            self._orig = self._current()
+            self.set_text(self.CID_INFO, "已保存。下次转换这本图片或 PDF 时自动应用。")
+            self.app.set_status("识别文字校对结果已保存。", announce=True)
+            return True
+        self.set_text(self.CID_INFO, "保存失败：无法写入校对缓存。")
+        return False
+
+    def _maybe_close(self):
+        if self._busy:
+            self.app.set_status("正在校对，请先等待完成或取消。", announce=True)
+            return
+        if self._current() != self._orig:
+            res = ctypes.windll.user32.MessageBoxW(
+                self.hwnd, "识别文字已修改，尚未保存。是否保存更改？",
+                "未保存更改", 0x00000003 | 0x00000040)
+            if res == 6:
+                if not self._save():
+                    return
+            elif res != 7:
+                return
+        self.close(True)
+
+    def on_key(self, hwnd, vk):
+        if win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000 and vk == ord("S"):
+            self._save()
+            return True
+        if vk == win32con.VK_ESCAPE:
+            self._maybe_close()
+            return True
+        return False
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_PAGE:
+            self.start_proof(False)
+        elif cid == self.CID_ALL:
+            self.start_proof(True)
+        elif cid == self.CID_PROOF_CANCEL:
+            self.cancel_proof()
+        elif cid == self.CID_SAVE:
+            self._save()
+        elif cid == self.CID_CLOSE:
+            self._maybe_close()
 
 
 # ==================== 选项（原「设置」选项卡内容） ====================

@@ -9,6 +9,8 @@ import os
 import sys
 import re
 import ctypes
+import queue
+import threading
 from ctypes import wintypes
 from pathlib import Path
 
@@ -2533,6 +2535,14 @@ class OcrEditDialog(ModalDialog):
     # 菜单命令 ID（用低位段避开文本控件 CID；对话框命令只走自己的 on_command）
     MID_SAVE = 2302
     MID_CLOSE = 2303
+    MID_PROOF_PAGE = 2304
+    MID_PROOF_ALL = 2305
+    CID_PROOF_PAGE = 2306
+    CID_PROOF_ALL = 2307
+    CID_DEEP = 2308
+    CID_PROOF_INFO = 2309
+    CID_PROOF_CANCEL = 2310
+    WM_APP_PROOF = win32con.WM_APP + 2
     # 页分隔标记（保存时按它切回各页；正文中出现此串的概率极低）
     PAGE_SEP = "────── 第%d页 ──────"
 
@@ -2547,6 +2557,9 @@ class OcrEditDialog(ModalDialog):
         self.saved = False
         self.dirty_note = str(dirty_note)
         self._dirty = False
+        self._proof_q = queue.Queue()
+        self._proof_busy = False
+        self._proof_cancel = None
         self._build()
 
     # ---------- 构建 ----------
@@ -2556,6 +2569,10 @@ class OcrEditDialog(ModalDialog):
         m = win32gui.CreateMenu()
         fm = win32gui.CreateMenu()
         win32gui.AppendMenu(fm, MF_STRING, self.MID_SAVE, "保存更改(&S)\tCtrl+S")
+        win32gui.AppendMenu(fm, MF_SEPARATOR, 0, "")
+        win32gui.AppendMenu(fm, MF_STRING, self.MID_PROOF_PAGE, "一键校对当前页(&P)")
+        win32gui.AppendMenu(fm, MF_STRING, self.MID_PROOF_ALL, "一键校对整本书(&A)")
+        win32gui.AppendMenu(fm, MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(fm, MF_STRING, self.MID_CLOSE, "退出编辑(&E)\tEsc")
         win32gui.AppendMenu(m, MF_POPUP, int(fm), "文件(&F)")
         win32gui.SetMenu(self.hwnd, m)
@@ -2569,7 +2586,7 @@ class OcrEditDialog(ModalDialog):
         st = (win32con.ES_MULTILINE | win32con.ES_WANTRETURN |
               win32con.WS_VSCROLL | win32con.WS_HSCROLL |
               win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
-        t = self.ctl("Edit", "", 16, 40, 780, 400, self.CID_TEXT, st,
+        t = self.ctl("Edit", "", 16, 40, 780, 340, self.CID_TEXT, st,
                      win32con.WS_EX_CLIENTEDGE)
         try:
             import moxiang_a11y as a11y
@@ -2609,9 +2626,38 @@ class OcrEditDialog(ModalDialog):
         else:
             win32gui.SendMessage(t, 0x00B1, 0, 0)   # EM_SETSEL 光标在开头
 
+        self.button("校对当前页(&P)", 16, 388, 130, self.CID_PROOF_PAGE)
+        self.button("校对整本书(&A)", 154, 388, 130, self.CID_PROOF_ALL)
+        self.button("取消校对", 480, 388, 100, self.CID_PROOF_CANCEL)
+        self.checkbox("神经模型复核（较慢）", 292, 390, 180, self.CID_DEEP,
+                      bool(getattr(self.app, "settings", {}).get("deep_fix", False)))
+        self.label("", 16, 420, 780, 26, self.CID_PROOF_INFO)
+        self._set_acc(self.CID_PROOF_PAGE, name="一键校对当前页",
+                      help_text="只修改光标所在页，利用整本书的上下文纠正形近错字")
+        self._set_acc(self.CID_PROOF_ALL, name="一键校对整本书",
+                      help_text="统一统计并纠正整本书的形近错字")
+        self._set_acc(self.CID_DEEP, name="神经模型复核",
+                     help_text="勾选后额外运行本地神经纠错模型，速度较慢，不联网")
+        self._set_acc(self.CID_PROOF_CANCEL, name="取消校对",
+                      help_text="停止正在运行的校对，已修改文字保持不变")
         self.button("保存更改(&S)", 600, 456, 100, self.CID_SAVE, default=True)
         self.button("取消(&C)", 706, 456, 96, self.CID_CANCEL)
         self._orig = self.edit_text(self.CID_TEXT).replace("\r\n", "\n")
+        self._set_proof_busy(False)
+
+    def _set_acc(self, cid, name, help_text):
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(self.hwnds[cid], name=name, help_text=help_text)
+        except Exception:
+            pass
+
+    def _proof_status(self, text):
+        say = getattr(self.app, "_say", None)
+        if callable(say):
+            say(text)
+        else:
+            self.app._status(text)
 
     def _first_focus(self):
         return self.hwnds[self.CID_TEXT]
@@ -2621,6 +2667,9 @@ class OcrEditDialog(ModalDialog):
         # 绕过「未保存更改」提示。这里拦截走统一确认流程。
         if msg == win32con.WM_CLOSE:
             self._maybe_close()
+            return 0
+        if msg == self.WM_APP_PROOF:
+            self._drain_proof()
             return 0
         return super().on_msg(hwnd, msg, wparam, lparam)
 
@@ -2632,39 +2681,178 @@ class OcrEditDialog(ModalDialog):
     def _is_dirty(self):
         return self._current_text() != self._orig
 
-    def _save(self):
-        txt = self._current_text()
-        # 按页分隔标记切回各页：标记行（含前后空行）是分隔，正文按页归位
+    def _split_pages(self, txt):
+        """把编辑框中的整本文字按页标记切回 {0-based页码: 文本}。"""
         pages = {}
         sep_pat = re.compile(r"^\s*%s\s*$" % self.PAGE_SEP.replace("%d", r"(\d+)"),
                              re.MULTILINE)
-        # 找到所有标记的位置；显示页码是 1-based，存回键是 0-based（pg-1）
         marks = []
         for m in sep_pat.finditer(txt):
             marks.append((m.start(), m.end(), int(m.group(1)) - 1))
         if marks:
-            # 第一段：开头到第一个标记前 = 第0页
-            first_end = marks[0][0]
-            pages[0] = txt[:first_end].strip("\n")
+            pages[0] = txt[:marks[0][0]].strip("\n")
             for j, (s, e, pg) in enumerate(marks):
-                seg_start = e
                 seg_end = marks[j + 1][0] if j + 1 < len(marks) else len(txt)
                 if pg >= 0:
-                    pages[pg] = txt[seg_start:seg_end].strip("\n")
+                    pages[pg] = txt[e:seg_end].strip("\n")
         else:
-            # 没有标记：整本作为第0页
             pages[0] = txt.strip("\n")
+        return pages
+
+    def _join_pages(self, pages):
+        lines = []
+        for idx, pg in enumerate(sorted(pages)):
+            if idx:
+                lines.extend(["", self.PAGE_SEP % (int(pg) + 1), ""])
+            text = str(pages.get(pg) or "").rstrip("\n")
+            if text:
+                lines.append(text)
+        return "\n".join(lines)
+
+    def _caret_page(self):
+        try:
+            t = self.hwnds[self.CID_TEXT]
+            pos = int(win32gui.SendMessage(t, 0x00B0, 0, 0) & 0xFFFF)
+            full = self._current_text()
+            marks = list(re.finditer(self.PAGE_SEP.replace("%d", r"(\d+)"), full))
+            page = 0
+            for m in marks:
+                if m.start() <= pos:
+                    page = int(m.group(1)) - 1
+                else:
+                    break
+            return max(0, page)
+        except Exception:
+            return 0
+
+    def _selection(self):
+        try:
+            value = int(win32gui.SendMessage(self.hwnds[self.CID_TEXT],
+                                              0x00B0, 0, 0))
+            return value & 0xFFFF
+        except Exception:
+            return 0
+
+    def _save(self):
+        if self._proof_busy:
+            self._proof_status("正在校对，请先等待完成或取消校对。")
+            return False
+        txt = self._current_text()
+        pages = self._split_pages(txt)
         ok = data.ocr_edit_set_pages(self.path, pages)
         if ok:
             self.saved = True
             self._dirty = False
             self._orig = self._current_text()
-            self.app._status("已保存识别文字的编辑。")
+            self._proof_status("已保存识别文字的编辑。")
             self.result_message = "已保存识别文字的编辑。"
             # 保持窗口打开，允许继续编辑；用户可随时再次保存或退出
         else:
-            self.app._status("保存失败：无法写入编辑覆盖缓存。")
+            self._proof_status("保存失败：无法写入编辑覆盖缓存。")
         return ok
+
+    # ---------- 一键校对 ----------
+    def _set_proof_busy(self, busy):
+        self._proof_busy = bool(busy)
+        for cid in (self.CID_PROOF_PAGE, self.CID_PROOF_ALL, self.CID_DEEP,
+                    self.CID_SAVE, self.CID_TEXT):
+            try:
+                win32gui.EnableWindow(self.hwnds[cid], not self._proof_busy)
+            except Exception:
+                pass
+        try:
+            win32gui.EnableWindow(self.hwnds[self.CID_PROOF_CANCEL],
+                                  self._proof_busy)
+        except Exception:
+            pass
+        self.set_text(self.CID_PROOF_PAGE, "校对当前页(&P)")
+        if not busy:
+            self._proof_cancel = None
+
+    def cancel_proof(self):
+        if not self._proof_busy:
+            return
+        self._proof_cancel = True
+        self.set_text(self.CID_PROOF_INFO, "正在取消校对…")
+        self._proof_status("正在取消校对。")
+
+    def _post_proof(self, kind, payload=None):
+        self._proof_q.put((kind, payload))
+        try:
+            win32gui.PostMessage(self.hwnd, self.WM_APP_PROOF, 0, 0)
+        except Exception:
+            pass
+
+    def start_proof(self, whole=False):
+        if self._proof_busy:
+            self.cancel_proof()
+            return
+        pages = self._split_pages(self._current_text())
+        target = None if whole else self._caret_page()
+        if target is not None and target not in pages:
+            target = min(pages) if pages else 0
+        deep = self.is_checked(self.CID_DEEP)
+        self._proof_caret = self._selection()
+        self._proof_cancel = False
+        self._set_proof_busy(True)
+        self.set_text(self.CID_PROOF_INFO,
+                      "开始%s校对…" % ("整本" if whole else "当前页"))
+
+        def work():
+            try:
+                import moxiang_proofread as PR
+                fixed, stats = PR.proofread_pages(
+                    pages, target=target, deep=deep,
+                    gpu=bool(getattr(self.app, "settings", {}).get("gpu", False)),
+                    progress=lambda msg, ratio=None: self._post_proof(
+                        "progress", (msg, ratio)),
+                    should_stop=lambda: bool(self._proof_cancel))
+                self._post_proof("done", (fixed, stats))
+            except PR.ProofreadCancelled:
+                self._post_proof("cancelled")
+            except Exception as e:
+                self._post_proof("error", str(e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _drain_proof(self):
+        while True:
+            try:
+                kind, payload = self._proof_q.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                msg, ratio = payload
+                self.set_text(self.CID_PROOF_INFO, str(msg))
+                try:
+                    import moxiang_a11y as a11y
+                    a11y.set_progress(self.hwnds[self.CID_PROOF_INFO],
+                                      int((ratio or 0) * 100))
+                except Exception:
+                    pass
+            elif kind == "done":
+                fixed, stats = payload
+                self.set_text(self.CID_TEXT, self._join_pages(fixed))
+                u32.SendMessageW(self.hwnds[self.CID_TEXT], 0x00B1,
+                                 getattr(self, "_proof_caret", 0),
+                                 getattr(self, "_proof_caret", 0))
+                u32.SendMessageW(self.hwnds[self.CID_TEXT], 0x00B7, 0, 1)
+                self._set_proof_busy(False)
+                msg = "校对完成：词库与上下文修正 %d 处" % stats.get("lex_changed", 0)
+                if stats.get("deep_used"):
+                    msg += "，神经模型修正 %d 处" % stats.get("deep_changed", 0)
+                msg += "。请检查后保存更改。"
+                self.set_text(self.CID_PROOF_INFO, msg)
+                self._proof_status(msg)
+            elif kind == "cancelled":
+                self._set_proof_busy(False)
+                self.set_text(self.CID_PROOF_INFO, "已取消校对，原文未改动。")
+                self._proof_status("已取消校对，原文未改动。")
+            elif kind == "error":
+                self._set_proof_busy(False)
+                msg = "校对失败：%s" % payload
+                self.set_text(self.CID_PROOF_INFO, msg)
+                self._proof_status(msg)
 
     # ---------- 键盘 ----------
     def on_key(self, hwnd, vk):
@@ -2678,6 +2866,9 @@ class OcrEditDialog(ModalDialog):
         return False
 
     def _maybe_close(self):
+        if self._proof_busy:
+            self._proof_status("正在校对，请先等待完成或点「取消校对」。")
+            return
         if self._is_dirty():
             import ctypes
             res = ctypes.windll.user32.MessageBoxW(
@@ -2697,5 +2888,11 @@ class OcrEditDialog(ModalDialog):
     def on_command(self, cid, code, lparam):
         if cid in (self.CID_SAVE, self.MID_SAVE):
             self._save()
+        elif cid in (self.CID_PROOF_PAGE, self.MID_PROOF_PAGE):
+            self.start_proof(False)
+        elif cid in (self.CID_PROOF_ALL, self.MID_PROOF_ALL):
+            self.start_proof(True)
+        elif cid == self.CID_PROOF_CANCEL:
+            self.cancel_proof()
         elif cid in (self.CID_CANCEL, self.MID_CLOSE):
             self._maybe_close()

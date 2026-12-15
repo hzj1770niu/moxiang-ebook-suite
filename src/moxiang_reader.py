@@ -1442,7 +1442,7 @@ class ReaderApp:
         item(vm, MID_VIEW_TOC_CUR, "回到当前章(&U)\tF6",
              grayed=not getattr(self, "_toc_items", None))
         sep(vm)
-        # 编辑识别文字：仅扫描版 PDF（走 OCR 识别）可编辑，编辑结果写回 OCR 缓存。
+        # 编辑识别文字：扫描版 PDF 与单张图片可编辑，结果写入 OCR 编辑覆盖缓存。
         _ocr_editable = bool(getattr(self, "_ocr_editable", False))
         item(vm, MID_EDIT_TEXT, "编辑识别文字(&E)...\tCtrl+E",
              grayed=not _ocr_editable)
@@ -2766,6 +2766,10 @@ class ReaderApp:
         desc += "。" + ("纯文本模式（本书字数过多，为避免卡顿不保留排版与插图）。"
                         if plain else "") + BODY_HINT
         self.meta = meta
+        # 扫描版/混合 PDF 以及单张图片都允许编辑识别文字；普通文字版不开放。
+        _ext = str(meta.get("ext", "") or "").lower()
+        self._ocr_editable = bool(_ext in getattr(core, "IMAGE_INPUT_EXTS", ())
+                                  or (meta.get("pages") and "ocr" in str(meta.get("mode", "")).lower()))
         self._open_tick = win32api.GetTickCount()
         self._status(desc)
         self._progress(1.0)
@@ -3801,18 +3805,27 @@ class ReaderApp:
             self._status("请先打开一本扫描版电子书。")
             return
         path = str(self.current_path)
-        # 取页数与识别模式：只有 OCR 页（或含 OCR 页）才可编辑
+        # 单张图片作为第 0 页；PDF 则读取整本按页识别文本（应用编辑覆盖）。
         meta = getattr(self, "meta", {}) or {}
         pages = int(meta.get("pages") or 0)
-        mode = str(meta.get("mode") or "")
-        if not pages:
-            self._status("当前书不是扫描版，无法编辑识别文字。")
-            return
-        # 读整本按页文本（应用编辑覆盖）
+        ext = str(meta.get("ext", "") or "").lower()
         try:
-            page_texts = reader.ocr_full_text_pages(
-                path, pages=pages,
-                repair_garbled=bool(self.settings.get("repair_garbled", True)))
+            if ext in getattr(core, "IMAGE_INPUT_EXTS", ()):
+                text = data.ocr_edit_get_page(path, 0)
+                if text is None:
+                    text, err = core.read_image(path)
+                else:
+                    err = ""
+                if not text:
+                    self._status(err or "这张图片还没有识别到文字。")
+                    return
+                page_texts = {0: text}
+            elif pages:
+                page_texts = reader.ocr_full_text_pages(
+                    path, pages=pages,
+                    repair_garbled=bool(self.settings.get("repair_garbled", True)))
+            else:
+                page_texts = {}
         except Exception as e:
             self._status("读取识别文字失败：%s" % e)
             return

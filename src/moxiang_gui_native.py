@@ -36,7 +36,7 @@ import moxiang_speech as speech
 import moxiang_a11y as a11y
 import moxiang_tray as tray
 from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
-                                 OptionsDialog)
+                                 OptionsDialog, OcrProofreadDialog)
 
 
 class _ICC(ctypes.Structure):
@@ -232,7 +232,7 @@ ID = {
     "fontup": 1107, "fontdown": 1108, "openout": 1109,
     "log": 1201, "clearlog": 1202,
     # ---- 列表排序
-    "up": 1030, "down": 1031,
+    "up": 1030, "down": 1031, "proofread": 1034,
     # ---- 输出方式（单选）
     "mode_box": 1040, "mode_files": 1041, "mode_merge": 1042,
     # ---- 章节划分（单选）
@@ -257,7 +257,7 @@ MID = {
     "task_remove": 5026, "task_clear": 5027,
     "task_fmt_txt": 5028, "task_fmt_epub": 5029, "task_fmt_pdf": 5030,
     "task_fmt_sel": 5031,
-    "task_up": 5032, "task_down": 5033,
+    "task_up": 5032, "task_down": 5033, "task_proof": 5034,
     # 全格式菜单项：基址 + 格式序号（预留 20 个，足够后续扩展）
     "task_fmt_base": 5200,
     "view_queue": 5040, "view_settings": 5041, "view_log": 5042,
@@ -1456,6 +1456,7 @@ class NativeApp:
         self._button("清空列表", 428, 262, 100, I["clear"], P, h=30)
         self._button("↑ 上移", 536, 262, 96, I["up"], P, h=30)
         self._button("↓ 下移", 640, 262, 96, I["down"], P, h=30)
+        self._button("校对识别文字…", 744, 262, 240, I["proofread"], P, h=30)
         self.set_acc(I["add_files"], help_text="打开多选文件对话框，加入任务列表；"
                      "新文件排在列表光标所在项之后，没有选中时排在末尾",
                      shortcut="Ctrl+O")
@@ -1468,6 +1469,8 @@ class NativeApp:
         self.set_acc(I["down"], name="下移",
                      help_text="把选中的任务整体下移一格",
                      shortcut="Alt+向下")
+        self.set_acc(I["proofread"], name="校对识别文字",
+                     help_text="选中一张图片或一份PDF后，查看并一键校对当前页或整本；保存后转换自动应用")
 
         # ---- 输出方式：三组原生单选中的第一组
         self._groupbox("输出方式", 24, 306, 470, 60, I["mode_box"], page=P)
@@ -1807,6 +1810,8 @@ class NativeApp:
              grayed=not has or running)
         item(tm, MID["task_down"], "选中项下移(&N)\tAlt+向下",
              grayed=not has or running)
+        item(tm, MID["task_proof"], "校对选中图片/PDF识别文字(&P)…",
+             grayed=not has or running)
         sep(tm)
         fmtm = pop()
         # 与「设置 → 默认输出格式」的子项加前缀区分，避免两个菜单里
@@ -2116,6 +2121,7 @@ class NativeApp:
             I["clearlog"]: lambda: set_text(self.hwnds[I["log"]], ""),
             I["up"]: lambda: self.move_selected(-1),
             I["down"]: lambda: self.move_selected(1),
+            I["proofread"]: lambda: self.proofread_selected(),
             I["mode_files"]: lambda: self.choose_mode("files"),
             I["mode_merge"]: lambda: self.choose_mode("merge"),
             I["split_rule"]: lambda: self._on_split_changed("rule"),
@@ -2694,7 +2700,7 @@ class NativeApp:
         # 或改书名，导致输出与界面显示不一致。
         editable = not running
         for cid in (ID["queue"], ID["up"], ID["down"], ID["add_files"],
-                    ID["add_folder"], ID["remove"], ID["clear"],
+                    ID["add_folder"], ID["remove"], ID["clear"], ID["proofread"],
                     ID["mode_files"], ID["mode_merge"], ID["out"],
                     ID["pickout"], ID["fmt"]):
             self._enable(cid, editable)
@@ -3177,6 +3183,27 @@ class NativeApp:
         if res["encrypted"]:
             names = "、".join(Path(t.source).name for t in res["encrypted"][:3])
             self.uia_notify("以下文件需要密码，已单独标记：" + names)
+
+    def proofread_selected(self):
+        """打开选中图片/PDF 的识别文字校对窗口。"""
+        if self.executor.running:
+            self.set_status("转换进行中，请先停止或等待完成再校对。", announce=True)
+            return
+        idxs = self._selected_indices()
+        if len(idxs) != 1:
+            self.set_status("请先选中一张图片或一份 PDF，再校对识别文字。", announce=True)
+            return
+        task = self.manager.get(idxs[0])
+        if not task:
+            self.set_status("没有找到选中的任务。", announce=True)
+            return
+        ext = Path(task.source).suffix.lower()
+        if ext != ".pdf" and ext not in getattr(core, "IMAGE_INPUT_EXTS", ()):
+            self.set_status("只有图片或 PDF 能校对识别文字。", announce=True)
+            return
+        self.set_status("正在打开识别文字校对窗口。", announce=True)
+        OcrProofreadDialog(self, task.source).run()
+        self.set_status("识别文字校对窗口已关闭。", announce=True)
 
     def remove_selected(self):
         idxs = self._selected_indices()
@@ -3966,6 +3993,8 @@ class NativeApp:
             self.move_selected(-1)
         elif cid == M["task_down"]:
             self.move_selected(1)
+        elif cid == M["task_proof"]:
+            self.proofread_selected()
         elif M["task_fmt_base"] <= cid < M["task_fmt_base"] + len(FORMAT_KEYS):
             self.set_queue_format(FORMAT_KEYS[cid - M["task_fmt_base"]])
         elif cid == M["task_fmt_sel"]:

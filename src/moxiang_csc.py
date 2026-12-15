@@ -241,7 +241,8 @@ def _windows(text, win=170, overlap=24):
 
 
 def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
-            progress=None, log=None, should_stop=None, use_dml=False):
+            progress=None, log=None, should_stop=None, use_dml=False,
+            min_prob=0.50, min_ratio=1.5):
     """逐窗跑模型，返回 (新文本, 改动数, 明细)。
 
     only_confusable=True 时只采纳「改的字与原文属同一形近字组」的建议。
@@ -306,7 +307,7 @@ def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
             # CSC 模型的概率本来就软：形近字对错往往只差十几个百分点。
             # 判据取「模型更看好新字、且新字概率过半」，同时要求原文不是
             # 高置信写法，避免把模型对同义词的偏好当成错字。
-            if p_new < 0.50 or p_new < 1.5 * p_old:
+            if p_new < min_prob or p_new < min_ratio * p_old:
                 continue
             if only_confusable and LX is not None:
                 if cand not in LX._ALT.get(chars[idx], ()):

@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.31",
+        "version": "1.4.32",
         "date": "2026-12-15",
-        "file": "电子书阅读器_安装包_v1.4.31.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.31/ebook-reader-setup-v1.4.31-x64.exe",
-        "size": 698791850,
-        "sha256": "0ea1a93c829ad16c54d94d8663ab2d6b79874c54a4076233f3f72e67051b9ffd",
+        "file": "电子书阅读器_安装包_v1.4.32.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.32/ebook-reader-setup-v1.4.32-x64.exe",
+        "size": 698801105,
+        "sha256": "7d540ffc894b2e728cb48bb938084cfed3c59db01f1d79cd5b418e96036fdcb5",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.31/ebook-reader-setup-v1.4.31-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.31/ebook-reader-setup-v1.4.31-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.32/ebook-reader-setup-v1.4.32-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.32/ebook-reader-setup-v1.4.32-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.31",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.32",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,17 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.32",
+          "date": "2026-12-15",
+          "notes": [
+            "「编辑识别文字」新增一键校对当前页、一键校对整本书和可选本地神经模型复核，支持取消、进度、保存与读屏播报。",
+            "当前页只修改光标所在页，但借用整本书的上下文证据；整本统一校对。只做等长字符替换，不增删字、不改句子说法。",
+            "修复校对结果不刷新、取消按钮不可用、校对后光标跳回开头等问题；NVDA 实测可朗读完成状态。",
+            "与转换工坊 2.0.55 同批发布：两款软件使用同一套词库、上下文纠错与 MacBERT4CSC 校对核心。",
+            "48 页、10714 字模拟 OCR 样本在 0%～25% 错字率下零误改；10% 错字率加神经模型后修正率为 52.24%。"
+          ]
+        },
         {
           "version": "1.4.31",
           "date": "2026-12-15",
@@ -585,18 +596,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.54",
+        "version": "2.0.55",
         "date": "2026-12-15",
-        "file": "墨香电子书转换工坊_安装包_v2.0.54.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.54/moxiang-converter-setup-v2.0.54-x64.exe",
-        "size": 693018735,
-        "sha256": "e5a392354e293c48cee063d67dbdda1c5107da4d4ab5981bdf2af816cb0de745",
+        "file": "墨香电子书转换工坊_安装包_v2.0.55.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.55/moxiang-converter-setup-v2.0.55-x64.exe",
+        "size": 693028115,
+        "sha256": "7a6d610aa2da207838d73a73a5fe2152b3d9885a5d686846e0c548c07df2b184",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.54/moxiang-converter-setup-v2.0.54-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.54/moxiang-converter-setup-v2.0.54-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.55/moxiang-converter-setup-v2.0.55-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.55/moxiang-converter-setup-v2.0.55-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.54",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.55",
         "patch": {
           "file": "",
           "url": "",
@@ -606,6 +617,17 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.55",
+          "date": "2026-12-15",
+          "notes": [
+            "图片/PDF 识别文字新增一键校对：任务页按钮和任务菜单均可打开，支持当前页、整本、神经模型复核、取消和保存。",
+            "保存后下次转换自动应用；缓存按源文件路径、大小和修改时间失效，源文件不被修改。",
+            "修复校对结果不刷新、取消按钮不可用、校对后光标跳回开头及图片 OCR 未传递 GPU 设置的问题。",
+            "与电子书阅读器 1.4.32 同批发布：两款软件共用同一套校对核心。",
+            "核心回归、双界面 GUI 与 NVDA 实际朗读均通过；48 页模拟 OCR 样本零误改。"
+          ]
+        },
         {
           "version": "2.0.54",
           "date": "2026-12-15",

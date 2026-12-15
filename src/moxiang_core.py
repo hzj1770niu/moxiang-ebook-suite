@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.54"
+APP_VERSION = "2.0.55"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -6505,6 +6505,38 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                              time.time()-start, ["任务已停止"])
 
     raw = raw or ""
+    # 转换工坊「校对识别文字」保存的人工/自动校对结果，优先于本次 OCR。
+    # 缓存键含源文件大小与修改时间；源文件变化后自动失效，不会套用到旧书。
+    if ext == ".pdf" or ext in IMAGE_INPUT_EXTS:
+        try:
+            import moxiang_proofread as _PR
+            _proof_pages = _PR.load_cache(src)
+            if _proof_pages:
+                if parts:
+                    for _i, _t in _proof_pages.items():
+                        if 0 <= int(_i) < len(parts):
+                            parts[int(_i)] = str(_t)
+                    raw = "\n".join(parts)
+                elif ext in IMAGE_INPUT_EXTS:
+                    raw = str(_proof_pages.get(0, raw))
+                if page_elements:
+                    for _i, _t in _proof_pages.items():
+                        _i = int(_i)
+                        if _i in page_elements:
+                            _keep = [it for it in page_elements[_i]
+                                     if it[0] not in ("text", "p", "h")]
+                            page_elements[_i] = [("text", str(_t))] + _keep
+                if layout_pages:
+                    for _i, _t in _proof_pages.items():
+                        _i = int(_i)
+                        _items = layout_pages.get(_i) or []
+                        _lines = str(_t).splitlines()
+                        if len(_items) == len(_lines):
+                            layout_pages[_i] = [(ln,) + tuple(it[1:])
+                                                for ln, it in zip(_lines, _items)]
+                warnings.append("已应用识别文字校对结果（%d 页）" % len(_proof_pages))
+        except Exception:
+            pass
     text, fixed, suspicious = repair_text(raw)
     text = merge_cut_text(text)
     # 正文一个字都没有时不能静默产出空文件再报「成功」：多半是扫描件

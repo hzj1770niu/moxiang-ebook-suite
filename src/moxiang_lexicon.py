@@ -482,7 +482,8 @@ def _word_score(text, i, ch):
     return total
 
 
-def context_repair(text, max_ratio=0.005, log=None, use_lex=True):
+def context_repair(text, max_ratio=0.005, log=None, use_lex=True, reference=None,
+                   safe_pairs_only=False):
     """按上下文把疑似形近错字改成书里通行的写法。
 
     两条独立证据，任一成立才改：
@@ -498,10 +499,13 @@ def context_repair(text, max_ratio=0.005, log=None, use_lex=True):
     if not hits:
         return text, 0, []
 
-    cnt = _ngram_votes(text)
+    # 当前页校对可传入整本书作为参考：词频、重复专业词都从整本学习，
+    # 实际改动仍只落在当前页，避免「单页没有重复证据就一个字也改不了」。
+    evidence = str(reference) if reference else text
+    cnt = _ngram_votes(evidence)
     have_lex = load_biglex() if use_lex else False
-    terms = learn_terms(text) | load_terms_extra()
-    ccount = Counter(text)
+    terms = learn_terms(evidence) | load_terms_extra()
+    ccount = Counter(evidence)
     chars = list(text)
 
     def valid_word(w):
@@ -526,6 +530,8 @@ def context_repair(text, max_ratio=0.005, log=None, use_lex=True):
             continue
         scored = []
         for alt in _ALT[cur]:
+            if safe_pairs_only and (cur, alt) not in _SAFE_PAIRS:
+                continue
             n = len(text)
             best = (0, 0, "")
             for L in (4, 3, 2):
@@ -586,6 +592,58 @@ def context_repair(text, max_ratio=0.005, log=None, use_lex=True):
     for i, cur, best in changes[:200]:
         ctx = out[max(0, i - 8):i + 8].replace("\n", " ")
         detail.append((cur, best, ctx))
+    return out, len(changes), detail
+
+
+def context_repair_conservative(text, reference=None, min_support=2, ratio=2):
+    """高精度上下文投票：只改「候选写法在书里反复出现、原写法极少出现」的字。
+
+    相比 context_repair 的大词库单点判据，这里不凭一个常见词就改字，专门用于
+    用户主动发起的一键校对：优先保证不把对的改错。单页/单图没有重复证据时，
+    调用方应退回 safe_pairs_only 的词库纠错。
+    """
+    text = str(text or "")
+    evidence = str(reference) if reference else text
+    if not text or not any(c in CONFUSABLE for c in text):
+        return text, 0, []
+    cnt = _ngram_votes(evidence)
+    chars = list(text)
+    changes = []
+    for i, cur in enumerate(chars):
+        if cur not in _ALT:
+            continue
+        scored = []
+        for alt in _ALT[cur]:
+            best = (0, 0, "")
+            for L in (4, 3, 2):
+                for off in range(L):
+                    j = i - off
+                    if j < 0 or j + L > len(text):
+                        continue
+                    wa = text[j:j + off] + alt + text[j + off + 1:j + L]
+                    wc = text[j:j + off] + cur + text[j + off + 1:j + L]
+                    if not all(_CJK.match(c) for c in wa):
+                        continue
+                    a, c = cnt.get(wa, 0), cnt.get(wc, 0)
+                    if a > best[0] or (a == best[0] and c < best[1]):
+                        best = (a, c, wa)
+            scored.append((best[0], -best[1], alt, best[2]))
+        if not scored:
+            continue
+        scored.sort(reverse=True)
+        a, neg_c, alt, word = scored[0]
+        c = -neg_c
+        if a < min_support or a < ratio * max(c, 1):
+            continue
+        if (cur, alt) not in _SAFE_PAIRS and c != 0:
+            continue
+        if is_simp_trad_pair(cur, alt):
+            continue
+        chars[i] = alt
+        changes.append((i, cur, alt))
+    out = "".join(chars)
+    detail = [(cur, alt, out[max(0, i - 8):i + 8].replace("\n", " "))
+              for i, cur, alt in changes[:200]]
     return out, len(changes), detail
 
 
