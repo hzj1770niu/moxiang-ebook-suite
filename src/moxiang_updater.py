@@ -312,12 +312,46 @@ def _part_size(part):
         return 0
 
 
+# 记住「上次真正取到过数据的下载源」：多个代理镜像经常同时不通，
+# 每次都从原链开始逐个白等超时，用户会看到进度长时间不动。下次直接
+# 先试这个源，能续传就一路用下去。
+_GOOD_SOURCE_FILE = os.path.join(tempfile.gettempdir(),
+                                 "moxiang_update_source.txt")
+
+
+def _good_host():
+    try:
+        with open(_GOOD_SOURCE_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip().lower()
+    except Exception:
+        return ""
+
+
+def _save_good_host(url):
+    try:
+        host = str(url).split("/")[2].lower().split(":")[0]
+        if host and host != _good_host():
+            with open(_GOOD_SOURCE_FILE, "w", encoding="utf-8") as f:
+                f.write(host)
+    except Exception:
+        pass
+
+
+def _prefer_good_source(urls):
+    host = _good_host()
+    if not host:
+        return urls
+    good = [u for u in urls if host in u.lower()]
+    return good + [u for u in urls if u not in good]
+
+
 def _fetch_once(url, part, base_total, progress=None, status=None, cancel=None):
     """用一个来源取一次（支持断点续传），返回 (已取字节数, 总字节数)。
 
     读取异常原样抛出，由调用方决定是同源重连还是换源。
     """
     done = _part_size(part)
+    start_done = done
     total = base_total
     if base_total and done > base_total:
         # 残留文件比清单还大，说明不是同一个文件，丢掉重下
@@ -332,12 +366,13 @@ def _fetch_once(url, part, base_total, progress=None, status=None, cancel=None):
         status("正在连接下载源：%s%s" % (url.split("/")[2], tail))
     r = _http_open(url, timeout=_READ_TIMEOUT, headers=headers)
     try:
-        # 处理断点：服务器忽略 Range 时从头写
+        # 断点保护：已有续传数据但服务器忽略 Range（只回 200）时，绝不能用
+        # "wb" 覆盖 .part。旧实现会把已下的几百 MB 清空、进度条归零重跑，
+        # 用户看到的就是「跑到 100% 又回 0，再跑一段就不动了」。
+        # 这里当作失败抛出，保留断点让 download() 换下一个源继续。
         if done > 0 and getattr(r, "status", None) != 206:
-            done = 0
-            mode = "wb"
-        else:
-            mode = "ab" if done > 0 else "wb"
+            raise RuntimeError("下载源不支持断点续传，已保留已下载部分")
+        mode = "ab" if done > 0 else "wb"
         cr = r.headers.get("Content-Range")
         if cr and "/" in cr:
             try:
@@ -366,6 +401,8 @@ def _fetch_once(url, part, base_total, progress=None, status=None, cancel=None):
             r.close()
         except Exception:
             pass
+    if done > start_done:
+        _save_good_host(url)
     return done, total
 
 
@@ -381,7 +418,7 @@ def download(release, dest, progress=None, status=None, cancel=None):
     卡死在 92%。现在读超时 8 秒，且同一来源先重连续传两次——重新发一个
     Range 请求通常就能把尾块取完，不必换源。
     """
-    urls = _candidate_urls(release)
+    urls = _prefer_good_source(_candidate_urls(release))
     if not urls:
         raise RuntimeError("清单中没有可用的下载地址")
     base_total = int(release.get("size") or 0)
@@ -425,6 +462,9 @@ def download(release, dest, progress=None, status=None, cancel=None):
                                % (got * 100 // base_total))
                     time.sleep(0.6)
                     continue
+                if status and base_total and 0 < got < base_total:
+                    status("已下载 %d%%，正在换用备用下载源续传（不会从头开始）…"
+                           % (got * 100 // base_total))
                 break
 
             if done <= 0:
@@ -439,6 +479,16 @@ def download(release, dest, progress=None, status=None, cancel=None):
                            % (done * 100 // base_total))
                 time.sleep(0.6)
                 continue
+            if base_total and done < base_total:
+                # 同源续传用尽仍未下完：换源接着续传，绝不进 SHA 校验。
+                # 旧实现会拿不完整的 .part 算校验和（必然不匹配）再删掉它，
+                # 几百 MB 断点白白丢失、进度条归零从头再来。
+                errors.append(host + " -> 未下完（%d%%）"
+                              % (done * 100 // base_total))
+                if status:
+                    status("已下载 %d%%，正在换用备用下载源续传（不会从头开始）…"
+                           % (done * 100 // base_total))
+                break
             if expected:
                 if status:
                     status("下载完成，正在校验文件完整性…")
@@ -447,12 +497,14 @@ def download(release, dest, progress=None, status=None, cancel=None):
                     for b in iter(lambda: f.read(1024 * 1024), b""):
                         h.update(b)
                 if h.hexdigest().lower() != expected:
-                    # 校验失败：丢弃续传文件，换下一个源重下
+                    # 长度够了但内容不对，才是真的损坏：丢弃重下并说清楚
                     try:
                         os.remove(part)
                     except Exception:
                         pass
                     errors.append(host + " -> 校验和不匹配")
+                    if status:
+                        status("文件校验不通过，已清除损坏缓存，正在换源重新下载…")
                     break
             elif base_total and done < base_total:
                 # 清单没给校验和时只能看长度，明显不足就是没下完
@@ -709,6 +761,7 @@ WM_APP_DONE = 0x8000 + 13
 WM_APP_PATCH_DONE = 0x8000 + 16
 WM_APP_DLGMODAL = 0x8000 + 14
 WM_APP_CLEANED = 0x8000 + 15
+WM_APP_RETRY = 0x8000 + 17       # 网络中断后由界面线程自动续传
 PBM_SETRANGE = 0x0401
 PBM_SETPOS = 0x0402
 PBM_SETSTEP = 0x0404
@@ -892,7 +945,8 @@ class UpdateDialog:
         win32gui.SendMessage(h, PBM_SETRANGE, 0, 100 << 16)
         win32gui.SendMessage(h, PBM_SETPOS, 0, 0)
         _annotate(h, "检查进度",
-                  "进度条：先显示检查更新的阶段进度，下载时显示下载百分比；"
+                  "进度条分两个阶段：先显示检查更新进度到 100%，点下载更新后"
+                  "归零重新显示下载百分比，这是正常的阶段切换，不是重新更新；"
                   "数值变化会发标准事件，读屏会朗读百分比并发出随进度升高的提示音。")
         # 进度条一开始就显示：检查阶段按「连接、读取清单、解析」分段推进，
         # 读屏能听到 20%、55%、90% 与逐渐升高的提示音，不至于面对 0% 干等。
@@ -999,6 +1053,11 @@ class UpdateDialog:
                       "安装完成，已清除下载缓存与安装包（%d 个）。" % int(wparam),
                       True)
             return 0
+        elif msg == WM_APP_RETRY:
+            # 自动续传必须在界面线程启动（要动控件、发消息）
+            if not self.done and not self._downloading:
+                self.start_update()
+            return 0
         elif msg == win32con.WM_CLOSE:
             if self._downloading:
                 self.cancel.set()
@@ -1084,7 +1143,7 @@ class UpdateDialog:
                 self._bar(90, "检查进度", force=True)
                 if not rel:
                     self._post_status("清单中未找到本软件的发布信息。")
-                    self._bar(100, "检查进度", force=True)
+                    self._bar(100, "检查进度已完成", force=True)
                     return
                 latest = rel.get("version", "?")
                 if not is_newer(latest, self.current_ver):
@@ -1109,9 +1168,9 @@ class UpdateDialog:
                         "当前已是最新版本，暂无新的更新内容。")
                     self._set_enabled(CID_UPDATE, False)
                     self._set_enabled(CID_RELEASE, True)
-                    self._bar(100, "检查进度", force=True)
+                    self._bar(100, "检查进度已完成", force=True)
                     return
-                self._bar(100, "检查进度", force=True)
+                self._bar(100, "检查进度已完成", force=True)
                 win32gui.SendMessage(
                     self.hwnds[CID_INFO], win32con.WM_SETTEXT, 0,
                     "当前版本：%s    发现新版本：%s（%s）"
@@ -1221,8 +1280,14 @@ class UpdateDialog:
         # 避免反复更新在临时目录里堆出十几个安装包。
         cleanup_downloads(keep=self.dest)
         rel = self.release
+        # 断点百分比：自动续传/用户点「继续下载」时，进度条从这里接着走，
+        # 不能先归零再慢慢爬回去，否则读屏会以为又从头开始了一次更新。
+        want_size = int(target.get("size") or 0)
+        have = _part_size(self.dest + ".part")
+        pct0 = (have * 100 // want_size) if (want_size and have < want_size) else 0
 
         def progress(done, total, pct):
+            self._last_progress_at = time.monotonic()
             mb = done / 1048576.0
             if total:
                 tmb = total / 1048576.0
@@ -1252,14 +1317,42 @@ class UpdateDialog:
                 win32gui.PostMessage(self.hwnd, WM_APP_DONE, 0, 0)
 
         self._last_bar_pct = -1
-        self._last_dl_pct = 0
+        self._last_dl_pct = pct0
         self._err = ""
-        self._bar(0, "下载进度", force=True)
-        if self._use_patch:
-            self._set(CID_STATE, "开始下载补丁包（只含程序代码）…", True)
+        self._last_progress_at = time.monotonic()
+        self._progress_text = ("正在从 %d%% 断点续传…" % pct0) if pct0 else ""
+        self._bar(pct0, "下载进度", force=True)
+        if pct0:
+            self._set(CID_STATE,
+                      "检查已完成（100%%），现在从 %d%% 接着下载，已下好的部分不会丢失。"
+                      % pct0, True)
+        elif self._use_patch:
+            self._set(CID_STATE,
+                      "检查已完成（100%）。下面从 0% 开始的是补丁包下载进度，"
+                      "不是重新检查。", True)
         else:
-            self._set(CID_STATE, "开始下载完整安装包…", True)
+            self._set(CID_STATE,
+                      "检查已完成（100%）。下面从 0% 开始的是安装包下载进度，"
+                      "不是重新检查。", True)
         threading.Thread(target=worker, daemon=True).start()
+        self._start_watchdog()
+
+    def _start_watchdog(self):
+        """长时间没有新数据时主动播报，不让用户以为程序死在半路。"""
+        def watch():
+            while not self.done and self._downloading:
+                time.sleep(3)
+                if self.done or not self._downloading:
+                    return
+                idle = time.monotonic() - getattr(
+                    self, "_last_progress_at", time.monotonic())
+                if idle > 8:
+                    pct = max(0, min(100, getattr(self, "_last_dl_pct", 0)))
+                    self._post_status(
+                        "仍在连接下载源（已等待 %d 秒）：已下载 %d%%，"
+                        "正在自动续传或换备用源，已下载的部分不会丢失。"
+                        % (int(idle), pct))
+        threading.Thread(target=watch, daemon=True).start()
 
     def _apply_patch_now(self):
         """下载完成后立刻把补丁替换进程序目录；失败给出完整包入口。"""
@@ -1314,6 +1407,26 @@ class UpdateDialog:
         if not ok:
             err = getattr(self, "_err", "已取消")
             pct = max(0, min(100, getattr(self, "_last_dl_pct", 0)))
+            # 网络中断时不要只把按钮改成「继续下载」就干等：有限次数内自动
+            # 从断点接着下，用户不必盯着不动的进度条猜是不是死机。
+            cancelled = "取消" in err
+            retry = int(getattr(self, "_auto_retry", 0))
+            if (not cancelled and retry < 2 and not self.done
+                    and _part_size(self.dest + ".part") > 0):
+                self._auto_retry = retry + 1
+                self._set(CID_STATE,
+                          "网络中断（已 %d%%），正在自动续传（第 %d 次），"
+                          "已下载部分不会丢失…" % (pct, self._auto_retry), True)
+
+                def later():
+                    time.sleep(1.2)
+                    if not self.done:
+                        try:
+                            win32gui.PostMessage(self.hwnd, WM_APP_RETRY, 0, 0)
+                        except Exception:
+                            pass
+                threading.Thread(target=later, daemon=True).start()
+                return
             # 进度条保持已下载的位置，不清零；重点是说清楚「不是死机，
             # 是网络中断，可以从断点接着下」，否则用户只看到 92% 不动。
             self._set(CID_STATE,
@@ -1330,6 +1443,7 @@ class UpdateDialog:
             except Exception:
                 pass
             return
+        self._auto_retry = 0
         bar = self.hwnds.get(CID_BAR)
         if bar:
             win32gui.SendMessage(bar, PBM_SETPOS, 100, 0)

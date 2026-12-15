@@ -671,6 +671,16 @@ class QueueExecutor:
             self.emit("merge_begin",
                       total=len(job.get("sources") or []),
                       title=job.get("title") or "")
+            # 与逐个文件转换共用当前性能档、GPU 与词库设置，让多张图片
+            # 合并时使用同一套「一个一个」OCR 引擎参数。
+            settings = dict(self.m.settings or {})
+            try:
+                _workers, _threads = (self.perf_provider()
+                                      if self.perf_provider else (None, None))
+                settings["threads"] = _threads
+            except Exception:
+                pass
+            settings["use_dml"] = bool(settings.get("gpu", False))
             res = merge.merge_books(
                 job.get("sources") or [], job.get("out_path") or "",
                 fmt=job.get("fmt") or "epub",
@@ -679,7 +689,8 @@ class QueueExecutor:
                 split_mode=job.get("split_mode") or merge.SPLIT_RULE,
                 cover_mode=job.get("cover_mode") or merge.COVER_NONE,
                 cover_path=job.get("cover_path") or "",
-                progress=self._progress, pause_ctrl=pc)
+                progress=self._progress, pause_ctrl=pc,
+                settings=settings)
             self.success = 1
             ok = True
         except core.TaskStopped:

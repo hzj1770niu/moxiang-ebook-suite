@@ -48,7 +48,7 @@ COVER_SIZE = (1200, 1800)     # 2:3，常见电子书封面比例
 COVER_QUALITY = 90
 DEFAULT_TITLE = "合并输出"
 # 这些格式没有封面概念，界面上整组置灰
-NO_COVER_FORMATS = ("txt",)
+NO_COVER_FORMATS = ("txt", "docx_tpl", "pdf", "pdf_layout")
 
 
 class CoverError(Exception):
@@ -331,11 +331,16 @@ h1 { text-align:center; font-size:1.4em; margin:1.2em 0 0.8em; }
 # ---------------------------------------------------------------- 主流程
 def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
                 split_mode=SPLIT_RULE, cover_mode=COVER_NONE, cover_path="",
-                progress=None, pause_ctrl=None):
-    """把多个 TXT 合并成一本，按 fmt 输出。
+                progress=None, pause_ctrl=None, settings=None):
+    """把多个 TXT / 图片合并成一本，按 fmt 输出。
+
+    多张图片共用现有的逐张 OCR 引擎：引擎只加载一次，识别一张就立刻把文字
+    追加写出到中间 TXT，再用同一套格式导出引擎转成目标格式；中途停止或某张
+    图片失败时，已写出的文字仍保留，不会整批白跑。
 
     progress(文本, 比例)；pause_ctrl 为 core.PauseController，被停止时抛
     core.TaskStopped。单个文件读取失败只记录并跳过，不影响其余文件。
+    settings 为转换工坊当前设置，用来传递 OCR 线程数、GPU 与词库纠错开关。
     """
     start = time.time()
     out_path = Path(out_path)
@@ -345,47 +350,95 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
     res = MergeOutcome(fmt=fmt, files=len(sources))
     if len(sources) < 2:
         raise RuntimeError("合并输出至少需要两个文件")
+    st = dict(settings or {})
 
     total = len(sources)
     width = 2 if total < 100 else 3
     texts = []          # [(原列表序号, 路径, 文本)]
-    for i, p in enumerate(sources):
-        if pause_ctrl is not None and not pause_ctrl.check():
-            raise core.TaskStopped()
-        if progress:
-            progress("正在读取第 %d/%d 个文件：%s" % (i + 1, total, p.name),
-                     0.45 * (float(i) / total))
+
+    # 现有「一个一个」OCR 引擎：整批只加载一次，逐张复用，避免每张图都
+    # 重新载入 ONNX 模型；设置里的线程数、GPU 加速与单张图片转换一致。
+    ocr_engine = None
+    has_image = any(p.suffix.lower() in core.IMAGE_INPUT_EXTS for p in sources)
+    if has_image:
         try:
-            # 图片：先做本地 OCR（run_ocr_enhanced 自动增强模糊/手写图），
-            # 转成文字后与多 TXT 走完全相同的合并/分章/导出流程。
-            if p.suffix.lower() in core.IMAGE_INPUT_EXTS:
-                ocr_text, ocr_err = core.read_image(str(p))
-                if ocr_err and not ocr_text.strip():
-                    raise ValueError(ocr_err)
-                text = ocr_text
-                if progress:
-                    progress("已识别图片 %s：%d 字" % (p.name, len(text)),
-                             0.45 * (float(i + 1) / total))
-            else:
-                raw = p.read_bytes()
-                if not raw.strip():
-                    raise ValueError("文件是空的")
-                text, enc = core.decode_bytes(raw)
-            clean, _fixed, suspicious = core.repair_text(text)
-            if "\ufffd" in clean:
-                res.warnings.append("%s 存在无法识别的字符" % p.name)
-            if suspicious:
-                res.warnings.append("%s 疑似缺字 %d 处" % (p.name, suspicious))
-            clean = clean.strip()
-            if not clean:
-                raise ValueError("没有可用的正文内容")
-            texts.append((i, p, clean))
+            loaded = core.load_ocr_engine(
+                threads=st.get("threads"),
+                use_dml=bool(st.get("use_dml", st.get("gpu", False))))
+            ocr_engine = loaded[0] if isinstance(loaded, tuple) else loaded
         except Exception as e:
-            res.failed.append((p.name, str(e)[:100]))
+            ocr_engine = None
+            res.warnings.append("本地 OCR 引擎加载失败：%s" % str(e)[:100])
+
+    # 边识别边导出：每完成一个文件就写入并 flush，不用等全部识别完才落盘。
+    # TXT 直接写最终文件；其它格式写隐藏中间 TXT，随后交给现有格式引擎。
+    stream_path = (out_path if fmt == "txt" else
+                   out_path.with_name("." + out_path.stem + ".moxiang_merge.txt"))
+    try:
+        stream_path.parent.mkdir(parents=True, exist_ok=True)
+        stream = stream_path.open("w", encoding="utf-8", newline="\n")
+    except Exception as e:
+        raise RuntimeError("无法创建合并输出文件：%s" % str(e)[:120])
+
+    try:
+        for i, p in enumerate(sources):
+            if pause_ctrl is not None and not pause_ctrl.check():
+                raise core.TaskStopped()
             if progress:
-                progress("跳过 %s：%s" % (p.name, str(e)[:60]),
-                         0.45 * (float(i + 1) / total))
-            continue
+                progress("正在读取第 %d/%d 个文件：%s" % (i + 1, total, p.name),
+                         0.55 * (float(i) / total))
+            try:
+                # 图片：复用现有逐张 OCR 引擎（run_ocr_enhanced 自动增强
+                # 模糊/手写图），校对缓存优先，再与多 TXT 走完全相同的
+                # 合并/分章/导出流程。
+                if p.suffix.lower() in core.IMAGE_INPUT_EXTS:
+                    ocr_text, ocr_err = core.read_image(str(p), ocr_engine)
+                    if ocr_err and not ocr_text.strip():
+                        raise ValueError(ocr_err)
+                    try:
+                        import moxiang_proofread as _PR
+                        cached = _PR.load_cache(str(p))
+                        if cached and cached.get(0):
+                            ocr_text = str(cached[0])
+                            res.warnings.append("已应用 %s 的识别文字校对结果" % p.name)
+                    except Exception:
+                        pass
+                    text = ocr_text
+                    if progress:
+                        progress("已识别并写出图片 %s：%d 字" % (p.name, len(text)),
+                                 0.55 * (float(i + 1) / total))
+                else:
+                    raw = p.read_bytes()
+                    if not raw.strip():
+                        raise ValueError("文件是空的")
+                    text, enc = core.decode_bytes(raw)
+                clean, _fixed, suspicious = core.repair_text(text)
+                if "\ufffd" in clean:
+                    res.warnings.append("%s 存在无法识别的字符" % p.name)
+                if suspicious:
+                    res.warnings.append("%s 疑似缺字 %d 处" % (p.name, suspicious))
+                clean = clean.strip()
+                if not clean:
+                    raise ValueError("没有可用的正文内容")
+                # 识别一张就写一张：段落间用空行分隔，与最终合并顺序一致。
+                if texts:
+                    stream.write("\n\n")
+                stream.write(clean)
+                stream.flush()
+                texts.append((i, p, clean))
+            except core.TaskStopped:
+                raise
+            except Exception as e:
+                res.failed.append((p.name, str(e)[:100]))
+                if progress:
+                    progress("跳过 %s：%s" % (p.name, str(e)[:60]),
+                             0.55 * (float(i + 1) / total))
+                continue
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
     if not texts:
         detail = "；".join("%s（%s）" % (n, r) for n, r in res.failed[:5])
         raise RuntimeError("所有文件都读取失败：%s" % detail)
@@ -404,7 +457,7 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
         # 按内置规则分章：必须先把全部文件合并成整篇，再统一识别章节，
         # 这样跨文件的同一章不会被切断、章节序号也不会错乱。
         if progress:
-            progress("正在合并全文并识别章节", 0.55)
+            progress("正在合并全文并识别章节", 0.60)
         joined = _join_texts(texts)
         chapters = chapters_by_rule(joined)
         if len(chapters) <= 1:
@@ -415,7 +468,7 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
                 chapters.extend(chapters_by_file(p, text, seq, width))
             res.warnings.append("全文未识别到章节标题，已按文件分章输出")
             if progress:
-                progress("未识别到章节标题，已按文件分章", 0.58)
+                progress("未识别到章节标题，已按文件分章", 0.64)
     if not chapters:
         raise RuntimeError("没有可输出的章节")
 
@@ -453,37 +506,74 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
     except Exception as e:
         raise RuntimeError("无法创建输出目录：%s" % str(e)[:120])
 
-    if fmt == "txt":
-        if progress:
-            progress("正在写出 TXT", 0.80)
-        body = "\n\n".join(text for _i, _p, text in texts)
-        try:
-            core.write_txt(body, out_path)
-        except Exception as e:
-            raise RuntimeError("写入 TXT 失败：%s" % str(e)[:120])
-    elif fmt == "epub":
-        if progress:
-            progress("正在生成 EPUB 电子书", 0.80)
-        got, err = write_epub_book(chapters, out_path, title, author, cover)
-        if err:
-            raise RuntimeError(err)
-    else:
-        if progress:
-            progress("正在生成中间 EPUB", 0.62)
-        tmp = out_path.with_name("." + out_path.stem + ".moxiang_merge.epub")
-        got, err = write_epub_book(chapters, tmp, title, author, cover)
-        if err:
-            raise RuntimeError(err)
-        try:
+    try:
+        if fmt == "txt":
+            # 上面已经逐张识别、逐张写出到最终 TXT，这里不需要再整篇重排。
             if progress:
-                progress("正在转换格式", 0.80)
-            out, err2 = core.calibre_convert(str(tmp), str(out_path), progress)
-            if err2:
-                raise RuntimeError(err2)
-        finally:
+                progress("已边识别边写出 TXT", 0.85)
+        elif fmt == "epub":
+            if progress:
+                progress("正在生成 EPUB 电子书", 0.80)
+            got, err = write_epub_book(chapters, out_path, title, author, cover)
+            if err:
+                raise RuntimeError(err)
+        elif fmt == "docx_tpl":
+            # Word 样式模板：直接调用现有本地 Word 引擎，不再经过 Calibre。
+            # 旧路径把 out_path 写成 .docx_tpl 并交给 Calibre，必然报
+            # 「No plugin to handle output format: docx_tpl」。
+            import moxiang_docx_tpl as dtpl
+            if progress:
+                progress("正在生成 Word 样式模板", 0.78)
+            got, err = dtpl.write_docx_template(
+                _join_texts(texts), out_path, title=title,
+                chapters=chapters, progress=progress)
+            if err:
+                raise RuntimeError(err)
+            res.warnings.append("已生成带标题样式、自动目录域与页眉页码的可编辑 Word 文档")
+        elif fmt in ("pdf", "pdf_layout"):
+            # 复用逐个文件转换用的 core.convert 引擎读中间 TXT，再写出 PDF。
+            if progress:
+                progress("正在用现有转换引擎生成 PDF", 0.76)
+            tmp_stem = "." + out_path.stem + ".moxiang_merge_out"
+            cv = core.convert(
+                str(stream_path), out_path.parent, fmt=fmt,
+                out_name=tmp_stem, title=title, progress=progress,
+                pause_ctrl=pause_ctrl,
+                lex_fix=bool(st.get("lex_fix", True)),
+                deep_fix=bool(st.get("deep_fix", False)),
+                use_dml=bool(st.get("use_dml", st.get("gpu", False))),
+                threads=st.get("threads"))
+            if not cv.output or not Path(cv.output).is_file():
+                raise RuntimeError("PDF 生成失败：%s" %
+                                   ("；".join(cv.warnings or [])[:200] or "未生成文件"))
             try:
-                if tmp.exists():
-                    tmp.unlink()
+                os.replace(str(cv.output), str(out_path))
+            except Exception as e:
+                raise RuntimeError("写出 PDF 失败：%s" % str(e)[:120])
+            res.warnings.extend(cv.warnings or [])
+        else:
+            if progress:
+                progress("正在生成中间 EPUB", 0.70)
+            tmp = out_path.with_name("." + out_path.stem + ".moxiang_merge.epub")
+            got, err = write_epub_book(chapters, tmp, title, author, cover)
+            if err:
+                raise RuntimeError(err)
+            try:
+                if progress:
+                    progress("正在转换格式", 0.80)
+                out, err2 = core.calibre_convert(str(tmp), str(out_path), progress)
+                if err2:
+                    raise RuntimeError(err2)
+            finally:
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+    finally:
+        if stream_path != out_path:
+            try:
+                stream_path.unlink()
             except OSError:
                 pass
 

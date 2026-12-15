@@ -1480,8 +1480,8 @@ class NativeApp:
         self.set_acc(I["mode_files"], name="输出方式：逐个文件转换",
                      help_text="每个文件单独输出一个结果文件，多个文件就是批量转换")
         self.set_acc(I["mode_merge"], name="输出方式：合并为一个文件后转换",
-                     help_text="把列表中的多个 TXT 按当前顺序合成一本书再输出；"
-                               "至少需要两个 TXT 文件")
+                     help_text="把列表中的多个 TXT 或图片按当前顺序合成一本书再输出；"
+                               "至少需要两个可合并文件，图片会逐张识别文字")
 
         # ---- 章节划分：第二组
         self._groupbox("章节划分", 504, 306, 500, 60, I["split_box"], page=P)
@@ -1491,7 +1491,8 @@ class NativeApp:
         self.set_acc(I["split_rule"], name="章节划分：按内置规则识别章节",
                      help_text="先把全部文件按列表顺序合并成一整篇，再统一识别"
                                "「第一章」「第1卷」等标题来分章；"
-                               "同一章被拆在两个文件里也不会被切断")
+                               "同一章被拆在两个文件里也不会被切断；"
+                               "多张图片共用逐张识别引擎，识别一张就写出一张")
         self.set_acc(I["split_file"], name="章节划分：按文件分章",
                      help_text="每个文件成一章，章名是序号加文件名，例如 01 风起；"
                                "章节顺序与列表当前顺序一致，含鼠标拖拽和上移下移后的顺序")
@@ -2557,7 +2558,7 @@ class NativeApp:
         merge_mode = self._merge_checked()
         for i, t in enumerate(self.manager.snapshot()):
             note = ""
-            # 合并只接受 TXT：其他格式在行内直接标注，用户不用试了才知道
+            # 合并只接受 TXT 与图片：其他格式在行内直接标注，用户不用试了才知道
             if merge_mode and not merge.is_mergeable(t.source):
                 note = "  （不参与合并）"
             win32gui.SendMessage(h, LB_ADDSTRING, 0, t.label(i + 1, note))
@@ -2705,14 +2706,14 @@ class NativeApp:
                     ID["pickout"], ID["fmt"]):
             self._enable(cid, editable)
 
-        # 合并至少要有两个可合并的 TXT：不足时把合并选项置灰并切回逐个转换
+        # 合并至少要有两个可合并的 TXT 或图片：不足时置灰并切回逐个转换
         ready = self.manager.mergeable_count()
         can_merge = ready >= 2
         self._enable(ID["mode_merge"], can_merge and editable)
         if not can_merge and self._merge_checked():
             self._set_radio(ID["mode_files"], True)
             self._set_radio(ID["mode_merge"], False)
-            self.set_status("可合并的 TXT 不足两个，已切回逐个文件转换。",
+            self.set_status("可合并的 TXT 或图片不足两个，已切回逐个文件转换。",
                             announce=True)
 
         merge_on = self._merge_checked()
@@ -2886,15 +2887,16 @@ class NativeApp:
             tip = ("当前为逐个文件转换：每个文件输出一个结果，文件名沿用各自的原名；"
                    "要合并成一本书，请选「合并为一个文件后转换」。")
         elif total < 2:
-            tip = "合并至少需要两个 TXT 文件，当前不足，合并选项已置灰。"
+            tip = "合并至少需要两个 TXT 或图片文件，当前不足，合并选项已置灰。"
         elif txt:
             tip = ("输出 TXT 没有书名、作者、章节和封面，这些入口已隐藏；"
-                   "可合并 %d 个 TXT" % ready + ("，另有 %d 个非 TXT 文件会被跳过。" % skip
+                   "可合并 %d 个 TXT 或图片" % ready + ("，另有 %d 个不支持合并的文件会被跳过。" % skip
                                                  if skip else "。"))
         else:
-            tip = ("可合并 %d 个 TXT" % ready
-                   + ("，另有 %d 个非 TXT 文件会被跳过。" % skip if skip else "。")
-                   + " 按列表当前顺序合并，可用拖拽或上移下移调整。")
+            tip = ("可合并 %d 个 TXT 或图片" % ready
+                   + ("，另有 %d 个不支持合并的文件会被跳过。" % skip if skip else "。")
+                   + " 按列表当前顺序合并，图片逐张识别并即时写出，"
+                     "可用拖拽或上移下移调整。")
         if get_text(self.hwnds[ID["tip"]]) != tip:
             set_text(self.hwnds[ID["tip"]], tip)
             notify_a11y(self.hwnds[ID["tip"]], EVENT_OBJECT_NAMECHANGE)
@@ -3269,7 +3271,7 @@ class NativeApp:
         merge_on = (mode == "merge")
         ready = self.manager.mergeable_count()
         if merge_on and ready < 2:
-            self.set_status("合并至少需要两个 TXT 文件，当前只有 %d 个可合并文件。"
+            self.set_status("合并至少需要两个 TXT 或图片文件，当前只有 %d 个可合并文件。"
                             % ready, announce=True)
             self._set_radio(ID["mode_files"], True)
             self._set_radio(ID["mode_merge"], False)
@@ -3284,8 +3286,9 @@ class NativeApp:
         self._sync_controls()
         self._last_done_desc = ""
         if merge_on:
-            self.set_status("已切换为合并输出：把列表中的 %d 个 TXT 按当前顺序合成一本，"
-                            "书名、作者与封面见下方设置。" % ready, announce=True)
+            self.set_status("已切换为合并输出：把列表中的 %d 个 TXT 或图片按当前顺序合成一本，"
+                            "图片逐张识别文字，书名、作者与封面见下方设置。" % ready,
+                            announce=True)
         else:
             self.set_status("已切换为逐个文件转换：每个文件输出一个结果，"
                             "多条文件依次执行。", announce=True)
@@ -3513,7 +3516,11 @@ class NativeApp:
         fmt = self._combo_key(ID["fmt"])
         title = self._merge_title()
         out_dir = self.manager.out_dir()
-        out_path = Path(out_dir) / (self._merge_filename() + "." + fmt)
+        # 输出扩展名必须按格式表取：docx_tpl 的输出是 .docx，不是 .docx_tpl；
+        # pdf_layout 也是 .pdf。用 fmt 直接拼扩展名会让 Calibre / Word 导出报
+        # 「No plugin to handle output format: docx_tpl」这类错误。
+        ext = core.OUTPUT_EXT.get(fmt, fmt)
+        out_path = Path(out_dir) / (self._merge_filename() + ext)
         return {
             "sources": sources,
             "out_path": str(out_path),
@@ -3528,7 +3535,7 @@ class NativeApp:
     def start_merge(self):
         sources = self.manager.merge_sources()
         if len(sources) < 2:
-            self.set_status("合并至少需要两个 TXT 文件，当前只有 %d 个。"
+            self.set_status("合并至少需要两个 TXT 或图片文件，当前只有 %d 个。"
                             % len(sources), announce=True)
             self._sync_controls()
             return
@@ -3567,7 +3574,7 @@ class NativeApp:
         if self.executor.start_merge(spec):
             msg = "已开始合并 %d 个文件为《%s》" % (len(sources), spec["title"])
             if skipped:
-                msg += "，%d 个非 TXT 文件跳过" % skipped
+                msg += "，%d 个不支持合并的文件跳过" % skipped
             # 真正的「开跑」播报交给 merge_begin 事件，这里只写状态栏，
             # 否则同一句开场白会连读两遍。
             self.set_status(msg + "。", announce=False)

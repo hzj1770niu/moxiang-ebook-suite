@@ -1,0 +1,143 @@
+{
+  "checks": [
+    {
+      "name": "主窗口可见",
+      "ok": true,
+      "detail": "墨香电子书转换工坊 v2.0.56"
+    },
+    {
+      "name": "控件全部建立",
+      "ok": true,
+      "detail": "hwnds=52"
+    },
+    {
+      "name": "三张图片已入队",
+      "ok": true,
+      "detail": "count=3 mergeable=3"
+    },
+    {
+      "name": "列表显示三个任务",
+      "ok": true,
+      "detail": "001  图片01.png  ｜ EPUB ｜ 待处理 | 002  图片02.png  ｜ EPUB ｜ 待处理 | 003  图片03.png  ｜ EPUB ｜ 待处理"
+    },
+    {
+      "name": "合并模式已启用",
+      "ok": true,
+      "detail": "merge_checked=True"
+    },
+    {
+      "name": "开始按钮文案",
+      "ok": true,
+      "detail": "开始合并"
+    },
+    {
+      "name": "转换菜单含合并项且可用",
+      "ok": true,
+      "detail": "[('合并为一个文件后转换(&M)\\tCtrl+3', 8)]"
+    },
+    {
+      "name": "格式下拉 txt",
+      "ok": true,
+      "detail": "key=txt"
+    },
+    {
+      "name": "格式下拉 epub",
+      "ok": true,
+      "detail": "key=epub"
+    },
+    {
+      "name": "格式下拉 docx_tpl",
+      "ok": true,
+      "detail": "key=docx_tpl"
+    },
+    {
+      "name": "格式下拉 docx",
+      "ok": true,
+      "detail": "key=docx"
+    },
+    {
+      "name": "格式下拉 pdf",
+      "ok": true,
+      "detail": "key=pdf"
+    },
+    {
+      "name": "格式下拉 mobi",
+      "ok": true,
+      "detail": "key=mobi"
+    },
+    {
+      "name": "Word 样式模板输出为 .docx",
+      "ok": true,
+      "detail": "D:\\墨香电子书转换工坊工作区\\output\\_merge_images_test\\图片01合并.docx"
+    },
+    {
+      "name": "合并源为三张图片",
+      "ok": true,
+      "detail": "3"
+    },
+    {
+      "name": "章节控件 1051",
+      "ok": true,
+      "detail": "enabled=1 name=章节划分：按内置规则识别章节"
+    },
+    {
+      "name": "章节控件 1052",
+      "ok": true,
+      "detail": "enabled=1 name=章节划分：按文件分章"
+    },
+    {
+      "name": "封面控件 1061",
+      "ok": true,
+      "detail": "enabled=0 name=封面：无封面"
+    },
+    {
+      "name": "封面控件 1062",
+      "ok": true,
+      "detail": "enabled=0 name=封面：使用图片作为封面"
+    },
+    {
+      "name": "封面控件 1063",
+      "ok": true,
+      "detail": "enabled=0 name=封面：使用首页作为封面"
+    },
+    {
+      "name": "章节与封面切换无异常",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NVDA 朗读状态栏",
+      "ok": true,
+      "detail": "合并流程读屏测试：三张图片，Word 样式模板"
+    },
+    {
+      "name": "朗读查看器可见或已请求朗读",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "合并提示含图片逐张识别",
+      "ok": true,
+      "detail": "可合并 3 个 TXT 或图片。 按列表当前顺序合并，图片逐张识别并即时写出，可用拖拽或上移下移调整。"
+    },
+    {
+      "name": "GUI 开始合并成功",
+      "ok": true,
+      "detail": "size=38504 running=False"
+    },
+    {
+      "name": "合并完成状态",
+      "ok": true,
+      "detail": "status=已开始合并 3 个文件为《识别测试》。 success=1"
+    },
+    {
+      "name": "窗口正常关闭",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "nvda": [
+    "合并流程读屏测试：三张图片，Word 样式模板"
+  ]
+}

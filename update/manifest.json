@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.32",
+        "version": "1.4.33",
         "date": "2026-12-15",
-        "file": "电子书阅读器_安装包_v1.4.32.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.32/ebook-reader-setup-v1.4.32-x64.exe",
-        "size": 698801105,
-        "sha256": "7d540ffc894b2e728cb48bb938084cfed3c59db01f1d79cd5b418e96036fdcb5",
+        "file": "电子书阅读器_安装包_v1.4.33.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.33/ebook-reader-setup-v1.4.33-x64.exe",
+        "size": 699571623,
+        "sha256": "57114e9d0a80eb4507db0f8d8f67f4c34a568caf9d0b758c084338ca8fb7d301",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.32/ebook-reader-setup-v1.4.32-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.32/ebook-reader-setup-v1.4.32-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.33/ebook-reader-setup-v1.4.33-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.33/ebook-reader-setup-v1.4.33-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.32",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.33",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,16 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.33",
+          "date": "2026-12-15",
+          "notes": [
+            "修复「检查更新」跑到 100% 后归零、下载阶段卡住不动的问题：明确区分检查与下载两个阶段并播报阶段切换，读屏可朗读控件名与进度值变化。",
+            "断点续传、镜像源优先与自动重试：记住上次可用的下载源并优先使用；文件不完整时从已下载的百分比接着下，不从头开始；8 秒没有新数据主动播报状态。",
+            "修复断点续传时状态文本格式错误导致更新窗口直接退出的问题。",
+            "更新模块为两款软件共用，与转换工坊 2.0.57 同批发布；更新器 GUI/NVDA 回归 20 项、下载引擎回归 16 项全部通过，其余功能未改动。"
+          ]
+        },
         {
           "version": "1.4.32",
           "date": "2026-12-15",
@@ -596,18 +606,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.55",
+        "version": "2.0.57",
         "date": "2026-12-15",
-        "file": "墨香电子书转换工坊_安装包_v2.0.55.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.55/moxiang-converter-setup-v2.0.55-x64.exe",
-        "size": 693028115,
-        "sha256": "7a6d610aa2da207838d73a73a5fe2152b3d9885a5d686846e0c548c07df2b184",
+        "file": "墨香电子书转换工坊_安装包_v2.0.57.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.57/moxiang-converter-setup-v2.0.57-x64.exe",
+        "size": 693799330,
+        "sha256": "f686a13827bbcc13e2f3c26a42064a4a8f2feb37c9e8f01a9722116340bc54f5",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.55/moxiang-converter-setup-v2.0.55-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.55/moxiang-converter-setup-v2.0.55-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.57/moxiang-converter-setup-v2.0.57-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.57/moxiang-converter-setup-v2.0.57-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.55",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.57",
         "patch": {
           "file": "",
           "url": "",
@@ -617,6 +627,26 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.57",
+          "date": "2026-12-15",
+          "notes": [
+            "修复「检查更新」检查阶段跑到 100% 后归零、下载阶段卡住不动的问题：明确播报阶段切换，支持断点续传、镜像源优先、自动重试与长时间无数据主动提示。",
+            "修复断点续传时状态文本格式错误导致更新窗口直接退出的问题；与电子书阅读器 1.4.33 共用同一套更新模块，同一套修复。",
+            "包含 v2.0.56 的多张图片合并「边识别边导出」与 Word 样式模板导出修复：整批只加载一次 OCR 模型，逐张识别逐张写出，9 种格式回归通过。",
+            "与电子书阅读器 1.4.33 同批发布；转换功能、识别结果、无障碍朗读与 Tab 顺序均未改动。"
+          ]
+        },
+        {
+          "version": "2.0.56",
+          "date": "2026-12-15",
+          "notes": [
+            "修复多张图片合并导出报错：合并流程复用逐个文件转换的同一套本地 OCR 引擎，整批只加载一次模型，逐张识别、逐张写出文字，再用现有格式引擎导出。",
+            "修复导出「Word 样式模板·可编辑」时输出名被拼成 .docx_tpl 导致的格式转换组件报错；现在直接生成带标题样式、自动目录域与页眉页码的 .docx。",
+            "PDF 图文重排 / 原版式合并输出复用现有转换引擎；合并时传递性能档、GPU 与词库设置，已保存的识别文字校对结果优先采用，中途停止保留已写出文字。",
+            "9 种输出格式、真实图片 OCR、队列端到端、GUI 控件与 NVDA 朗读回归全部通过。"
+          ]
+        },
         {
           "version": "2.0.55",
           "date": "2026-12-15",
