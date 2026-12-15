@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.34",
+        "version": "1.4.35",
         "date": "2026-12-15",
-        "file": "电子书阅读器_安装包_v1.4.34.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.34/ebook-reader-setup-v1.4.34-x64.exe",
-        "size": 699577454,
-        "sha256": "502a8aa7427b943f68db9dd847f683b430e5376bc61ceeca48325f4b73856748",
+        "file": "电子书阅读器_安装包_v1.4.35.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.35/ebook-reader-setup-v1.4.35-x64.exe",
+        "size": 703252925,
+        "sha256": "6a17f28649986ed618016046f45ac479cbe2578c4d09a7d5da5a48eb4348b25a",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.34/ebook-reader-setup-v1.4.34-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.34/ebook-reader-setup-v1.4.34-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.35/ebook-reader-setup-v1.4.35-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.35/ebook-reader-setup-v1.4.35-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.34",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.35",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,18 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.35",
+          "date": "2026-12-15",
+          "notes": [
+            "新增「手机相机实时识别」（视图菜单）：打开窗口即显示局域网地址、复制按钮与二维码，手机 Safari / Chrome 打开后可用系统相机连续取景，把画面一帧帧传给电脑，像直播一样实时引导对准文字。",
+            "每帧识别后手机中文播报方向提示（向左/向右/上/下移一点、再靠近一点、稍微拿远一点、已对准、画面有点糊请拿稳），带振动与屏幕文字；电脑上只播报识别文字，两边不抢话。",
+            "认出文字后电脑立刻用读屏播报，并直接追加到阅读器正文的空白文本处；相邻帧重复内容自动去重，只有新增文字才追加、才播报，不改原书文件，可保存为 TXT 或清空。",
+            "局域网实时取景用本机自签加密连接（手机首次点「高级 → 继续访问」即可，无需公网、证书和 App）；浏览器不给连续取景时自动降级为「拍一张并识别」连拍模式。",
+            "服务只在窗口打开期间运行，带 6 位配对码、单帧 8MB 上限与图片文件头校验；只监听局域网。与转换工坊 2.0.59 的「手机拍照上传」互不干扰。",
+            "本次回归：服务端/算法/HTTPS/网页 50 项、真实图形界面实测全部通过；阅读、朗读、书库与导出功能未改动。本批只发布阅读器安装包，工坊保持 2.0.59。"
+          ]
+        },
         {
           "version": "1.4.34",
           "date": "2026-12-15",

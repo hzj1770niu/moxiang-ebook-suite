@@ -200,6 +200,8 @@ WM_APP_UPDATE = win32con.WM_APP + 7          # 启动时自动检查更新，发
 # --voice-test 专用。以前错用了 WM_APP+4，和「转交打开这本书」撞号：双击第二本书
 # 时窗口过程先命中试听分支，弹出的模态试听窗挡住主窗口，看着像卡死、书也不换。
 WM_APP_VOICE_TEST = win32con.WM_APP + 8      # 语音库加载完后弹出「语音库试听」
+# 手机相机实时识别：服务线程只投递本消息，文字与方向提示由主线程 drain 后处理
+WM_APP_LIVE_TEXT = win32con.WM_APP + 9
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -447,6 +449,7 @@ MID_NOTE_EXCERPT   = 5081
 MID_NOTE_MANAGE    = 5082
 MID_NOTE_EXPORT    = 5083
 MID_NOTE_STATS     = 5084
+MID_LIVE_OCR       = 5085   # 视图 → 手机相机实时识别
 MID_SPEECH_VOICE_BASE = 5300  # 5300..5399 语音库动态列表
 MID_RECENT_BASE    = 5100   # 5100..5119 最近打开
 MID_BOOKMARK_BASE  = 5200   # 5200..5219 书签快捷跳转
@@ -1446,6 +1449,7 @@ class ReaderApp:
         _ocr_editable = bool(getattr(self, "_ocr_editable", False))
         item(vm, MID_EDIT_TEXT, "编辑识别文字(&E)...\tCtrl+E",
              grayed=not _ocr_editable)
+        item(vm, MID_LIVE_OCR, "手机相机实时识别(&K)...")
         item(vm, MID_VIEW_STOP, "停止后台识别(&S)\tCtrl+Q",
              grayed=not getattr(self, "loading", False))
         submenu(m, vm, "视图(&V)")
@@ -1656,6 +1660,14 @@ class ReaderApp:
                 # --voice-test：语音库加载完成后自动弹出试听窗口，供实机测试。
                 # 已有实例收到的是同一个消息，单实例语义不变。
                 self.show_voice_test()
+                return 0
+            if msg == WM_APP_LIVE_TEXT:
+                # 手机相机实时识别：服务线程认出文字 / 算出方向提示后投递，
+                # 只有主线程能碰 RichEdit 与读屏播报。
+                try:
+                    self._drain_live_text()
+                except Exception:
+                    _log_exception("live_text")
                 return 0
             if msg == WM_APP_SPEECH_NOTICE:
                 self._status(getattr(self, "_speech_notice", "") or "")
@@ -2903,6 +2915,128 @@ class ReaderApp:
         self._status("未找到：%s" % term)
 
     # ---------------- 标准菜单命令 ----------------
+    # ---------------- 手机相机实时识别 ----------------
+    def show_live_ocr(self):
+        """「视图 → 手机相机实时识别」：打开窗口即起服务，关窗即停。"""
+        if getattr(self, "_live_dlg", None) is not None:
+            self._say("手机相机实时识别窗口已经打开。", force=True)
+            return
+        try:
+            from moxiang_live_ui import LiveOcrDialog
+        except Exception as e:
+            self._say("实时识别功能加载失败：%s" % str(e)[:100], force=True)
+            return
+        # 对话框的服务线程回调通过窗口对象取这个消息号，挂在 app 上最稳。
+        self.WM_APP_LIVE_TEXT = WM_APP_LIVE_TEXT
+        try:
+            self._live_base_text = get_text(self.hwnds[ID["rich"]])
+        except Exception:
+            self._live_base_text = ""
+        self._live_last_hint = ""
+        self._live_pending_say = ""
+        self._live_last_say_at = 0.0
+        dlg = LiveOcrDialog(self)
+        self._live_dlg = dlg
+        self._live_svc = dlg.svc
+        try:
+            dlg.run()
+        finally:
+            self._live_dlg = None
+            self._live_svc = None
+            self._flush_live_say(force=True)
+        self._status("手机相机实时识别已停止，识别到的文字保留在正文中。")
+
+    def _append_live_text(self, s):
+        """把新增识别文字追加到正文 RichEdit 末尾（不改原文件、保住光标）。"""
+        if not s:
+            return
+        rich = self.hwnds[ID["rich"]]
+        prefix = ""
+        try:
+            n = _user32.SendMessageW(rich, win32con.WM_GETTEXTLENGTH, 0, 0)
+            if n:
+                prefix = "\r\n"
+        except Exception:
+            pass
+        # 正文平时是只读的，临时解除再恢复，追加后仍是只读且光标不动。
+        _user32.SendMessageW(rich, EM_SETREADONLY, 0, 0)
+        try:
+            rich_append_text(rich, prefix + s)
+        finally:
+            _user32.SendMessageW(rich, EM_SETREADONLY, 1, 0)
+        # 导出为 TXT 用的累积文本同步跟上，避免追加的文字导出时丢失。
+        try:
+            with self._text_lock:
+                self._doc_text_parts.append(prefix + s)
+                self._doc_text_len += len(prefix + s)
+        except Exception:
+            pass
+
+    def _say_live_text(self, text):
+        """电脑上立刻播报识别到的文字；短片段合并，避免逐帧念成结巴。"""
+        now = time.monotonic()
+        pending = getattr(self, "_live_pending_say", "")
+        if now - getattr(self, "_live_last_say_at", 0.0) < 1.0:
+            self._live_pending_say = (pending + " " + text).strip()[:1200]
+            return
+        full = (pending + " " + text).strip() if pending else text
+        self._live_pending_say = ""
+        self._live_last_say_at = now
+        self._speak_live(full)
+
+    def _flush_live_say(self, force=False):
+        p = getattr(self, "_live_pending_say", "")
+        if not p:
+            return
+        now = time.monotonic()
+        if not force and now - getattr(self, "_live_last_say_at", 0.0) < 1.0:
+            return
+        self._live_pending_say = ""
+        self._live_last_say_at = now
+        self._speak_live(p)
+
+    def _speak_live(self, text):
+        if not text:
+            return
+        try:
+            import moxiang_speech
+            if moxiang_speech.nvda_say(text):
+                return
+        except Exception:
+            pass
+        # 没有 NVDA 时退到标准 UIA 通知，读屏一样会把这句话念出来。
+        uia_notify(self.hwnd, text)
+
+    def _drain_live_text(self):
+        svc = getattr(self, "_live_svc", None)
+        if svc is None:
+            return
+        for r in svc.drain():
+            hint = r.get("hint") or ""
+            if hint:
+                self._live_last_hint = hint
+                self._status("对准提示：%s（已追加 %d 字）"
+                             % (hint, int(r.get("total", 0)) or 0))
+            added = r.get("added") or ""
+            if added:
+                self._append_live_text(added)
+                self._say_live_text(added)
+        self._flush_live_say()
+
+    def _clear_live_text(self):
+        """「清空已识别文字」：把正文恢复成实时识别开始前的样子。"""
+        base = getattr(self, "_live_base_text", "") or ""
+        try:
+            stream_in_text(self.hwnds[ID["rich"]], base)
+        except Exception:
+            pass
+        try:
+            with self._text_lock:
+                self._doc_text_parts = [base] if base else []
+                self._doc_text_len = len(base)
+        except Exception:
+            pass
+
     def _on_menu(self, cid):
         I = ID
         if cid == MID_FILE_OPEN:
@@ -2958,6 +3092,8 @@ class ReaderApp:
             self._status("正在停止后台识别，已识别的内容会保留。")
         elif cid == MID_EDIT_TEXT:
             self.open_ocr_edit()
+        elif cid == MID_LIVE_OCR:
+            self.show_live_ocr()
         elif cid == MID_BM_ADD:
             self.add_bookmark_here()
         elif cid == MID_NOTE_ADD:

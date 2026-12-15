@@ -44,7 +44,11 @@ def notify_a11y(hwnd, event=EVENT_OBJECT_SELECTION, child=0):
         pass
 
 WM_NOTIFY = 0x004E
-WM_APP_QUIT = 0x8001
+# 对话框模态循环的退出信号。绝不能用 WM_APP+1（0x8001）：主窗口用它投递
+# 「语音库列表加载完成」（见 moxiang_reader.main 的 _load_voices），
+# 撞号时模态循环 GetMessageW 一取到这条窗口消息就误判为退出，
+# 表现为新对话框刚打开就「已关闭」但窗口还留在屏幕上。
+WM_APP_QUIT = 0x8000 + 90
 # 多行编辑框内部导航键：必须直接派发给 Edit，不能交给 IsDialogMessageW
 # 当对话框导航键吃掉，否则按方向键时光标不能逐行移动。
 _EDIT_NAV_KEYS = frozenset((
@@ -325,6 +329,19 @@ class ModalDialog:
 
     def run(self):
         """模态循环：父窗口禁用，自身用 IsDialogMessageW 保证键盘可达。"""
+        # 上一个对话框 close() 用 PostThreadMessage 投递退出消息，模态循环
+        # 退出后可能仍留在线程队列里；先按消息号精确清掉，避免本窗口一开就退。
+        try:
+            _pu = ctypes.windll.user32
+            _pu.PeekMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
+                                         wintypes.UINT, wintypes.UINT,
+                                         wintypes.UINT]
+            _m = MSGSTRUCT()
+            while _pu.PeekMessageW(ctypes.byref(_m), None,
+                                   WM_APP_QUIT, WM_APP_QUIT, 1):
+                pass
+        except Exception:
+            pass
         parent = self.app.hwnd
         win32gui.EnableWindow(parent, False)
         try:
