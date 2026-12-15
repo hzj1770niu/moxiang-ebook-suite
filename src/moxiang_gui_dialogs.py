@@ -35,6 +35,24 @@ CB_SETCURSEL = 0x014E
 CB_RESETCONTENT = 0x014B
 EM_LIMITTEXT = 0x00C5
 EM_SETSEL = 0x00B1
+# 多行编辑框内部导航键：直接派发给 Edit，不交给 IsDialogMessageW 当对话框导航键
+_EDIT_NAV_KEYS = frozenset((
+    win32con.VK_UP, win32con.VK_DOWN, win32con.VK_LEFT, win32con.VK_RIGHT,
+    win32con.VK_HOME, win32con.VK_END,
+    win32con.VK_PRIOR, win32con.VK_NEXT, win32con.VK_RETURN))
+EVENT_OBJECT_FOCUS = 0x8005
+OBJID_CLIENT = 0xFFFFFFFC
+_notify_win = ctypes.windll.user32.NotifyWinEvent
+_notify_win.argtypes = [wintypes.DWORD, wintypes.HWND,
+                        ctypes.c_long, ctypes.c_long]
+_notify_win.restype = None
+
+
+def notify_a11y(hwnd, event=EVENT_OBJECT_FOCUS):
+    try:
+        _notify_win(event, int(hwnd), OBJID_CLIENT, 0)
+    except Exception:
+        pass
 _TOOLTIPS_CLASS = "tooltips_class32"
 TTS_ALWAYSTIP = 0x01
 TTS_NOPREFIX = 0x02
@@ -281,6 +299,18 @@ class ModalDialog:
     def _first_focus(self):
         return None
 
+    def _is_multiline_edit(self, hwnd):
+        """判断消息目标是否多行 Edit 控件（用于放行其内部导航键）。"""
+        try:
+            if not hwnd or not win32gui.IsWindow(hwnd):
+                return False
+            if win32gui.GetClassName(hwnd).lower() != "edit":
+                return False
+            st = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+            return bool(st & win32con.ES_MULTILINE)
+        except Exception:
+            return False
+
     def run(self):
         parent = self.app.hwnd
         # 记录打开对话框前的焦点控件，关闭后原位归还；统一丢给父窗口
@@ -307,6 +337,15 @@ class ModalDialog:
                     break
                 if (msg.message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
                         and self.on_key(msg.hwnd, msg.wParam)):
+                    continue
+                # 多行编辑框（例如校对识别文字的文本框）的方向键、Home/End、
+                # 翻页、回车直接派发给 Edit 自己处理，避免被 IsDialogMessageW
+                # 当成对话框导航键吞掉；Tab 仍用于切换焦点。
+                if (msg.message == win32con.WM_KEYDOWN
+                        and msg.wParam in _EDIT_NAV_KEYS
+                        and self._is_multiline_edit(msg.hwnd)):
+                    u.TranslateMessage(ctypes.byref(msg))
+                    u.DispatchMessageW(ctypes.byref(msg))
                     continue
                 if not u.IsDialogMessageW(self.hwnd, ctypes.byref(msg)):
                     u.TranslateMessage(ctypes.byref(msg))
@@ -470,6 +509,29 @@ class OcrProofreadDialog(ModalDialog):
             pass
         return self.hwnds[self.CID_CLOSE]
 
+    def _focus_edit(self):
+        """校对结束或读取完成后，把键盘焦点还给编辑框，用户不必再按 Tab。"""
+        try:
+            t = self.hwnds[self.CID_TEXT]
+            if win32gui.IsWindowEnabled(t):
+                win32gui.SetFocus(t)
+                notify_a11y(t, EVENT_OBJECT_FOCUS)
+        except Exception:
+            pass
+
+    def _announce(self, text):
+        """主动播报校对状态：主窗口 announce 优先走 NVDA 控制器接口。"""
+        text = (text or "").strip()
+        if not text:
+            return
+        try:
+            self.app.set_status(text, announce=True)
+        except Exception:
+            try:
+                self.app.announce(text)
+            except Exception:
+                pass
+
     def on_msg(self, hwnd, msg, wparam, lparam):
         if msg == self.WM_APP_PROOF:
             self._drain()
@@ -513,10 +575,13 @@ class OcrProofreadDialog(ModalDialog):
         return self.edit_text(self.CID_TEXT).replace("\r\n", "\n")
 
     def _selection(self):
+        """返回编辑框光标位置（整本可能超过 65535 字，用指针方式取完整值）。"""
         try:
             h = self.hwnds[self.CID_TEXT]
-            value = int(win32gui.SendMessage(h, 0x00B0, 0, 0))
-            return value & 0xFFFF
+            a = wintypes.DWORD(0)
+            b = wintypes.DWORD(0)
+            u32.SendMessageW(h, 0x00B0, ctypes.addressof(a), ctypes.addressof(b))
+            return int(a.value)
         except Exception:
             return 0
 
@@ -529,12 +594,18 @@ class OcrProofreadDialog(ModalDialog):
             txt = self.pages[pg].rstrip("\n")
             if txt:
                 lines.append(txt)
-        self.set_text(self.CID_TEXT, "\n".join(lines))
+        self._set_edit_text("\n".join(lines))
         if reset_orig:
             self._orig = self._current()
         self._enable_edit(True)
         pos = max(0, int(caret or 0))
         u32.SendMessageW(self.hwnds[self.CID_TEXT], EM_SETSEL, pos, pos)
+
+    def _set_edit_text(self, text):
+        """写入多行编辑框：Windows Edit 只把 CRLF 当换行，仅 LF 会被当成
+        一整行（按上下方向键时不能逐行移动），所以统一转成 \\r\\n 再写入。"""
+        s = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+        self.set_text(self.CID_TEXT, s.replace("\n", "\r\n"))
 
     def _split_pages(self, text):
         out = {}
@@ -552,9 +623,9 @@ class OcrProofreadDialog(ModalDialog):
 
     def _caret_page(self):
         try:
-            h = self.hwnds[self.CID_TEXT]
-            pos = int(win32gui.SendMessage(h, 0x00B0, 0, 0) & 0xFFFF)
-            text = self._current()
+            pos = self._selection()
+            # 用控件原始文本（含 \r\n）取页标记偏移，和光标位置同一坐标系
+            text = self.edit_text(self.CID_TEXT)
             pg = 0
             for m in re.finditer(self.PAGE_SEP.replace("%d", r"(\d+)"), text):
                 if m.start() <= pos:
@@ -582,7 +653,18 @@ class OcrProofreadDialog(ModalDialog):
         self._proof_caret = self._selection()
         self._cancel = False
         self._set_proof_busy(True)
-        self.set_text(self.CID_INFO, "开始校对…")
+        start_msg = "开始%s校对，请稍候…" % ("整本" if whole else "当前页")
+        self.set_text(self.CID_INFO, start_msg)
+        self._announce(start_msg)
+        # 校对期间文本框与校对按钮都被禁用，把焦点交给「取消校对」按钮：
+        # 不让焦点掉到空处（用户不必按 Tab 找回来），还能直接按空格取消。
+        try:
+            cancel_btn = self.hwnds[self.CID_PROOF_CANCEL]
+            if win32gui.IsWindowEnabled(cancel_btn):
+                win32gui.SetFocus(cancel_btn)
+                notify_a11y(cancel_btn, EVENT_OBJECT_FOCUS)
+        except Exception:
+            pass
 
         def work():
             try:
@@ -601,20 +683,34 @@ class OcrProofreadDialog(ModalDialog):
         threading.Thread(target=work, daemon=True).start()
 
     def _drain(self):
+        import time as _time
         while True:
             try:
                 kind, payload = self._q.get_nowait()
             except queue.Empty:
                 break
             if kind == "load_progress":
-                self.set_text(self.CID_INFO, str(payload[0]))
+                msg = str(payload[0]) if payload else ""
+                self.set_text(self.CID_INFO, msg)
+                now = _time.monotonic()
+                if msg and now - getattr(self, "_last_load_say", 0.0) >= 2.0:
+                    self._last_load_say = now
+                    self._announce(msg)
             elif kind == "loaded":
                 self._busy = False
                 self._set_pages(payload)
-                self.set_text(self.CID_INFO, "读取完成，共 %d 页。可校对当前页或整本书。"
-                              % len(self.pages))
+                msg = ("读取完成，共 %d 页。可校对当前页或整本书。"
+                       % len(self.pages))
+                self.set_text(self.CID_INFO, msg)
+                self._focus_edit()
+                self._announce(msg)
             elif kind == "progress":
-                self.set_text(self.CID_INFO, str(payload[0]))
+                msg = str(payload[0]) if payload else ""
+                self.set_text(self.CID_INFO, msg)
+                now = _time.monotonic()
+                if msg and now - getattr(self, "_last_prog_say", 0.0) >= 1.5:
+                    self._last_prog_say = now
+                    self._announce(msg)
             elif kind == "done":
                 fixed, stats = payload
                 self._set_pages(fixed, reset_orig=False,
@@ -624,17 +720,20 @@ class OcrProofreadDialog(ModalDialog):
                 if stats.get("deep_used"):
                     msg += "，神经模型修正 %d 处" % stats.get("deep_changed", 0)
                 self.set_text(self.CID_INFO, msg + "。请检查后保存更改。")
-                self.app.set_status(msg, announce=True)
+                self._focus_edit()
+                self._announce(msg)
             elif kind == "cancelled":
                 self._set_proof_busy(False)
                 self._enable_edit(bool(self.pages))
                 self.set_text(self.CID_INFO, "已取消校对，原文未改动。")
-                self.app.set_status("已取消校对，原文未改动。", announce=True)
+                self._focus_edit()
+                self._announce("已取消校对，原文未改动。")
             elif kind == "error":
                 self._set_proof_busy(False)
                 self._enable_edit(bool(self.pages))
                 self.set_text(self.CID_INFO, str(payload))
-                self.app.set_status(str(payload), announce=True)
+                self._focus_edit()
+                self._announce(str(payload))
 
     def _save(self):
         if self._busy:

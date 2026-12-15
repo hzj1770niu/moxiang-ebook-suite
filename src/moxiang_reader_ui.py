@@ -45,6 +45,12 @@ def notify_a11y(hwnd, event=EVENT_OBJECT_SELECTION, child=0):
 
 WM_NOTIFY = 0x004E
 WM_APP_QUIT = 0x8001
+# 多行编辑框内部导航键：必须直接派发给 Edit，不能交给 IsDialogMessageW
+# 当对话框导航键吃掉，否则按方向键时光标不能逐行移动。
+_EDIT_NAV_KEYS = frozenset((
+    win32con.VK_UP, win32con.VK_DOWN, win32con.VK_LEFT, win32con.VK_RIGHT,
+    win32con.VK_HOME, win32con.VK_END,
+    win32con.VK_PRIOR, win32con.VK_NEXT, win32con.VK_RETURN))
 TCM_INSERTITEMW = 0x133E
 TCM_GETCURSEL = 0x130B
 TCM_SETCURSEL = 0x130C
@@ -286,6 +292,18 @@ class ModalDialog:
         """对话框专用快捷键钩子；返回 True 表示消息已处理。"""
         return False
 
+    def _is_multiline_edit(self, hwnd):
+        """判断消息目标是否多行 Edit 控件（用于放行其内部导航键）。"""
+        try:
+            if not hwnd or not win32gui.IsWindow(hwnd):
+                return False
+            if win32gui.GetClassName(hwnd).lower() != "edit":
+                return False
+            st = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+            return bool(st & win32con.ES_MULTILINE)
+        except Exception:
+            return False
+
     def on_context_menu(self, hwnd, lparam):
         """上下文菜单钩子；返回 True 表示消息已处理。"""
         return False
@@ -341,6 +359,16 @@ class ModalDialog:
                 # 方向键、F10 会被对话框管理器当作导航/菜单键消费掉。
                 if (msg.message in (WM_KEYDOWN, WM_SYSKEYDOWN)
                         and self.on_key(msg.hwnd, msg.wParam)):
+                    continue
+                # 多行编辑框（例如「编辑识别文字」）的方向键、Home/End、翻页
+                # 和回车直接派发给 Edit 自己处理：交给 IsDialogMessageW 会被
+                # 当成对话框导航键吞掉，表现就是光标停在整页/整框上、不能
+                # 一行一行动。Tab 仍走对话框管理器做焦点切换。
+                if (msg.message == WM_KEYDOWN
+                        and msg.wParam in _EDIT_NAV_KEYS
+                        and self._is_multiline_edit(msg.hwnd)):
+                    u.TranslateMessage(ctypes.byref(msg))
+                    u.DispatchMessageW(ctypes.byref(msg))
                     continue
                 if (msg.message == WM_CONTEXTMENU
                         and self.on_context_menu(msg.hwnd, msg.lParam)):
@@ -2609,7 +2637,7 @@ class OcrEditDialog(ModalDialog):
             txt = self.page_texts.get(pg) or ""
             if txt:
                 lines.append(str(txt).rstrip("\n"))
-        self.set_text(self.CID_TEXT, "\n".join(lines))
+        self._set_edit_text("\n".join(lines))
         # 定位到当前页：把光标放到「第N页」分隔符之后，便于立即改这一页
         if self.start_page is not None:
             full = self.edit_text(self.CID_TEXT)
@@ -2617,7 +2645,10 @@ class OcrEditDialog(ModalDialog):
             sep = (self.PAGE_SEP % (int(self.start_page) + 1))
             idx = full.find(sep)
             if idx >= 0:
-                target = idx + len(sep) + 1
+                # 文本已转成 \r\n，跳过分隔符后的整个换行（1~2 个字符）到下一行开头
+                target = idx + len(sep)
+                while target < len(full) and full[target] in "\r\n":
+                    target += 1
                 win32gui.SendMessage(t, 0x00B1, 0, 0)   # EM_SETSEL 光标在开头
                 u32.SendMessageW(t, 0x00B1, target, target)  # EM_SETSEL 定位到页
                 u32.SendMessageW(t, 0x00B7, 0, 1)        # EM_SCROLLCARET
@@ -2653,11 +2684,39 @@ class OcrEditDialog(ModalDialog):
             pass
 
     def _proof_status(self, text):
+        """播报校对状态：NVDA 优先走控制器接口，其余走程序自己的播报通道。"""
+        text = (text or "").strip()
+        if not text:
+            return
+        try:
+            self.app._status(text)
+        except Exception:
+            pass
+        try:
+            import moxiang_speech as speech
+            if speech.nvda_say(text):
+                return
+        except Exception:
+            pass
         say = getattr(self.app, "_say", None)
         if callable(say):
             say(text)
-        else:
-            self.app._status(text)
+
+    def _focus_edit(self):
+        """校对结束/取消后把键盘焦点还给编辑框，用户不必再按 Tab。"""
+        try:
+            t = self.hwnds[self.CID_TEXT]
+            if win32gui.IsWindowEnabled(t):
+                u32.SetFocus(t)
+                notify_a11y(t, EVENT_OBJECT_FOCUS)
+        except Exception:
+            pass
+
+    def _set_edit_text(self, text):
+        """写入多行编辑框：Windows Edit 只把 CRLF 当换行，仅 LF 会被当成
+        一整行（按上下方向键时不能逐行移动），所以统一转成 \\r\\n 再写入。"""
+        s = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+        self.set_text(self.CID_TEXT, s.replace("\n", "\r\n"))
 
     def _first_focus(self):
         return self.hwnds[self.CID_TEXT]
@@ -2711,9 +2770,9 @@ class OcrEditDialog(ModalDialog):
 
     def _caret_page(self):
         try:
-            t = self.hwnds[self.CID_TEXT]
-            pos = int(win32gui.SendMessage(t, 0x00B0, 0, 0) & 0xFFFF)
-            full = self._current_text()
+            pos = self._selection()
+            # 用控件原始文本（含 \r\n）取页标记偏移，和光标位置同一坐标系
+            full = self.edit_text(self.CID_TEXT)
             marks = list(re.finditer(self.PAGE_SEP.replace("%d", r"(\d+)"), full))
             page = 0
             for m in marks:
@@ -2726,10 +2785,13 @@ class OcrEditDialog(ModalDialog):
             return 0
 
     def _selection(self):
+        """返回编辑框光标位置（整本可能超过 65535 字，用指针方式取完整值）。"""
         try:
-            value = int(win32gui.SendMessage(self.hwnds[self.CID_TEXT],
-                                              0x00B0, 0, 0))
-            return value & 0xFFFF
+            a = wintypes.DWORD(0)
+            b = wintypes.DWORD(0)
+            u32.SendMessageW(self.hwnds[self.CID_TEXT], 0x00B0,
+                             ctypes.addressof(a), ctypes.addressof(b))
+            return int(a.value)
         except Exception:
             return 0
 
@@ -2795,8 +2857,18 @@ class OcrEditDialog(ModalDialog):
         self._proof_caret = self._selection()
         self._proof_cancel = False
         self._set_proof_busy(True)
-        self.set_text(self.CID_PROOF_INFO,
-                      "开始%s校对…" % ("整本" if whole else "当前页"))
+        start_msg = "开始%s校对，请稍候…" % ("整本" if whole else "当前页")
+        self.set_text(self.CID_PROOF_INFO, start_msg)
+        self._proof_status(start_msg)
+        # 校对期间编辑框与校对按钮被禁用，把焦点交给「取消校对」按钮：
+        # 既能立刻听到开始提示，也不会丢焦点，用户还能直接按空格取消。
+        try:
+            cancel_btn = self.hwnds[self.CID_PROOF_CANCEL]
+            if win32gui.IsWindowEnabled(cancel_btn):
+                u32.SetFocus(cancel_btn)
+                notify_a11y(cancel_btn, EVENT_OBJECT_FOCUS)
+        except Exception:
+            pass
 
         def work():
             try:
@@ -2830,9 +2902,15 @@ class OcrEditDialog(ModalDialog):
                                       int((ratio or 0) * 100))
                 except Exception:
                     pass
+                # 阶段进度按 1.5 秒节流播报，避免刷屏又不会全程无声
+                import time as _time
+                now = _time.monotonic()
+                if now - getattr(self, "_proof_last_say", 0.0) >= 1.5:
+                    self._proof_last_say = now
+                    self._proof_status(str(msg))
             elif kind == "done":
                 fixed, stats = payload
-                self.set_text(self.CID_TEXT, self._join_pages(fixed))
+                self._set_edit_text(self._join_pages(fixed))
                 u32.SendMessageW(self.hwnds[self.CID_TEXT], 0x00B1,
                                  getattr(self, "_proof_caret", 0),
                                  getattr(self, "_proof_caret", 0))
@@ -2843,15 +2921,18 @@ class OcrEditDialog(ModalDialog):
                     msg += "，神经模型修正 %d 处" % stats.get("deep_changed", 0)
                 msg += "。请检查后保存更改。"
                 self.set_text(self.CID_PROOF_INFO, msg)
+                self._focus_edit()
                 self._proof_status(msg)
             elif kind == "cancelled":
                 self._set_proof_busy(False)
                 self.set_text(self.CID_PROOF_INFO, "已取消校对，原文未改动。")
+                self._focus_edit()
                 self._proof_status("已取消校对，原文未改动。")
             elif kind == "error":
                 self._set_proof_busy(False)
                 msg = "校对失败：%s" % payload
                 self.set_text(self.CID_PROOF_INFO, msg)
+                self._focus_edit()
                 self._proof_status(msg)
 
     # ---------- 键盘 ----------

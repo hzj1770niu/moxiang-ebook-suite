@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.33",
+        "version": "1.4.34",
         "date": "2026-12-15",
-        "file": "电子书阅读器_安装包_v1.4.33.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.33/ebook-reader-setup-v1.4.33-x64.exe",
-        "size": 699571623,
-        "sha256": "57114e9d0a80eb4507db0f8d8f67f4c34a568caf9d0b758c084338ca8fb7d301",
+        "file": "电子书阅读器_安装包_v1.4.34.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.34/ebook-reader-setup-v1.4.34-x64.exe",
+        "size": 699577454,
+        "sha256": "502a8aa7427b943f68db9dd847f683b430e5376bc61ceeca48325f4b73856748",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.33/ebook-reader-setup-v1.4.33-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.33/ebook-reader-setup-v1.4.33-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.34/ebook-reader-setup-v1.4.34-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.34/ebook-reader-setup-v1.4.34-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.33",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.34",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,16 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.34",
+          "date": "2026-12-15",
+          "notes": [
+            "修复「编辑识别文字」时编辑框把整页文字挤成一整行、光标不能逐行移动的问题：现在按原文逐行显示，上下左右方向键、Home/End、PageUp/PageDown 可在框内逐行移动光标，读屏可逐行朗读。",
+            "修复点「一键校对」后没有提示、且要按一下 Tab 才能回到编辑框的问题：点击后立即播报「开始校对，请稍候…」，校对中定时播报进度，完成后播报校对结果并自动把焦点放回编辑框。",
+            "校对期间焦点位于「取消校对」按钮，按回车即可取消；取消、出错、完成后焦点都会回到编辑框。",
+            "修复超过 6 万字长文本的光标位置与页码定位偏移；编辑识别文字/校对回归 18 项全部通过，与转换工坊 2.0.58 同批发布。"
+          ]
+        },
         {
           "version": "1.4.33",
           "date": "2026-12-15",
@@ -606,18 +616,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.57",
+        "version": "2.0.58",
         "date": "2026-12-15",
-        "file": "墨香电子书转换工坊_安装包_v2.0.57.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.57/moxiang-converter-setup-v2.0.57-x64.exe",
-        "size": 693799330,
-        "sha256": "f686a13827bbcc13e2f3c26a42064a4a8f2feb37c9e8f01a9722116340bc54f5",
+        "file": "墨香电子书转换工坊_安装包_v2.0.58.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.58/moxiang-converter-setup-v2.0.58-x64.exe",
+        "size": 693805151,
+        "sha256": "2b64ee87f6e51f0946a244b682b1934e9e64721794066fd752b906aeb200f4e3",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.57/moxiang-converter-setup-v2.0.57-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.57/moxiang-converter-setup-v2.0.57-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.58/moxiang-converter-setup-v2.0.58-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.58/moxiang-converter-setup-v2.0.58-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.57",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.58",
         "patch": {
           "file": "",
           "url": "",
@@ -627,6 +637,16 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.58",
+          "date": "2026-12-15",
+          "notes": [
+            "修复「编辑识别文字」时编辑框把整页文字挤成一整行、光标不能逐行移动的问题：现在按原文逐行显示，方向键、Home/End、PageUp/PageDown 可在框内逐行移动光标。",
+            "修复点「一键校对当前页 / 整本书」后没有提示、且要按一下 Tab 才能回到编辑框的问题：点击后立即播报开始提示，校对中定时播报进度，完成后播报校对结果并自动把焦点放回编辑框。",
+            "校对期间焦点位于「取消校对」按钮，按回车即可取消；取消、出错、完成后焦点都会回到编辑框。",
+            "修复超过 6 万字长文本的光标位置与页码定位偏移；编辑识别文字/校对回归 18 项全部通过；转换功能与 OCR 识别结果未改动。"
+          ]
+        },
         {
           "version": "2.0.57",
           "date": "2026-12-15",
