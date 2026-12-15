@@ -727,6 +727,11 @@ class SpeechEngine:
         # 连按加快键听到的便是「语速 35。」「语速 30。」「语速 25。」
         # 一路往回退——即用户说的「语速反弹、往下减」。
         self._job_resume = 0
+        # 本次任务正文起点（_job_resume 处）在「全书正文」里的绝对字偏移。
+        # 朗读服务自己知道任务文本的拼接方式，由它统一换算后把绝对偏移
+        # 报给阅读器，阅读器直接拿这个数去挪插入点 / 存续读位置，
+        # 语音库朗读进度与读屏光标停留的位置因此永远一致。
+        self._job_abs_base = 0
         self._job_active = False
         self._job_seq = None
         self._job_seg_len = 0
@@ -1102,7 +1107,7 @@ class SpeechEngine:
 
     # ---------- 调度 ----------
     def _start_job(self, text, voice, rate_level, seq=None, first_seg=40,
-                   resume=0, handover=False):
+                   resume=0, handover=False, abs_base=0):
         """启动一次朗读任务，并记录全文与进度供参数热切换续读。
 
         first_seg：第一段的最大字数。首段越短越早出声（在线合成耗时随字数
@@ -1144,10 +1149,16 @@ class SpeechEngine:
             self._job_seq = seq
             self._job_offset = 0
             self._job_resume = max(0, min(int(resume or 0), len(text)))
+            self._job_abs_base = max(0, int(abs_base or 0))
             self._job_seg_len = 0
             self._job_seg_dur = 0.0
             self._job_seg_start = time.time()
             self._job_active = True
+        # 逐段上报「念到全书第几个字」，阅读器据此刷新插入点。
+        # 放在服务侧：所有语音库（在线 / SAPI / WinRT / 争渡）的段循环
+        # 都只更新 _job_offset，一处监视即可全覆盖，不必改动各播放实现。
+        threading.Thread(target=self._seg_reporter, args=(gen,),
+                         daemon=True).start()
 
         def finish():
             # 朗读自然结束时回报主程序，让 speaking 状态复位。
@@ -1251,8 +1262,8 @@ class SpeechEngine:
             t.start()
             self._thread = t
 
-    def speak(self, text, voice, rate_level, seq=None):
-        self._start_job(text, voice, rate_level, seq)
+    def speak(self, text, voice, rate_level, seq=None, abs_base=0):
+        self._start_job(text, voice, rate_level, seq, abs_base=abs_base)
 
     def _alive(self, gen):
         """本任务是否仍是「最新任务」。切库/调速连按时，旧任务必须在
@@ -1284,6 +1295,46 @@ class SpeechEngine:
         # 不能返回 0——否则连按切换键会把提示语当成正文反复重念。
         return max(0, min(self._job_resume, len(text)))
 
+    def _abs_pos(self, task_off):
+        """把「本次任务文本里的字偏移」换算成全书正文绝对字偏移。"""
+        with self._job_lock:
+            base = self._job_abs_base
+            resume = self._job_resume
+        off = int(task_off or 0)
+        return max(base, base + (off - resume))
+
+    def _seg_reporter(self, gen):
+        """朗读到一段就上报一次进度，供阅读器把读屏光标同步过去。
+
+        段循环只更新 _job_offset；这里盯着段起点变化，并在长段里按
+        「前进 60 字、间隔 2.5 秒」补点，避免 200 字长段念半分钟光标
+        都不动。上报的是全书正文绝对偏移，切库/调速的拼接文本也不会
+        把位置算错。旧任务失效立刻退出，不会覆盖新任务的光标。
+        """
+        last_off, last_at, last_seg = -1, 0.0, -1
+        while self._alive(gen):
+            with self._job_lock:
+                seg_off = self._job_offset
+                seg_len = self._job_seg_len
+                active = self._job_active
+                seq = self._job_seq
+            if not active:
+                time.sleep(0.12)
+                continue
+            est = self._current_pos()
+            abs_off = self._abs_pos(est)
+            now = time.time()
+            seg_changed = (seg_off != last_seg and seg_len > 0)
+            # 长段里按「前进 30 字 / 1.5 秒」补点：在线语音一段 200 字
+            # 可能念十几秒，只靠段起点会让光标长时间钉住不动。
+            enough = (abs_off - last_off >= 30 and now - last_at >= 1.5)
+            if seg_changed or enough:
+                last_seg = seg_off
+                last_off = abs_off
+                last_at = now
+                emit({"event": "seg", "off": int(abs_off), "seq": seq})
+            time.sleep(0.15)
+
     def retune(self, voice, rate_level, prefix=""):
         """切换语音库/语速：从当前位置用新参数续读，可选先念一句提示。
 
@@ -1312,10 +1363,14 @@ class SpeechEngine:
         if not rest.strip() and not prefix:
             return 0
         new_text = (prefix + rest) if prefix else rest
+        # 新任务正文起点在全书里的绝对位置：旧任务基准 + 本次续读偏移。
+        # 必须在 _start_job 覆盖 _job_abs_base 之前算好。
+        new_abs = self._abs_pos(pos)
         # 正文起点 = 提示语长度：连按时下一次从这里继续，提示语不会被
         # 当成正文再念一遍（语速「反弹」的直接原因）。
         self._start_job(new_text, voice, rate_level, seq, first_seg=8,
-                        resume=len(prefix) if prefix else 0, handover=True)
+                        resume=len(prefix) if prefix else 0, handover=True,
+                        abs_base=new_abs)
         return pos
 
     def stop(self):
@@ -1493,7 +1548,8 @@ def main():
         elif cmd == "speak":
             voice = req.get("voice") or {}
             engine.speak(req.get("text", ""), voice,
-                         int(req.get("rate", 20)), seq=req.get("seq"))
+                         int(req.get("rate", 20)), seq=req.get("seq"),
+                         abs_base=int(req.get("abs_base", 0) or 0))
             emit({"event": "speaking", "voice": voice.get("name", "")})
         elif cmd == "retune":
             # 切换语音库/语速：就地从当前位置用新参数续读，先用新库念一句
@@ -1504,14 +1560,17 @@ def main():
             emit({"event": "retuned", "offset": pos,
                   "voice": voice.get("name", "")})
         elif cmd == "pos":
-            # 「当前读到全文第几个字」：阅读器定时来问，用来记住朗读位置。
-            # 回答不了就是 0——宁可从头念，也不能让阅读器跳到一个瞎猜的位置。
+            # 「当前读到全书正文第几个字」：阅读器定时来问，用来记住朗读
+            # 位置 / 停止时把光标对齐。返回的是全书绝对偏移，与 seg 事件
+            # 同一套坐标，读屏光标与语音库进度因此不会各记一套。
             try:
-                off = engine._current_pos()
-                total = len(getattr(engine, "_job_text", "") or "")
+                off = engine._abs_pos(engine._current_pos())
+                total = int(getattr(engine, "_job_abs_base", 0) or 0) + \
+                        len(getattr(engine, "_job_text", "") or "") - \
+                        int(getattr(engine, "_job_resume", 0) or 0)
             except Exception:
                 off, total = 0, 0
-            emit({"event": "pos", "offset": int(off), "length": int(total)})
+            emit({"event": "pos", "offset": int(off), "length": int(max(0, total))})
         elif cmd == "zdsr_status":
             # 「语音库试听」窗口查询争渡接口状态，只读、不发声。
             emit({"event": "zdsr_status", "status": _ZDSR.status()})

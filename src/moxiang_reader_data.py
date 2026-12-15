@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.30"
+APP_VER = "1.4.31"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -53,6 +53,11 @@ DEFAULT_SETTINGS = {
     "toc_show_pages": False,
     "toc_expand_levels": 2,    # 打开目录时默认展开几层
     "auto_check_update": True,  # 启动时自动检查更新，发现新版本弹窗提示
+    # 启动时自动打开上次退出的书，并停在当时正文停留的位置。
+    # 关闭时保持空白界面，只提示 Ctrl+O 打开书（原有行为）。
+    "reopen_last_book": False,
+    # 上一次退出时打开的书（由 _save_current_position 随阅读位置一起落盘）。
+    "last_book": "",
 }
 
 # 注册到「打开方式」的格式（只添加候选，不强行抢默认程序）

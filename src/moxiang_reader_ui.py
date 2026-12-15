@@ -386,6 +386,7 @@ class SettingsDialog(ModalDialog):
     CID_AUTO_UPDATE = 1106
     CID_ASK_LIB = 1107
     CID_SHOW_RECENT = 1108
+    CID_REOPEN_LAST = 1109
     CID_STREAM = 1201
     CID_REPAIR = 1202
     CID_OCR_LIMIT = 1203
@@ -466,10 +467,13 @@ class SettingsDialog(ModalDialog):
         self.page_ctl(0, "Edit", str(self.s.get("max_recent", 12)), X + 118, 286, 60, 26,
                       self.CID_MAX_RECENT, win32con.ES_AUTOHSCROLL | win32con.ES_NUMBER,
                       win32con.WS_EX_CLIENTEDGE)
-        self.page_ctl(0, "Static", "按 Alt 键激活菜单栏：文件、视图、书签、书库、设置、帮助。",
-                      X, 326, W, 22, _auto_id(), tabstop=False)
-        self.page_ctl(0, "Static", "按 F10 也可直接跳到菜单栏，Esc 关闭菜单。",
-                      X, 352, W, 22, _auto_id(), tabstop=False)
+        self.page_ctl(0, "Button", "启动时自动打开上次退出的书，并停在当时的阅读位置",
+                      X, 326, W, 24, self.CID_REOPEN_LAST, win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_REOPEN_LAST], BM_SETCHECK,
+                             1 if self.s.get("reopen_last_book", False) else 0, 0)
+        self.page_ctl(0, "Static",
+                      "关闭时启动为空白界面，按 Ctrl+O 打开书。Alt 或 F10 进菜单栏，Esc 关闭菜单。",
+                      X, 356, W, 22, _auto_id(), tabstop=False)
 
         # --- 阅读 ---
         self.page_ctl(1, "Button", "扫描版 PDF 边识别边读（识别过程中即可开始朗读）",
@@ -701,6 +705,9 @@ class SettingsDialog(ModalDialog):
             "ask_add_to_library": self.is_checked(self.CID_ASK_LIB),
             "show_recent": self.is_checked(self.CID_SHOW_RECENT),
             "restore_position": self.is_checked(self.CID_RESTORE_POS),
+            "reopen_last_book": self.is_checked(self.CID_REOPEN_LAST),
+            # 运行期记下的「上次退出的书」不能被设置面板覆盖掉
+            "last_book": self.s.get("last_book", ""),
             "auto_check_update": self.is_checked(self.CID_AUTO_UPDATE),
             "stream_preview": self.is_checked(self.CID_STREAM),
             "skip_blank_lines": self.is_checked(self.CID_SKIP_BLANK),
@@ -2452,6 +2459,8 @@ class VoiceTestDialog(ModalDialog):
                          "试听文本是空的。")
             return
         try:
+            # 试听不是正文朗读，它上报的段进度不能挪动主窗口正文光标。
+            self.app._speech_follow = False
             ok = self.app.speech.preview(text, v)
         except Exception as e:
             ok = False

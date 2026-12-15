@@ -1,24 +1,24 @@
 {
   "schema": 1,
-  "updated": "2026-12-14",
+  "updated": "2026-12-15",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.30",
-        "date": "2026-12-14",
-        "file": "电子书阅读器_安装包_v1.4.30.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.30/ebook-reader-setup-v1.4.30-x64.exe",
-        "size": 698787968,
-        "sha256": "5ec2bc35a4f7c1920a4eeed2721411af3fb2d2bf3ff4992bb1ed5542a7bb8af9",
+        "version": "1.4.31",
+        "date": "2026-12-15",
+        "file": "电子书阅读器_安装包_v1.4.31.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.31/ebook-reader-setup-v1.4.31-x64.exe",
+        "size": 698791850,
+        "sha256": "0ea1a93c829ad16c54d94d8663ab2d6b79874c54a4076233f3f72e67051b9ffd",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.30/ebook-reader-setup-v1.4.30-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.30/ebook-reader-setup-v1.4.30-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.31/ebook-reader-setup-v1.4.31-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.31/ebook-reader-setup-v1.4.31-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.30",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.31",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,16 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.31",
+          "date": "2026-12-15",
+          "notes": [
+            "朗读光标跟随：内置语音库每念到一段就刷新正文插入点与滚动位置，光标跟着声音走；按停止键时精确对齐一次，读屏软件不会因刷新抢读或叠音。",
+            "朗读进度与读屏光标位置统一按全书绝对字数记录并同时落盘，关窗口或关机后下次打开，光标停留处与 Ctrl+P 续读起点完全一致。",
+            "新增可开关设置「启动时自动打开上次的书」：开启后启动即回到上次退出的书并停在当时的正文位置，关闭（默认）时启动为空白界面并提示 Ctrl+O。",
+            "与转换工坊 2.0.54 同批发布：两套安装包同时更新。"
+          ]
+        },
         {
           "version": "1.4.30",
           "date": "2026-12-14",
@@ -575,18 +585,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.53",
-        "date": "2026-12-14",
-        "file": "墨香电子书转换工坊_安装包_v2.0.53.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.53/moxiang-converter-setup-v2.0.53-x64.exe",
-        "size": 693015672,
-        "sha256": "48b757f8bb5143219e48ad422dc03d96e36c1624366f8241b3f3ff8547b994a5",
+        "version": "2.0.54",
+        "date": "2026-12-15",
+        "file": "墨香电子书转换工坊_安装包_v2.0.54.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.54/moxiang-converter-setup-v2.0.54-x64.exe",
+        "size": 693018735,
+        "sha256": "e5a392354e293c48cee063d67dbdda1c5107da4d4ab5981bdf2af816cb0de745",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.53/moxiang-converter-setup-v2.0.53-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.53/moxiang-converter-setup-v2.0.53-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.54/moxiang-converter-setup-v2.0.54-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.54/moxiang-converter-setup-v2.0.54-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.53",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.54",
         "patch": {
           "file": "",
           "url": "",
@@ -596,6 +606,14 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.54",
+          "date": "2026-12-15",
+          "notes": [
+            "与电子书阅读器 1.4.31 同批发布：阅读器新增朗读光标跟随与启动恢复开关，版本号、帮助文档与更新清单同步。",
+            "转换功能、识别结果、无障碍朗读与 Tab 顺序均未改动。"
+          ]
+        },
         {
           "version": "2.0.53",
           "date": "2026-12-14",

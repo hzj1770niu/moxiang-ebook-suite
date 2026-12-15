@@ -426,6 +426,7 @@ MID_SET_OPTIONS    = 5040
 MID_SET_ASSOC      = 5041
 MID_SET_UNASSOC    = 5042
 MID_SET_RMENU      = 5043   # 右键菜单直接显示（经典样式）
+MID_SET_REOPEN     = 5044   # 启动时自动打开上次的书（勾选开关）
 MID_HELP_KEYS      = 5050
 MID_HELP_ABOUT     = 5051
 MID_HELP_INTRO     = 5052   # 功能介绍与开源声明
@@ -612,7 +613,8 @@ class SpeechClient:
         self._pending_cmds = []      # 进程未就绪时排队的指令
         self._starting = False       # 是否已有线程在启动朗读进程
         self.on_notice = None        # 朗读服务端提示（如争渡未运行）回调
-        # 朗读进度：pos_offset 是「本次朗读文本里已读到第几个字」，
+        self.on_seg = None           # 朗读到一段：全书正文绝对偏移回调
+        # 朗读进度：pos_offset 是「全书正文里已读到第几个字」，
         # 由朗读进程应答 cmd=pos 时更新，退出时用来记住朗读位置。
         self.pos_offset = 0
         self.pos_length = 0
@@ -684,14 +686,29 @@ class SpeechClient:
                 if ev.get("event") == "done":
                     self._handle_done(ev)
                 elif ev.get("event") == "pos":
-                    # 朗读进程报「当前读到第几个字」：留着退出时写进设置，
-                    # 下次打开这本书就能接着上次的位置念。
+                    # 朗读进程报「当前读到全书第几个字」：留着退出时写进设置，
+                    # 下次打开这本书就能接着上次的位置念。停止后回来的那次
+                    # 应答还要把读屏光标停在刚听到的地方。
                     try:
                         self.pos_offset = max(0, int(ev.get("offset") or 0))
                         self.pos_length = max(0, int(ev.get("length") or 0))
                         self.pos_at = time.time()
                     except Exception:
                         pass
+                    cb = self.on_seg
+                    if cb and not self.speaking:
+                        try:
+                            cb(self.pos_offset)
+                        except Exception:
+                            pass
+                elif ev.get("event") == "seg":
+                    # 每念到一段就报一次全书绝对位置，阅读器据此挪动插入点。
+                    cb = self.on_seg
+                    if cb:
+                        try:
+                            cb(max(0, int(ev.get("off") or 0)))
+                        except Exception:
+                            pass
                 elif ev.get("event") == "notice":
                     cb = self.on_notice
                     if cb:
@@ -816,7 +833,7 @@ class SpeechClient:
             self.voice_id = ids[0]
         return self.voices
 
-    def speak(self, text, on_start=None, on_done=None):
+    def speak(self, text, on_start=None, on_done=None, abs_base=0):
         if not text or not text.strip():
             return False
         voice = next((v for v in self.voices if v.get("id") == self.voice_id),
@@ -833,7 +850,8 @@ class SpeechClient:
             if on_done is not None:
                 self._on_done[seq] = on_done
         ok = self._send({"cmd": "speak", "text": text, "voice": voice or {},
-                         "rate": self.clamp_rate(self.rate), "seq": seq})
+                         "rate": self.clamp_rate(self.rate), "seq": seq,
+                         "abs_base": int(abs_base or 0)})
         if ok:
             self.speaking = True
             if on_start:
@@ -1133,7 +1151,14 @@ class ReaderApp:
         # 朗读：档位/语音库持久化，快捷键可自定义
         self.speech = SpeechClient()
         self.speech.on_notice = self._on_speech_notice
+        self.speech.on_seg = self._on_speech_seg
         self._speech_notice = ""
+        # 朗读进度（全书正文绝对偏移）：seg 事件回主线程后写入，
+        # 退出/停止/定时器都从这里取，保证朗读与读屏光标是同一个位置。
+        self._speech_seg_off = 0
+        self._speech_seg_applied = -1
+        self._speech_follow = False        # 光标是否跟随内置朗读
+        self._speech_follow_final = False  # 停止后等最后一次位置应答
         self.speech.rate = self.speech.clamp_rate(
             self.settings.get("speech_rate", 20))
         self.speech.voice_id = str(self.settings.get("speech_voice", ""))
@@ -1501,6 +1526,9 @@ class ReaderApp:
         item(sm, MID_SET_UNASSOC, "取消文件关联(&U)")
         item(sm, MID_SET_RMENU, "右键菜单直接显示（经典样式）：%s"
              % ("已开启" if data.classic_menu_enabled() else "已关闭"))
+        sep(sm)
+        item(sm, MID_SET_REOPEN, "启动时自动打开上次的书(&L)",
+             checked=bool(self.settings.get("reopen_last_book", False)))
         submenu(m, sm, "设置(&S)")
 
         # 帮助(&H)
@@ -2342,6 +2370,9 @@ class ReaderApp:
         if self._resume_speech_after_load:
             self.speech.stop()
             self._speech_is_body = False
+            # 旧书迟到的进度事件不能挪新书的光标；新书载入完成后
+            # _resume_speech_if_needed 会重新开启跟随。
+            self._speech_follow = False
             self._announce_speech("已停止朗读上一本，新书打开后自动接着朗读。")
         # 换书即结束上一本的导出（文件已写入的部分保留）
         self._close_export()
@@ -2362,6 +2393,14 @@ class ReaderApp:
         self.loading = True
         self._cancel_loading = False
         self.current_path = path
+        # 一打开就记「当前是哪本书」：即使载入过程中直接关机/强退，
+        # 下次启动恢复也能找到它，不会还停留在上一本。
+        if self.settings.get("last_book") != str(path):
+            self.settings["last_book"] = str(path)
+            try:
+                data.save_settings(self.settings)
+            except Exception:
+                pass
         self._jump_to = jump
         self._status("正在打开：" + Path(path).name)
         self._progress(0.02)
@@ -2477,6 +2516,22 @@ class ReaderApp:
 
     def _poll_pending(self):
         """主线程定时器：轮询后台加载结果并刷新界面。"""
+        # 朗读到一段：由 100ms 定时器在主线程同步读屏光标，比自定义窗口
+        # 消息更稳妥（消息若被别处吞掉，光标会一直钉在起点）。
+        try:
+            # 刚停止朗读：不管服务有没有补回应答，先用最后一次已知位置
+            # 把光标对齐，避免停在上一整段的段首。
+            if (getattr(self, "_speech_follow_final", False)
+                    and not self.speech.speaking):
+                self._speech_follow_final = False
+                last = int(getattr(self.speech, "pos_offset", 0) or 0)
+                if last > 0:
+                    self._speech_seg_off = last
+            off = int(getattr(self, "_speech_seg_off", 0) or 0)
+            if off != getattr(self, "_speech_seg_applied", -1):
+                self._apply_speech_seg()
+        except Exception:
+            _log_exception("speech_seg_poll")
         # 阅读时长静默累计：只做时间比较，不弹任何提示，不抢焦点。
         try:
             self._tick_read_time()
@@ -2742,7 +2797,14 @@ class ReaderApp:
         if not text.strip():
             self._announce_speech("新书正文为空，未继续朗读。")
             return
-        ok = self.speech.speak(text)
+        # 新书从开头念：把旧书留下的绝对偏移一起清掉，否则段事件会
+        # 把新书光标挪到旧书的字数位置上去。
+        self.speech.pos_offset = 0
+        self._speech_seg_off = 0
+        self._speech_seg_applied = -1
+        self._speech_follow = True
+        self._speech_follow_final = False
+        ok = self.speech.speak(text, abs_base=0)
         if ok:
             self._speech_is_body = True
             self._announce_speech("已切换到新书，继续朗读。")
@@ -2951,6 +3013,8 @@ class ReaderApp:
             self._status(msg)
         elif cid == MID_SET_RMENU:
             self.toggle_classic_menu()
+        elif cid == MID_SET_REOPEN:
+            self.toggle_reopen_last_book()
         elif cid == MID_HELP_KEYS:
             self.show_keys()
         elif cid == MID_HELP_INTRO:
@@ -3003,6 +3067,59 @@ class ReaderApp:
             win32gui.PostMessage(self.hwnd, WM_APP_SPEECH_NOTICE, 0, 0)
         except Exception:
             pass
+
+    def _on_speech_seg(self, off):
+        """朗读服务在后台线程报「念到全书第几个字」：只投递，不碰控件。"""
+        try:
+            off = max(0, int(off or 0))
+        except Exception:
+            return
+        if off <= 0:
+            return
+        # 只记数，真正的控件操作交给主线程 100ms 定时器（_poll_pending）。
+        # 后台线程绝不碰 RichEdit，避免跨线程操作控件。
+        self._speech_seg_off = off
+
+    def _apply_speech_seg(self):
+        """主线程：让读屏光标跟着朗读走，并把两份进度一起落盘。
+
+        用户反馈：内置朗读念了一页、两页、十页，插入点还钉在最后一次
+        手动停留的地方，按停止后用读屏接着读就完全对不上。这里每念到
+        一段就刷新一次插入点与视图（不改焦点、不抢前台、不朗读提示），
+        并同时把「光标位置」与「语音库续读位置」写成同一个数。
+        """
+        self._speech_seg_applied = int(getattr(self, "_speech_seg_off", 0) or 0)
+        # 只在「正在朗读正文（或刚停止在等最后一次位置应答）」时跟随。
+        # 语音库试听、切库提示这类短朗读也会发 seg 事件，绝不能把正文
+        # 光标拖到它们的位置上去。
+        if not getattr(self, "_speech_follow", False):
+            return
+        off = int(getattr(self, "_speech_seg_off", 0) or 0)
+        if off <= 0 or self.loading:
+            return
+        body_len = int(getattr(self, "_speech_src_len", 0) or 0)
+        if body_len <= 0:
+            return
+        off = min(off, body_len)
+        try:
+            caret = self._speech_caret_for(off)
+            rich = self.hwnds[ID["rich"]]
+            rich_set_sel(rich, caret, caret)
+            win32gui.SendMessage(rich, EM_SCROLLCARET, 0, 0)
+        except Exception:
+            _log_exception("speech_seg_caret")
+            return
+        # 两份位置用同一个绝对偏移：关机、断电、直接关窗口后，
+        # 下次打开书时光标和 Ctrl+P 的朗读起点都不会各说各话。
+        self.speech.pos_offset = off
+        try:
+            self._save_speech_pos(force=True)
+            self._save_current_position()
+        except Exception:
+            _log_exception("speech_seg_save")
+        # 不在这里清 _speech_follow：停止后朗读进程可能还会补一次更精确的
+        # 位置应答，那时仍要能把光标对齐过去。下一次非正文朗读 / 换书时
+        # 会显式关掉跟随，朗读正文时再打开。
 
     def _speech_body(self, start_off=0):
         """取从 start_off 开始到结尾的正文（跳过书名标题）。
@@ -3118,10 +3235,10 @@ class ReaderApp:
         if not key or not key.strip():
             return
         try:
-            # pos_offset 是「本次朗读文本里读到第几个字」，本次文本是从
-            # _speech_base_off 起的片段，换成全书绝对坐标再存，续读才准。
-            off = int(getattr(self, "_speech_base_off", 0) or 0) + \
-                  int(getattr(sp, "pos_offset", 0) or 0)
+            # pos_offset 现在就是「全书正文里读到第几个字」：朗读服务把
+            # 本次任务文本（含切库提示语）的偏移统一换算成全书绝对坐标
+            # 后，经 seg / pos 事件送过来，续读与读屏光标共用这一个数。
+            off = int(getattr(sp, "pos_offset", 0) or 0)
             total = int(getattr(self, "_speech_src_len", 0) or 0)
             if off <= 0 or total <= 0:
                 return
@@ -3239,6 +3356,8 @@ class ReaderApp:
             self._announce_speech(announce)
         else:
             self._announce_speech(announce)
+            # 短提示不是正文：这段朗读的进度不能去挪正文光标。
+            self._speech_follow = False
             self.speech.speak(announce.rstrip("。"))
             self._speech_is_body = False
         self._queue_menu_refresh()
@@ -3253,6 +3372,8 @@ class ReaderApp:
         self._cancel_switch_timer()
         if self.speech.speaking:
             # 停之前先问一句「念到哪」，把位置留住——这是下次接着念的依据。
+            # 应答回到主线程时 _apply_speech_seg 会把光标停在刚听到的地方。
+            self._speech_follow_final = True
             try:
                 self.speech.query_pos()
                 self._save_speech_pos()
@@ -3293,8 +3414,15 @@ class ReaderApp:
             start_note = "从当前位置第 %d 字开始朗读，" % start
         else:
             start_note = "开始朗读，"
+        # 朗读起点告知朗读服务：它据此把每段进度换算成全书绝对偏移，
+        # 主程序才能把插入点一步步跟着声音挪过去。
+        self.speech.pos_offset = start
+        self._speech_seg_off = start
+        self._speech_seg_applied = -1
+        self._speech_follow = True
+        self._speech_follow_final = False
         # 先让客户端选定实际语音库（首次运行自动指向第一个），再取名称
-        ok = self.speech.speak(text)
+        ok = self.speech.speak(text, abs_base=start)
         name = next((v.get("name") for v in self.speech.voices
                      if v.get("id") == self.speech.voice_id), "默认语音")
         if ok:
@@ -3465,6 +3593,15 @@ class ReaderApp:
             start, end = rich_get_sel(self.hwnds[ID["rich"]])
             pos = end if end > start else start
             data.save_position(self.current_path, pos)
+            # 顺手记下「上一次退出的书」：与阅读位置同一时刻落盘，
+            # 下次启动时开关打开就能回到这本书、这个位置。
+            p = str(self.current_path)
+            if self.settings.get("last_book") != p:
+                self.settings["last_book"] = p
+                try:
+                    data.save_settings(self.settings)
+                except Exception:
+                    pass
             # 同步书库进度百分比（读屏可读「已阅读百分之多少」）；
             # 读到末尾（>=99%）自动标为已读。
             total = self._text_len()
@@ -3730,6 +3867,19 @@ class ReaderApp:
         ok2, msg2 = data.restart_explorer()
         self._build_menu()
         self._say(msg2)
+
+    def toggle_reopen_last_book(self):
+        """设置菜单里的开关：下次启动是否自动打开上次退出的书。"""
+        on = bool(self.settings.get("reopen_last_book", False))
+        self.settings["reopen_last_book"] = not on
+        data.save_settings(self.settings)
+        self._build_menu()
+        if not on:
+            self._status("已开启「启动时自动打开上次的书」：下次启动会自动打开"
+                         "上次退出的书，并停在当时的阅读位置。")
+        else:
+            self._status("已关闭「启动时自动打开上次的书」：下次启动是空白界面，"
+                         "按 Ctrl+O 打开电子书。")
 
     def show_settings(self):
         dlg = ui.SettingsDialog(self, perf_labels=_reader_perf_labels())
@@ -4293,6 +4443,16 @@ def main():
         app.open_document(_argv_path)
         if _argv_export:
             _request_export_later(app)
+    elif (not _argv_voice_test
+          and app.settings.get("reopen_last_book", False)):
+        # 开关开启：启动即回到上次退出的那本书、当时的正文位置。
+        # 位置与「朗读进度」共用同一份 positions.json，Ctrl+P 也从这里
+        # 接着念；书被移动或删掉时退回空白并明确提示，不静默失败。
+        _last = str(app.settings.get("last_book", "") or "")
+        if _last and os.path.isfile(_last):
+            app.open_document(_last, jump=data.get_position(_last))
+        else:
+            app._status("上次打开的书已不存在，按 Ctrl+O 打开电子书。")
 
     # 标准 STA 消息循环：GetMessageW 在等待期间会自动派发 COM 调用，
     # 无需 CoWaitForMultipleHandles 轮询（轮询反而会造成 input-sync 争用）。
