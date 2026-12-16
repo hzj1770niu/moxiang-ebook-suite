@@ -1015,7 +1015,7 @@ class PhoneUploadDialog(ModalDialog):
         else:
             self.set_text(self.CID_ADDR, info["url"])
             self._show_qr(info["url"])
-            self.set_status("手机拍照上传已开启，地址 %s；请把地址复制到手机浏览器，或扫码打开。"
+            self.set_status("照片接收已开启。地址：%s；复制到手机浏览器或扫码访问。"
                             % info["url"], announce=True)
         self._refresh_stat(force=True)
         u32.SetTimer(self.hwnd, self.WM_TIMER_ID, 600, None)
@@ -1044,7 +1044,7 @@ class PhoneUploadDialog(ModalDialog):
             "使用步骤：",
             "一、点「复制地址」，通过微信文件传输助手发给自己，在手机 Safari 或 Chrome 的地址栏粘贴打开；也可以直接扫右侧二维码。",
             "二、网页上「拍照」打开系统相机拍一张；「从相册批量选择」可一次勾选几十上百张，逐张上传，页面会显示成功与失败张数。",
-            "三、照片存到默认文件夹（按日期分目录），并自动加入转换工坊列表；不会自动开始识别，请回到电脑上调整顺序后再开始转换。",
+            "三、照片存到默认文件夹（按日期分目录），按接收顺序自动编号为 001、002、003……（与手机端原文件名无关），并自动加入转换工坊列表；不会自动开始识别，请回到电脑上调整顺序后再开始转换。",
             "注意：手机与电脑需在同一 WiFi；首次开启若弹出 Windows 防火墙提示，请点「允许访问网络」。不要直接在微信内置浏览器里点开链接，拍照按钮可能失效。",
             "苹果原相机 HEIC 格式会自动转成高质量 JPEG（不改变尺寸、方向与拍摄信息），原图另存到「原图」子目录；其他格式原样保存。",
             "四、配对成功后点「隐藏引导页」即可回到工坊列表调整顺序，连接不会断开，"
@@ -1057,25 +1057,28 @@ class PhoneUploadDialog(ModalDialog):
         self.button("打开照片文件夹", 20, 492, 170, self.CID_FOLDER)
         self.button("隐藏引导页(&H)", 200, 492, 170, self.CID_HIDE)
         self.button("关闭并停止服务", 430, 492, 190, self.CID_CLOSE, default=True)
+        # 读屏提示：完整步骤保留在说明文字框内，一字不改；这里只给出
+        # 聚焦时朗读的关键要点，各控件各司其职，不重复播报同一信息。
         self.set_acc(self.hwnds[self.CID_ADDR], name="访问地址",
-                     help_text="手机浏览器要打开的完整地址，含配对码；可用 Tab 选中后 Ctrl+C 复制")
+                     help_text="完整访问地址，含配对码；Ctrl+C 复制。")
         self.set_acc(self.hwnds[self.CID_COPY], name="复制地址",
-                     help_text="把完整地址写入剪贴板，可发到微信文件传输助手再粘贴到手机浏览器")
-        self.set_acc(qr, name="访问二维码，按回车全屏放大",
-                     help_text="用手机相机或微信扫一扫直接打开上传页面；"
-                               "按回车、空格或用鼠标点击都能把二维码全屏放大，"
-                               "白色背景上的黑色大二维码更容易对准")
+                     help_text="把完整地址写入剪贴板，可经文件传输助手转至手机浏览器。")
+        self.set_acc(qr, name="访问二维码",
+                     help_text="手机扫码打开上传页面；回车或空格全屏放大。")
         self.set_acc(self.hwnds[self.CID_QR_FULL], name="全屏二维码",
-                     help_text="把右侧二维码全屏放大：白色背景上的黑色大二维码与黑色大字，"
-                               "按 Esc 返回引导页；全盲用户也可以 Tab 到访问地址复制完整地址")
-        self.set_acc(h, name="接收状态", help_text="已收到照片数、已加入列表数与最近文件名")
-        self.set_acc(t, name="使用说明", help_text="手机拍照上传的完整步骤与注意事项")
+                     help_text="全屏显示二维码与访问地址；按 Esc 返回，配对状态不变。")
+        self.set_acc(h, name="接收状态",
+                     help_text="已收到照片数、已加入列表数与最近文件名。")
+        self.set_acc(t, name="使用说明",
+                     help_text="要点：拍照或相册批量上传；须同一 WiFi；"
+                               "照片按序编号入列、不自动识别；HEIC 自动转 JPEG；"
+                               "隐藏引导页不断联，手机上传入口唤醒；"
+                               "二维码回车放大，按 Esc 返回。详见框内文字。")
         self.set_acc(self.hwnds[self.CID_FOLDER], name="打开照片文件夹",
                      help_text="在资源管理器中打开接收照片的默认文件夹")
         self.set_acc(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
-                     help_text="把连接引导页藏起来并回到工坊列表，但不断开手机与电脑的连接："
-                               "接收服务继续运行，手机继续上传的照片仍会自动加入列表。"
-                               "想重新查看引导页，从「手机上传」入口进入即可。")
+                     help_text="隐藏引导页并回到列表，连接与配对不变；"
+                               "照片继续入列。重新查看：手机上传入口。")
         self.set_acc(self.hwnds[self.CID_CLOSE], name="关闭并停止服务",
                      help_text="关闭本窗口并停止局域网监听，已经收到的照片不受影响")
 
@@ -1125,7 +1128,7 @@ class PhoneUploadDialog(ModalDialog):
             return
         url = self.svc.url() if self.svc.running else ""
         if not url:
-            self.set_status("服务未开启，没有可放大的二维码。", announce=True)
+            self.set_status("服务未开启，无法放大二维码。", announce=True)
             return
         try:
             from moxiang_qr_viewer import QrFullscreenViewer

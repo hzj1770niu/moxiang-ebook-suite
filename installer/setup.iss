@@ -2,7 +2,7 @@
 ; 生成真正的 Windows 安装向导（许可协议 / 选择路径 / 快捷方式 / 控制面板卸载）
 
 #define MyAppName "墨香电子书转换工坊"
-#define MyAppVersion "2.0.62"
+#define MyAppVersion "2.0.63"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "墨香电子书转换工坊"
 
@@ -71,6 +71,8 @@ Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jia
 Source: "D:\墨香电子书转换工坊工作区\installer\许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
+; 安装完成页「显示本次更新日志」复选框打开的文本，由 output/_gen_release_notes.py 按版本号生成
+Source: "D:\墨香电子书转换工坊工作区\installer\更新日志_v{#MyAppVersion}.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 
 
@@ -95,6 +97,8 @@ Type: dirifempty; Name: "{group}"
 
 [Run]
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_gui_launcher.vbs"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
+; 完成页复选框：勾选后点「完成」即显示本版本更新日志；默认不勾选，不打扰用户
+Filename: "{sys}\notepad.exe"; Parameters: """{app}\更新日志_v{#MyAppVersion}.txt"""; Description: "显示本次更新日志（v{#MyAppVersion}）"; Flags: postinstall skipifsilent nowait unchecked
 
 [Code]
 var

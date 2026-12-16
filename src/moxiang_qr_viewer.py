@@ -33,6 +33,8 @@ OBJID_CLIENT = 0xFFFFFFFC
 
 CID_QR_BIG, CID_TITLE, CID_ADDR, CID_TIP = 3101, 3102, 3103, 3104
 CID_COPY, CID_BACK = 3105, 3106
+# 现成位图（打赏收款码）全屏查看器，控件号与引导页查看器错开。
+CID_IMG_BIG, CID_IMG_TITLE, CID_IMG_TIP, CID_IMG_BACK = 3111, 3112, 3113, 3114
 
 _CLASS = "MoxiangQrFullscreen"
 _VIEWERS = {}
@@ -215,8 +217,8 @@ class QrFullscreenViewer:
                          CID_ADDR, st, win32con.WS_EX_CLIENTEDGE,
                          font=f_addr)
         tip = ("白色背景上的黑色文字：按 Esc 返回引导页；"
-               "Tab 可到「复制地址」「返回引导页」按钮；"
-               "点击屏幕中央的大二维码也能返回。连接与配对不会中断。")
+               "Tab 可到复制地址与返回按钮；"
+               "点击大二维码亦可返回。连接与配对不变。")
         ptip = self._ctl("Edit", tip, 40, sh - 100, sw - 340, 60,
                          CID_TIP, st | win32con.ES_MULTILINE,
                          win32con.WS_EX_CLIENTEDGE, font=f_tip)
@@ -229,16 +231,16 @@ class QrFullscreenViewer:
                            font=f_tip)
 
         _annotate(qr, name="全屏大二维码",
-                  help_text="屏幕中央的黑色大二维码，白色背景；用手机相机或微信扫一扫即可打开。"
-                            "点击二维码或按 Esc 返回引导页。")
+                  help_text="屏幕中央的黑色大二维码，白色背景；手机扫码即可打开。"
+                            "点击二维码或按 Esc 返回。")
         _annotate(addr, name="访问地址",
-                  help_text="手机浏览器要打开的完整地址，含配对码；可 Ctrl+C 复制")
+                  help_text="完整访问地址，含配对码；Ctrl+C 复制。")
         _annotate(ptip, name="全屏二维码使用说明",
-                  help_text="白色背景上的黑色文字，可用方向键逐行朗读")
+                  help_text="白色背景上的黑色文字，可用方向键逐行朗读。")
         _annotate(c_copy, name="复制地址",
-                  help_text="把完整地址写入剪贴板，可发到微信文件传输助手")
+                  help_text="把完整地址写入剪贴板。")
         _annotate(c_back, name="返回引导页",
-                  help_text="关闭全屏二维码，回到连接引导页，连接与配对保持不变")
+                  help_text="返回引导页，连接与配对不变。")
         self._load_qr(qr, box)
         return addr
 
@@ -378,7 +380,7 @@ class QrFullscreenViewer:
                                    WM_APP_QUIT_QR, 0, 0)
         except Exception:
             pass
-        self._say("已返回引导页，二维码恢复原大小，手机与电脑的连接和配对码都没有变化。")
+        self._say("已返回引导页，二维码恢复原大小，连接与配对码不变。")
 
     def show(self):
         """嵌套在引导页模态循环里的全屏模态循环；关闭后回到引导页。"""
@@ -415,9 +417,8 @@ class QrFullscreenViewer:
             _notify_focus(first)
         except Exception:
             pass
-        self._say("二维码已全屏放大：白色背景、黑色大二维码和黑色大字。"
-                  "请把手机摄像头对准屏幕中央；按 Esc 返回引导页，"
-                  "Tab 可到复制地址和返回引导页按钮。")
+        self._say("二维码已全屏放大：白底黑色大码与大字。摄像头对准屏幕中央；"
+                  "按 Esc 返回引导页，Tab 可到复制地址与返回按钮。")
 
         u32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                     wintypes.UINT, wintypes.UINT]
@@ -452,6 +453,294 @@ class QrFullscreenViewer:
                         and msg.wParam == win32con.VK_RETURN
                         and msg.hwnd in (self.hwnds.get(CID_ADDR),
                                          self.hwnds.get(CID_TIP))):
+                    u32.TranslateMessage(ctypes.byref(msg))
+                    u32.DispatchMessageW(ctypes.byref(msg))
+                    continue
+                if not u32.IsDialogMessageW(self.hwnd, ctypes.byref(msg)):
+                    u32.TranslateMessage(ctypes.byref(msg))
+                    u32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            if not self.done:
+                self.close()
+
+
+class _BITMAP(ctypes.Structure):
+    _fields_ = [("bmType", wintypes.LONG), ("bmWidth", wintypes.LONG),
+                ("bmHeight", wintypes.LONG), ("bmWidthBytes", wintypes.LONG),
+                ("bmPlanes", wintypes.WORD), ("bmBitsPixel", wintypes.WORD),
+                ("bmBits", ctypes.c_void_p)]
+
+
+def _scaled_bitmap(path, box):
+    """把现成 BMP 等比缩放到 box 内，返回 HBITMAP 与最终宽高。
+
+    打赏码是安装包里分发的固定图片，不是由地址生成的二维码；等比缩放避免
+    长方形图片被拉成正方形后影响扫码识别。
+    """
+    li = u32.LoadImageW
+    li.restype = ctypes.c_void_p
+    li.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                   ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    h0 = li(None, str(path), IMAGE_BITMAP, 0, 0, 0x10)  # LR_LOADFROMFILE
+    tw = th = box
+    if h0:
+        try:
+            bm = _BITMAP()
+            g32.GetObjectW.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                       ctypes.c_void_p]
+            g32.GetObjectW.restype = ctypes.c_int
+            if g32.GetObjectW(ctypes.c_void_p(h0), ctypes.sizeof(bm),
+                              ctypes.byref(bm)) and bm.bmWidth > 0 \
+                    and bm.bmHeight > 0:
+                scale = min(float(box) / bm.bmWidth, float(box) / bm.bmHeight)
+                tw = max(1, int(bm.bmWidth * scale))
+                th = max(1, int(bm.bmHeight * scale))
+        finally:
+            ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(h0))
+    return li(None, str(path), IMAGE_BITMAP, tw, th, 0x10), tw, th
+
+
+class ImageFullscreenViewer:
+    """全屏放大一张现成位图（打赏收款码）：白底黑码黑字，Esc/点击/按钮返回。
+
+    与 QrFullscreenViewer 共用窗口类、消息泵与 WM_APP_QUIT_QR 退出约定，
+    区别是不生成二维码、不显示访问地址，直接把 image_path 等比放大到屏幕短边。
+    """
+
+    def __init__(self, parent, caption, image_path, speak=None,
+                 return_focus=None, tip_text="", open_text="", back_text=""):
+        self.parent = parent
+        self.caption = caption
+        self.image_path = image_path
+        self.speak = speak
+        self.return_focus = return_focus
+        self.tip_text = tip_text or ("按 Esc 返回打赏窗口；Tab 可到返回按钮；"
+                                     "点击大二维码亦可返回。")
+        self.open_text = open_text or (caption + "已全屏放大：白底黑色大码与大字。"
+                                       "扫码对准屏幕中央；按 Esc 返回。")
+        self.back_text = back_text or "已返回打赏窗口，二维码恢复原大小。"
+        self.done = False
+        self.hwnd = 0
+        self.hwnds = {}
+        self._hbmp = 0
+        self._fonts = []
+        self._sw = self._sh = 0
+        _register_class()
+
+    def _ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0,
+             tabstop=True, font=0):
+        base = win32con.WS_CHILD | win32con.WS_VISIBLE
+        if tabstop and cls != "Static":
+            base |= win32con.WS_TABSTOP
+        hwnd = win32gui.CreateWindowEx(
+            ex, cls, text, base | style, x, y, w, h, self.hwnd, cid,
+            win32gui.GetModuleHandle(None), None)
+        self.hwnds[cid] = hwnd
+        if font:
+            _set_font(hwnd, font)
+        return hwnd
+
+    def _build(self, sw, sh):
+        self._sw, self._sh = sw, sh
+        self._fonts.append(_font(34, True))
+        self._fonts.append(_font(21))
+        f_title, f_small = self._fonts
+        box = max(220, min(int(sh * 0.68), int(sw * 0.50), 860))
+        qy = max(76, (sh - box) // 2 - 18)
+        qx = (sw - box) // 2
+        qr = self._ctl("Static", "", qx, qy, box, box, CID_IMG_BIG,
+                       win32con.SS_BITMAP | win32con.SS_NOTIFY,
+                       tabstop=False)
+        try:
+            st = win32gui.GetWindowLong(qr, win32con.GWL_STYLE)
+            win32gui.SetWindowLong(qr, win32con.GWL_STYLE,
+                                   st | win32con.WS_TABSTOP)
+        except Exception:
+            pass
+        self._ctl("Static", self.caption + " · 全屏放大",
+                  24, 16, sw - 48, 52, CID_IMG_TITLE, win32con.SS_LEFT,
+                  tabstop=False, font=f_title)
+        st = win32con.ES_AUTOHSCROLL | win32con.ES_READONLY | win32con.ES_MULTILINE
+        tip = self._ctl("Edit", self.tip_text, 40, sh - 100, sw - 340, 60,
+                        CID_IMG_TIP, st, win32con.WS_EX_CLIENTEDGE,
+                        font=f_small)
+        back = self._ctl("Button", "返回打赏窗口(&B)", sw - 290, sh - 100,
+                         200, 42, CID_IMG_BACK, win32con.BS_DEFPUSHBUTTON,
+                         font=f_small)
+        _annotate(qr, name=self.caption + "：全屏大二维码",
+                  help_text="屏幕中央黑色大码，白底；点击或按 Esc 返回打赏窗口。")
+        _annotate(tip, name="全屏二维码使用说明",
+                  help_text="白底黑字说明，方向键逐行朗读。")
+        _annotate(back, name="返回打赏窗口",
+                  help_text="关闭放大页，原窗口状态不变。")
+        self._load_image(qr, box)
+        return tip
+
+    def _load_image(self, hwnd, box):
+        try:
+            hbmp, tw, th = _scaled_bitmap(self.image_path, box)
+            if not hbmp:
+                self._say("收款码图片加载失败，请返回打赏窗口。")
+                return
+            # 位图可能不是正方形，按等比缩放后的实际宽高重新居中摆放。
+            qx = max(0, (self._sw - tw) // 2)
+            qy = max(76, (self._sh - th) // 2 - 18)
+            win32gui.SetWindowPos(hwnd, 0, qx, qy, tw, th,
+                                  win32con.SWP_NOZORDER)
+            u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                        wintypes.WPARAM, ctypes.c_void_p]
+            u32.SendMessageW.restype = ctypes.c_ssize_t
+            old = u32.SendMessageW(hwnd, STM_SETIMAGE, IMAGE_BITMAP,
+                                   ctypes.c_void_p(hbmp))
+            self._hbmp = hbmp
+            if old:
+                ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+            win32gui.InvalidateRect(hwnd, None, True)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            self._say("收款码图片加载失败，请返回打赏窗口。")
+
+    def _say(self, text):
+        try:
+            if self.speak:
+                self.speak(text)
+        except Exception:
+            pass
+
+    # ---------- 消息 ----------
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == win32con.WM_COMMAND:
+            cid = win32api.LOWORD(wparam)
+            if cid in (2, CID_IMG_BACK, CID_IMG_BIG):
+                self.close()
+            return 0
+        if msg == win32con.WM_CLOSE:
+            self.close()
+            return 0
+        if msg == win32con.WM_KEYDOWN and wparam == win32con.VK_ESCAPE:
+            self.close()
+            return 0
+        if msg in (win32con.WM_CTLCOLORSTATIC, win32con.WM_CTLCOLOREDIT):
+            try:
+                g32.SetTextColor.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+                g32.SetTextColor.restype = wintypes.DWORD
+                g32.SetBkColor.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+                g32.SetBkColor.restype = wintypes.DWORD
+                g32.SetTextColor(ctypes.c_void_p(wparam), 0x000000)
+                g32.SetBkColor(ctypes.c_void_p(wparam), 0xFFFFFF)
+                return int(g32.GetStockObject(win32con.WHITE_BRUSH) or 0)
+            except Exception:
+                pass
+        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+    def close(self):
+        if self.done:
+            return
+        self.done = True
+        try:
+            if self._hbmp:
+                u32.SendMessageW(self.hwnds[CID_IMG_BIG], STM_SETIMAGE,
+                                 IMAGE_BITMAP, 0)
+                ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(self._hbmp))
+                self._hbmp = 0
+        except Exception:
+            pass
+        for hf in self._fonts:
+            try:
+                if hf:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(hf))
+            except Exception:
+                pass
+        self._fonts = []
+        try:
+            win32gui.DestroyWindow(self.hwnd)
+        except Exception:
+            pass
+        _VIEWERS.pop(self.hwnd, None)
+        try:
+            win32gui.EnableWindow(self.parent, True)
+        except Exception:
+            pass
+        try:
+            if self.return_focus and win32gui.IsWindow(self.return_focus):
+                win32gui.SetFocus(self.return_focus)
+                _notify_focus(self.return_focus)
+        except Exception:
+            pass
+        try:
+            u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
+                                   WM_APP_QUIT_QR, 0, 0)
+        except Exception:
+            pass
+        self._say(self.back_text)
+
+    def show(self):
+        """嵌套在打赏窗口模态循环里的全屏模态循环；关闭后回到打赏窗口。"""
+        if self.done:
+            return
+        try:
+            u32.PeekMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
+                                         wintypes.UINT, wintypes.UINT,
+                                         wintypes.UINT]
+            m = _MSG()
+            while u32.PeekMessageW(ctypes.byref(m), None,
+                                   WM_APP_QUIT_QR, WM_APP_QUIT_QR, 1):
+                pass
+        except Exception:
+            pass
+        x = u32.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN)
+        y = u32.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN)
+        sw = u32.GetSystemMetrics(win32con.SM_CXVIRTUALSCREEN)
+        sh = u32.GetSystemMetrics(win32con.SM_CYVIRTUALSCREEN)
+        if sw < 400 or sh < 300:
+            sw, sh = max(sw, 800), max(sh, 600)
+        self.hwnd = win32gui.CreateWindowEx(
+            win32con.WS_EX_TOPMOST, _CLASS, self.caption + " · 全屏放大",
+            win32con.WS_POPUP | win32con.WS_VISIBLE,
+            x, y, sw, sh, self.parent, 0,
+            win32gui.GetModuleHandle(None), None)
+        _VIEWERS[self.hwnd] = self
+        first = self._build(sw, sh)
+        win32gui.EnableWindow(self.parent, False)
+        try:
+            win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
+            win32gui.SetFocus(first)
+            _notify_focus(first)
+        except Exception:
+            pass
+        self._say(self.open_text)
+
+        u32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
+                                    wintypes.UINT, wintypes.UINT]
+        u32.GetMessageW.restype = wintypes.BOOL
+        u32.IsDialogMessageW.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        u32.IsDialogMessageW.restype = wintypes.BOOL
+        u32.GetNextDlgTabItem.argtypes = [wintypes.HWND, wintypes.HWND,
+                                          wintypes.BOOL]
+        u32.GetNextDlgTabItem.restype = wintypes.HWND
+        u32.GetKeyState.argtypes = [wintypes.INT]
+        u32.GetKeyState.restype = ctypes.c_short
+        msg = _MSG()
+        try:
+            while not self.done:
+                r = u32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if r in (0, -1):
+                    break
+                if msg.message == WM_APP_QUIT_QR:
+                    break
+                if (msg.message == win32con.WM_KEYDOWN
+                        and msg.wParam == win32con.VK_TAB):
+                    prev = bool(u32.GetKeyState(win32con.VK_SHIFT) & 0x8000)
+                    nxt = u32.GetNextDlgTabItem(self.hwnd, msg.hwnd, prev)
+                    if nxt and int(nxt) != int(msg.hwnd or 0):
+                        win32gui.SetFocus(int(nxt))
+                        _notify_focus(int(nxt))
+                    continue
+                # 焦点在只读说明文字上按回车不关闭，避免刚放大就被退出
+                if (msg.message == win32con.WM_KEYDOWN
+                        and msg.wParam == win32con.VK_RETURN
+                        and msg.hwnd == self.hwnds.get(CID_IMG_TIP)):
                     u32.TranslateMessage(ctypes.byref(msg))
                     u32.DispatchMessageW(ctypes.byref(msg))
                     continue

@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.62"
+APP_VERSION = "2.0.63"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1698,15 +1698,110 @@ def _wm_tail(raw):
     return prefix, tail
 
 
+# ---- 每页固定页眉/页码（「广告与水印过滤」开启时生效）------------------
+# 扫描版图书常见：每页第一行印「页码 + 书名(年份)」，例如
+#   「iv 金三角國軍血淚史(1950-1981)」「480金三角國军血淚史(1950-1981)」
+# OCR 把它排进正文首行，甚至与正文首行粘成一行；断行合并时又会把上一页
+# 末句与下一页正文从中间切断，读屏还会逐页念一遍书名。
+# 旧过滤认不出来的三个原因：页码是罗马数字/阿拉伯数字、OCR 把「國」认成
+# 「圆/国」、整行以「)」结尾被当成「完整句」受白名单保护。
+# 这里按「剥离页码前缀 + 形近字归一 + 跨页重复 + 页首位置带」单独判定，
+# 只在开关开启、证据充分时剥掉页眉片段，正文一个字不动。
+_WM_HEAD_PAGE_PREFIX_RE = re.compile(
+    r"^\s*(?:[ivxlcdm]{1,8}|[IVXLCDM]{1,8}|\d{1,4})\s*", re.I)
+# 只用于「页眉签名」比较，绝不改动正文：扫描 OCR 高频形近字归一
+_WM_HEAD_FOLD = {
+    "圆": "國", "国": "國", "囯": "國", "圀": "國",
+    "军": "軍", "泪": "淚", "涙": "淚",
+    "歴": "歷", "历": "歷", "暦": "曆",
+    "畧": "略", "峯": "峰", "羣": "群",
+}
+_WM_HEAD_END_PUNCT = set("。！？…；”』」》】")
+_CHAP_HEAD_RE = re.compile(r"^第[一二三四五六七八九十百零〇\d]+[章节回卷篇部节]")
+# {签名: 去掉页码前缀后的页眉样本原文}，供剥离时定位边界
+LAST_HEAD_SAMPLES = {}
+
+
+def _wm_head_norm(raw):
+    """页眉签名：剥离行首页码前缀，去标点空白，形近字归一。
+
+    刻意不泛化数字：页眉里的年份/卷期是固定的，泛化成 # 会让
+    「金三角國軍血淚史(1」这种半截文本也命中，剥离时把年份后半段
+    错留在正文里。页码前缀已在上一层单独剥掉。
+    """
+    s = _WM_HEAD_PAGE_PREFIX_RE.sub("", str(raw).strip())
+    s = re.sub(r"\s+", "", s).lower()
+    s = re.sub(r"[^\w\u4e00-\u9fff]", "", s)
+    return "".join(_WM_HEAD_FOLD.get(ch, ch) for ch in s)
+
+
+def _wm_head_safe(raw):
+    """页眉候选白名单复核：这些行即便跨页重复也不当页眉剥。"""
+    s = str(raw).strip()
+    if not s or len(s) > 60 or len(s) < 4:
+        return False
+    if _CHAP_HEAD_RE.match(s):
+        return False                      # 章节标题
+    if s[-1] in _WM_HEAD_END_PUNCT:
+        return False                      # 完整句
+    if re.match(r"^\s*(?:\d{1,4}\s*年\s*\d{1,2}\s*月|第\s*\d{1,4}\s*期|[Vv]\s*\d+(?:\.\d+)+)", s):
+        return False                      # 日期/期号/版本号/版次是正文信息
+    if "《" in s or "「" in s or '"' in s:
+        return False                      # 带书名/引用的正文句
+    if _WM_SOLICIT_RE.search(s):
+        return False                      # 引流广告交给广告层
+    # 纯数字/纯符号：交给 ABBYY 层，避免把正文编号吞掉
+    if not re.search(r"[\u4e00-\u9fff]", s):
+        return False
+    if re.search(r"[.·•…_—\-=]{2,}\s*\d{1,4}\s*$", s):
+        return False                      # 目录点线（含「……133」这类）
+    if "……" in s or "..." in s:
+        return False
+    return True
+
+
+def _strip_running_head(s, heads):
+    """剥掉行首的「页码前缀 + 每页重复页眉」，保留后面粘着的正文。
+
+    heads: {"H:<签名>"} 集合。用签名逐字符定位页眉结束位置，避免按样本
+    原文硬匹配时被 OCR 形近字（國/圆/国）打回。
+    """
+    if not heads:
+        return s
+    m = _WM_HEAD_PAGE_PREFIX_RE.match(s)
+    start = m.end() if m else 0
+    body = s[start:]
+    if not body:
+        return s
+    # 逐字符累加，找到第一个签名与已确认页眉相等的位置
+    acc = ""
+    limit = min(len(body), 64)
+    for i in range(limit):
+        acc += body[i]
+        nm = _wm_head_norm(acc)
+        if ("H:" + nm) in heads:
+            # 签名不含标点，会在最后一个「)」之前命中；把页眉自带的
+            # 收尾括号/分隔点一并吞掉，避免正文里留下一个孤立的「)」。
+            rest = body[i + 1:].lstrip(")）]】」』》 ·・|｜-—、，")
+            return rest
+    return s
+
+
 def strip_watermark_line(raw, norms):
     """按已确认的水印签名清理一行：返回清理后的文本，空串表示整行删除。
 
     既处理「整行就是水印」，也处理「水印粘在正文段尾」——后者只剥尾巴，
-    前面的正文一个字不留地保留。
+    前面的正文一个字不留地保留。另处理以「H:」开头的**页眉签名**：
+    页码前缀 + 每页重复的书名页眉粘在行首时只剥页眉，后面正文照留。
     """
     s = str(raw).strip()
     if not s:
         return ""
+    heads = {x for x in norms if isinstance(x, str) and x.startswith("H:")}
+    if heads:
+        s = _strip_running_head(s, heads)
+        if not s:
+            return ""
     prefix, tail = _wm_tail(s)
     if tail is not None and _wm_normalize(tail) in norms:
         return prefix
@@ -1757,6 +1852,7 @@ def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5,
     LAST_ABBYY_PROTECT.clear()
     LAST_ABBYY_PROTECT.update(ab_protect)
 
+    LAST_HEAD_SAMPLES.clear()
     per_page = []
     counts, samples, positions = {}, {}, {}
     for text in pages:
@@ -1776,6 +1872,16 @@ def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5,
             cands = [(norm, raw)]
             if tail is not None:
                 cands.append((_wm_normalize(tail), tail))
+            # 每页固定页眉/页码：只在页首/页尾位置带取候选，且必须带
+            # 可变页码前缀（罗马数字或阿拉伯数字），不碰普通正文行。
+            if ad_enabled and (idx / total <= 0.15 or idx / total >= 0.85):
+                m = _WM_HEAD_PAGE_PREFIX_RE.match(raw)
+                if m and m.end() < len(raw):
+                    core = raw[m.end():].strip()
+                    hn = _wm_head_norm(raw)
+                    if (core and _wm_head_safe(core) and len(hn) >= 6
+                            and ("#" in hn or len(hn) >= 8)):
+                        cands.append(("H:" + hn, core))
             for cnorm, craw in cands:
                 if cnorm and cnorm not in seen:
                     seen.add(cnorm)
@@ -1790,6 +1896,18 @@ def filter_repeated_watermarks(pages, min_pages=3, min_ratio=0.5,
         if cnt < min_pages:
             continue
         raw = samples[norm]
+        if norm.startswith("H:"):
+            # 每页固定页眉/页码：页码可变、书名可能被 OCR 认成形近字，
+            # 已用 _wm_head_norm 归一；再要求「位置带 + 多处重复」双证据。
+            # 扫描书常有大段封面/目录/图页不带页眉，比例门槛不能太高，
+            # 否则整本书页眉命中率被前几十页稀释掉。
+            pos = positions[norm]
+            edge = sum(1 for p in pos if p <= 0.15 or p >= 0.85) / len(pos)
+            if cnt >= 4 and ratio >= 0.25 and edge >= 0.85:
+                removed_norms.add(norm)
+                removed_raw.add(raw)
+                LAST_HEAD_SAMPLES[norm[2:]] = raw
+            continue
         if _wm_protected(raw):
             continue                     # 长句/章节标题/完整句一律不删
         solicit = bool(_WM_SOLICIT_RE.search(raw))

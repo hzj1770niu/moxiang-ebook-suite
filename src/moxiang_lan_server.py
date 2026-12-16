@@ -103,7 +103,11 @@ def make_code(n=6):
 
 
 def safe_name(name: str, ext: str):
-    """清洗上传文件名：只留主干，去掉路径与控制字符，补正确扩展名。"""
+    """清洗上传文件名：只留主干，去掉路径与控制字符，补正确扩展名。
+
+    保留为公共清洗函数；接收落盘名不再使用手机端传来的名字，统一由
+    seq_name() / LanUploadService.next_seq() 按接收顺序生成。
+    """
     name = unquote(name or "")
     name = name.replace("\\", "/").split("/")[-1]
     name = re.sub(r"[\x00-\x1f\x7f]", "", name)
@@ -113,6 +117,11 @@ def safe_name(name: str, ext: str):
         stem = "照片"
     stem = stem[:80]
     return stem + "." + ext
+
+
+def seq_name(n: int):
+    """接收顺序编号：001、002、003 …；超过 999 自然进位为 1000、1001。"""
+    return "%03d" % max(1, int(n))
 
 
 def _register_heif():
@@ -338,25 +347,23 @@ class _Handler(BaseHTTPRequestHandler):
             ext, desc = sniff_image(head)
             if not ext:
                 raise ValueError("不是支持的图片格式（仅支持 JPEG/PNG/HEIC/WEBP/BMP/GIF/TIFF）")
-            name = safe_name(q.get("name", [""])[0], ext)
             day = svc.folder / time.strftime("%Y%m%d")
             day.mkdir(parents=True, exist_ok=True)
-            dest = day / name
-            k = 1
+            # 忽略手机端原始文件名（IMG_0101、IMG_0086 …），统一按接收顺序
+            # 编号 001、002、003 …；同一日期目录内不覆盖、不重复占号。
+            dup_name = svc.find_digest(digest.hexdigest())
+            if dup_name:
+                tmp.unlink(missing_ok=True)
+                tmp = None
+                self._json({"ok": True, "duplicate": True, "name": dup_name,
+                            "note": "已存在，跳过"})
+                svc.note_duplicate(str(day / dup_name))
+                return
+            stem = svc.next_seq(day)
+            dest = day / (stem + "." + ext)
             while dest.exists():
-                if dest.stat().st_size == got:
-                    with open(dest, "rb") as f:
-                        old = hashlib.sha256()
-                        for c in iter(lambda: f.read(4 * 1024 * 1024), b""):
-                            old.update(c)
-                    if old.hexdigest() == digest.hexdigest():
-                        tmp.unlink(missing_ok=True)
-                        self._json({"ok": True, "duplicate": True, "name": name,
-                                    "note": "已存在，跳过"})
-                        svc.note_duplicate(str(dest))
-                        return
-                k += 1
-                dest = day / (Path(name).stem + "_%d" % k + "." + ext)
+                stem = svc.next_seq(day)
+                dest = day / (stem + "." + ext)
             converted, note = False, desc
             if ext in ("heic", "avif"):
                 # 原图完整保留，另写一份高质量 JPEG 供工坊识别
@@ -383,6 +390,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 os.replace(str(tmp), str(dest))
                 tmp = None
+            svc.remember_digest(digest.hexdigest(), dest.name)
             svc.note_received(str(dest))
             self._json({"ok": True, "name": dest.name, "converted": converted,
                         "note": note, "size": got})
@@ -415,8 +423,43 @@ class LanUploadService:
         self.last_name = ""
         self.error = ""
         self.ip = ""
+        self._seq_day = ""          # 当前序号计数器对应的日期目录
+        self._seq_next = 1
+        self._seen = {}             # 内容摘要 -> 已保存文件名，避免重复占号
 
     # ---- 供 HTTP 线程调用 ----
+    def next_seq(self, day):
+        """按接收顺序分配三位序号；同一日期目录内单调递增且不重复。
+
+        服务重启或跨天后，从目录里已有的序号文件继续，不覆盖已接收照片；
+        加锁分配，多个上传线程同时到达也不会拿到同一个序号。
+        """
+        with self._lock:
+            key = str(day)
+            if self._seq_day != key:
+                self._seq_day = key
+                mx = 0
+                try:
+                    for p in Path(day).iterdir():
+                        m = re.match(r"^(\d{3,})\.[A-Za-z0-9]+$", p.name)
+                        if m:
+                            mx = max(mx, int(m.group(1)))
+                except Exception:
+                    pass
+                self._seq_next = mx + 1
+            n = self._seq_next
+            self._seq_next += 1
+            return seq_name(n)
+
+    def find_digest(self, hexdigest):
+        """同一张照片重复上传时返回已保存的序号文件名。"""
+        with self._lock:
+            return self._seen.get(hexdigest, "")
+
+    def remember_digest(self, hexdigest, name):
+        with self._lock:
+            self._seen[hexdigest] = name
+
     def note_received(self, path):
         with self._lock:
             self._pending.append(path)

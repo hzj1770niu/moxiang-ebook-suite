@@ -3291,6 +3291,11 @@ class NativeApp:
         paths = svc.drain()
         if not paths:
             return
+        # 列表顺序与自动编号一致：按接收序号排序，避免并发上传时错序。
+        def _seq_key(p):
+            stem = Path(p).stem
+            return (0, int(stem)) if stem.isdigit() else (1, stem)
+        paths.sort(key=_seq_key)
         self._add(paths)
         self._lan_added = int(getattr(self, "_lan_added", 0)) + len(paths)
         self.set_status("已收到 %d 张手机照片并加入列表，未自动开始识别。" % len(paths),

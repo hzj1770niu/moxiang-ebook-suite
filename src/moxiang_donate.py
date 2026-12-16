@@ -4,8 +4,9 @@
 设计要点：
 1. 打开即并排显示微信赞赏码与支付宝收款码，两张码都随安装包分发，
    不联网、不弹浏览器、不收集任何信息，纯本地图片。
-2. 微信 / 支付宝各有一个 Tab 可达的入口按钮，按回车把对应的码放大显示
-   并主动播报怎么扫；「两张并排」随时回到默认视图。
+2. 两张收款码各是一个独立的 Tab 停靠点（位图按钮）：Tab 聚焦后按回车或
+   空格、或用鼠标点击，都把对应的码全屏放大，微信与支付宝行为一致；
+   另有微信 / 支付宝入口按钮在窗口内放大显示，「两张并排」回到默认视图。
 3. 全部 Win32 原生控件，走 IsDialogMessageW 保证 Tab / Shift+Tab / 回车，
    控件名与帮助文本用标准动态注解暴露给 NVDA / 争渡 / 讲述人。
 4. 模态循环自带残留消息清理与兜底销毁，不会留下「窗口还在却没人处理按键」
@@ -35,8 +36,12 @@ EVENT_OBJECT_NAMECHANGE = 0x800C
 OBJID_CLIENT = 0xFFFFFFFC
 STM_SETIMAGE = 0x0172
 STM_GETIMAGE = 0x0173
+BM_SETIMAGE = 0x00F7
+BM_GETIMAGE = 0x00F6
 IMAGE_BITMAP = 0
 LR_LOADFROMFILE = 0x10
+# 与全屏查看器一致：放大页关闭后投递的线程消息，外层模态循环直接跳过。
+WM_APP_QUIT_QR = 0x8000 + 93
 
 CID_WECHAT = 3001
 CID_ALIPAY = 3002
@@ -176,7 +181,7 @@ class DonateDialog:
         self.result = None
         self.mode = "both"
         self.hwnds = {}
-        self._bitmaps = []
+        self._bitmaps = {}          # cid -> HBITMAP，关闭时逐个释放
         self._font = 0
         r = win32gui.GetWindowRect(parent)
         px, py = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
@@ -225,10 +230,12 @@ class DonateDialog:
                   win32con.ES_READONLY | win32con.ES_MULTILINE)
         self._ctl("Edit", "", 20, 84, 740, 26, CID_INFO,
                   win32con.ES_READONLY | win32con.ES_AUTOHSCROLL)
-        wx = self._ctl("Static", "", 40, 116, 300, 300, CID_QR_WX,
-                       win32con.SS_BITMAP, tab=False)
-        zfb = self._ctl("Static", "", 420, 116, 300, 309, CID_QR_ZFB,
-                        win32con.SS_BITMAP, tab=False)
+        # 位图按钮而不是静态框：WS_TABSTOP + 系统焦点，两张码各占一个独立
+        # Tab 停靠点；回车 / 空格 / 鼠标点击都发 WM_COMMAND 走全屏放大。
+        wx = self._ctl("Button", "", 40, 116, 300, 300, CID_QR_WX,
+                       win32con.BS_BITMAP)
+        zfb = self._ctl("Button", "", 420, 116, 300, 309, CID_QR_ZFB,
+                        win32con.BS_BITMAP)
         y = 606
         self._button("微信赞赏(&W)", 20, y, 130, CID_WECHAT, default=True)
         self._button("支付宝打赏(&Z)", 158, y, 140, CID_ALIPAY)
@@ -237,21 +244,24 @@ class DonateDialog:
         self._button("关闭(&C)", 622, y, 138, CID_CLOSE)
         _annotate(self.hwnds[CID_TITLE], "打赏声明文字：免费与自愿，可逐行朗读",
                   DISCLAIMER + " 感谢支持。这是一个只读文字框，"
-                  "用上下左右方向键可逐行逐字朗读；按 Tab 到打赏状态，"
-                  "再按 Tab 依次到微信赞赏、支付宝打赏等按钮。"
-                  "下面两张收款码都在这里：左边微信赞赏码，右边支付宝收款码。")
+                  "用上下左右方向键可逐行逐字朗读；按 Tab 依次到打赏状态、"
+                  "微信赞赏码、支付宝收款码与各按钮。收款码上按回车全屏放大。")
         _annotate(self.hwnds[CID_INFO], "打赏状态文字：可聚焦朗读",
-                  "只读文字框，显示当前显示的是哪张收款码以及扫码方法；"
-                  "切换时会主动朗读，按 Tab 继续到微信赞赏按钮。")
-        _annotate(wx, "微信赞赏码",
-                  "微信赞赏码图片：用微信『扫一扫』或长按识别，给作者赞赏。")
-        _annotate(zfb, "支付宝收款码",
-                  "支付宝收款码图片：打开支付宝『扫一扫』，或保存图片后用『相册』识别。")
+                  "只读文字框，显示当前收款码与扫码方法；切换时主动朗读，"
+                  "按 Tab 到微信赞赏码。")
+        _annotate(wx, "微信赞赏码，按回车全屏放大",
+                  "独立 Tab 停靠点；回车或空格全屏放大，白底黑色大码便于扫码；"
+                  "鼠标点击同样生效。微信『扫一扫』或长按识别。")
+        _annotate(zfb, "支付宝收款码，按回车全屏放大",
+                  "独立 Tab 停靠点；回车或空格全屏放大，白底黑色大码便于扫码；"
+                  "鼠标点击同样生效。支付宝『扫一扫』或『相册』识别。")
         for cid, name, help_text in (
                 (CID_WECHAT, "微信赞赏入口",
-                 "按钮：按回车把微信赞赏码放大显示，并播报扫码方法；按 Tab 可到支付宝打赏。" + BRIEF),
+                 "按钮：按回车在窗口内放大微信赞赏码，并播报扫码方法；"
+                 "全屏放大请 Tab 到微信赞赏码。" + BRIEF),
                 (CID_ALIPAY, "支付宝打赏入口",
-                 "按钮：按回车把支付宝收款码放大显示，并播报扫码方法；按 Shift+Tab 可回到微信赞赏。" + BRIEF),
+                 "按钮：按回车在窗口内放大支付宝收款码，并播报扫码方法；"
+                 "全屏放大请 Tab 到支付宝收款码。" + BRIEF),
                 (CID_BOTH, "两张并排",
                  "按钮：按回车恢复默认视图，同时显示微信赞赏码与支付宝收款码。"),
                 (CID_OPEN, "用图片查看器打开",
@@ -279,11 +289,14 @@ class DonateDialog:
             u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
                                         wintypes.WPARAM, ctypes.c_void_p]
             u32.SendMessageW.restype = ctypes.c_ssize_t
-            old = u32.SendMessageW(hwnd, STM_SETIMAGE, IMAGE_BITMAP,
+            # 按钮位图用 BM_SETIMAGE（静态框才用 STM_SETIMAGE）
+            set_msg = (BM_SETIMAGE if win32gui.GetClassName(hwnd) == "Button"
+                       else STM_SETIMAGE)
+            old = u32.SendMessageW(hwnd, set_msg, IMAGE_BITMAP,
                                    ctypes.c_void_p(hbmp))
             if old:
                 ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-            self._bitmaps.append(hbmp)
+            self._bitmaps[cid] = hbmp
             win32gui.InvalidateRect(hwnd, None, True)
             return True
         except Exception:
@@ -292,12 +305,16 @@ class DonateDialog:
     def _release_bitmaps(self):
         for cid in (CID_QR_WX, CID_QR_ZFB):
             try:
+                hwnd = self.hwnds[cid]
+                is_btn = win32gui.GetClassName(hwnd) == "Button"
+                get_msg = BM_GETIMAGE if is_btn else STM_GETIMAGE
+                set_msg = BM_SETIMAGE if is_btn else STM_SETIMAGE
                 u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
                                             wintypes.WPARAM, wintypes.LPARAM]
                 u32.SendMessageW.restype = ctypes.c_ssize_t
-                old = u32.SendMessageW(self.hwnds[cid], STM_GETIMAGE,
-                                       IMAGE_BITMAP, 0)
+                old = u32.SendMessageW(hwnd, get_msg, IMAGE_BITMAP, 0)
                 if old:
+                    u32.SendMessageW(hwnd, set_msg, IMAGE_BITMAP, 0)
                     ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
             except Exception:
                 pass
@@ -330,8 +347,8 @@ class DonateDialog:
             ok1 = self._load_bitmap(CID_QR_WX, WX_SMALL, 40, 116, 300, 300)
             ok2 = self._load_bitmap(CID_QR_ZFB, ZFB_SMALL, 420, 116, 300, 309)
             ok = ok1 and ok2
-            text = ("两张收款码并排显示：左边是微信赞赏码，右边是支付宝收款码。"
-                    "按 Tab 到「微信赞赏」或「支付宝打赏」可放大对应的一张。")
+            text = ("两张收款码并排：左微信赞赏码，右支付宝收款码。"
+                    "Tab 到任一收款码按回车可全屏放大。")
         if not ok:
             text = ("收款码图片没有找到，可能安装不完整。"
                     "可点「用图片查看器打开」查看程序目录 data 下的图片，"
@@ -339,21 +356,23 @@ class DonateDialog:
         self._set_info(text, speak=speak)
 
     # ------------------------------------------------------------ 焦点
-    # 与窗口创建顺序一致（二维码是 SS_BITMAP 静态框，没有 WS_TABSTOP，
-    # 不抢 Tab）：声明文字 → 状态文字 → 微信赞赏 → 支付宝打赏 → …
-    _TAB_ORDER = (CID_TITLE, CID_INFO, CID_WECHAT, CID_ALIPAY,
-                  CID_BOTH, CID_OPEN, CID_CLOSE)
+    # 与窗口创建顺序一致：声明文字 → 状态文字 → 微信赞赏码 → 支付宝收款码 →
+    # 微信赞赏 → 支付宝打赏 → …；两张码各占一个独立 Tab 停靠点。
+    _TAB_ORDER = (CID_TITLE, CID_INFO, CID_QR_WX, CID_QR_ZFB,
+                  CID_WECHAT, CID_ALIPAY, CID_BOTH, CID_OPEN, CID_CLOSE)
 
     def _tab_target(self, cid, shift=False):
         try:
             i = self._TAB_ORDER.index(cid)
         except ValueError:
-            return CID_WECHAT
+            return CID_QR_WX
         n = len(self._TAB_ORDER)
         for k in range(1, n + 1):
             j = (i - k if shift else i + k) % n
             h = self.hwnds.get(self._TAB_ORDER[j])
-            if h and win32gui.IsWindowEnabled(h):
+            # 单张放大视图里另一张码被隐藏，隐藏控件不能成为 Tab 目标。
+            if (h and win32gui.IsWindowEnabled(h)
+                    and win32gui.IsWindowVisible(h)):
                 return self._TAB_ORDER[j]
         return 0
 
@@ -385,6 +404,9 @@ class DonateDialog:
                     pass
         if msg == win32con.WM_COMMAND:
             cid = wparam & 0xFFFF
+            if cid in (CID_QR_WX, CID_QR_ZFB):
+                self._open_full_qr(cid)
+                return 0
             if cid == CID_WECHAT:
                 self._mode("wechat")
                 return 0
@@ -418,6 +440,47 @@ class DonateDialog:
                     pass
             return 0
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+    def _qr_speak(self, text):
+        """全屏放大页播报：优先 NVDA 控制器，失败回退标准 WinEvent。"""
+        try:
+            import moxiang_speech
+            if moxiang_speech.nvda_say(text):
+                return
+        except Exception:
+            pass
+        _say(text)
+
+    def _open_full_qr(self, cid):
+        """Tab 聚焦任一收款码后按回车 / 空格，或鼠标点击，全屏放大该码。
+
+        微信与支付宝走完全相同的查看器：白底黑色大码与大字，Esc、点击大码
+        或「返回打赏窗口」按钮都能关闭，关闭后焦点归还到刚才那张码。
+        """
+        if self.done:
+            return
+        wechat = (cid == CID_QR_WX)
+        path = WX_LARGE if wechat else ZFB_LARGE
+        if not path.is_file():
+            path = WX_SMALL if wechat else ZFB_SMALL
+        if not path.is_file():
+            self._set_info("收款码图片没有找到，可能安装不完整。")
+            return
+        name = "微信赞赏码" if wechat else "支付宝收款码"
+        try:
+            from moxiang_qr_viewer import ImageFullscreenViewer
+            ImageFullscreenViewer(
+                parent=self.hwnd, caption=name, image_path=path,
+                speak=self._qr_speak,
+                return_focus=self.hwnds[cid],
+                tip_text="白底黑字：按 Esc 返回打赏窗口；Tab 可到返回按钮；"
+                         "点击大二维码亦可返回。",
+                open_text=(name + "已全屏放大：白底黑色大码与大字。"
+                           "扫码对准屏幕中央；按 Esc 返回打赏窗口。"),
+                back_text="已返回打赏窗口，二维码恢复原大小。",
+            ).show()
+        except Exception as e:
+            self._set_info("全屏放大失败：%s" % str(e)[:80])
 
     def _open_viewer(self):
         p = (WX_LARGE if self.mode != "alipay" else ZFB_LARGE)
@@ -471,8 +534,8 @@ class DonateDialog:
             # 这段声明文字上：读屏一打开就朗读它，方向键可逐行逐字读。
             self._focus_control(CID_TITLE)
             _say(DISCLAIMER + " 感谢支持。打赏窗口已打开，焦点在打赏声明文字上，"
-                 "用方向键可逐行朗读，按 Tab 到打赏状态，再按 Tab 到"
-                 "「微信赞赏」或「支付宝打赏」可放大对应收款码，按 Esc 关闭。")
+                 "用方向键可逐行朗读；按 Tab 依次到打赏状态、微信赞赏码、"
+                 "支付宝收款码，收款码上按回车全屏放大；按 Esc 关闭。")
             u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                       wintypes.UINT, wintypes.UINT]
             u.GetMessageW.restype = wintypes.BOOL
@@ -482,6 +545,8 @@ class DonateDialog:
             u.DispatchMessageW.argtypes = [ctypes.c_void_p]
             text_ctrls = (int(self.hwnds.get(CID_TITLE) or 0),
                           int(self.hwnds.get(CID_INFO) or 0))
+            qr_btns = (int(self.hwnds.get(CID_QR_WX) or 0),
+                       int(self.hwnds.get(CID_QR_ZFB) or 0))
             while not self.done and win32gui.IsWindow(self.hwnd):
                 r = u.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if r in (0, -1):
@@ -490,8 +555,18 @@ class DonateDialog:
                     if self.done:
                         break
                     continue
+                if msg.message == WM_APP_QUIT_QR:
+                    # 全屏放大页关闭后留下的线程消息，直接丢弃。
+                    continue
                 kh = int(msg.hWnd or 0)
                 kv = int(msg.wParam or 0)
+                # 收款码按钮上的回车 / 空格必须在 IsDialogMessageW 之前拦下，
+                # 否则回车会被默认按钮「微信赞赏」吞掉，放大不了二维码。
+                if (msg.message == win32con.WM_KEYDOWN
+                        and kv in (win32con.VK_RETURN, win32con.VK_SPACE)
+                        and kh in qr_btns):
+                    self._open_full_qr(win32gui.GetDlgCtrlID(kh))
+                    continue
                 # 只读文字框的方向/翻页键直接派发，别让 IsDialogMessageW
                 # 当对话框导航键吞掉，否则读屏无法逐行朗读声明文字。
                 if (msg.message == win32con.WM_KEYDOWN

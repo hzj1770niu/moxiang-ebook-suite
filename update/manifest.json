@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.38",
+        "version": "1.4.39",
         "date": "2026-12-16",
-        "file": "电子书阅读器_安装包_v1.4.38.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.38/ebook-reader-setup-v1.4.38-x64.exe",
-        "size": 703399661,
-        "sha256": "a82cb9af1a0d69b3d6861b7f7ee9c22b44da2353fe0d49162c6846bb7d6d41fe",
+        "file": "电子书阅读器_安装包_v1.4.39.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.39/ebook-reader-setup-v1.4.39-x64.exe",
+        "size": 703405691,
+        "sha256": "939e9a0c8fbc8c8ea11ab8205237b7ed871ddfea66c99543a170f3d8672e7aa2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.38/ebook-reader-setup-v1.4.38-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.38/ebook-reader-setup-v1.4.38-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.39/ebook-reader-setup-v1.4.39-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.39/ebook-reader-setup-v1.4.39-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.38",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.39",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,18 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.39",
+          "date": "2026-12-16",
+          "notes": [
+            "扫描版书籍转换新增跨页固定页眉与可变页码的自动识别与剥离，繁简体与罗马/阿拉伯页码均可处理，不写死书名，正文受白名单保护。",
+            "连接引导页与全屏放大页的读屏提示精简为书面语要点，界面完整说明一字未改。",
+            "打赏窗口的两张图片各占独立 Tab 停靠点，回车或空格全屏放大，Esc 返回且焦点归还，两张行为一致。",
+            "安装完成页新增「显示本次更新日志」复选框，默认不勾选，勾选后显示本版本更新日志。",
+            "手机拍照上传接收的照片按接收顺序编号 001、002、003……，落盘、回显与列表一致，重复上传不占号、并发不撞号、重启续号，HEIC 与 JPEG 共用序号。",
+            "回归：全套 600 项零失败，两个安装脚本真实编译通过，读屏朗读查看器实测通过。"
+          ]
+        },
         {
           "version": "1.4.38",
           "date": "2026-12-16",
@@ -667,18 +679,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.62",
+        "version": "2.0.63",
         "date": "2026-12-16",
-        "file": "墨香电子书转换工坊_安装包_v2.0.62.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.62/moxiang-converter-setup-v2.0.62-x64.exe",
-        "size": 697627616,
-        "sha256": "c40a6176bf552104090e9ac7364a712e042ff515a9d54d83d49bd30793d253dd",
+        "file": "墨香电子书转换工坊_安装包_v2.0.63.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.63/moxiang-converter-setup-v2.0.63-x64.exe",
+        "size": 697634030,
+        "sha256": "f84a57c0bfb2011873a2c627de99f84ebd9ba506d9e5b79a212618ae82ed6c3b",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.62/moxiang-converter-setup-v2.0.62-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.62/moxiang-converter-setup-v2.0.62-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.63/moxiang-converter-setup-v2.0.63-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.63/moxiang-converter-setup-v2.0.63-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.62",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.63",
         "patch": {
           "file": "",
           "url": "",
@@ -688,6 +700,18 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.63",
+          "date": "2026-12-16",
+          "notes": [
+            "扫描版书籍转换新增跨页固定页眉与可变页码的自动识别与剥离，繁简体与罗马/阿拉伯页码均可处理，不写死书名，正文受白名单保护。",
+            "连接引导页与全屏放大页的读屏提示精简为书面语要点，界面完整说明一字未改。",
+            "打赏窗口的两张图片各占独立 Tab 停靠点，回车或空格全屏放大，Esc 返回且焦点归还，两张行为一致。",
+            "安装完成页新增「显示本次更新日志」复选框，默认不勾选，勾选后显示本版本更新日志。",
+            "手机拍照上传接收的照片按接收顺序编号 001、002、003……，落盘、回显与列表一致，重复上传不占号、并发不撞号、重启续号，HEIC 与 JPEG 共用序号。",
+            "回归：全套 600 项零失败，两个安装脚本真实编译通过，读屏朗读查看器实测通过。"
+          ]
+        },
         {
           "version": "2.0.62",
           "date": "2026-12-16",

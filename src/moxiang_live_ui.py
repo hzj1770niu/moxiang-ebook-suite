@@ -48,7 +48,7 @@ class LiveOcrDialog(ModalDialog):
             url = self.svc.best_url()
             self.set_text(self.CID_ADDR, url)
             self._show_qr(url)
-            self._say("手机相机实时识别已开启，地址 %s；请复制到手机浏览器或扫码打开。"
+            self._say("实时识别已开启。地址：%s；复制到手机浏览器或扫码访问。"
                       % url, True)
         self._refresh_stat(force=True)
         u32.SetTimer(self.hwnd, self.WM_TIMER_ID, 700, None)
@@ -95,25 +95,25 @@ class LiveOcrDialog(ModalDialog):
         self.button("关闭并停止识别", 492, 528, 150, self.CID_CLOSE, default=True)
         try:
             import moxiang_a11y as a11y
+            # 读屏提示：完整步骤保留在说明文字框内，一字不改；这里只给出
+            # 聚焦时朗读的关键要点，各控件各司其职，不重复播报同一信息。
             a11y.annotate(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
-                          help_text="把连接引导页藏起来并回到阅读器正文，但不断开手机与电脑的连接："
-                                    "识别服务继续运行，认出的文字继续追加到正文并播报。"
-                                    "想重新查看引导页，从「视图 → 手机相机实时识别」进入即可。")
+                          help_text="隐藏引导页并回到正文，连接与配对不变；"
+                                    "文字继续追加并播报。重新查看：视图 → 手机相机实时识别。")
             a11y.annotate(self.hwnds[self.CID_ADDR], name="访问地址",
-                          help_text="手机浏览器要打开的完整地址，含配对码；可 Tab 选中后 Ctrl+C 复制")
+                          help_text="完整访问地址，含配对码；Ctrl+C 复制。")
             a11y.annotate(self.hwnds[self.CID_COPY], name="复制地址",
-                          help_text="把完整地址写入剪贴板，可发到微信文件传输助手再粘贴到手机浏览器")
-            a11y.annotate(qr, name="访问二维码，按回车全屏放大",
-                          help_text="用手机相机或微信扫一扫直接打开实时识别页面；"
-                                    "按回车、空格或用鼠标点击都能把二维码全屏放大，"
-                                    "白色背景上的黑色大二维码更容易对准")
+                          help_text="把完整地址写入剪贴板，可经文件传输助手转至手机浏览器。")
+            a11y.annotate(qr, name="访问二维码",
+                          help_text="手机扫码打开实时识别页面；回车或空格全屏放大。")
             a11y.annotate(self.hwnds[self.CID_QR_FULL], name="全屏二维码",
-                          help_text="把右侧二维码全屏放大：白色背景上的黑色大二维码与黑色大字，"
-                                    "按 Esc 返回引导页；全盲用户也可以 Tab 到访问地址复制完整地址")
+                          help_text="全屏显示二维码与访问地址；按 Esc 返回，配对状态不变。")
             a11y.annotate(hstat, name="实时状态",
-                          help_text="服务状态、方向提示、已识别帧数与已追加字数")
+                          help_text="服务状态、方向提示、已识别帧数与已追加字数。")
             a11y.annotate(ht, name="使用说明",
-                          help_text="手机相机实时识别的完整步骤与注意事项")
+                          help_text="要点：复制到手机浏览器或扫码；首次访问接受自签证书；"
+                                    "须同一 WiFi；隐藏引导页不断联，视图菜单唤醒；"
+                                    "二维码回车放大，按 Esc 返回。详见框内文字。")
         except Exception:
             pass
 
@@ -174,7 +174,7 @@ class LiveOcrDialog(ModalDialog):
             return
         url = self.svc.best_url() if self.svc.running else ""
         if not url:
-            self._say("服务未开启，没有可放大的二维码。", True)
+            self._say("服务未开启，无法放大二维码。", True)
             return
         try:
             from moxiang_qr_viewer import QrFullscreenViewer
