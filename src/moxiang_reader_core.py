@@ -865,6 +865,9 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             text = rdata.ocr_edit_get_page(path, 0)
             if text is None:
                 text, err = core.read_image(path)
+                if text:
+                    # 与扫描版 PDF 识别同一套成书校对（词库 + 繁体回转）
+                    text, _nfix = core.fix_text_block(text)
             else:
                 err = ""
             b.heading(Path(path).name)
@@ -1024,17 +1027,54 @@ def _feed_elements(builder, elements, images, meta, recs=None, emit=True):
                             pass
 
 
-def _replay_page(b, recs, meta):
+def _recs_text(recs):
+    """一页内容记录里的纯文字（只取 t 记录）。"""
+    return "\n".join(str(r[1]) for r in (recs or [])
+                     if isinstance(r, (list, tuple)) and len(r) > 1
+                     and r[0] == "t")
+
+
+def _update_book_trad(state, text):
+    """累计识别原文，判断整本书是不是繁体书（只升不降，判定后不再重复）。
+
+    逐页单独判定时，短页/目录页样本不足会回落成不回转，同一本书里就会
+    有的页繁体、有的页简繁混杂；这里用累计样本做整本判定，判定为繁体书
+    后后续页一律强制回转（简体书样本比例不足，永远不判为繁体书）。
+    """
+    if state is None or state.get("is_trad") or not text:
+        return
+    room = 20000 - len(state.get("sample", ""))
+    if room > 0:
+        state["sample"] = state.get("sample", "") + text[:room]
+    try:
+        import moxiang_lexicon as LX
+        _t, _n, is_trad = LX.restore_traditional(state.get("sample", ""))
+        if is_trad:
+            state["is_trad"] = True
+    except Exception:
+        pass
+
+
+def _replay_page(b, recs, meta, force_trad=False, fix=True):
     """把缓存保存的一页内容记录重放进 RTF 构建器（按当前字号重新排版）。
 
     builder.text / builder.image 内部会照常触发 on_text 增量回调，
     因此重放缓存页时「边识别边读」预览同样立即生效。
+    fix：识别原文按统一成书校对口径（词库形近字 + 繁体回转）再显示，
+    与转换工坊输出、阅读器导出保持同一份文字；用户手动编辑过的页传
+    fix=False，尊重用户改字。缓存里的 recs 仍保存引擎原文，不改写缓存。
     """
     for r in recs:
         try:
             if r[0] == "t":
-                b.text(r[1])
-                meta["chars"] += len(str(r[1]))
+                txt = str(r[1])
+                if fix:
+                    if force_trad:
+                        txt, _n = core.fix_text_block(txt, force_trad=True)
+                    else:
+                        txt, _n = core.fix_text_block(txt)
+                b.text(txt)
+                meta["chars"] += len(txt)
             elif r[0] == "i":
                 png = base64.b64decode(r[1])
                 n_before = len(b.parts)
@@ -1239,7 +1279,9 @@ def ocr_full_text_pages(path, pages=None, repair_garbled=True):
     """读某本扫描版书的 OCR 识别结果，按页返回文本（应用用户编辑覆盖）。
 
     供「编辑识别文字」对话框使用：每页文本 = 该页所有文字记录拼接；
-    若该页有用户编辑覆盖，用编辑后文本替代。返回 {页码: 文本}。
+    若该页有用户编辑覆盖，用编辑后文本替代。未编辑的页与屏幕显示一致，
+    过统一成书校对（词库形近字 + 繁体回转，整本判定）。
+    返回 {页码: 文本}。
     无缓存 / 未识别则返回空 dict。
     """
     import moxiang_reader_data as rdata
@@ -1257,22 +1299,33 @@ def ocr_full_text_pages(path, pages=None, repair_garbled=True):
         if idx is None:
             return {}
         done = int(idx.get("done", 0) or 0)
-        out = {}
+        raw = {}
+        edited = set()
         for i in range(min(done, int(pages))):
             recs = rdata.ocr_cache_load_page(d, i)
             if not recs:
                 continue
-            txt = "\n".join(str(r[1]) for r in recs
-                            if isinstance(r, (list, tuple)) and len(r) > 1
-                            and r[0] == "t")
+            txt = _recs_text(recs)
             try:
                 edit_t = rdata.ocr_edit_get_page(path, i)
                 if edit_t is not None:
                     txt = str(edit_t)
+                    edited.add(i)
             except Exception:
                 pass
             if txt:
+                raw[i] = txt
+        state = {"sample": "", "is_trad": False}
+        for i in sorted(raw):
+            if i not in edited:
+                _update_book_trad(state, raw[i])
+        out = {}
+        for i, txt in raw.items():
+            if i in edited:
                 out[i] = txt
+            else:
+                out[i] = core.fix_text_block(
+                    txt, force_trad=state["is_trad"])[0]
         return out
     except Exception:
         return {}
@@ -1369,6 +1422,7 @@ def _load_pdf(path, b, meta, say, font_size,
         saved_done = cache_done   # 已落盘的连续进度边界
         stopped = False
         limited = False
+        trad_state = {"sample": "", "is_trad": False}   # 整本繁体书判定（见 _update_book_trad）
         for i in range(pages):
             # 大部头乱码书整本识别可能耗时很久，允许用户随时中断；
             # 已识别内容（含增量预览）与已识别页的缓存全部保留，下次打开续读。
@@ -1393,7 +1447,9 @@ def _load_pdf(path, b, meta, say, font_size,
                     recs = rdata.ocr_cache_load_page(cache_dir, i)
                     if recs is not None:
                         b.mark("page", i + 1)
-                        _replay_page(b, recs, meta)
+                        _update_book_trad(trad_state, _recs_text(recs))
+                        _replay_page(b, recs, meta,
+                                     force_trad=trad_state["is_trad"])
                         cache_restored += 1
                         say("读取缓存 第 %d/%d 页" % (i + 1, pages),
                             (i + 1) / float(pages))
@@ -1472,10 +1528,12 @@ def _load_pdf(path, b, meta, say, font_size,
                     edit_t = rdata.ocr_edit_get_page(path, i)
                 except Exception:
                     edit_t = None
+                _update_book_trad(trad_state, _recs_text(recs))
                 if edit_t is not None:
-                    _replay_page(b, _apply_ocr_edit(recs, edit_t), meta)
+                    _replay_page(b, _apply_ocr_edit(recs, edit_t), meta, fix=False)
                 else:
-                    _replay_page(b, recs, meta)
+                    _replay_page(b, recs, meta,
+                                 force_trad=trad_state["is_trad"])
                 ocr_done += 1
                 # 每页识别完成立即落盘：中途退出（关窗口 / Ctrl+Q）也不丢进度
                 if rdata is not None:

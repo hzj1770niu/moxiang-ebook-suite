@@ -4001,6 +4001,9 @@ class ReaderApp:
                 text = data.ocr_edit_get_page(path, 0)
                 if text is None:
                     text, err = core.read_image(path)
+                    if text:
+                        # 与阅读区显示口径一致：未编辑的图片识别文本按统一校对呈现
+                        text, _nfix = core.fix_text_block(text)
                 else:
                     err = ""
                 if not text:

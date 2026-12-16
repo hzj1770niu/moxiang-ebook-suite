@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.64"
+APP_VERSION = "2.0.65"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -5317,12 +5317,14 @@ def epub_repair(src, out, progress=None):
 TEXT_FIX = {"lex": True, "deep": False, "trad": True}
 
 
-def text_fix_elements(elements):
+def text_fix_elements(elements, force_trad=False):
     """成书前的文字校对：形近字纠错（词库+上下文），可选神经模型。
 
     只做「同长度字符替换」，不增删一个字、不改句法，所以不会改变原文说法；
     lex 默认开（4 本干净书实测 0 处误改），deep 默认关（慢，只在老旧模糊
     扫描件上由用户主动开启）。
+    force_trad：整本已判定为繁体书的分页/流式场景强制回转（见
+    moxiang_lexicon.restore_traditional），默认 False 仍按样本自动判定。
     """
     idx = [i for i, (k, _v) in enumerate(elements) if k in ("text", "p")]
     if not idx:
@@ -5340,7 +5342,8 @@ def text_fix_elements(elements):
             blob, total, _ = LX.context_repair(blob)
         # 繁体书：把 OCR 误认成简体的字回转成繁体；简体书零改动。
         if TEXT_FIX.get("trad", True):
-            blob, ntrad, _is_trad = LX.restore_traditional(blob)
+            blob, ntrad, _is_trad = LX.restore_traditional(
+                blob, force=bool(force_trad))
             total += ntrad
         if TEXT_FIX.get("deep"):
             try:
@@ -5363,15 +5366,17 @@ def text_fix_elements(elements):
     return elements, total
 
 
-def fix_text_block(text):
+def fix_text_block(text, force_trad=False):
     """对一段最终正文应用与 EPUB 同一套成书校对（形近字纠错 + 繁体回转）。
 
     早先只有 write_epub_elements 调用 text_fix_elements，扫描书输出 TXT /
     PDF 图文重排 / Word 模板时正文仍是 OCR 原样的简繁混杂；统一走这里后
     各文字格式的正文一致（规则幂等，EPUB 路径重复调用不会二次改动）。
+    force_trad=True 用于整本已判定繁体书后的分页处理（阅读器边识别边读），
+    短页不再单独做比例判定；简体书不传 True。
     返回 (新文本, 改动字数)。
     """
-    els, n = text_fix_elements([("text", str(text or ""))])
+    els, n = text_fix_elements([("text", str(text or ""))], force_trad=force_trad)
     return els[0][1], n
 
 

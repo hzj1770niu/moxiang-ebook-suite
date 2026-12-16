@@ -89,11 +89,14 @@ def _t2s(s):
 _AMBIGUOUS_S2T = set("后里发面松干系只斗郁范准钟复台云丑升扑占余旋岩")
 
 
-def restore_traditional(text, min_trad=30, ratio=1.5):
+def restore_traditional(text, min_trad=30, ratio=1.5, force=False):
     """繁体书 OCR 把繁体字认成简体写法时，回转成繁体。
 
     - 先按「繁体专有字 / 简体专有字」比例判定是不是繁体书；比例不足一律不动，
       简体书、简繁均衡的书零改动。
+    - force=True 用于整本已判定为繁体书的逐页/分段处理：短页或一段内简繁
+      样本不足时不再重复比例判定，直接回转，避免同一本书有的页转、有的页
+      不转。简体书不会走到 force 分支。
     - 只回转「简体专有字」（s2t 后变成不同字），繁简同形字不动。
     - 一对多语境字（后/里/发/面…）跳过，绝不把「太后」改成「太後」。
     - 逐字映射，仅作用于汉字，不动英文/数字/标点/空白。
@@ -110,6 +113,8 @@ def restore_traditional(text, min_trad=30, ratio=1.5):
         trad_chars = [c for c in cn if _t2s(c) != c and _s2t(c) == c]
         is_trad = (len(trad_chars) >= min_trad
                    and len(trad_chars) >= len(simp_chars) * ratio)
+        if force and trad_chars:
+            is_trad = True
         if not is_trad or not simp_chars:
             return text, 0, is_trad
         changed = 0
