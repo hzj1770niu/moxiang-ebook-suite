@@ -243,12 +243,11 @@ class DonateDialog:
         self._button("用图片查看器打开(&V)", 434, y, 180, CID_OPEN)
         self._button("关闭(&C)", 622, y, 138, CID_CLOSE)
         _annotate(self.hwnds[CID_TITLE], "打赏声明文字：免费与自愿，可逐行朗读",
-                  DISCLAIMER + " 感谢支持。这是一个只读文字框，"
-                  "用上下左右方向键可逐行逐字朗读；按 Tab 依次到打赏状态、"
-                  "微信赞赏码、支付宝收款码与各按钮。收款码上按回车全屏放大。")
+                  DISCLAIMER + " 感谢支持。只读文字框，方向键逐行逐字朗读；"
+                  "Tab 依次到打赏状态、微信赞赏码、支付宝收款码与各按钮。"
+                  "收款码上按回车全屏放大。")
         _annotate(self.hwnds[CID_INFO], "打赏状态文字：可聚焦朗读",
-                  "只读文字框，显示当前收款码与扫码方法；切换时主动朗读，"
-                  "按 Tab 到微信赞赏码。")
+                  "只读文字框：当前收款码与扫码方法；切换时主动朗读。")
         _annotate(wx, "微信赞赏码，按回车全屏放大",
                   "独立 Tab 停靠点；回车或空格全屏放大，白底黑色大码便于扫码；"
                   "鼠标点击同样生效。微信『扫一扫』或长按识别。")
@@ -258,10 +257,10 @@ class DonateDialog:
         for cid, name, help_text in (
                 (CID_WECHAT, "微信赞赏入口",
                  "按钮：按回车在窗口内放大微信赞赏码，并播报扫码方法；"
-                 "全屏放大请 Tab 到微信赞赏码。" + BRIEF),
+                 "全屏放大：Tab 到微信赞赏码。" + BRIEF),
                 (CID_ALIPAY, "支付宝打赏入口",
                  "按钮：按回车在窗口内放大支付宝收款码，并播报扫码方法；"
-                 "全屏放大请 Tab 到支付宝收款码。" + BRIEF),
+                 "全屏放大：Tab 到支付宝收款码。" + BRIEF),
                 (CID_BOTH, "两张并排",
                  "按钮：按回车恢复默认视图，同时显示微信赞赏码与支付宝收款码。"),
                 (CID_OPEN, "用图片查看器打开",
@@ -334,15 +333,13 @@ class DonateDialog:
         if mode == "wechat":
             win32gui.ShowWindow(self.hwnds[CID_QR_ZFB], win32con.SW_HIDE)
             ok = self._load_bitmap(CID_QR_WX, WX_LARGE, 160, 116, 440, 440)
-            text = ("已放大微信赞赏码：请用微信『扫一扫』对准屏幕，"
-                    "或长按识别这张小程序码给作者赞赏。"
-                    "点「两张并排」可同时看到支付宝收款码。")
+            text = ("已放大微信赞赏码：微信『扫一扫』或长按识别；"
+                    "点「两张并排」同时显示支付宝收款码。")
         elif mode == "alipay":
             win32gui.ShowWindow(self.hwnds[CID_QR_WX], win32con.SW_HIDE)
             ok = self._load_bitmap(CID_QR_ZFB, ZFB_LARGE, 160, 116, 440, 453)
-            text = ("已放大支付宝收款码：请打开支付宝『扫一扫』，"
-                    "或点「用图片查看器打开」保存后从『相册』识别。"
-                    "点「两张并排」可同时看到微信赞赏码。")
+            text = ("已放大支付宝收款码：支付宝『扫一扫』或『相册』识别；"
+                    "点「两张并排」同时显示微信赞赏码。")
         else:
             ok1 = self._load_bitmap(CID_QR_WX, WX_SMALL, 40, 116, 300, 300)
             ok2 = self._load_bitmap(CID_QR_ZFB, ZFB_SMALL, 420, 116, 300, 309)
@@ -350,9 +347,8 @@ class DonateDialog:
             text = ("两张收款码并排：左微信赞赏码，右支付宝收款码。"
                     "Tab 到任一收款码按回车可全屏放大。")
         if not ok:
-            text = ("收款码图片没有找到，可能安装不完整。"
-                    "可点「用图片查看器打开」查看程序目录 data 下的图片，"
-                    "或到项目主页留言联系作者。")
+            text = ("收款码图片缺失，安装可能不完整；"
+                    "可用「图片查看器打开」查看 data 目录下的图片。")
         self._set_info(text, speak=speak)
 
     # ------------------------------------------------------------ 焦点
@@ -473,10 +469,8 @@ class DonateDialog:
                 parent=self.hwnd, caption=name, image_path=path,
                 speak=self._qr_speak,
                 return_focus=self.hwnds[cid],
-                tip_text="白底黑字：按 Esc 返回打赏窗口；Tab 可到返回按钮；"
-                         "点击大二维码亦可返回。",
-                open_text=(name + "已全屏放大：白底黑色大码与大字。"
-                           "扫码对准屏幕中央；按 Esc 返回打赏窗口。"),
+                tip_text="白底黑字：按 Esc 或点击大码返回打赏窗口；Tab 到返回按钮。",
+                open_text=(name + "已全屏放大：白底黑色大码与大字。按 Esc 返回。"),
                 back_text="已返回打赏窗口，二维码恢复原大小。",
             ).show()
         except Exception as e:

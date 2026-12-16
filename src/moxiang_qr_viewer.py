@@ -216,9 +216,8 @@ class QrFullscreenViewer:
         addr = self._ctl("Edit", self.url, 40, sh - 146, sw - 80, 38,
                          CID_ADDR, st, win32con.WS_EX_CLIENTEDGE,
                          font=f_addr)
-        tip = ("白色背景上的黑色文字：按 Esc 返回引导页；"
-               "Tab 可到复制地址与返回按钮；"
-               "点击大二维码亦可返回。连接与配对不变。")
+        tip = ("白色背景上的黑色文字：按 Esc 或点击大二维码返回引导页；"
+               "Tab 到复制地址与返回按钮；连接与配对不变。")
         ptip = self._ctl("Edit", tip, 40, sh - 100, sw - 340, 60,
                          CID_TIP, st | win32con.ES_MULTILINE,
                          win32con.WS_EX_CLIENTEDGE, font=f_tip)
@@ -417,8 +416,8 @@ class QrFullscreenViewer:
             _notify_focus(first)
         except Exception:
             pass
-        self._say("二维码已全屏放大：白底黑色大码与大字。摄像头对准屏幕中央；"
-                  "按 Esc 返回引导页，Tab 可到复制地址与返回按钮。")
+        self._say("二维码已全屏放大：白底黑色大码与大字。按 Esc 返回；"
+                  "Tab 到复制地址可取完整地址。")
 
         u32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                     wintypes.UINT, wintypes.UINT]
@@ -514,10 +513,10 @@ class ImageFullscreenViewer:
         self.image_path = image_path
         self.speak = speak
         self.return_focus = return_focus
-        self.tip_text = tip_text or ("按 Esc 返回打赏窗口；Tab 可到返回按钮；"
-                                     "点击大二维码亦可返回。")
+        self.tip_text = tip_text or ("按 Esc 或点击大二维码返回打赏窗口；"
+                                     "Tab 到返回按钮。")
         self.open_text = open_text or (caption + "已全屏放大：白底黑色大码与大字。"
-                                       "扫码对准屏幕中央；按 Esc 返回。")
+                                       "按 Esc 返回。")
         self.back_text = back_text or "已返回打赏窗口，二维码恢复原大小。"
         self.done = False
         self.hwnd = 0

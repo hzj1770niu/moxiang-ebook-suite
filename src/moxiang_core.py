@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.63"
+APP_VERSION = "2.0.64"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -269,8 +269,14 @@ CONTINUE_CHARS = set(",，、;；:：")
 END_CHARS = set("。！？!?）)】》」』”’…")
 # 疑似缺字标记（不擅自编造内容，只标记供人工核对）
 SUSPICIOUS_PATTERNS = [
-    (re.compile(r"[\u4e00-\u9fff](\s*□\s*)[\u4e00-\u9fff]"), "方框缺字"),
-    (re.compile(r"[\u4e00-\u9fff]\s{2,}[\u4e00-\u9fff]"), "异常空格"),
+    (re.compile(r"[\u4e00-\u9fff]([ \t]*□[ \t]*)[\u4e00-\u9fff]"), "方框缺字"),
+    # 只统计「同一行内汉字之间连续 2 个以上水平空格」：\s 会把段落分隔
+    # \n\n 也算进来（《金三角國軍血淚史》494 页实测旧规则报 38 处，全是
+    # 段间换行）；改成单个空格后又会把「石炳鑫 男」「附錄二 第二章」
+    # 「第2支隊 余開榮」这类人名/附录/表格的合法排版空格当断字（全书
+    # 仍报 38 处，无一处真断字）。单个空格无法与合法排版区分，只把
+    # 「连续 2 个以上」当作可疑断字，并在压缩空格之前统计。
+    (re.compile(r"[\u4e00-\u9fff][ \t]{2,}[\u4e00-\u9fff]"), "异常空格"),
 ]
 
 @dataclass
@@ -352,12 +358,17 @@ def repair_text(text: str):
 
     text = "\n\n".join(merged)
 
+    # 疑似缺字：方框缺字全程可统计；「异常空格」只看汉字间连续 2 个以上
+    # 的水平空格，且必须在压缩多余空格之前统计（压缩后 2 个就变 1 个了）。
+    # 段落分隔 \n\n、章节标题/人名表/附录对照表里的单个空格都是原书排版，
+    # 不是 OCR 断字，不计入。
+    box_pat, space_pat = (p for p, _ in SUSPICIOUS_PATTERNS)
+    suspicious += len(box_pat.findall(text))
+    suspicious += len(space_pat.findall(text))
+
     # 清理重复空白、行内多余空格
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
-
-    for pat, _ in SUSPICIOUS_PATTERNS:
-        suspicious += len(pat.findall(text))
 
     return text.strip(), fixed, suspicious
 
@@ -5352,6 +5363,18 @@ def text_fix_elements(elements):
     return elements, total
 
 
+def fix_text_block(text):
+    """对一段最终正文应用与 EPUB 同一套成书校对（形近字纠错 + 繁体回转）。
+
+    早先只有 write_epub_elements 调用 text_fix_elements，扫描书输出 TXT /
+    PDF 图文重排 / Word 模板时正文仍是 OCR 原样的简繁混杂；统一走这里后
+    各文字格式的正文一致（规则幂等，EPUB 路径重复调用不会二次改动）。
+    返回 (新文本, 改动字数)。
+    """
+    els, n = text_fix_elements([("text", str(text or ""))])
+    return els[0][1], n
+
+
 def write_epub_elements(elements, images, out_path, title="转换结果", cover=None):
     """生成带"原位置插图"的 EPUB，兼容苹果图书（EPUB 3.3）。
 
@@ -5931,6 +5954,14 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
             return str(out_path), None, 0
         except Exception as e:
             return None, "复制原 PDF 失败：%s" % e, 0
+    # 与成书正文同一套校对：隐藏文字层也做形近字纠错 + 繁体回转，
+    # 保证阅读器「导出为 PDF 原版式」复制/搜索/朗读的字与 EPUB 一致。
+    for _pi in list(page_items):
+        _fixed = []
+        for _it in page_items[_pi]:
+            _t1, _n = fix_text_block(str(_it[0] or ""))
+            _fixed.append((_t1,) + tuple(_it[1:]))
+        page_items[_pi] = _fixed
     ret, err = write_pdf_layout(src, out_path, page_items, dpi=dpi,
                                 progress=progress, vertical_pages=vpages)
     return ret, err, len(page_items)
@@ -6047,6 +6078,7 @@ def export_pdf_layout(text, src_path, out_path, progress=None):
         ret, err, _n = ensure_pdf_text_layer(src_path, out_path, progress=progress)
         return ret, err
     elements = [("text", t) for t in str(text or "").split("\n\n") if t.strip()]
+    elements, _n = text_fix_elements(elements)
     return write_pdf_elements(elements, {}, out_path, Path(out_path).stem, progress)
 
 
@@ -6069,6 +6101,12 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
         out_path.parent.mkdir(parents=True, exist_ok=True)
     except Exception as e:
         return None, "无法创建导出目录：%s" % e
+    # 阅读器「导出为」所有格式统一走成书校对（形近字纠错 + 繁体回转）：
+    # 正文与图文元素分别过一遍，保证与转换工坊输出同一套文字口径。
+    text, _nfix = fix_text_block(text)
+    if elements:
+        elements, _n2 = text_fix_elements(list(elements))
+        _nfix += _n2
     has_img = bool(elements) and any(k == "img" for k, _ in elements)
 
     def _via_calibre(builder):
@@ -6789,6 +6827,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             pass
     text, fixed, suspicious = repair_text(raw)
     text = merge_cut_text(text)
+    # 统一成书前校对：形近字纠错 + 繁体书误认简体回转。与 EPUB 同一套规则，
+    # 让 TXT / PDF / Word 等输出与 EPUB 的文字一致，不再只有 EPUB 被修正。
+    text, _n_tfix = fix_text_block(text)
+    fixed += _n_tfix
     # 正文一个字都没有时不能静默产出空文件再报「成功」：多半是扫描件
     # 没启用 OCR，或源文件本身是纯图页。给一条读屏能念到的明确提示，
     # 让用户核对，而不是拿到一个 0 字节文件还以为转换正常。
@@ -6946,6 +6988,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                             fixed_els.append((k, seg))
                 else:
                     fixed_els.append((k, v))
+            fixed_els, _n = text_fix_elements(fixed_els)
+            fixed += _n
             ret, err = write_pdf_elements(fixed_els, {}, out, title or stem, progress)
         else:
             ret, err = write_pdf(text, out)
@@ -6954,8 +6998,18 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         # 单次转换只会产出一种主格式，不会与「PDF 图文重排」同目录同时存在。
         out = out_dir / f"{safe}.pdf"
         if layout_pages:
-            # 原版式：保留原页画面，补写不可见可朗读文字层
-            ret, err = write_pdf_layout(src, out, layout_pages, dpi=dpi,
+            # 原版式：保留原页画面，补写不可见可朗读文字层。
+            # 隐藏文字层同样做一遍成书校对，复制/搜索/朗读与成书正文一致。
+            _fixed_layout = {}
+            for _pi, _items in layout_pages.items():
+                _fi = []
+                for _it in _items:
+                    _t0 = str(_it[0] or "")
+                    _t1, _n = (fix_text_block(_t0) if _t0 else (_t0, 0))
+                    fixed += _n
+                    _fi.append((_t1,) + tuple(_it[1:]))
+                _fixed_layout[_pi] = _fi
+            ret, err = write_pdf_layout(src, out, _fixed_layout, dpi=dpi,
                                         progress=progress,
                                         vertical_pages=vertical_pages)
         elif orig_ext == ".pdf":
@@ -6974,6 +7028,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             # 非 PDF 源没有原版式可保：退回图文重排，插图仍按原位置带出
             elements = list(doc_elements) or [("text", t)
                                               for t in text.split("\n\n") if t.strip()]
+            # doc_elements 是原书图文元素，没走过 repair_text，需补一次校对
+            elements, _n = text_fix_elements(elements)
+            fixed += _n
             ret, err = write_pdf_elements(elements, {}, out, title or stem, progress)
             warnings.append("源文件不是 PDF，无原版式可保留，已输出图文重排 PDF"
                             + ("（插图保留在原位置）" if doc_elements else ""))
@@ -7003,6 +7060,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     els.append((k, v))
         elif doc_elements:
             els = list(doc_elements)
+        if els:
+            els, _n = text_fix_elements(els)
+            fixed += _n
         import moxiang_docx_tpl as dtpl
         ret, err = dtpl.write_docx_template(
             text, out, title=title or stem, elements=els,

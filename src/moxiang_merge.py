@@ -472,6 +472,15 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
     if not chapters:
         raise RuntimeError("没有可输出的章节")
 
+    # 统一成书校对（形近字纠错 + 繁体回转）：整本一次判定，避免按文件/章
+    # 切碎后单章字数不足导致繁体判定不触发；之后所有输出格式共用这份正文。
+    raw_full = _join_texts(texts)
+    _flat = [("text", b) for _t, b in chapters]
+    _flat, _nfix = core.text_fix_elements(_flat)
+    chapters = [(t, _flat[i][1]) for i, (t, _b) in enumerate(chapters)]
+    # TXT 与 Word 模板用「含标题的完整正文」，与分章后的各自正文口径一致
+    full_text = core.fix_text_block(raw_full)[0]
+
     # ---- 封面
     cover = None
     if fmt in NO_COVER_FORMATS:
@@ -508,9 +517,14 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
 
     try:
         if fmt == "txt":
-            # 上面已经逐张识别、逐张写出到最终 TXT，这里不需要再整篇重排。
+            # 边识别时已流式写入原文；整本校对判定需要全书比例，这里用校对后的
+            # 全文覆盖写回，确保合并 TXT 与其它格式同一口径。
+            try:
+                out_path.write_text(full_text, encoding="utf-8")
+            except Exception as e:
+                raise RuntimeError("写出合并 TXT 失败：%s" % str(e)[:120])
             if progress:
-                progress("已边识别边写出 TXT", 0.85)
+                progress("已写出校对后的合并 TXT", 0.85)
         elif fmt == "epub":
             if progress:
                 progress("正在生成 EPUB 电子书", 0.80)
@@ -525,7 +539,7 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
             if progress:
                 progress("正在生成 Word 样式模板", 0.78)
             got, err = dtpl.write_docx_template(
-                _join_texts(texts), out_path, title=title,
+                full_text, out_path, title=title,
                 chapters=chapters, progress=progress)
             if err:
                 raise RuntimeError(err)
