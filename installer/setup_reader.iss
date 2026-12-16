@@ -1,1 +1,339 @@
-77u/OyDnlLXlrZDkuabpmIXor7vlmaggLSBJbm5vIFNldHVwIOWuieijheiEmuacrAo7IOeLrOeri+mYheivu+W3peWFt++8muWcqOeUteiEkeS4iuebtOaOpemYheivu+W3suacieeUteWtkOS5pu+8jOS4jei9rOaNouOAgeS4jeaUueWKqOWOn+aWh+S7tgo7IOiuuOWPr+WNj+iurueVjOmdouaSreaUvuS4gOasoeeUqOaIt+W9leWItueahOS6p+WTgeeugOS7i+mfs+mike+8iOS7heS4tOaXtuino+WOi++8jOS4jeWuieijheWIsOebruagh+ebruW9le+8iQoKI2RlZmluZSBNeUFwcE5hbWUgIueUteWtkOS5pumYheivu+WZqCIKI2RlZmluZSBNeUFwcFZlcnNpb24gIjEuNC4zOCIKI2RlZmluZSBNeUFwcFB1Ymxpc2hlciAi56uZ5Zyo5qCR5LiK55qE54mbIgojZGVmaW5lIE15QXBwRGlyICLnlLXlrZDkuabpmIXor7vlmagiCgpbU2V0dXBdCkFwcElkPXt7MTJCQjI1RjMtOTZDOS00QjMyLUJFODgtNkNGMDI3RjI3ODA4fQpBcHBOYW1lPXsjTXlBcHBOYW1lfQpBcHBWZXJzaW9uPXsjTXlBcHBWZXJzaW9ufQpBcHBWZXJOYW1lPXsjTXlBcHBOYW1lfSB7I015QXBwVmVyc2lvbn0KQXBwUHVibGlzaGVyPXsjTXlBcHBQdWJsaXNoZXJ9CkRlZmF1bHREaXJOYW1lPXtsb2NhbGFwcGRhdGF9XHsjTXlBcHBEaXJ9CkRlZmF1bHRHcm91cE5hbWU9eyNNeUFwcE5hbWV9CkRpc2FibGVQcm9ncmFtR3JvdXBQYWdlPW5vCk91dHB1dERpcj1EOlzloqjpppnnlLXlrZDkuabovazmjaLlt6XlnYrlt6XkvZzljLpcaW5zdGFsbGVyXG91dHB1dApPdXRwdXRCYXNlRmlsZW5hbWU955S15a2Q5Lmm6ZiF6K+75ZmoX+WuieijheWMhV92eyNNeUFwcFZlcnNpb259CkNvbXByZXNzaW9uPWx6bWEyL21heApTb2xpZENvbXByZXNzaW9uPW5vCldpemFyZFN0eWxlPW1vZGVybgpMaWNlbnNlRmlsZT1EOlzloqjpppnnlLXlrZDkuabovazmjaLlt6XlnYrlt6XkvZzljLpcaW5zdGFsbGVyXOeUteWtkOS5pumYheivu+WZqF/orrjlj6/ljY/orq4udHh0ClVuaW5zdGFsbERpc3BsYXlJY29uPXthcHB9XHNyY1xlYm9va19yZWFkZXIuaWNvClVuaW5zdGFsbERpc3BsYXlOYW1lPXsjTXlBcHBOYW1lfSB7I015QXBwVmVyc2lvbn0KQXJjaGl0ZWN0dXJlc0FsbG93ZWQ9eDY0CkFyY2hpdGVjdHVyZXNJbnN0YWxsSW42NEJpdE1vZGU9eDY0Ck1pblZlcnNpb249MTAuMC4xNzc2MwpQcml2aWxlZ2VzUmVxdWlyZWQ9bG93ZXN0ClByaXZpbGVnZXNSZXF1aXJlZE92ZXJyaWRlc0FsbG93ZWQ9Y29tbWFuZGxpbmUKQ2xvc2VBcHBsaWNhdGlvbnM9bm8KU2hvd0xhbmd1YWdlRGlhbG9nPW5vCkRpckV4aXN0c1dhcm5pbmc9bm8KCltMYW5ndWFnZXNdCk5hbWU6ICJjaGluZXNlc2ltcGxpZmllZCI7IE1lc3NhZ2VzRmlsZTogImNvbXBpbGVyOkxhbmd1YWdlc1xDaGluZXNlU2ltcGxpZmllZC5pc2wiCgpbVGFza3NdCk5hbWU6ICJkZXNrdG9waWNvbiI7IERlc2NyaXB0aW9uOiAi5Yib5bu65qGM6Z2i5b+r5o235pa55byPIjsgR3JvdXBEZXNjcmlwdGlvbjogIuWFtuS7luS7u+WKoToiCk5hbWU6ICJmaWxlYXNzb2MiOyBEZXNjcmlwdGlvbjogIuazqOWGjOaWh+S7tuWFs+iBlO+8muWPs+mUruOAjOmAmui/h+eUteWtkOS5pumYheivu+WZqOaJk+W8gCAvIOi9rOaNouOAjSI7IEdyb3VwRGVzY3JpcHRpb246ICLmlofku7blhbPogZQ6IgpOYW1lOiAiZGVmYXVsdGFzc29jIjsgRGVzY3JpcHRpb246ICLorr7kuLrmiYDmnInmlK/mjIHmoLzlvI/nmoTpu5jorqTmiZPlvIDnqIvluo/vvIjlj6/pmo/ml7blnKjorr7nva7kuK3mlLnlm57vvIkiOyBHcm91cERlc2NyaXB0aW9uOiAi5paH5Lu25YWz6IGUOiI7IEZsYWdzOiB1bmNoZWNrZWQKCltUeXBlc10KTmFtZTogImZ1bGwiOyBEZXNjcmlwdGlvbjogIuS4gOmUruWuieijhe+8iOWFqOmDqOWKn+iDve+8iSIKTmFtZTogImN1c3RvbSI7IERlc2NyaXB0aW9uOiAi6Ieq5a6a5LmJ5a6J6KOF77yI5Y+q6KOF5Z+656GA56iL5bqP77yb5Lul5ZCO6L+Q6KGM5a6J6KOF5YyF6YCJ5LiA6ZSu5a6J6KOF5Y2z5Y+v6KGl6b2Q77yJIjsgRmxhZ3M6IGlzY3VzdG9tCgpbQ29tcG9uZW50c10KTmFtZTogImNvcmUiOyBEZXNjcmlwdGlvbjogIuWfuuehgOeoi+W6j++8iOW/hemcgO+8jOe6piAyMDAgTULvvInvvJrpmIXor7vlmajjgIFPQ1Ig6K+G5Yir44CB5qC85byP6Kej5p6QIjsgVHlwZXM6IGZ1bGwgY3VzdG9tOyBGbGFnczogZml4ZWQKTmFtZTogImxleCI7IERlc2NyaXB0aW9uOiAi6YCa55So6K+N5bqTIDUgTULvvIwzNSDkuIfor43vvJrmnJfor7vliY3oh6rliqjmlLnlvaLov5HplJnlrZfvvIjngbjihpLngpnjgIHlt7HihpLlt7LvvInvvIzlh6DkuY7kuI3ljaDlhoXlrZgiOyBUeXBlczogZnVsbApOYW1lOiAidGNtIjsgRGVzY3JpcHRpb246ICLkuJPkuJror43lupMgOCBLQu+8jDYyMCDmnaHvvJrkuK3ljLvjgIHlj6TnsY3jgIHmlrnliYLjgIHoja/lkI3lpb3orqTkuI3or6/mlLkiOyBUeXBlczogZnVsbApOYW1lOiAiY3NjIjsgRGVzY3JpcHRpb246ICLnpZ7nu4/nuqDplJnmqKHlnosgMTE1IE1C77ya5pyX6K+75YmN6K+t5LmJ5aSN5qC477yM6YCC5ZCI6ICB5pen44CB5qih57OK44CB5omr5o+P5Lu255qE5Lmm77yI5ZCDIENQVe+8iSI7IFR5cGVzOiBmdWxsCgpbRmlsZXNdCjsg6K645Y+v55WM6Z2i6K+t6Z+z566A5LuL77ya5b+F6aG75pS+5ZyoIFtGaWxlc10g5pyA5YmN6Z2i5bm256aB55So5Y6L57yp77yM5L+d6K+B6K645Y+v6aG156uL5Y2z5Y+R5aOwClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJccmVhZGVyX2ludHJvLndhdiI7IEZsYWdzOiBkb250Y29weSBub2NvbXByZXNzaW9uClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJccGF5bG9hZFxQeXRob24zMTNcKiI7IERlc3REaXI6ICJ7YXBwfVxQeXRob24zMTMiOyBGbGFnczogb25seWlmZG9lc250ZXhpc3QgcmVjdXJzZXN1YmRpcnMgY3JlYXRlYWxsc3ViZGlyczsgRXhjbHVkZXM6ICJEb2NcKiIKU291cmNlOiAiRDpc5aKo6aaZ55S15a2Q5Lmm6L2s5o2i5bel5Z2K5bel5L2c5Yy6XGluc3RhbGxlclxwYXlsb2FkXHNyY1wqIjsgRGVzdERpcjogInthcHB9XHNyYyI7IEV4Y2x1ZGVzOiAiZGF0YVxkaWN0LnR4dCwgZGF0YVxkaWN0X3RyYWQudHh0LCBudmRhQ29udHJvbGxlckNsaWVudDY0LmRsbCwgX3BhdGNoX2JhY2t1cF8qLnB5IjsgRmxhZ3M6IGlnbm9yZXZlcnNpb24gcmVjdXJzZXN1YmRpcnMgY3JlYXRlYWxsc3ViZGlycwo7IG52ZGFDb250cm9sbGVyQ2xpZW50NjQuZGxsIOS8muiiq+i/kOihjOS4reeahOeoi+W6j+eUqCBMb2FkTGlicmFyeSDliqDovb3lubbplIHkvY/jgIIKOyDml6fohJrmnKzmr4/mrKHljYfnuqfpg73opobnm5blroPvvIzlj6ropoHnlKjmiLfmsqHlhbPova/ku7blsLHmiqXjgIzml6Dms5XlpI3liLYgLyDmi5Lnu53orr/pl64gLyDplJnor68gNeOAje+8jAo7IOS4juaYr+WQpuWuieijhSBOVkRBIOWujOWFqOaXoOWFs+OAguatpCBETEwg5pivIE5WREEg5a6Y5pa5IGNvbnRyb2xsZXIgY2xpZW5077yM5ZCE54mI5pys5a2X6IqC5LiA6Ie077yMCjsg5Zug5q2k5LuO6YCa6YWN5aSN5Yi25Lit5o6S6Zmk77yM5Y+q5Zyo6aaW5qyh5a6J6KOF77yI5paH5Lu25LiN5a2Y5Zyo77yJ5pe25aSN5Yi25LiA5qyh77yM5Y2H57qn5pe25a6M5YWo5LiN56Kw44CCClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJccGF5bG9hZFxzcmNcbnZkYUNvbnRyb2xsZXJDbGllbnQ2NC5kbGwiOyBEZXN0RGlyOiAie2FwcH1cc3JjIjsgRmxhZ3M6IG9ubHlpZmRvZXNudGV4aXN0ClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJccGF5bG9hZFxyYXBpZG9jcl92NlwqIjsgRGVzdERpcjogInthcHB9XHJhcGlkb2NyX3Y2IjsgRmxhZ3M6IG9ubHlpZmRvZXNudGV4aXN0IHJlY3Vyc2VzdWJkaXJzIGNyZWF0ZWFsbHN1YmRpcnMKOyDku6XkuIvkuInpobnmmK/lj6/pgInnmoTor43lupPkuI7mqKHlnovvvJrkuI3li77lsLHkuI3oo4XvvIzmnJfor7vml7boh6rliqjlj6rnlKjln7rnoYDop4TliJnjgIIKU291cmNlOiAiRDpc5aKo6aaZ55S15a2Q5Lmm6L2s5o2i5bel5Z2K5bel5L2c5Yy6XGluc3RhbGxlclxwYXlsb2FkXGxleGljb25cZGljdC50eHQiOyBEZXN0RGlyOiAie2FwcH1cbGV4aWNvbiI7IENvbXBvbmVudHM6IGxleDsgRmxhZ3M6IGlnbm9yZXZlcnNpb24KU291cmNlOiAiRDpc5aKo6aaZ55S15a2Q5Lmm6L2s5o2i5bel5Z2K5bel5L2c5Yy6XGluc3RhbGxlclxwYXlsb2FkXGxleGljb25cdGNtLnR4dCI7IERlc3REaXI6ICJ7YXBwfVxsZXhpY29uIjsgQ29tcG9uZW50czogdGNtOyBGbGFnczogaWdub3JldmVyc2lvbgo7IOe5geS9k+ivjeW6k+aXoOadoeS7tuWuieijhe+8muiAgeeUqOaIt+WNh+e6p+S8muayv+eUqOaXp+e7hOS7tumAieaLqe+8jOaMguWcqOWPr+mAiSBsZXgg5LiL5Y+v6IO95rC45LiN6KGl6b2QClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJccGF5bG9hZFxsZXhpY29uXGRpY3RfdHJhZC50eHQiOyBEZXN0RGlyOiAie2FwcH1cbGV4aWNvbiI7IEZsYWdzOiBpZ25vcmV2ZXJzaW9uClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJccGF5bG9hZFxtb2RlbHNcemhfamlhb2R1aVxtb2RlbF9xdWFudGl6ZWQub25ueCI7IERlc3REaXI6ICJ7YXBwfVxtb2RlbHNcemhfamlhb2R1aSI7IENvbXBvbmVudHM6IGNzYzsgRmxhZ3M6IGlnbm9yZXZlcnNpb24KU291cmNlOiAiRDpc5aKo6aaZ55S15a2Q5Lmm6L2s5o2i5bel5Z2K5bel5L2c5Yy6XGluc3RhbGxlclxwYXlsb2FkXG1vZGVsc1x6aF9qaWFvZHVpXHZvY2FiLnR4dCI7IERlc3REaXI6ICJ7YXBwfVxtb2RlbHNcemhfamlhb2R1aSI7IENvbXBvbmVudHM6IGNzYzsgRmxhZ3M6IGlnbm9yZXZlcnNpb24KU291cmNlOiAiRDpc5aKo6aaZ55S15a2Q5Lmm6L2s5o2i5bel5Z2K5bel5L2c5Yy6XGluc3RhbGxlclznlLXlrZDkuabpmIXor7vlmahf6K645Y+v5Y2P6K6uLnR4dCI7IERlc3REaXI6ICJ7YXBwfSI7IEZsYWdzOiBpZ25vcmV2ZXJzaW9uClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJc55S15a2Q5Lmm6ZiF6K+75ZmoX+WKn+iDveS7i+e7jeS4juW8gOa6kOWjsOaYji50eHQiOyBEZXN0RGlyOiAie2FwcH0iOyBGbGFnczogaWdub3JldmVyc2lvbgpTb3VyY2U6ICJEOlzloqjpppnnlLXlrZDkuabovazmjaLlt6XlnYrlt6XkvZzljLpcaW5zdGFsbGVyXOeUteWtkOS5pumYheivu+WZqF/ova/ku7bnroDku4tf5b2V6Z+z56i/LnR4dCI7IERlc3REaXI6ICJ7YXBwfSI7IEZsYWdzOiBpZ25vcmV2ZXJzaW9uClNvdXJjZTogIkQ6XOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxpbnN0YWxsZXJc55S15a2Q5Lmm6ZiF6K+75ZmoX+W4ruWKqeaWh+ahoy50eHQiOyBEZXN0RGlyOiAie2FwcH0iOyBGbGFnczogaWdub3JldmVyc2lvbgoKCgpbUmVnaXN0cnldCjsg5by65Yi25pys56iL5bqP55qEIHB5dGhvbncuZXhlIOS9v+eUqOmrmOaAp+iDvSBHUFXvvIjni6znq4vmmL7ljaHvvInjgIIKOyDnrYnku7fkuo7jgIzorr7nva4g4oaSIOezu+e7nyDihpIg5pi+56S6IOKGkiDmmL7npLrljaEg4oaSIOmrmOaAp+iDveOAje+8jOWAvOWQjeW/hemhu+aYryBleGUg5a6M5pW06Lev5b6E44CCCjsg5LuF5a+55Y+M5pi+5Y2h56yU6K6w5pys5pyJ5oSP5LmJ77yb5Y2V5pi+5Y2h5py65Zmo5peg5b2x5ZON44CC5Y246L295pe25Y+q5Yig5pys5YC877yM5LiN5Yqo5YW25LuW56iL5bqP44CCClJvb3Q6IEhLQ1U7IFN1YmtleTogIlNPRlRXQVJFXE1pY3Jvc29mdFxEaXJlY3RYXFVzZXJHcHVQcmVmZXJlbmNlcyI7IFZhbHVlVHlwZTogc3RyaW5nOyBWYWx1ZU5hbWU6ICJ7YXBwfVxQeXRob24zMTNccHl0aG9udy5leGUiOyBWYWx1ZURhdGE6ICJHcHVQcmVmZXJlbmNlPTI7IjsgRmxhZ3M6IHVuaW5zZGVsZXRldmFsdWUKCltJbnN0YWxsRGVsZXRlXQo7IOWNh+e6p+WuieijheaXtuWFiOa4heaOieaXp+eJiCBDUFUg54mIIG9ubnhydW50aW1l77yI5ZCrIGRpc3QtaW5mb++8ie+8jOWQpuWImQo7IFB5dGhvbjMxMyDnmoQgb25seWlmZG9lc250ZXhpc3Qg5LiN5Lya6KaG55uW77yM5paw54mI55qEIERpcmVjdE1MIOaJp+ihjOWZqOS4jeeUn+aViOOAggo7IOi/meS6m+aYr+e6r+i/kOihjOW6k+aWh+S7tu+8jOS4jeWQq+S7u+S9leeUqOaIt+aVsOaNru+8m+WFqOaWsOWuieijheaXtuatpOauteS4uuepuuaTjeS9nOOAggpUeXBlOiBmaWxlc2FuZG9yZGlyczsgTmFtZTogInthcHB9XFB5dGhvbjMxM1xMaWJcc2l0ZS1wYWNrYWdlc1xvbm54cnVudGltZSIKVHlwZTogZmlsZXNhbmRvcmRpcnM7IE5hbWU6ICJ7YXBwfVxQeXRob24zMTNcTGliXHNpdGUtcGFja2FnZXNcb25ueHJ1bnRpbWUtMS4zMi4wLmRpc3QtaW5mbyIKVHlwZTogZmlsZXNhbmRvcmRpcnM7IE5hbWU6ICJ7YXBwfVxQeXRob24zMTNcTGliXHNpdGUtcGFja2FnZXNcb25ueHJ1bnRpbWUtKi5kaXN0LWluZm8iCgpbVW5pbnN0YWxsRGVsZXRlXQpUeXBlOiBmaWxlczsgTmFtZTogInthdXRvZGVza3RvcH1ceyNNeUFwcE5hbWV9LmxuayIKVHlwZTogZmlsZXM7IE5hbWU6ICJ7Z3JvdXB9XHsjTXlBcHBOYW1lfS5sbmsiCjsg5Y6G5Y+y54mI5pys5pu+5L2/55So44CM5aKo6aaZ55S15a2Q5Lmm6ZiF6K+75Zmo44CN5L2c5Li65b+r5o235pa55byP5ZCN77yM5LiA5bm25riF55CG6YG/5YWN5q6L55WZ5Y+M5Zu+5qCHClR5cGU6IGZpbGVzOyBOYW1lOiAie2F1dG9kZXNrdG9wfVzloqjpppnnlLXlrZDkuabpmIXor7vlmagubG5rIgpUeXBlOiBmaWxlczsgTmFtZTogIntncm91cH1c5aKo6aaZ55S15a2Q5Lmm6ZiF6K+75ZmoLmxuayIKVHlwZTogZGlyaWZlbXB0eTsgTmFtZTogIntncm91cH0iCgpbUnVuXQo7IOmAmui/h+WQr+WKqOWZqOi/kOihjO+8muWug+WFiOajgOafpeezu+e7n+eJiOacrO+8iOS9juS6jiBXaW5kb3dzIDEwIDE4MDkg57uZ5Ye65Lit5paH5o+Q56S65bm26YCA5Ye677yJ77yMCjsg5YaN5ouJ6LW3IHB5dGhvbnfvvJvnm7TmjqXmjIflkJEgcHl0aG9udyDlnKjogIHns7vnu5/kuIrlj6rkvJrlvLnns7vnu5/nmoQgRExMIOe8uuWksemUmeivr+OAggpGaWxlbmFtZTogIntzeXN9XHdzY3JpcHQuZXhlIjsgUGFyYW1ldGVyczogIiIie2FwcH1cc3JjXG1veGlhbmdfbGF1bmNoZXIudmJzIiIiOyBEZXNjcmlwdGlvbjogIueri+WNs+i/kOihjCB7I015QXBwTmFtZX0iOyBGbGFnczogcG9zdGluc3RhbGwgc2tpcGlmc2lsZW50IG5vd2FpdAoKW0NvZGVdCnByb2NlZHVyZSBSZWdpc3RlckFzc29jczsgZm9yd2FyZDsKcHJvY2VkdXJlIFVucmVnaXN0ZXJBc3NvY3M7IGZvcndhcmQ7Cgpwcm9jZWR1cmUgQ3JlYXRlU2hvcnRjdXRTYWZlKExua1BhdGgsIFRhcmdldCwgUGFyYW1zLCBXb3JrRGlyLCBJY29uUGF0aDogU3RyaW5nKTsKdmFyCiAgV3NoU2hlbGw6IFZhcmlhbnQ7CiAgbG5rOiBWYXJpYW50OwpiZWdpbgogIGlmIEZpbGVFeGlzdHMoTG5rUGF0aCkgdGhlbiBFeGl0OwogIHRyeQogICAgV3NoU2hlbGwgOj0gQ3JlYXRlT2xlT2JqZWN0KCdXU2NyaXB0LlNoZWxsJyk7CiAgICBsbmsgOj0gV3NoU2hlbGwuQ3JlYXRlU2hvcnRjdXQoTG5rUGF0aCk7CiAgICBsbmsuVGFyZ2V0UGF0aCA6PSBUYXJnZXQ7CiAgICBsbmsuQXJndW1lbnRzIDo9IFBhcmFtczsKICAgIGxuay5Xb3JraW5nRGlyZWN0b3J5IDo9IFdvcmtEaXI7CiAgICBpZiBJY29uUGF0aCA8PiAnJyB0aGVuIGxuay5JY29uTG9jYXRpb24gOj0gSWNvblBhdGg7CiAgICBsbmsuU2F2ZTsKICBleGNlcHQKICBlbmQ7CmVuZDsKCnByb2NlZHVyZSBDdXJTdGVwQ2hhbmdlZChDdXJTdGVwOiBUU2V0dXBTdGVwKTsKdmFyCiAgVGFyZ2V0LCBQYXJhbXMsIFdvcmtEaXIsIEljb25QYXRoOiBTdHJpbmc7CmJlZ2luCiAgaWYgQ3VyU3RlcCA8PiBzc1Bvc3RJbnN0YWxsIHRoZW4gRXhpdDsKICBUYXJnZXQgOj0gRXhwYW5kQ29uc3RhbnQoJ3tzeXN9XHdzY3JpcHQuZXhlJyk7CiAgUGFyYW1zIDo9ICciJyArIEV4cGFuZENvbnN0YW50KCd7YXBwfVxzcmNcbW94aWFuZ19sYXVuY2hlci52YnMnKSArICciJzsKICBXb3JrRGlyIDo9IEV4cGFuZENvbnN0YW50KCd7YXBwfVxzcmMnKTsKICBJY29uUGF0aCA6PSBFeHBhbmRDb25zdGFudCgne2FwcH1cc3JjXGVib29rX3JlYWRlci5pY28nKTsKICBDcmVhdGVTaG9ydGN1dFNhZmUoRXhwYW5kQ29uc3RhbnQoJ3tncm91cH1ceyNNeUFwcE5hbWV9LmxuaycpLCBUYXJnZXQsIFBhcmFtcywgV29ya0RpciwgSWNvblBhdGgpOwogIGlmIFdpemFyZElzVGFza1NlbGVjdGVkKCdkZXNrdG9waWNvbicpIHRoZW4KICAgIENyZWF0ZVNob3J0Y3V0U2FmZShFeHBhbmRDb25zdGFudCgne2F1dG9kZXNrdG9wfVx7I015QXBwTmFtZX0ubG5rJyksIFRhcmdldCwgUGFyYW1zLCBXb3JrRGlyLCBJY29uUGF0aCk7CiAgeyDlm77moIflkI3nu5/kuIDkuLrjgIznlLXlrZDkuabpmIXor7vlmajjgI3vvJrmuIXpmaTljoblj7LpgZfnlZnnmoTjgIzloqjpppnnlLXlrZDkuabpmIXor7vlmajjgI3lv6vmjbfmlrnlvI8gfQogIERlbGV0ZUZpbGUoRXhwYW5kQ29uc3RhbnQoJ3thdXRvZGVza3RvcH1c5aKo6aaZ55S15a2Q5Lmm6ZiF6K+75ZmoLmxuaycpKTsKICBEZWxldGVGaWxlKEV4cGFuZENvbnN0YW50KCd7Z3JvdXB9XOWiqOmmmeeUteWtkOS5pumYheivu+WZqC5sbmsnKSk7CiAgeyDotYTmupDnrqHnkIblmajmlofku7blhbPogZTvvJrlj7PplK7miZPlvIAgLyDovazmjaLvvIzlhajpg6jmlK/mjIHmoLzlvI8gfQogIGlmIFdpemFyZElzVGFza1NlbGVjdGVkKCdmaWxlYXNzb2MnKSB0aGVuCiAgICBSZWdpc3RlckFzc29jczsKZW5kOwoKeyA9PT09PT09PT09PT09PT09PT09PSDotYTmupDnrqHnkIblmajmlofku7blhbPogZQgPT09PT09PT09PT09PT09PT09PT0KICDlhajpg6jlhpnlnKggSEtDVVxTb2Z0d2FyZVxDbGFzc2Vz77yM5peg6ZyA566h55CG5ZGY5p2D6ZmQ77yb5Y246L295pe25Yig6Zmk5oiR5Lus5bu655qECiAg5Y+z6ZSu5Yqo6K+N77yM6buY6K6k5YWz6IGU5YiZ5oGi5aSN5a6J6KOF5YmN55qE5Y6f5YC877yM5LiN55WZ5LiL5Z6D5Zy+44CCIH0KY29uc3QKICBBc3NvY1Byb2dJRCA9ICdNb3hpYW5nUmVhZGVyLkFzc29jJzsKICBBc3NvY1Jvb3QgPSAnU29mdHdhcmVcQ2xhc3Nlc1xTeXN0ZW1GaWxlQXNzb2NpYXRpb25zXCc7Cgp2YXIKICBBc3NvY1ZlcmJzOiBhcnJheVswLi4xXSBvZiBTdHJpbmc7CiAgQXNzb2NMYWJlbHM6IGFycmF5WzAuLjFdIG9mIFN0cmluZzsKICBBc3NvY0V4dHM6IGFycmF5WzAuLjIxXSBvZiBTdHJpbmc7CiAgQXNzb2NJbml0ZWQ6IEJvb2xlYW47Cgpwcm9jZWR1cmUgSW5pdEFzc29jVGFibGVzOwpiZWdpbgogIGlmIEFzc29jSW5pdGVkIHRoZW4gRXhpdDsKICBBc3NvY1ZlcmJzWzBdIDo9ICdNb3hpYW5nUmVhZGVyLk9wZW4nOwogIEFzc29jVmVyYnNbMV0gOj0gJ01veGlhbmdSZWFkZXIuQ29udmVydCc7CiAgQXNzb2NMYWJlbHNbMF0gOj0gJ+mAmui/h+eUteWtkOS5pumYheivu+WZqOaJk+W8gCc7CiAgQXNzb2NMYWJlbHNbMV0gOj0gJ+mAmui/h+eUteWtkOS5pumYheivu+WZqOi9rOaNoic7CiAgQXNzb2NFeHRzWzBdIDo9ICcucGRmJzsgICBBc3NvY0V4dHNbMV0gOj0gJy5lcHViJzsgIEFzc29jRXh0c1syXSA6PSAnLnR4dCc7CiAgQXNzb2NFeHRzWzNdIDo9ICcuaHRtbCc7ICBBc3NvY0V4dHNbNF0gOj0gJy5odG0nOyAgIEFzc29jRXh0c1s1XSA6PSAnLnhodG1sJzsKICBBc3NvY0V4dHNbNl0gOj0gJy5tb2JpJzsgIEFzc29jRXh0c1s3XSA6PSAnLmF6dyc7ICAgQXNzb2NFeHRzWzhdIDo9ICcuYXp3Myc7CiAgQXNzb2NFeHRzWzldIDo9ICcucHJjJzsgICBBc3NvY0V4dHNbMTBdIDo9ICcuZmIyJzsgIEFzc29jRXh0c1sxMV0gOj0gJy5saXQnOwogIEFzc29jRXh0c1sxMl0gOj0gJy5wZGInOyAgQXNzb2NFeHRzWzEzXSA6PSAnLmNobSc7ICBBc3NvY0V4dHNbMTRdIDo9ICcuZG9jJzsKICBBc3NvY0V4dHNbMTVdIDo9ICcuZG9jeCc7IEFzc29jRXh0c1sxNl0gOj0gJy5ydGYnOyAgQXNzb2NFeHRzWzE3XSA6PSAnLm1odCc7CiAgQXNzb2NFeHRzWzE4XSA6PSAnLm9kdCc7ICBBc3NvY0V4dHNbMTldIDo9ICcuZGp2dSc7CiAgeyBXUFMg5paH5a2X5paH5qGj77ya6ZiF6K+75Zmo6IO95omT5byA77yIV29yZCDlhoXmoLjnm7TmjqXovazjgIHnp4HmnInlhoXmoLjlgJ/mnKzmnLogV1BTIOi9rO+8iSB9CiAgQXNzb2NFeHRzWzIwXSA6PSAnLndwcyc7ICBBc3NvY0V4dHNbMjFdIDo9ICcud3B0JzsKICBBc3NvY0luaXRlZCA6PSBUcnVlOwplbmQ7Cgpwcm9jZWR1cmUgU0hDaGFuZ2VOb3RpZnkod0V2ZW50SWQ6IEludGVnZXI7IHVGbGFnczogQ2FyZGluYWw7IGR3SXRlbTEsIGR3SXRlbTI6IExvbmdXb3JkKTsKICBleHRlcm5hbCAnU0hDaGFuZ2VOb3RpZnlAc2hlbGwzMi5kbGwgc3RkY2FsbCc7CgpmdW5jdGlvbiBSZWFkZXJDb21tYW5kOiBTdHJpbmc7CmJlZ2luCiAgeyDkuIDlvovnu4/lkK/liqjlmajvvJrlroPlnKjogIHns7vnu5/kuIrnu5nlh7rkuK3mlofjgIzmnIDkvY7opoHmsYIgV2luZG93cyAxMCAxODA544CN5o+Q56S65ZCO6YCA5Ye677yMCiAgICDkuI3kvJrlh7rnjrDns7vnu5/nuqfnmoQgRExMIOe8uuWksemUmeivr+OAgiB9CiAgUmVzdWx0IDo9ICciJyArIEV4cGFuZENvbnN0YW50KCd7c3lzfVx3c2NyaXB0LmV4ZScpICsgJyIgIicgKwogICAgICAgICAgICBFeHBhbmRDb25zdGFudCgne2FwcH1cc3JjXG1veGlhbmdfbGF1bmNoZXIudmJzJykgKyAnIiAiJTEiJzsKZW5kOwoKZnVuY3Rpb24gQ29udmVydGVyQ29tbWFuZDogU3RyaW5nOwpiZWdpbgogIHsg5Y2V5pys5Lmm55qE44CM6L2s5o2i44CN55u05o6l55So6ZiF6K+75Zmo6Ieq5bex55qE44CM5a+85Ye65Li644CN5a6M5oiQ77yI6YCJ5qC85byPIOKGkiDkv53lrZjvvInvvIwKICAgIOS4jeS+nei1lui9rOaNouW3peWdiu+8muW3peWdiuWPqui0n+i0o+aJuemHj++8jOijheWcqOWIq+eahOWcsOaWue+8jOayoeijheW3peWdiueahOeUteiEkeeCuei/meS4gOmhuQogICAg5Lmf5b+F6aG76IO955So44CCLS1leHBvcnQg6K6p6ZiF6K+75Zmo5omT5byA5Lmm5ZCO55u05o6l5by55Ye644CM5a+85Ye65Li644CN5a+56K+d5qGG44CCIH0KICBSZXN1bHQgOj0gJyInICsgRXhwYW5kQ29uc3RhbnQoJ3tzeXN9XHdzY3JpcHQuZXhlJykgKyAnIiAiJyArCiAgICAgICAgICAgIEV4cGFuZENvbnN0YW50KCd7YXBwfVxzcmNcbW94aWFuZ19sYXVuY2hlci52YnMnKSArICciIC0tZXhwb3J0ICIlMSInOwplbmQ7Cgpwcm9jZWR1cmUgUmVmcmVzaEFzc29jczsKYmVnaW4KICBTSENoYW5nZU5vdGlmeSgkMDgwMDAwMDAsIDAsIDAsIDApOyAgeyBTSENORV9BU1NPQ0NIQU5HRUQgfQplbmQ7Cgpwcm9jZWR1cmUgUmVnaXN0ZXJBc3NvY3M7CnZhcgogIEksIEo6IEludGVnZXI7CiAgQmFzZSwgT2xkOiBTdHJpbmc7CmJlZ2luCiAgSW5pdEFzc29jVGFibGVzOwogIEJhc2UgOj0gJ1NvZnR3YXJlXENsYXNzZXNcJyArIEFzc29jUHJvZ0lEOwogIFJlZ1dyaXRlU3RyaW5nVmFsdWUoSEtDVSwgQmFzZSwgJycsICfnlLXlrZDkuabpmIXor7vlmajmlofmoaMnKTsKICBSZWdXcml0ZVN0cmluZ1ZhbHVlKEhLQ1UsIEJhc2UgKyAnXERlZmF1bHRJY29uJywgJycsCiAgICBFeHBhbmRDb25zdGFudCgne2FwcH1cc3JjXGVib29rX3JlYWRlci5pY28nKSArICcsMCcpOwogIFJlZ1dyaXRlU3RyaW5nVmFsdWUoSEtDVSwgQmFzZSArICdcc2hlbGxcb3BlbicsICcnLCAn6YCa6L+H55S15a2Q5Lmm6ZiF6K+75Zmo5omT5byAJyk7CiAgUmVnV3JpdGVTdHJpbmdWYWx1ZShIS0NVLCBCYXNlICsgJ1xzaGVsbFxvcGVuXGNvbW1hbmQnLCAnJywgUmVhZGVyQ29tbWFuZCk7CiAgUmVnV3JpdGVTdHJpbmdWYWx1ZShIS0NVLCBCYXNlICsgJ1xzaGVsbFxjb252ZXJ0JywgJycsICfpgJrov4fnlLXlrZDkuabpmIXor7vlmajovazmjaInKTsKICBSZWdXcml0ZVN0cmluZ1ZhbHVlKEhLQ1UsIEJhc2UgKyAnXHNoZWxsXGNvbnZlcnRcY29tbWFuZCcsICcnLCBDb252ZXJ0ZXJDb21tYW5kKTsKCiAgZm9yIEkgOj0gMCB0byBIaWdoKEFzc29jRXh0cykgZG8KICBiZWdpbgogICAgZm9yIEogOj0gMCB0byBIaWdoKEFzc29jVmVyYnMpIGRvCiAgICBiZWdpbgogICAgICB7IOWKqOivjeW/hemhu+WGmeWcqCBTeXN0ZW1GaWxlQXNzb2NpYXRpb25zXC7mianlsZXlkI1cc2hlbGwg5LiL44CCCiAgICAgICAgV2luZG93cyAxMSAyNEgyIOi1t++8jOi1hOa6kOeuoeeQhuWZqOS4jeWGjeivu+WPluOAjFNvZnR3YXJlXENsYXNzZXNcLuaJqeWxleWQjVxzaGVsbOOAjQogICAgICAgIOmHjOesrOS4ieaWueazqOWGjOeahOWKqOivje+8iOWunua1i+WGmeS6huS5n+S4jeaYvuekuu+8jOi/nue7j+WFuOiPnOWNlemDveS4jeWHuueOsO+8ie+8jAogICAgICAgIOWPquiupCBTeXN0ZW1GaWxlQXNzb2NpYXRpb25zIOS4jiAq77ybV2luUkFS44CBNy1aaXAg6IO95pi+56S65Lmf5piv5Zug5Li65YaZ5ZyoCiAgICAgICAg6L+Z5Lik5aSE44CCU3lzdGVtRmlsZUFzc29jaWF0aW9ucyDku44gVmlzdGEg6LW35bCx5pSv5oyB77yMV2luMTAg5ZCM5qC35pyJ5pWI44CCIH0KICAgICAgUmVnV3JpdGVTdHJpbmdWYWx1ZShIS0NVLCBBc3NvY1Jvb3QgKyBBc3NvY0V4dHNbSV0gKyAnXHNoZWxsXCcgKyBBc3NvY1ZlcmJzW0pdLAogICAgICAgICcnLCBBc3NvY0xhYmVsc1tKXSk7CiAgICAgIGlmIEogPSAwIHRoZW4KICAgICAgICBSZWdXcml0ZVN0cmluZ1ZhbHVlKEhLQ1UsIEFzc29jUm9vdCArIEFzc29jRXh0c1tJXSArICdcc2hlbGxcJyArIEFzc29jVmVyYnNbSl0gKyAnXGNvbW1hbmQnLAogICAgICAgICAgJycsIFJlYWRlckNvbW1hbmQpCiAgICAgIGVsc2UKICAgICAgICBSZWdXcml0ZVN0cmluZ1ZhbHVlKEhLQ1UsIEFzc29jUm9vdCArIEFzc29jRXh0c1tJXSArICdcc2hlbGxcJyArIEFzc29jVmVyYnNbSl0gKyAnXGNvbW1hbmQnLAogICAgICAgICAgJycsIENvbnZlcnRlckNvbW1hbmQpOwogICAgICB7IOaXp+eJiOacrOaKiuWKqOivjeWGmeWcqCAu5omp5bGV5ZCNXHNoZWxsIOS4i++8jOaWsOeJiOi1hOa6kOeuoeeQhuWZqOW3suW/veeVpe+8mwogICAgICAgIOWNh+e6p+aXtua4heaOie+8jOmBv+WFjeWcqOS7jeiupOaXp+S9jee9rueahOezu+e7n+S4iuWHuueOsOS4pOS7veOAgiB9CiAgICAgIFJlZ0RlbGV0ZUtleUluY2x1ZGluZ1N1YmtleXMoSEtDVSwKICAgICAgICAnU29mdHdhcmVcQ2xhc3Nlc1wnICsgQXNzb2NFeHRzW0ldICsgJ1xzaGVsbFwnICsgQXNzb2NWZXJic1tKXSk7CiAgICBlbmQ7CiAgICB7IOm7mOiupOaJk+W8gOeoi+W6j++8muWFiOWkh+S7veWOn+WAvO+8jOWNuOi9veaXtui/mOWOnyB9CiAgICBpZiBXaXphcmRJc1Rhc2tTZWxlY3RlZCgnZGVmYXVsdGFzc29jJykgdGhlbgogICAgYmVnaW4KICAgICAgT2xkIDo9ICcnOwogICAgICBpZiBSZWdRdWVyeVN0cmluZ1ZhbHVlKEhLQ1UsICdTb2Z0d2FyZVxDbGFzc2VzXCcgKyBBc3NvY0V4dHNbSV0sICcnLCBPbGQpIHRoZW4KICAgICAgICBSZWdXcml0ZVN0cmluZ1ZhbHVlKEhLQ1UsIEJhc2UgKyAnXEJhY2t1cCcsIENvcHkoQXNzb2NFeHRzW0ldLCAyLCA5OTkpLCBPbGQpCiAgICAgIGVsc2UKICAgICAgICBSZWdXcml0ZVN0cmluZ1ZhbHVlKEhLQ1UsIEJhc2UgKyAnXEJhY2t1cCcsIENvcHkoQXNzb2NFeHRzW0ldLCAyLCA5OTkpLCAnKG5vbmUpJyk7CiAgICAgIFJlZ1dyaXRlU3RyaW5nVmFsdWUoSEtDVSwgJ1NvZnR3YXJlXENsYXNzZXNcJyArIEFzc29jRXh0c1tJXSwgJycsIEFzc29jUHJvZ0lEKTsKICAgIGVuZDsKICBlbmQ7CiAgUmVmcmVzaEFzc29jczsKZW5kOwoKcHJvY2VkdXJlIFVucmVnaXN0ZXJBc3NvY3M7CnZhcgogIEksIEo6IEludGVnZXI7CiAgQmFzZSwgT2xkLCBFeHQ6IFN0cmluZzsKYmVnaW4KICBJbml0QXNzb2NUYWJsZXM7CiAgQmFzZSA6PSAnU29mdHdhcmVcQ2xhc3Nlc1wnICsgQXNzb2NQcm9nSUQ7CiAgZm9yIEkgOj0gMCB0byBIaWdoKEFzc29jRXh0cykgZG8KICBiZWdpbgogICAgRXh0IDo9IEFzc29jRXh0c1tJXTsKICAgIGZvciBKIDo9IDAgdG8gSGlnaChBc3NvY1ZlcmJzKSBkbwogICAgYmVnaW4KICAgICAgUmVnRGVsZXRlS2V5SW5jbHVkaW5nU3Via2V5cyhIS0NVLCBBc3NvY1Jvb3QgKyBFeHQgKyAnXHNoZWxsXCcgKyBBc3NvY1ZlcmJzW0pdKTsKICAgICAgeyDml6fniYjmnKzms6jlhozkvY3nva7vvIzkuIDlubbmuIXnkIYgfQogICAgICBSZWdEZWxldGVLZXlJbmNsdWRpbmdTdWJrZXlzKEhLQ1UsCiAgICAgICAgJ1NvZnR3YXJlXENsYXNzZXNcJyArIEV4dCArICdcc2hlbGxcJyArIEFzc29jVmVyYnNbSl0pOwogICAgZW5kOwogICAgT2xkIDo9ICcnOwogICAgaWYgUmVnUXVlcnlTdHJpbmdWYWx1ZShIS0NVLCBCYXNlICsgJ1xCYWNrdXAnLCBDb3B5KEV4dCwgMiwgOTk5KSwgT2xkKSB0aGVuCiAgICBiZWdpbgogICAgICBpZiBPbGQgPSAnKG5vbmUpJyB0aGVuCiAgICAgICAgUmVnRGVsZXRlVmFsdWUoSEtDVSwgJ1NvZnR3YXJlXENsYXNzZXNcJyArIEV4dCwgJycpCiAgICAgIGVsc2UKICAgICAgICBSZWdXcml0ZVN0cmluZ1ZhbHVlKEhLQ1UsICdTb2Z0d2FyZVxDbGFzc2VzXCcgKyBFeHQsICcnLCBPbGQpOwogICAgZW5kCiAgICBlbHNlIGlmIFJlZ1F1ZXJ5U3RyaW5nVmFsdWUoSEtDVSwgJ1NvZnR3YXJlXENsYXNzZXNcJyArIEV4dCwgJycsIE9sZCkgYW5kCiAgICAgICAgICAgIChPbGQgPSBBc3NvY1Byb2dJRCkgdGhlbgogICAgICBSZWdEZWxldGVWYWx1ZShIS0NVLCAnU29mdHdhcmVcQ2xhc3Nlc1wnICsgRXh0LCAnJyk7CiAgZW5kOwogIFJlZ0RlbGV0ZUtleUluY2x1ZGluZ1N1YmtleXMoSEtDVSwgQmFzZSk7CiAgUmVmcmVzaEFzc29jczsKZW5kOwoKcHJvY2VkdXJlIEN1clVuaW5zdGFsbFN0ZXBDaGFuZ2VkKEN1clVuaW5zdGFsbFN0ZXA6IFRVbmluc3RhbGxTdGVwKTsKYmVnaW4KICBpZiBDdXJVbmluc3RhbGxTdGVwID0gdXNQb3N0VW5pbnN0YWxsIHRoZW4KICAgIFVucmVnaXN0ZXJBc3NvY3M7CmVuZDsKCmNvbnN0CiAgU05EX0FTWU5DICAgICA9ICQwMDAxOwogIFNORF9OT0RFRkFVTFQgPSAkMDAwMjsKICBTTkRfUFVSR0UgICAgID0gJDAwNDA7CiAgU05EX0ZJTEVOQU1FICA9ICQwMDAyMDAwMDsKCnZhcgogIEludHJvQXVkaW9QbGF5aW5nOiBCb29sZWFuOwogIEludHJvQXVkaW9QYXRoOiBTdHJpbmc7CgpmdW5jdGlvbiBQbGF5U291bmQobHBzelNvdW5kOiBTdHJpbmc7IGhtb2Q6IEludGVnZXI7IGZkd1NvdW5kOiBMb25nV29yZCk6IEJvb2xlYW47CiAgZXh0ZXJuYWwgJ1BsYXlTb3VuZFdAd2lubW0uZGxsIHN0ZGNhbGwnOwoKcHJvY2VkdXJlIFN0b3BJbnRyb0F1ZGlvOwpiZWdpbgogIGlmIEludHJvQXVkaW9QbGF5aW5nIHRoZW4KICBiZWdpbgogICAgUGxheVNvdW5kKCcnLCAwLCBTTkRfUFVSR0UpOwogICAgSW50cm9BdWRpb1BsYXlpbmcgOj0gRmFsc2U7CiAgZW5kOwplbmQ7Cgpwcm9jZWR1cmUgUGxheUludHJvQXVkaW87CmJlZ2luCiAgaWYgSW50cm9BdWRpb1BsYXlpbmcgdGhlbgogICAgRXhpdDsKICBFeHRyYWN0VGVtcG9yYXJ5RmlsZSgncmVhZGVyX2ludHJvLndhdicpOwogIEludHJvQXVkaW9QYXRoIDo9IEV4cGFuZENvbnN0YW50KCd7dG1wfVxyZWFkZXJfaW50cm8ud2F2Jyk7CiAgUGxheVNvdW5kKEludHJvQXVkaW9QYXRoLCAwLAogICAgICAgICAgICBTTkRfQVNZTkMgb3IgU05EX0ZJTEVOQU1FIG9yIFNORF9OT0RFRkFVTFQpOwogIEludHJvQXVkaW9QbGF5aW5nIDo9IFRydWU7CmVuZDsKCnByb2NlZHVyZSBDdXJQYWdlQ2hhbmdlZChDdXJQYWdlSUQ6IEludGVnZXIpOwpiZWdpbgogIGlmIEN1clBhZ2VJRCA9IHdwTGljZW5zZSB0aGVuCiAgICBQbGF5SW50cm9BdWRpbwogIGVsc2UKICAgIFN0b3BJbnRyb0F1ZGlvOwplbmQ7Cgpwcm9jZWR1cmUgRGVpbml0aWFsaXplU2V0dXA7CmJlZ2luCiAgU3RvcEludHJvQXVkaW87CmVuZDsK
+﻿; 电子书阅读器 - Inno Setup 安装脚本
+; 独立阅读工具：在电脑上直接阅读已有电子书，不转换、不改动原文件
+; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
+
+#define MyAppName "电子书阅读器"
+#define MyAppVersion "1.4.38"
+#define MyAppPublisher "站在树上的牛"
+#define MyAppDir "电子书阅读器"
+
+[Setup]
+AppId={{12BB25F3-96C9-4B32-BE88-6CF027F27808}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+DefaultDirName={localappdata}\{#MyAppDir}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=no
+OutputDir=D:\墨香电子书转换工坊工作区\installer\output
+OutputBaseFilename=电子书阅读器_安装包_v{#MyAppVersion}
+Compression=lzma2/max
+SolidCompression=no
+WizardStyle=modern
+LicenseFile=D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt
+UninstallDisplayIcon={app}\src\ebook_reader.ico
+UninstallDisplayName={#MyAppName} {#MyAppVersion}
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
+MinVersion=10.0.17763
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=commandline
+CloseApplications=no
+ShowLanguageDialog=no
+DirExistsWarning=no
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务:"
+Name: "fileassoc"; Description: "注册文件关联：右键「通过电子书阅读器打开 / 转换」"; GroupDescription: "文件关联:"
+Name: "defaultassoc"; Description: "设为所有支持格式的默认打开程序（可随时在设置中改回）"; GroupDescription: "文件关联:"; Flags: unchecked
+
+[Types]
+Name: "full"; Description: "一键安装（全部功能）"
+Name: "custom"; Description: "自定义安装（只装基础程序；以后运行安装包选一键安装即可补齐）"; Flags: iscustom
+
+[Components]
+Name: "core"; Description: "基础程序（必需，约 200 MB）：阅读器、OCR 识别、格式解析"; Types: full custom; Flags: fixed
+Name: "lex"; Description: "通用词库 5 MB，35 万词：朗读前自动改形近错字（灸→炙、己→已），几乎不占内存"; Types: full
+Name: "tcm"; Description: "专业词库 8 KB，620 条：中医、古籍、方剂、药名好认不误改"; Types: full
+Name: "csc"; Description: "神经纠错模型 115 MB：朗读前语义复核，适合老旧、模糊、扫描件的书（吃 CPU）"; Types: full
+
+[Files]
+; 许可界面语音简介：必须放在 [Files] 最前面并禁用压缩，保证许可页立即发声
+Source: "D:\墨香电子书转换工坊工作区\installer\reader_intro.wav"; Flags: dontcopy nocompression
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Excludes: "Doc\*"
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt, data\dict_trad.txt, nvdaControllerClient64.dll, _patch_backup_*.py"; Flags: ignoreversion recursesubdirs createallsubdirs
+; nvdaControllerClient64.dll 会被运行中的程序用 LoadLibrary 加载并锁住。
+; 旧脚本每次升级都覆盖它，只要用户没关软件就报「无法复制 / 拒绝访问 / 错误 5」，
+; 与是否安装 NVDA 完全无关。此 DLL 是 NVDA 官方 controller client，各版本字节一致，
+; 因此从通配复制中排除，只在首次安装（文件不存在）时复制一次，升级时完全不碰。
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\nvdaControllerClient64.dll"; DestDir: "{app}\src"; Flags: onlyifdoesntexist
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*"; DestDir: "{app}\rapidocr_v6"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
+; 以下三项是可选的词库与模型：不勾就不装，朗读时自动只用基础规则。
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict.txt"; DestDir: "{app}\lexicon"; Components: lex; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\tcm.txt"; DestDir: "{app}\lexicon"; Components: tcm; Flags: ignoreversion
+; 繁体词库无条件安装：老用户升级会沿用旧组件选择，挂在可选 lex 下可能永不补齐
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict_trad.txt"; DestDir: "{app}\lexicon"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\model_quantized.onnx"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\vocab.txt"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_软件简介_录音稿.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+
+
+[Registry]
+; 强制本程序的 pythonw.exe 使用高性能 GPU（独立显卡）。
+; 等价于「设置 → 系统 → 显示 → 显示卡 → 高性能」，值名必须是 exe 完整路径。
+; 仅对双显卡笔记本有意义；单显卡机器无影响。卸载时只删本值，不动其他程序。
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\Python313\pythonw.exe"; ValueData: "GpuPreference=2;"; Flags: uninsdeletevalue
+
+[InstallDelete]
+; 升级安装时先清掉旧版 CPU 版 onnxruntime（含 dist-info），否则
+; Python313 的 onlyifdoesntexist 不会覆盖，新版的 DirectML 执行器不生效。
+; 这些是纯运行库文件，不含任何用户数据；全新安装时此段为空操作。
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime"
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-1.32.0.dist-info"
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-*.dist-info"
+
+[UninstallDelete]
+Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"
+Type: files; Name: "{group}\{#MyAppName}.lnk"
+; 历史版本曾使用「墨香电子书阅读器」作为快捷方式名，一并清理避免残留双图标
+Type: files; Name: "{autodesktop}\墨香电子书阅读器.lnk"
+Type: files; Name: "{group}\墨香电子书阅读器.lnk"
+Type: dirifempty; Name: "{group}"
+
+[Run]
+; 通过启动器运行：它先检查系统版本（低于 Windows 10 1809 给出中文提示并退出），
+; 再拉起 pythonw；直接指向 pythonw 在老系统上只会弹系统的 DLL 缺失错误。
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_launcher.vbs"""; Description: "立即运行 {#MyAppName}"; Flags: postinstall skipifsilent nowait
+
+[Code]
+procedure RegisterAssocs; forward;
+procedure UnregisterAssocs; forward;
+
+procedure CreateShortcutSafe(LnkPath, Target, Params, WorkDir, IconPath: String);
+var
+  WshShell: Variant;
+  lnk: Variant;
+begin
+  if FileExists(LnkPath) then Exit;
+  try
+    WshShell := CreateOleObject('WScript.Shell');
+    lnk := WshShell.CreateShortcut(LnkPath);
+    lnk.TargetPath := Target;
+    lnk.Arguments := Params;
+    lnk.WorkingDirectory := WorkDir;
+    if IconPath <> '' then lnk.IconLocation := IconPath;
+    lnk.Save;
+  except
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Target, Params, WorkDir, IconPath: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Target := ExpandConstant('{sys}\wscript.exe');
+  Params := '"' + ExpandConstant('{app}\src\moxiang_launcher.vbs') + '"';
+  WorkDir := ExpandConstant('{app}\src');
+  IconPath := ExpandConstant('{app}\src\ebook_reader.ico');
+  CreateShortcutSafe(ExpandConstant('{group}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+  if WizardIsTaskSelected('desktopicon') then
+    CreateShortcutSafe(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+  { 图标名统一为「电子书阅读器」：清除历史遗留的「墨香电子书阅读器」快捷方式 }
+  DeleteFile(ExpandConstant('{autodesktop}\墨香电子书阅读器.lnk'));
+  DeleteFile(ExpandConstant('{group}\墨香电子书阅读器.lnk'));
+  { 资源管理器文件关联：右键打开 / 转换，全部支持格式 }
+  if WizardIsTaskSelected('fileassoc') then
+    RegisterAssocs;
+end;
+
+{ ==================== 资源管理器文件关联 ====================
+  全部写在 HKCU\Software\Classes，无需管理员权限；卸载时删除我们建的
+  右键动词，默认关联则恢复安装前的原值，不留下垃圾。 }
+const
+  AssocProgID = 'MoxiangReader.Assoc';
+  AssocRoot = 'Software\Classes\SystemFileAssociations\';
+
+var
+  AssocVerbs: array[0..1] of String;
+  AssocLabels: array[0..1] of String;
+  AssocExts: array[0..21] of String;
+  AssocInited: Boolean;
+
+procedure InitAssocTables;
+begin
+  if AssocInited then Exit;
+  AssocVerbs[0] := 'MoxiangReader.Open';
+  AssocVerbs[1] := 'MoxiangReader.Convert';
+  AssocLabels[0] := '通过电子书阅读器打开';
+  AssocLabels[1] := '通过电子书阅读器转换';
+  AssocExts[0] := '.pdf';   AssocExts[1] := '.epub';  AssocExts[2] := '.txt';
+  AssocExts[3] := '.html';  AssocExts[4] := '.htm';   AssocExts[5] := '.xhtml';
+  AssocExts[6] := '.mobi';  AssocExts[7] := '.azw';   AssocExts[8] := '.azw3';
+  AssocExts[9] := '.prc';   AssocExts[10] := '.fb2';  AssocExts[11] := '.lit';
+  AssocExts[12] := '.pdb';  AssocExts[13] := '.chm';  AssocExts[14] := '.doc';
+  AssocExts[15] := '.docx'; AssocExts[16] := '.rtf';  AssocExts[17] := '.mht';
+  AssocExts[18] := '.odt';  AssocExts[19] := '.djvu';
+  { WPS 文字文档：阅读器能打开（Word 内核直接转、私有内核借本机 WPS 转） }
+  AssocExts[20] := '.wps';  AssocExts[21] := '.wpt';
+  AssocInited := True;
+end;
+
+procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1, dwItem2: LongWord);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+function ReaderCommand: String;
+begin
+  { 一律经启动器：它在老系统上给出中文「最低要求 Windows 10 1809」提示后退出，
+    不会出现系统级的 DLL 缺失错误。 }
+  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_launcher.vbs') + '" "%1"';
+end;
+
+function ConverterCommand: String;
+begin
+  { 单本书的「转换」直接用阅读器自己的「导出为」完成（选格式 → 保存），
+    不依赖转换工坊：工坊只负责批量，装在别的地方，没装工坊的电脑点这一项
+    也必须能用。--export 让阅读器打开书后直接弹出「导出为」对话框。 }
+  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_launcher.vbs') + '" --export "%1"';
+end;
+
+procedure RefreshAssocs;
+begin
+  SHChangeNotify($08000000, 0, 0, 0);  { SHCNE_ASSOCCHANGED }
+end;
+
+procedure RegisterAssocs;
+var
+  I, J: Integer;
+  Base, Old: String;
+begin
+  InitAssocTables;
+  Base := 'Software\Classes\' + AssocProgID;
+  RegWriteStringValue(HKCU, Base, '', '电子书阅读器文档');
+  RegWriteStringValue(HKCU, Base + '\DefaultIcon', '',
+    ExpandConstant('{app}\src\ebook_reader.ico') + ',0');
+  RegWriteStringValue(HKCU, Base + '\shell\open', '', '通过电子书阅读器打开');
+  RegWriteStringValue(HKCU, Base + '\shell\open\command', '', ReaderCommand);
+  RegWriteStringValue(HKCU, Base + '\shell\convert', '', '通过电子书阅读器转换');
+  RegWriteStringValue(HKCU, Base + '\shell\convert\command', '', ConverterCommand);
+
+  for I := 0 to High(AssocExts) do
+  begin
+    for J := 0 to High(AssocVerbs) do
+    begin
+      { 动词必须写在 SystemFileAssociations\.扩展名\shell 下。
+        Windows 11 24H2 起，资源管理器不再读取「Software\Classes\.扩展名\shell」
+        里第三方注册的动词（实测写了也不显示，连经典菜单都不出现），
+        只认 SystemFileAssociations 与 *；WinRAR、7-Zip 能显示也是因为写在
+        这两处。SystemFileAssociations 从 Vista 起就支持，Win10 同样有效。 }
+      RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J],
+        '', AssocLabels[J]);
+      if J = 0 then
+        RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+          '', ReaderCommand)
+      else
+        RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+          '', ConverterCommand);
+      { 旧版本把动词写在 .扩展名\shell 下，新版资源管理器已忽略；
+        升级时清掉，避免在仍认旧位置的系统上出现两份。 }
+      RegDeleteKeyIncludingSubkeys(HKCU,
+        'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J]);
+    end;
+    { 默认打开程序：先备份原值，卸载时还原 }
+    if WizardIsTaskSelected('defaultassoc') then
+    begin
+      Old := '';
+      if RegQueryStringValue(HKCU, 'Software\Classes\' + AssocExts[I], '', Old) then
+        RegWriteStringValue(HKCU, Base + '\Backup', Copy(AssocExts[I], 2, 999), Old)
+      else
+        RegWriteStringValue(HKCU, Base + '\Backup', Copy(AssocExts[I], 2, 999), '(none)');
+      RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I], '', AssocProgID);
+    end;
+  end;
+  RefreshAssocs;
+end;
+
+procedure UnregisterAssocs;
+var
+  I, J: Integer;
+  Base, Old, Ext: String;
+begin
+  InitAssocTables;
+  Base := 'Software\Classes\' + AssocProgID;
+  for I := 0 to High(AssocExts) do
+  begin
+    Ext := AssocExts[I];
+    for J := 0 to High(AssocVerbs) do
+    begin
+      RegDeleteKeyIncludingSubkeys(HKCU, AssocRoot + Ext + '\shell\' + AssocVerbs[J]);
+      { 旧版本注册位置，一并清理 }
+      RegDeleteKeyIncludingSubkeys(HKCU,
+        'Software\Classes\' + Ext + '\shell\' + AssocVerbs[J]);
+    end;
+    Old := '';
+    if RegQueryStringValue(HKCU, Base + '\Backup', Copy(Ext, 2, 999), Old) then
+    begin
+      if Old = '(none)' then
+        RegDeleteValue(HKCU, 'Software\Classes\' + Ext, '')
+      else
+        RegWriteStringValue(HKCU, 'Software\Classes\' + Ext, '', Old);
+    end
+    else if RegQueryStringValue(HKCU, 'Software\Classes\' + Ext, '', Old) and
+            (Old = AssocProgID) then
+      RegDeleteValue(HKCU, 'Software\Classes\' + Ext, '');
+  end;
+  RegDeleteKeyIncludingSubkeys(HKCU, Base);
+  RefreshAssocs;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    UnregisterAssocs;
+end;
+
+const
+  SND_ASYNC     = $0001;
+  SND_NODEFAULT = $0002;
+  SND_PURGE     = $0040;
+  SND_FILENAME  = $00020000;
+
+var
+  IntroAudioPlaying: Boolean;
+  IntroAudioPath: String;
+
+function PlaySound(lpszSound: String; hmod: Integer; fdwSound: LongWord): Boolean;
+  external 'PlaySoundW@winmm.dll stdcall';
+
+procedure StopIntroAudio;
+begin
+  if IntroAudioPlaying then
+  begin
+    PlaySound('', 0, SND_PURGE);
+    IntroAudioPlaying := False;
+  end;
+end;
+
+procedure PlayIntroAudio;
+begin
+  if IntroAudioPlaying then
+    Exit;
+  ExtractTemporaryFile('reader_intro.wav');
+  IntroAudioPath := ExpandConstant('{tmp}\reader_intro.wav');
+  PlaySound(IntroAudioPath, 0,
+            SND_ASYNC or SND_FILENAME or SND_NODEFAULT);
+  IntroAudioPlaying := True;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpLicense then
+    PlayIntroAudio
+  else
+    StopIntroAudio;
+end;
+
+procedure DeinitializeSetup;
+begin
+  StopIntroAudio;
+end;

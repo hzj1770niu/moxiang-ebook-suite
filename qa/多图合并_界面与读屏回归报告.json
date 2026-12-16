@@ -1,1 +1,143 @@
-ew0KICAiY2hlY2tzIjogWw0KICAgIHsNCiAgICAgICJuYW1lIjogIuS4u+eql+WPo+WPr+ingSIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICLloqjpppnnlLXlrZDkuabovazmjaLlt6XlnYogdjIuMC41NiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuaOp+S7tuWFqOmDqOW7uueriyIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICJod25kcz01MiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuS4ieW8oOWbvueJh+W3suWFpemYnyIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICJjb3VudD0zIG1lcmdlYWJsZT0zIg0KICAgIH0sDQogICAgew0KICAgICAgIm5hbWUiOiAi5YiX6KGo5pi+56S65LiJ5Liq5Lu75YqhIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogIjAwMSAg5Zu+54mHMDEucG5nICDvvZwgRVBVQiDvvZwg5b6F5aSE55CGIHwgMDAyICDlm77niYcwMi5wbmcgIO+9nCBFUFVCIO+9nCDlvoXlpITnkIYgfCAwMDMgIOWbvueJhzAzLnBuZyAg772cIEVQVUIg772cIOW+heWkhOeQhiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuWQiOW5tuaooeW8j+W3suWQr+eUqCIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICJtZXJnZV9jaGVja2VkPVRydWUiDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLlvIDlp4vmjInpkq7mlofmoYgiLA0KICAgICAgIm9rIjogdHJ1ZSwNCiAgICAgICJkZXRhaWwiOiAi5byA5aeL5ZCI5bm2Ig0KICAgIH0sDQogICAgew0KICAgICAgIm5hbWUiOiAi6L2s5o2i6I+c5Y2V5ZCr5ZCI5bm26aG55LiU5Y+v55SoIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogIlsoJ+WQiOW5tuS4uuS4gOS4quaWh+S7tuWQjui9rOaNoigmTSlcXHRDdHJsKzMnLCA4KV0iDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLmoLzlvI/kuIvmi4kgdHh0IiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogImtleT10eHQiDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLmoLzlvI/kuIvmi4kgZXB1YiIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICJrZXk9ZXB1YiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuagvOW8j+S4i+aLiSBkb2N4X3RwbCIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICJrZXk9ZG9jeF90cGwiDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLmoLzlvI/kuIvmi4kgZG9jeCIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICJrZXk9ZG9jeCINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuagvOW8j+S4i+aLiSBwZGYiLA0KICAgICAgIm9rIjogdHJ1ZSwNCiAgICAgICJkZXRhaWwiOiAia2V5PXBkZiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuagvOW8j+S4i+aLiSBtb2JpIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogImtleT1tb2JpIg0KICAgIH0sDQogICAgew0KICAgICAgIm5hbWUiOiAiV29yZCDmoLflvI/mqKHmnb/ovpPlh7rkuLogLmRvY3giLA0KICAgICAgIm9rIjogdHJ1ZSwNCiAgICAgICJkZXRhaWwiOiAiRDpcXOWiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMulxcb3V0cHV0XFxfbWVyZ2VfaW1hZ2VzX3Rlc3RcXOWbvueJhzAx5ZCI5bm2LmRvY3giDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLlkIjlubbmupDkuLrkuInlvKDlm77niYciLA0KICAgICAgIm9rIjogdHJ1ZSwNCiAgICAgICJkZXRhaWwiOiAiMyINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIueroOiKguaOp+S7tiAxMDUxIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogImVuYWJsZWQ9MSBuYW1lPeeroOiKguWIkuWIhu+8muaMieWGhee9ruinhOWImeivhuWIq+eroOiKgiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIueroOiKguaOp+S7tiAxMDUyIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogImVuYWJsZWQ9MSBuYW1lPeeroOiKguWIkuWIhu+8muaMieaWh+S7tuWIhueroCINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuWwgemdouaOp+S7tiAxMDYxIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogImVuYWJsZWQ9MCBuYW1lPeWwgemdou+8muaXoOWwgemdoiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuWwgemdouaOp+S7tiAxMDYyIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogImVuYWJsZWQ9MCBuYW1lPeWwgemdou+8muS9v+eUqOWbvueJh+S9nOS4uuWwgemdoiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuWwgemdouaOp+S7tiAxMDYzIiwNCiAgICAgICJvayI6IHRydWUsDQogICAgICAiZGV0YWlsIjogImVuYWJsZWQ9MCBuYW1lPeWwgemdou+8muS9v+eUqOmmlumhteS9nOS4uuWwgemdoiINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIueroOiKguS4juWwgemdouWIh+aNouaXoOW8guW4uCIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICIiDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICJOVkRBIOacl+ivu+eKtuaAgeagjyIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICLlkIjlubbmtYHnqIvor7vlsY/mtYvor5XvvJrkuInlvKDlm77niYfvvIxXb3JkIOagt+W8j+aooeadvyINCiAgICB9LA0KICAgIHsNCiAgICAgICJuYW1lIjogIuacl+ivu+afpeeci+WZqOWPr+ingeaIluW3suivt+axguacl+ivuyIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICIiDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLlkIjlubbmj5DnpLrlkKvlm77niYfpgJDlvKDor4bliKsiLA0KICAgICAgIm9rIjogdHJ1ZSwNCiAgICAgICJkZXRhaWwiOiAi5Y+v5ZCI5bm2IDMg5LiqIFRYVCDmiJblm77niYfjgIIg5oyJ5YiX6KGo5b2T5YmN6aG65bqP5ZCI5bm277yM5Zu+54mH6YCQ5byg6K+G5Yir5bm25Y2z5pe25YaZ5Ye677yM5Y+v55So5ouW5ou95oiW5LiK56e75LiL56e76LCD5pW044CCIg0KICAgIH0sDQogICAgew0KICAgICAgIm5hbWUiOiAiR1VJIOW8gOWni+WQiOW5tuaIkOWKnyIsDQogICAgICAib2siOiB0cnVlLA0KICAgICAgImRldGFpbCI6ICJzaXplPTM4NTA0IHJ1bm5pbmc9RmFsc2UiDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLlkIjlubblrozmiJDnirbmgIEiLA0KICAgICAgIm9rIjogdHJ1ZSwNCiAgICAgICJkZXRhaWwiOiAic3RhdHVzPeW3suW8gOWni+WQiOW5tiAzIOS4quaWh+S7tuS4uuOAiuivhuWIq+a1i+ivleOAi+OAgiBzdWNjZXNzPTEiDQogICAgfSwNCiAgICB7DQogICAgICAibmFtZSI6ICLnqpflj6PmraPluLjlhbPpl60iLA0KICAgICAgIm9rIjogdHJ1ZSwNCiAgICAgICJkZXRhaWwiOiAiIg0KICAgIH0NCiAgXSwNCiAgImVycm9ycyI6IFtdLA0KICAibnZkYSI6IFsNCiAgICAi5ZCI5bm25rWB56iL6K+75bGP5rWL6K+V77ya5LiJ5byg5Zu+54mH77yMV29yZCDmoLflvI/mqKHmnb8iDQogIF0NCn0=
+{
+  "checks": [
+    {
+      "name": "主窗口可见",
+      "ok": true,
+      "detail": "墨香电子书转换工坊 v2.0.56"
+    },
+    {
+      "name": "控件全部建立",
+      "ok": true,
+      "detail": "hwnds=52"
+    },
+    {
+      "name": "三张图片已入队",
+      "ok": true,
+      "detail": "count=3 mergeable=3"
+    },
+    {
+      "name": "列表显示三个任务",
+      "ok": true,
+      "detail": "001  图片01.png  ｜ EPUB ｜ 待处理 | 002  图片02.png  ｜ EPUB ｜ 待处理 | 003  图片03.png  ｜ EPUB ｜ 待处理"
+    },
+    {
+      "name": "合并模式已启用",
+      "ok": true,
+      "detail": "merge_checked=True"
+    },
+    {
+      "name": "开始按钮文案",
+      "ok": true,
+      "detail": "开始合并"
+    },
+    {
+      "name": "转换菜单含合并项且可用",
+      "ok": true,
+      "detail": "[('合并为一个文件后转换(&M)\\tCtrl+3', 8)]"
+    },
+    {
+      "name": "格式下拉 txt",
+      "ok": true,
+      "detail": "key=txt"
+    },
+    {
+      "name": "格式下拉 epub",
+      "ok": true,
+      "detail": "key=epub"
+    },
+    {
+      "name": "格式下拉 docx_tpl",
+      "ok": true,
+      "detail": "key=docx_tpl"
+    },
+    {
+      "name": "格式下拉 docx",
+      "ok": true,
+      "detail": "key=docx"
+    },
+    {
+      "name": "格式下拉 pdf",
+      "ok": true,
+      "detail": "key=pdf"
+    },
+    {
+      "name": "格式下拉 mobi",
+      "ok": true,
+      "detail": "key=mobi"
+    },
+    {
+      "name": "Word 样式模板输出为 .docx",
+      "ok": true,
+      "detail": "D:\\墨香电子书转换工坊工作区\\output\\_merge_images_test\\图片01合并.docx"
+    },
+    {
+      "name": "合并源为三张图片",
+      "ok": true,
+      "detail": "3"
+    },
+    {
+      "name": "章节控件 1051",
+      "ok": true,
+      "detail": "enabled=1 name=章节划分：按内置规则识别章节"
+    },
+    {
+      "name": "章节控件 1052",
+      "ok": true,
+      "detail": "enabled=1 name=章节划分：按文件分章"
+    },
+    {
+      "name": "封面控件 1061",
+      "ok": true,
+      "detail": "enabled=0 name=封面：无封面"
+    },
+    {
+      "name": "封面控件 1062",
+      "ok": true,
+      "detail": "enabled=0 name=封面：使用图片作为封面"
+    },
+    {
+      "name": "封面控件 1063",
+      "ok": true,
+      "detail": "enabled=0 name=封面：使用首页作为封面"
+    },
+    {
+      "name": "章节与封面切换无异常",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NVDA 朗读状态栏",
+      "ok": true,
+      "detail": "合并流程读屏测试：三张图片，Word 样式模板"
+    },
+    {
+      "name": "朗读查看器可见或已请求朗读",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "合并提示含图片逐张识别",
+      "ok": true,
+      "detail": "可合并 3 个 TXT 或图片。 按列表当前顺序合并，图片逐张识别并即时写出，可用拖拽或上移下移调整。"
+    },
+    {
+      "name": "GUI 开始合并成功",
+      "ok": true,
+      "detail": "size=38504 running=False"
+    },
+    {
+      "name": "合并完成状态",
+      "ok": true,
+      "detail": "status=已开始合并 3 个文件为《识别测试》。 success=1"
+    },
+    {
+      "name": "窗口正常关闭",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "nvda": [
+    "合并流程读屏测试：三张图片，Word 样式模板"
+  ]
+}

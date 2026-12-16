@@ -1,1 +1,77 @@
-IyAtKi0gY29kaW5nOiB1dGYtOCAtKi0KIiIi5LiA6ZSu5qCh5a+55qih5Z2X5Zue5b2S77ya5pW05pysL+W9k+WJjemhtS/lj5bmtogv57yT5a2YL+WNlemhtS9QREbmloflrZflsYLjgIIiIiIKaW1wb3J0IGpzb24KaW1wb3J0IG9zCmltcG9ydCBzeXMKaW1wb3J0IHRlbXBmaWxlCmZyb20gcGF0aGxpYiBpbXBvcnQgUGF0aAoKc3lzLnBhdGguaW5zZXJ0KDAsIHIiRDov5aKo6aaZ55S15a2Q5Lmm6L2s5o2i5bel5Z2K5bel5L2c5Yy6L3NyYyIpCnN5cy5wYXRoLmluc2VydCgwLCByIkQ6L+WiqOmmmeeUteWtkOS5pui9rOaNouW3peWdiuW3peS9nOWMui9vdXRwdXQiKQppbXBvcnQgbW94aWFuZ19wcm9vZnJlYWQgYXMgUFIKaW1wb3J0IG1veGlhbmdfbGV4aWNvbiBhcyBMWAppbXBvcnQgdGVzdF9wcm9vZnJlYWRfYmVuY2htYXJrIGFzIEIKCkxYLmxvYWRfYmlnbGV4KCkKY2xlYW4gPSBCLm1ha2VfYm9vayhwYWdlcz0xMikKbm9pc3kgPSB7azogQi5jb3JydXB0KHYsIC4xMCwgMzAwMCArIGspIGZvciBrLCB2IGluIGNsZWFuLml0ZW1zKCl9CmZpeGVkLCBzdGF0cyA9IFBSLnByb29mcmVhZF9wYWdlcyhub2lzeSkKYXNzZXJ0IHN0YXRzWyJjaGFuZ2VkIl0gPiAwCmZvciBrIGluIGNsZWFuOgogICAgYXNzZXJ0IGxlbihmaXhlZFtrXSkgPT0gbGVuKGNsZWFuW2tdKQogICAgZm9yIGEsIGIsIGMgaW4gemlwKG5vaXN5W2tdLCBmaXhlZFtrXSwgY2xlYW5ba10pOgogICAgICAgIGFzc2VydCBub3QgKGEgIT0gYiBhbmQgYiAhPSBjKSwgKCLlh7rnjrDmlLnplJkiLCBrLCBhLCBiLCBjKQoKY2hhbmdlZF9wYWdlID0gbmV4dChrIGZvciBrIGluIHNvcnRlZChub2lzeSkgaWYgZml4ZWRba10gIT0gbm9pc3lba10pCmJlZm9yZSA9IG5vaXN5W2NoYW5nZWRfcGFnZV0Kb25seSwgXyA9IFBSLnByb29mcmVhZF9wYWdlcyhub2lzeSwgdGFyZ2V0PWNoYW5nZWRfcGFnZSkKYXNzZXJ0IG9ubHlbY2hhbmdlZF9wYWdlXSA9PSBmaXhlZFtjaGFuZ2VkX3BhZ2VdCmZvciBrIGluIG5vaXN5OgogICAgaWYgayAhPSBjaGFuZ2VkX3BhZ2U6CiAgICAgICAgYXNzZXJ0IG9ubHlba10gPT0gbm9pc3lba10KCnRyeToKICAgIFBSLnByb29mcmVhZF9wYWdlcyhub2lzeSwgc2hvdWxkX3N0b3A9bGFtYmRhOiBUcnVlKQogICAgcmFpc2UgQXNzZXJ0aW9uRXJyb3IoIuWPlua2iOacqueUn+aViCIpCmV4Y2VwdCBQUi5Qcm9vZnJlYWRDYW5jZWxsZWQ6CiAgICBwYXNzCgojIOW5suWHgOS5pumbtuaUueWKqApjbGVhbjIgPSBCLm1ha2VfYm9vayhwYWdlcz04KQpzYW1lLCBzdCA9IFBSLnByb29mcmVhZF9wYWdlcyhjbGVhbjIpCmFzc2VydCBzYW1lID09IGNsZWFuMiBhbmQgc3RbImNoYW5nZWQiXSA9PSAwCgojIOWNlemhteWuieWFqOivjeW6k+i3r+W+hApvbmUsIHN0ID0gUFIucHJvb2ZyZWFkX3BhZ2VzKHswOiAi54KZ55SY6I2J5rGk5Lit6buE6Iqp5LiO6Iyv6IuT6YWN5LyN44CCIn0pCmFzc2VydCBsZW4ob25lWzBdKSA9PSBsZW4oIueCmeeUmOiNieaxpOS4rem7hOiKqeS4juiMr+iLk+mFjeS8jeOAgiIpCgp3aXRoIHRlbXBmaWxlLlRlbXBvcmFyeURpcmVjdG9yeShkaXI9ciJEOi/loqjpppnnlLXlrZDkuabovazmjaLlt6XlnYrlt6XkvZzljLovb3V0cHV0IikgYXMgdGQ6CiAgICBwID0gUGF0aCh0ZCkgLyAi5qC35pysLnR4dCIKICAgIHAud3JpdGVfdGV4dCgi5rWL6K+VIiwgZW5jb2Rpbmc9InV0Zi04IikKICAgIGFzc2VydCBQUi5zYXZlX2NhY2hlKHN0cihwKSwgezA6ICLmoKHmraPlkI4ifSkKICAgIGFzc2VydCBQUi5sb2FkX2NhY2hlKHN0cihwKSkgPT0gezA6ICLmoKHmraPlkI4ifQogICAgYXNzZXJ0IFBSLmNsZWFyX2NhY2hlKHN0cihwKSkgYW5kIFBSLmxvYWRfY2FjaGUoc3RyKHApKSBpcyBOb25lCgogICAgIyBQREYg5paH5a2X5bGC6K+75Y+W77yM5LiN6Kem5Y+RIE9DUgogICAgaW1wb3J0IGZpdHoKICAgIHBkZiA9IFBhdGgodGQpIC8gIuagt+acrC5wZGYiCiAgICBkb2MgPSBmaXR6Lm9wZW4oKQogICAgcGcgPSBkb2MubmV3X3BhZ2UoKQogICAgcGcuaW5zZXJ0X3RleHRib3gocGcucmVjdCwgIui/meaYr+i2s+Wkn+mVv+eahOaWh+Wtl+Wxgua1i+ivleOAgiIgKiAyMCwKICAgICAgICAgICAgICAgICAgICAgIGZvbnRzaXplPTExLCBmb250bmFtZT0iY2hpbmEtcyIpCiAgICBkb2Muc2F2ZShzdHIocGRmKSkKICAgIGRvYy5jbG9zZSgpCiAgICBwYWdlcyA9IFBSLnJlYWRfb2NyX3BhZ2VzKHN0cihwZGYpKQogICAgYXNzZXJ0IHBhZ2VzIGFuZCAi5paH5a2X5bGC5rWL6K+VIiBpbiBwYWdlc1swXQoKICAgICMg6L2s5o2i5rWB56iL5b+F6aG75LyY5YWI5bqU55So5L+d5a2Y55qE5qCh5a+557yT5a2YCiAgICBpbXBvcnQgbW94aWFuZ19jb3JlIGFzIGNvcmUKICAgIGNhY2hlZCA9IHswOiAi5bey5qCh5a+55YaF5a65IiAqIDMwfQogICAgYXNzZXJ0IFBSLnNhdmVfY2FjaGUoc3RyKHBkZiksIGNhY2hlZCkKICAgIHJlc3VsdCA9IGNvcmUuY29udmVydChzdHIocGRmKSwgdGQsIGZtdD0idHh0Iiwgb2NyPUZhbHNlKQogICAgYXNzZXJ0IHJlc3VsdC5vdXRwdXQgYW5kIFBhdGgocmVzdWx0Lm91dHB1dCkuaXNfZmlsZSgpLCByZXN1bHQud2FybmluZ3MKICAgIGNvbnZlcnRlZCA9IFBhdGgocmVzdWx0Lm91dHB1dCkucmVhZF90ZXh0KGVuY29kaW5nPSJ1dGYtOCIpCiAgICBhc3NlcnQgIuW3suagoeWvueWGheWuuSIgaW4gY29udmVydGVkIGFuZCAi5paH5a2X5bGC5rWL6K+VIiBub3QgaW4gY29udmVydGVkCiAgICBhc3NlcnQgUFIuY2xlYXJfY2FjaGUoc3RyKHBkZikpCgpwcmludCgiUFJPT0ZSRUFEX1RFU1RfT0siLCBqc29uLmR1bXBzKHN0YXRzLCBlbnN1cmVfYXNjaWk9RmFsc2UpKQo=
+# -*- coding: utf-8 -*-
+"""一键校对模块回归：整本/当前页/取消/缓存/单页/PDF文字层。"""
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, r"D:/墨香电子书转换工坊工作区/src")
+sys.path.insert(0, r"D:/墨香电子书转换工坊工作区/output")
+import moxiang_proofread as PR
+import moxiang_lexicon as LX
+import test_proofread_benchmark as B
+
+LX.load_biglex()
+clean = B.make_book(pages=12)
+noisy = {k: B.corrupt(v, .10, 3000 + k) for k, v in clean.items()}
+fixed, stats = PR.proofread_pages(noisy)
+assert stats["changed"] > 0
+for k in clean:
+    assert len(fixed[k]) == len(clean[k])
+    for a, b, c in zip(noisy[k], fixed[k], clean[k]):
+        assert not (a != b and b != c), ("出现改错", k, a, b, c)
+
+changed_page = next(k for k in sorted(noisy) if fixed[k] != noisy[k])
+before = noisy[changed_page]
+only, _ = PR.proofread_pages(noisy, target=changed_page)
+assert only[changed_page] == fixed[changed_page]
+for k in noisy:
+    if k != changed_page:
+        assert only[k] == noisy[k]
+
+try:
+    PR.proofread_pages(noisy, should_stop=lambda: True)
+    raise AssertionError("取消未生效")
+except PR.ProofreadCancelled:
+    pass
+
+# 干净书零改动
+clean2 = B.make_book(pages=8)
+same, st = PR.proofread_pages(clean2)
+assert same == clean2 and st["changed"] == 0
+
+# 单页安全词库路径
+one, st = PR.proofread_pages({0: "炙甘草汤中黄芩与茯苓配伍。"})
+assert len(one[0]) == len("炙甘草汤中黄芩与茯苓配伍。")
+
+with tempfile.TemporaryDirectory(dir=r"D:/墨香电子书转换工坊工作区/output") as td:
+    p = Path(td) / "样本.txt"
+    p.write_text("测试", encoding="utf-8")
+    assert PR.save_cache(str(p), {0: "校正后"})
+    assert PR.load_cache(str(p)) == {0: "校正后"}
+    assert PR.clear_cache(str(p)) and PR.load_cache(str(p)) is None
+
+    # PDF 文字层读取，不触发 OCR
+    import fitz
+    pdf = Path(td) / "样本.pdf"
+    doc = fitz.open()
+    pg = doc.new_page()
+    pg.insert_textbox(pg.rect, "这是足够长的文字层测试。" * 20,
+                      fontsize=11, fontname="china-s")
+    doc.save(str(pdf))
+    doc.close()
+    pages = PR.read_ocr_pages(str(pdf))
+    assert pages and "文字层测试" in pages[0]
+
+    # 转换流程必须优先应用保存的校对缓存
+    import moxiang_core as core
+    cached = {0: "已校对内容" * 30}
+    assert PR.save_cache(str(pdf), cached)
+    result = core.convert(str(pdf), td, fmt="txt", ocr=False)
+    assert result.output and Path(result.output).is_file(), result.warnings
+    converted = Path(result.output).read_text(encoding="utf-8")
+    assert "已校对内容" in converted and "文字层测试" not in converted
+    assert PR.clear_cache(str(pdf))
+
+print("PROOFREAD_TEST_OK", json.dumps(stats, ensure_ascii=False))

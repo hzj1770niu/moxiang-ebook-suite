@@ -1,1 +1,365 @@
-IyAtKi0gY29kaW5nOiB1dGYtOCAtKi0KIiIi44CM5omL5py655u45py65a6e5pe26K+G5Yir44CN56qX5Y+j77ya5Zyw5Z2A44CB5LqM57u056CB44CB5aSN5Yi244CB5byA5YWz5pyN5Yqh44CB54q25oCB5LiO5paH5a2X5L+d5a2Y44CCCgrmiZPlvIDnqpflj6PljbPlkK/liqjlsYDln5/nvZHmnI3liqHvvJvngrnjgIzpmpDol4/lvJXlr7zpobXjgI3lj6rmiornqpflj6Pol4/otbfmnaXvvIzmnI3liqHkuI7phY3lr7kK5L+d5oyB5LiN5Y+Y77yM6K+G5Yir5Ye655qE5paH5a2X57un57ut6L+95Yqg5Yiw6ZiF6K+75Zmo5q2j5paH77yb5LuO44CM6KeG5Zu+IOKGkiDmiYvmnLrnm7jmnLrlrp7ml7bor4bliKvjgI0K5Y6f5YWl5Y+j5Y+v6YeN5paw5ZSk6YaS44CC5Y+q5pyJ54K544CM5YWz6Zet5bm25YGc5q2i6K+G5Yir44CN5omN57uT5p2f5pyN5Yqh44CC5omL5py656uv5q+P5bin6K+G5Yir57uT5p6cCueUseacjeWKoee6v+eoi+mAmui/h+eql+WPo+a2iOaBr+mAmuefpemYheivu+WZqOS4u+e6v+eoi++8jOS4jeWcqOacjeWKoee6v+eoi+mHjOeisOS7u+S9lSBXaW4zMiDmjqfku7bjgIIKIiIiCmltcG9ydCBjdHlwZXMKaW1wb3J0IG9zCmltcG9ydCB0aW1lCmltcG9ydCB3aW4zMmNvbgppbXBvcnQgd2luMzJndWkKZnJvbSBjdHlwZXMgaW1wb3J0IHdpbnR5cGVzCmZyb20gcGF0aGxpYiBpbXBvcnQgUGF0aAoKZnJvbSBtb3hpYW5nX3JlYWRlcl91aSBpbXBvcnQgTW9kYWxEaWFsb2csIG5vdGlmeV9hMTF5LCB1MzIsIFdNX0FQUF9RVUlUCgppbXBvcnQgbW94aWFuZ19saXZlX29jciBhcyBsaXZlCgoKY2xhc3MgTGl2ZU9jckRpYWxvZyhNb2RhbERpYWxvZyk6CiAgICBXLCBIID0gNjYwLCA2MTAKICAgIENJRF9BRERSLCBDSURfQ09QWSwgQ0lEX1FSID0gMjcwMSwgMjcwMiwgMjcwMwogICAgQ0lEX1NUQVQsIENJRF9USVAgPSAyNzA0LCAyNzA1CiAgICBDSURfU0FWRSwgQ0lEX0NMRUFSLCBDSURfQ0xPU0UgPSAyNzA2LCAyNzA3LCAyNzA4CiAgICBDSURfSElERSA9IDI3MDkgICAgICAgICAgICAgICAgICMg6ZqQ6JeP5byV5a+86aG177yI5pyN5Yqh5LiO6YWN5a+55L+d5oyB5LiN5Y+Y77yJCiAgICBDSURfUVJfRlVMTCA9IDI3MTAgICAgICAgICAgICAgICMg5YWo5bGP5pS+5aSn5LqM57u056CB77yI6K+75bGP6IGa54SmIC8g6byg5qCH54K55Ye777yJCiAgICBXTV9USU1FUl9JRCA9IDkKCiAgICBkZWYgX19pbml0X18oc2VsZiwgYXBwKToKICAgICAgICBzdXBlcigpLl9faW5pdF9fKGFwcCwgIuaJi+acuuebuOacuuWunuaXtuivhuWIqyIpCiAgICAgICAgc2VsZi5zdmMgPSBsaXZlLkxpdmVPY3JTZXJ2aWNlKG5vdGlmeT1zZWxmLl9ub3RpZnkpCiAgICAgICAgc2VsZi5fbGFzdF9zdGF0ID0gIiIKICAgICAgICBzZWxmLl9oaWRkZW4gPSBGYWxzZQogICAgICAgIHNlbGYuX2ZvbGRlciA9IFBhdGgoYXBwLnNldHRpbmdzLmdldCgKICAgICAgICAgICAgImxpdmVfb2NyX2RpciIsCiAgICAgICAgICAgIHN0cihQYXRoKG9zLmVudmlyb24uZ2V0KCJBUFBEQVRBIikgb3IgUGF0aC5ob21lKCkpIC8KICAgICAgICAgICAgICAgICLnlLXlrZDkuabpmIXor7vlmagiIC8gIuWunuaXtuivhuWIq+aWh+WtlyIpKSkKICAgICAgICBzZWxmLl9idWlsZCgpCiAgICAgICAgaW5mbyA9IHNlbGYuc3ZjLnN0YXJ0KCkKICAgICAgICBpZiBub3QgaW5mby5nZXQoIm9rIik6CiAgICAgICAgICAgIHNlbGYuc2V0X3RleHQoc2VsZi5DSURfU1RBVCwgIuacjeWKoeWQr+WKqOWksei0pe+8miIgKyBpbmZvLmdldCgiZXJyb3IiLCAiIikpCiAgICAgICAgICAgIHNlbGYuX3NheSgi5a6e5pe26K+G5Yir5pyN5Yqh5ZCv5Yqo5aSx6LSl77yaIiArIGluZm8uZ2V0KCJlcnJvciIsICIiKSwgVHJ1ZSkKICAgICAgICAgICAgc2VsZi5fZW5hYmxlKHNlbGYuQ0lEX0NPUFksIEZhbHNlKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgICMg5a6e5pe25Y+W5pmv5b+F6aG755So5Yqg5a+G6L+e5o6l77yb5Y+q5pyJ6K+B5Lmm5LiN5Y+v55So5pe25omN6YCA5Zue5pmu6YCa6L+e5ouN5Zyw5Z2A44CCCiAgICAgICAgICAgIHVybCA9IHNlbGYuc3ZjLmJlc3RfdXJsKCkKICAgICAgICAgICAgc2VsZi5zZXRfdGV4dChzZWxmLkNJRF9BRERSLCB1cmwpCiAgICAgICAgICAgIHNlbGYuX3Nob3dfcXIodXJsKQogICAgICAgICAgICBzZWxmLl9zYXkoIuaJi+acuuebuOacuuWunuaXtuivhuWIq+W3suW8gOWQr++8jOWcsOWdgCAlc++8m+ivt+WkjeWItuWIsOaJi+acuua1j+iniOWZqOaIluaJq+eggeaJk+W8gOOAgiIKICAgICAgICAgICAgICAgICAgICAgICUgdXJsLCBUcnVlKQogICAgICAgIHNlbGYuX3JlZnJlc2hfc3RhdChmb3JjZT1UcnVlKQogICAgICAgIHUzMi5TZXRUaW1lcihzZWxmLmh3bmQsIHNlbGYuV01fVElNRVJfSUQsIDcwMCwgTm9uZSkKCiAgICAjIC0tLS0g5o6n5Lu2IC0tLS0KICAgIGRlZiBfYnVpbGQoc2VsZik6CiAgICAgICAgc2VsZi5sYWJlbCgi55So5omL5py65rWP6KeI5Zmo5omT5byA5LiL6Z2i55qE5Zyw5Z2A77yM5oiW55u05o6l55So5omL5py65omr5Y+z5L6n5LqM57u056CB77yaIiwKICAgICAgICAgICAgICAgICAgIDE4LCAxMiwgNjIwLCAyMikKICAgICAgICBzZWxmLmxhYmVsKCLorr/pl67lnLDlnYDvvJoiLCAxOCwgNDQsIDgwLCAyMikKICAgICAgICBzZWxmLmN0bCgiRWRpdCIsICIiLCA5OCwgNDAsIDM3MiwgMjYsIHNlbGYuQ0lEX0FERFIsCiAgICAgICAgICAgICAgICAgd2luMzJjb24uRVNfQVVUT0hTQ1JPTEwgfCB3aW4zMmNvbi5FU19SRUFET05MWSwKICAgICAgICAgICAgICAgICB3aW4zMmNvbi5XU19FWF9DTElFTlRFREdFKQogICAgICAgIHNlbGYuYnV0dG9uKCLlpI3liLblnLDlnYAiLCA0ODIsIDM4LCAxNTYsIHNlbGYuQ0lEX0NPUFkpCiAgICAgICAgc3QgPSAod2luMzJjb24uRVNfTVVMVElMSU5FIHwgd2luMzJjb24uRVNfUkVBRE9OTFkgfAogICAgICAgICAgICAgIHdpbjMyY29uLldTX1ZTQ1JPTEwgfCB3aW4zMmNvbi5XU19CT1JERVIpCiAgICAgICAgaHN0YXQgPSBzZWxmLmN0bCgiRWRpdCIsICIiLCAxOCwgNzgsIDQwMCwgMjA4LCBzZWxmLkNJRF9TVEFULCBzdCwKICAgICAgICAgICAgICAgICAgICAgICAgIHdpbjMyY29uLldTX0VYX0NMSUVOVEVER0UpCiAgICAgICAgIyDkuoznu7TnoIHmlLnmiJDmjInpkq7vvJrlj68gVGFiIOiBmueEpu+8iOivu+Wxj+acl+ivu+aOp+S7tuWQjeS4juW4ruWKqeaWh+acrO+8ieOAgeacieeEpueCueahhu+8jAogICAgICAgICMg5Zue6L2mIC8g56m65qC8IC8g6byg5qCH54K55Ye76YO96IO95YWo5bGP5pS+5aSn77yM5L2O6KeG5Yqb5LiO5YWo55uy6YO95aW95a+55YeG44CCCiAgICAgICAgcXIgPSBzZWxmLmN0bCgiQnV0dG9uIiwgIiIsIDQzNCwgNzgsIDIwNCwgMjA0LCBzZWxmLkNJRF9RUiwKICAgICAgICAgICAgICAgICAgICAgIHdpbjMyY29uLkJTX0JJVE1BUCkKICAgICAgICBzZWxmLmJ1dHRvbigi5YWo5bGP5LqM57u056CBKCZaKSIsIDQzNCwgMjg2LCAyMDQsIHNlbGYuQ0lEX1FSX0ZVTEwpCiAgICAgICAgdGlwID0gWwogICAgICAgICAgICAi5L2/55So5q2l6aqk77yaIiwKICAgICAgICAgICAgIuS4gOOAgeeCueOAjOWkjeWItuWcsOWdgOOAje+8jOmAmui/h+W+ruS/oeaWh+S7tuS8oOi+k+WKqeaJi+WPkee7meiHquW3se+8jOWcqOaJi+acuiBTYWZhcmkg5oiWIENocm9tZSDlnLDlnYDmoI/nspjotLTmiZPlvIDvvJvkuZ/lj6/ku6Xnm7TmjqXmiavlj7Pkvqfkuoznu7TnoIHjgIIiLAogICAgICAgICAgICAi5LqM44CB6aaW5qyh5omT5byA6Iul5o+Q56S66K+B5Lmm5LiN5a6J5YWo77yM54K544CM6auY57qnIOKGkiDnu6fnu63orr/pl67jgI3ljbPlj6/vvIjlsYDln5/nvZHoh6rnrb7or4HkuabvvIzlj6rnlKjkuo7mnKzmnLrmnI3liqHvvInjgIIiLAogICAgICAgICAgICAi5LiJ44CB55u45py65omT5byA5ZCO5omL5py65Lya6L+e57ut5Y+W5pmv5bm25Lit5paH5pKt5oql5pa55ZCR5o+Q56S677ya5oqK5omL5py65ZCR5Y+z56e75LiA54K544CB5ZCR5bem56e75LiA54K544CB5YaN6Z2g6L+R5LiA54K544CB5bey5a+55YeG562J77yb6Iul5rWP6KeI5Zmo5LiN57uZ6L+e57ut5Y+W5pmv77yM5Lya6Ieq5Yqo6ZmN57qn5Li66L+e5ouN5qih5byP77yM5pi+56S644CM5ouN5LiA5byg5bm26K+G5Yir44CN5oyJ6ZKu44CCIiwKICAgICAgICAgICAgIuWbm+OAgeiupOWHuuaWh+Wtl+WQjueUteiEkei/mei+ueeri+WIu+eUqOivu+Wxj+aSreaKpe+8jOW5tuebtOaOpei/veWKoOWIsOmYheivu+WZqOato+aWh++8m+aJi+acuuS4iuWPquaSreaKpeaWueWQkeaPkOekuu+8jOS4jemHjeWkjeW/teaWh+Wtl+OAgiIsCiAgICAgICAgICAgICLkupTjgIHphY3lr7nmiJDlip/lkI7ngrnjgIzpmpDol4/lvJXlr7zpobXjgI3ljbPlj6/lm57liLDpmIXor7vlmajmraPmlofvvIznlKjlhYnmoIfmtY/op4jjgIHnvJbovpHor4bliKvliLDnmoTmloflrZfvvJsiCiAgICAgICAgICAgICLmraTml7bov57mjqXkuI3kvJrmlq3lvIDvvIzorqTlh7rnmoTmloflrZfku43kvJrnu6fnu63ov73liqDlubbmkq3miqXjgILmg7Plho3nnIvliLDlvJXlr7zpobXvvIwiCiAgICAgICAgICAgICLku47jgIzop4blm74g4oaSIOaJi+acuuebuOacuuWunuaXtuivhuWIq+OAjei/m+WFpeWNs+WPr++8jOmFjeWvueeggeS4jeWPmOOAgiIsCiAgICAgICAgICAgICLlha3jgIHor4bliKvnu5Pmnpzlj6/ngrnjgIzkv53lrZjkuLogVFhU44CN77yb54K544CM5YWz6Zet5bm25YGc5q2i6K+G5Yir44CN5omN55yf5q2j57uT5p2f5pyN5Yqh77ybIgogICAgICAgICAgICAi5oyJIEVzYyDmiJbngrnnqpflj6Plj7PkuIrop5Llj4nlj7flj6rmmK/pmpDol4/lvJXlr7zpobXvvIzkuI3kvJrmlq3lvIDov57mjqXjgIIiLAogICAgICAgICAgICAi5LiD44CB5Y+z5L6n5LqM57u056CB5Y+v5Lul55SoIFRhYiDogZrnhKbvvIzmjInlm57ovabmiJbnqbrmoLzlhajlsY/mlL7lpKfvvJvkuZ/lj6/ku6Xnm7TmjqXnlKjpvKDmoIfngrnlh7vkuoznu7TnoIHmlL7lpKfjgIIiCiAgICAgICAgICAgICLmlL7lpKflkI7mmK/nmb3oibLog4zmma/kuIrnmoTpu5HoibLlpKfkuoznu7TnoIHkuI7pu5HoibLlpKflrZfvvIzmjIkgRXNjIOi/lOWbnuW8leWvvOmhte+8jOi/nuaOpeS4jumFjeWvuemDveS4jeS8muS4reaWreOAgiIsCiAgICAgICAgICAgICLms6jmhI/vvJrmiYvmnLrkuI7nlLXohJHpnIDlnKjlkIzkuIAgV2lGae+8jOi3r+eUseWZqOS4jeimgeW8gCBBUCDpmpTnprvvvJvpppbmrKHlvIDlkK/oi6XlvLnlh7ogV2luZG93cyDpmLLngavlopnmj5DnpLrvvIzor7fngrnjgIzlhYHorrjorr/pl67nvZHnu5zjgI3jgILkuI3opoHlnKjlvq7kv6HlhoXnva7mtY/op4jlmajph4znm7TmjqXngrnlvIDpk77mjqXjgIIiLAogICAgICAgIF0KICAgICAgICBodCA9IHNlbGYuY3RsKCJFZGl0IiwgIiIsIDE4LCAzMjAsIDYyMCwgMTk0LCBzZWxmLkNJRF9USVAsIHN0LAogICAgICAgICAgICAgICAgICAgICAgd2luMzJjb24uV1NfRVhfQ0xJRU5URURHRSkKICAgICAgICBzZWxmLnNldF90ZXh0KHNlbGYuQ0lEX1RJUCwgIlxyXG4iLmpvaW4odGlwKSkKICAgICAgICBzZWxmLmJ1dHRvbigi6ZqQ6JeP5byV5a+86aG1KCZIKSIsIDE4LCA1MjgsIDE2OCwgc2VsZi5DSURfSElERSkKICAgICAgICBzZWxmLmJ1dHRvbigi5L+d5a2Y5Li6IFRYVCIsIDE5NiwgNTI4LCAxNDAsIHNlbGYuQ0lEX1NBVkUpCiAgICAgICAgc2VsZi5idXR0b24oIua4heepuuW3suivhuWIq+aWh+WtlyIsIDM0NCwgNTI4LCAxNDAsIHNlbGYuQ0lEX0NMRUFSKQogICAgICAgIHNlbGYuYnV0dG9uKCLlhbPpl63lubblgZzmraLor4bliKsiLCA0OTIsIDUyOCwgMTUwLCBzZWxmLkNJRF9DTE9TRSwgZGVmYXVsdD1UcnVlKQogICAgICAgIHRyeToKICAgICAgICAgICAgaW1wb3J0IG1veGlhbmdfYTExeSBhcyBhMTF5CiAgICAgICAgICAgIGExMXkuYW5ub3RhdGUoc2VsZi5od25kc1tzZWxmLkNJRF9ISURFXSwgbmFtZT0i6ZqQ6JeP5byV5a+86aG177yM5L+d5oyB6L+e5o6lIiwKICAgICAgICAgICAgICAgICAgICAgICAgICBoZWxwX3RleHQ9IuaKiui/nuaOpeW8leWvvOmhteiXj+i1t+adpeW5tuWbnuWIsOmYheivu+WZqOato+aWh++8jOS9huS4jeaWreW8gOaJi+acuuS4jueUteiEkeeahOi/nuaOpe+8miIKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIuivhuWIq+acjeWKoee7p+e7rei/kOihjO+8jOiupOWHuueahOaWh+Wtl+e7p+e7rei/veWKoOWIsOato+aWh+W5tuaSreaKpeOAgiIKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIuaDs+mHjeaWsOafpeeci+W8leWvvOmhte+8jOS7juOAjOinhuWbviDihpIg5omL5py655u45py65a6e5pe26K+G5Yir44CN6L+b5YWl5Y2z5Y+v44CCIikKICAgICAgICAgICAgYTExeS5hbm5vdGF0ZShzZWxmLmh3bmRzW3NlbGYuQ0lEX0FERFJdLCBuYW1lPSLorr/pl67lnLDlnYAiLAogICAgICAgICAgICAgICAgICAgICAgICAgIGhlbHBfdGV4dD0i5omL5py65rWP6KeI5Zmo6KaB5omT5byA55qE5a6M5pW05Zyw5Z2A77yM5ZCr6YWN5a+556CB77yb5Y+vIFRhYiDpgInkuK3lkI4gQ3RybCtDIOWkjeWItiIpCiAgICAgICAgICAgIGExMXkuYW5ub3RhdGUoc2VsZi5od25kc1tzZWxmLkNJRF9DT1BZXSwgbmFtZT0i5aSN5Yi25Zyw5Z2AIiwKICAgICAgICAgICAgICAgICAgICAgICAgICBoZWxwX3RleHQ9IuaKiuWujOaVtOWcsOWdgOWGmeWFpeWJqui0tOadv++8jOWPr+WPkeWIsOW+ruS/oeaWh+S7tuS8oOi+k+WKqeaJi+WGjeeymOi0tOWIsOaJi+acuua1j+iniOWZqCIpCiAgICAgICAgICAgIGExMXkuYW5ub3RhdGUocXIsIG5hbWU9Iuiuv+mXruS6jOe7tOegge+8jOaMieWbnui9puWFqOWxj+aUvuWkpyIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgaGVscF90ZXh0PSLnlKjmiYvmnLrnm7jmnLrmiJblvq7kv6HmiavkuIDmiavnm7TmjqXmiZPlvIDlrp7ml7bor4bliKvpobXpnaLvvJsiCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICLmjInlm57ovabjgIHnqbrmoLzmiJbnlKjpvKDmoIfngrnlh7vpg73og73miorkuoznu7TnoIHlhajlsY/mlL7lpKfvvIwiCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICLnmb3oibLog4zmma/kuIrnmoTpu5HoibLlpKfkuoznu7TnoIHmm7TlrrnmmJPlr7nlh4YiKQogICAgICAgICAgICBhMTF5LmFubm90YXRlKHNlbGYuaHduZHNbc2VsZi5DSURfUVJfRlVMTF0sIG5hbWU9IuWFqOWxj+S6jOe7tOeggSIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgaGVscF90ZXh0PSLmiorlj7Pkvqfkuoznu7TnoIHlhajlsY/mlL7lpKfvvJrnmb3oibLog4zmma/kuIrnmoTpu5HoibLlpKfkuoznu7TnoIHkuI7pu5HoibLlpKflrZfvvIwiCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICLmjIkgRXNjIOi/lOWbnuW8leWvvOmhte+8m+WFqOebsueUqOaIt+S5n+WPr+S7pSBUYWIg5Yiw6K6/6Zeu5Zyw5Z2A5aSN5Yi25a6M5pW05Zyw5Z2AIikKICAgICAgICAgICAgYTExeS5hbm5vdGF0ZShoc3RhdCwgbmFtZT0i5a6e5pe254q25oCBIiwKICAgICAgICAgICAgICAgICAgICAgICAgICBoZWxwX3RleHQ9IuacjeWKoeeKtuaAgeOAgeaWueWQkeaPkOekuuOAgeW3suivhuWIq+W4p+aVsOS4juW3sui/veWKoOWtl+aVsCIpCiAgICAgICAgICAgIGExMXkuYW5ub3RhdGUoaHQsIG5hbWU9IuS9v+eUqOivtOaYjiIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgaGVscF90ZXh0PSLmiYvmnLrnm7jmnLrlrp7ml7bor4bliKvnmoTlrozmlbTmraXpqqTkuI7ms6jmhI/kuovpobkiKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHBhc3MKCiAgICBkZWYgX2VuYWJsZShzZWxmLCBjaWQsIG9uKToKICAgICAgICB0cnk6CiAgICAgICAgICAgIHdpbjMyZ3VpLkVuYWJsZVdpbmRvdyhzZWxmLmh3bmRzW2NpZF0sIDEgaWYgb24gZWxzZSAwKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHBhc3MKCiAgICBkZWYgX3Nob3dfcXIoc2VsZiwgdXJsKToKICAgICAgICBwID0gUGF0aChvcy5lbnZpcm9uLmdldCgiVEVNUCIsICIuIikpIC8gIm1veGlhbmdfbGl2ZV9xci5ibXAiCiAgICAgICAgaWYgbm90IGxpdmUucXJjb2RlX2JtcCh1cmwsIHAsIDIwNCk6CiAgICAgICAgICAgIHJldHVybgogICAgICAgIHRyeToKICAgICAgICAgICAgX2xpID0gdTMyLkxvYWRJbWFnZVcKICAgICAgICAgICAgX2xpLnJlc3R5cGUgPSBjdHlwZXMuY192b2lkX3AKICAgICAgICAgICAgX2xpLmFyZ3R5cGVzID0gW3dpbnR5cGVzLkhJTlNUQU5DRSwgd2ludHlwZXMuTFBDV1NUUiwKICAgICAgICAgICAgICAgICAgICAgICAgICAgIHdpbnR5cGVzLlVJTlQsIGN0eXBlcy5jX2ludCwgY3R5cGVzLmNfaW50LAogICAgICAgICAgICAgICAgICAgICAgICAgICAgd2ludHlwZXMuVUlOVF0KICAgICAgICAgICAgaGJtcCA9IF9saShOb25lLCBzdHIocCksIDAsIDIwNCwgMjA0LCAweDEwKSAgIyBMUl9MT0FERlJPTUZJTEUKICAgICAgICAgICAgaWYgaGJtcDoKICAgICAgICAgICAgICAgICMg5oyJ6ZKu5L2N5Zu+55SoIEJNX1NFVElNQUdF77yIU3RhdGljIOaJjeeUqCBTVE1fU0VUSU1BR0XvvIkKICAgICAgICAgICAgICAgIG9sZCA9IHUzMi5TZW5kTWVzc2FnZVcoc2VsZi5od25kc1tzZWxmLkNJRF9RUl0sIDB4MDBGNywgMCwgaGJtcCkKICAgICAgICAgICAgICAgIGlmIG9sZDoKICAgICAgICAgICAgICAgICAgICBjdHlwZXMud2luZGxsLmdkaTMyLkRlbGV0ZU9iamVjdChjdHlwZXMuY192b2lkX3Aob2xkKSkKICAgICAgICAgICAgICAgIHNlbGYuX3FyX2JtcCA9IGhibXAKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCgogICAgZGVmIF9yZWxlYXNlX3FyX2JtcChzZWxmKToKICAgICAgICB0cnk6CiAgICAgICAgICAgIGlmIGdldGF0dHIoc2VsZiwgIl9xcl9ibXAiLCAwKToKICAgICAgICAgICAgICAgIG9sZCA9IHUzMi5TZW5kTWVzc2FnZVcoc2VsZi5od25kc1tzZWxmLkNJRF9RUl0sIDB4MDBGNywgMCwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgY3R5cGVzLmNfdm9pZF9wKDApKQogICAgICAgICAgICAgICAgaWYgb2xkOgogICAgICAgICAgICAgICAgICAgIGN0eXBlcy53aW5kbGwuZ2RpMzIuRGVsZXRlT2JqZWN0KGN0eXBlcy5jX3ZvaWRfcChvbGQpKQogICAgICAgICAgICAgICAgc2VsZi5fcXJfYm1wID0gMAogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHBhc3MKCiAgICBkZWYgX3FyX3NwZWFrKHNlbGYsIHRleHQpOgogICAgICAgICIiIuaUvuWkp+mhteaSreaKpe+8muS8mOWFiCBOVkRBIOWumOaWueaOp+WItuWZqO+8iOivu+Wxj+S4u+mAmumBk++8ie+8jOWksei0peWbnumAgCBVSUEg6YCa55+l44CCCgogICAgICAgIOmYheivu+WZqOeKtuaAgeagj+eahCBVSUEg6YCa55+l5Zyo6YOo5YiG546v5aKD6YeM5Lya6KKr6K+75bGP6Z2Z6buY5Lii5byD77yM5YWo55uy55So5oi3CiAgICAgICAg5oyJ5Zue6L2m5pS+5aSn5ZCO5Y+v6IO95LiA5Y+l5o+Q56S65Lmf5ZCs5LiN5Yiw77yb6L+Z6YeM5pi+5byP6K+3IE5WREEg5pyX6K+75LiA5qyh44CCCiAgICAgICAgIiIiCiAgICAgICAgdHJ5OgogICAgICAgICAgICBpbXBvcnQgbW94aWFuZ19zcGVlY2gKICAgICAgICAgICAgaWYgbW94aWFuZ19zcGVlY2gubnZkYV9zYXkodGV4dCk6CiAgICAgICAgICAgICAgICByZXR1cm4KICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCiAgICAgICAgc2VsZi5fc2F5KHRleHQsIFRydWUpCgogICAgZGVmIF9vcGVuX2Z1bGxfcXIoc2VsZik6CiAgICAgICAgIiIi6K+75bGP6IGa54Sm5LqM57u056CB5ZCO5oyJ5Zue6L2mIC8g56m65qC877yM5oiW6byg5qCH54K55Ye75LqM57u056CBIC8g5YWo5bGP5oyJ6ZKu44CCIiIiCiAgICAgICAgaWYgc2VsZi5kb25lIG9yIHNlbGYuX2hpZGRlbjoKICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgdXJsID0gc2VsZi5zdmMuYmVzdF91cmwoKSBpZiBzZWxmLnN2Yy5ydW5uaW5nIGVsc2UgIiIKICAgICAgICBpZiBub3QgdXJsOgogICAgICAgICAgICBzZWxmLl9zYXkoIuacjeWKoeacquW8gOWQr++8jOayoeacieWPr+aUvuWkp+eahOS6jOe7tOeggeOAgiIsIFRydWUpCiAgICAgICAgICAgIHJldHVybgogICAgICAgIHRyeToKICAgICAgICAgICAgZnJvbSBtb3hpYW5nX3FyX3ZpZXdlciBpbXBvcnQgUXJGdWxsc2NyZWVuVmlld2VyCiAgICAgICAgICAgIFFyRnVsbHNjcmVlblZpZXdlcigKICAgICAgICAgICAgICAgIHBhcmVudD1zZWxmLmh3bmQsIGNhcHRpb249IuaJi+acuuebuOacuuWunuaXtuivhuWIqyIsCiAgICAgICAgICAgICAgICB1cmw9dXJsLCBxcl9mbj1saXZlLnFyY29kZV9ibXAsCiAgICAgICAgICAgICAgICBzcGVhaz1zZWxmLl9xcl9zcGVhaywKICAgICAgICAgICAgICAgIHJldHVybl9mb2N1cz1zZWxmLmh3bmRzW3NlbGYuQ0lEX1FSXSkuc2hvdygpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgICAgICBzZWxmLl9zYXkoIuWFqOWxj+S6jOe7tOeggeaJk+W8gOWksei0pe+8miVzIiAlIHN0cihlKVs6ODBdLCBUcnVlKQoKICAgIGRlZiBfbm90aWZ5KHNlbGYpOgogICAgICAgICIiIuacjeWKoee6v+eoiyDihpIg5Li757q/56iL77ya5Y+q5oqV6YCS5raI5oGv77yM5LiN56Kw5Lu75L2V5o6n5Lu244CCIiIiCiAgICAgICAgdHJ5OgogICAgICAgICAgICBtaWQgPSBnZXRhdHRyKHNlbGYuYXBwLCAiV01fQVBQX0xJVkVfVEVYVCIsIE5vbmUpCiAgICAgICAgICAgIGlmIG5vdCBtaWQ6CiAgICAgICAgICAgICAgICAjIOW4uOmHj+WumuS5ieWcqOmYheivu+WZqOS4u+aooeWdl+mHjO+8iOaooeWdl+e6p++8ie+8jOeql+WPo+WvueixoeS4iuayoeacieaXtuWbnumAgOOAggogICAgICAgICAgICAgICAgaW1wb3J0IG1veGlhbmdfcmVhZGVyCiAgICAgICAgICAgICAgICBtaWQgPSBtb3hpYW5nX3JlYWRlci5XTV9BUFBfTElWRV9URVhUCiAgICAgICAgICAgIGlmIG1pZDoKICAgICAgICAgICAgICAgIHdpbjMyZ3VpLlBvc3RNZXNzYWdlKHNlbGYuYXBwLmh3bmQsIG1pZCwgMCwgMCkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCgogICAgZGVmIF9zYXkoc2VsZiwgdGV4dCwgYW5ub3VuY2U9RmFsc2UpOgogICAgICAgIHRyeToKICAgICAgICAgICAgZm4gPSBnZXRhdHRyKHNlbGYuYXBwLCAiX3NheSIsIE5vbmUpCiAgICAgICAgICAgIGlmIGZuOgogICAgICAgICAgICAgICAgZm4odGV4dCwgZm9yY2U9VHJ1ZSkKICAgICAgICAgICAgZWxpZiBhbm5vdW5jZSBhbmQgc2VsZi5hcHAuaHduZDoKICAgICAgICAgICAgICAgIGZyb20gbW94aWFuZ19yZWFkZXIgaW1wb3J0IHVpYV9ub3RpZnkKICAgICAgICAgICAgICAgIHVpYV9ub3RpZnkoc2VsZi5hcHAuaHduZCwgdGV4dCkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCgogICAgZGVmIF9yZWZyZXNoX3N0YXQoc2VsZiwgZm9yY2U9RmFsc2UpOgogICAgICAgICMg5Li76Lev5b6E77ya5a+56K+d5qGG5a6a5pe25Zmo5Zyo5pys57q/56iL77yI5Li757q/56iL77yJ6YeMIGRyYWluIOacjeWKoee7k+aenOOAggogICAgICAgICMg5pyN5Yqh57q/56iL5Y+q5oqV6YCS56qX5Y+j5raI5oGv77yM5p+Q5Lqb5a+56K+d5qGG5raI5oGv5b6q546v5Lya5oqK5a6D5ZCe5o6J77yMCiAgICAgICAgIyDlm6DmraTov5nph4zml6DmnaHku7blho3lj5bkuIDmrKHvvIzkv53or4HmloflrZfov73liqDkuI7or7vlsY/mkq3miqXkuI3kvp3otZbmtojmga/mtL7lj5HjgIIKICAgICAgICB0cnk6CiAgICAgICAgICAgIHNlbGYuYXBwLl9kcmFpbl9saXZlX3RleHQoKQogICAgICAgICAgICBzZWxmLmFwcC5fZmx1c2hfbGl2ZV9zYXkoKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHBhc3MKICAgICAgICBpZiBzZWxmLl9oaWRkZW46CiAgICAgICAgICAgICMg5byV5a+86aG16ZqQ6JeP5pe25Y+q5YGaIGRyYWlu77ya5LiN5Yi36ZqQ6JeP5o6n5Lu244CB5LiN5Y+R6K+75bGP5LqL5Lu277yMCiAgICAgICAgICAgICMg6K6p55So5oi35a6J6Z2Z5Zyw5Zyo5q2j5paH6YeM55So5YWJ5qCH5rWP6KeI5LiO57yW6L6R6L+95Yqg55qE5paH5a2X44CCCiAgICAgICAgICAgIHJldHVybgogICAgICAgIHMgPSBzZWxmLnN2Yy5zdGF0cygpCiAgICAgICAgaGludCA9IGdldGF0dHIoc2VsZi5hcHAsICJfbGl2ZV9sYXN0X2hpbnQiLCAiIikgb3IgIu+8iOetieW+heaJi+acuueUu+mdou+8iSIKICAgICAgICB0ZXh0ID0gKCLor4bliKvmnI3liqHvvJolc1xyXG4iICUgKCLlt7LlvIDlkK8iIGlmIHNlbGYuc3ZjLnJ1bm5pbmcgZWxzZSAi5bey5YGc5q2iIikKICAgICAgICAgICAgICAgICsgIuWKoOWvhuWunuaXtuWPluaZr++8miVzXHJcbiIgJSAoIuWPr+eUqCIgaWYgc2VsZi5zdmMudGxzX29rIGVsc2UgIuS4jeWPr+eUqO+8jOiHquWKqOeUqOi/nuaLjSIpCiAgICAgICAgICAgICAgICArICLorr/pl67lnLDlnYDvvJolc1xyXG4iICUgKHNlbGYuc3ZjLmJlc3RfdXJsKCkgaWYgc2VsZi5zdmMucnVubmluZyBlbHNlICLvvIjmnKrlvIDlkK/vvIkiKQogICAgICAgICAgICAgICAgKyAi5bey6K+G5Yir55S76Z2i77yaJWQg5binXHJcbiIgJSBzWyJmcmFtZXMiXQogICAgICAgICAgICAgICAgKyAi5bey6L+95Yqg5paH5a2X77yaJWQg5a2XXHJcbiIgJSBzWyJ3b3JkcyJdCiAgICAgICAgICAgICAgICArICLmnIDov5HmlrnlkJHmj5DnpLrvvJolc1xyXG4iICUgaGludAogICAgICAgICAgICAgICAgKyAi5byV5pOO54q25oCB77yaJXMiICUgKHNbImVuZ2luZV9lcnJvciJdIG9yICLmraPluLgiKSkKICAgICAgICBpZiBmb3JjZSBvciB0ZXh0ICE9IHNlbGYuX2xhc3Rfc3RhdDoKICAgICAgICAgICAgc2VsZi5fbGFzdF9zdGF0ID0gdGV4dAogICAgICAgICAgICBzZWxmLnNldF90ZXh0KHNlbGYuQ0lEX1NUQVQsIHRleHQpCiAgICAgICAgICAgIG5vdGlmeV9hMTF5KHNlbGYuaHduZHNbc2VsZi5DSURfU1RBVF0sIDB4ODAwQykgICMgTkFNRUNIQU5HRQoKICAgICMgLS0tLSDmtojmga8gLS0tLQogICAgZGVmIG9uX21zZyhzZWxmLCBod25kLCBtc2csIHdwYXJhbSwgbHBhcmFtKToKICAgICAgICBpZiBtc2cgPT0gd2luMzJjb24uV01fVElNRVIgYW5kIHdwYXJhbSA9PSBzZWxmLldNX1RJTUVSX0lEOgogICAgICAgICAgICBzZWxmLl9yZWZyZXNoX3N0YXQoKQogICAgICAgICAgICByZXR1cm4gMAogICAgICAgICMg54K556qX5Y+j5Y+J5Y+3IC8g5oyJIEVzYyDpg73lj6rpmpDol4/vvIzkuI3mlq3lvIDov57mjqXvvIjpmpDol4/nqpflj6Mg4omgIOaWreiBlO+8ieOAggogICAgICAgIGlmIG1zZyA9PSB3aW4zMmNvbi5XTV9DTE9TRToKICAgICAgICAgICAgc2VsZi5oaWRlKCkKICAgICAgICAgICAgcmV0dXJuIDAKICAgICAgICBpZiBtc2cgPT0gd2luMzJjb24uV01fS0VZRE9XTiBhbmQgd3BhcmFtID09IHdpbjMyY29uLlZLX0VTQ0FQRToKICAgICAgICAgICAgc2VsZi5oaWRlKCkKICAgICAgICAgICAgcmV0dXJuIDAKICAgICAgICByZXR1cm4gc3VwZXIoKS5vbl9tc2coaHduZCwgbXNnLCB3cGFyYW0sIGxwYXJhbSkKCiAgICBkZWYgb25fa2V5KHNlbGYsIGh3bmQsIHZrKToKICAgICAgICAjIOeEpueCueWcqOS6jOe7tOeggeaMiemSruS4iuaMieWbnui9pi/nqbrmoLznm7TmjqXlhajlsY/mlL7lpKfvvJvlv4XpobvlnKgKICAgICAgICAjIElzRGlhbG9nTWVzc2FnZVcg5LmL5YmN5oum5LiL77yM5ZCm5YiZ5Zue6L2m5Lya6Lez5Yiw6buY6K6k5oyJ6ZKu44CCCiAgICAgICAgaWYgKHZrIGluICh3aW4zMmNvbi5WS19SRVRVUk4sIHdpbjMyY29uLlZLX1NQQUNFKQogICAgICAgICAgICAgICAgYW5kIGh3bmQgPT0gc2VsZi5od25kcy5nZXQoc2VsZi5DSURfUVIpKToKICAgICAgICAgICAgc2VsZi5fb3Blbl9mdWxsX3FyKCkKICAgICAgICAgICAgcmV0dXJuIFRydWUKICAgICAgICByZXR1cm4gc3VwZXIoKS5vbl9rZXkoaHduZCwgdmspCgogICAgZGVmIGhpZGUoc2VsZik6CiAgICAgICAgIiIi6ZqQ6JeP5byV5a+86aG15L2G5L+d5oyB6L+e5o6l77ya57uT5p2f5pys6L2u5qih5oCB5b6q546v77yM56qX5Y+j5LiO5pyN5Yqh6YO955WZ5Zyo5ZCO5Y+w44CCCgogICAgICAgIOS4jiBjbG9zZSgpIOeahOWMuuWIq++8muS4jemUgOavgeeql+WPo+OAgeS4jeWBnOatouacjeWKoeOAgeS4jeaNoumFjeWvueegge+8m+mYheivu+WZqOS4u+eql+WPowogICAgICAgIOmHjeaWsOWQr+eUqOWQju+8jOacjeWKoee6v+eoi+S7jemAmui/hyBXTV9BUFBfTElWRV9URVhUIOaKiuaWh+Wtl+i/veWKoOWIsOato+aWh+OAggogICAgICAgICIiIgogICAgICAgIGlmIHNlbGYuZG9uZSBvciBzZWxmLl9oaWRkZW46CiAgICAgICAgICAgIHJldHVybgogICAgICAgIHNlbGYuX2hpZGRlbiA9IFRydWUKICAgICAgICAjIOWumuaXtuWZqOaVheaEj+S/neeVme+8mumakOiXj+eql+WPo+eahCBXTV9USU1FUiDku43nlLHkuLvlvqrnjq/mtL7lj5Hlm57mnaXvvIwKICAgICAgICAjIF9yZWZyZXNoX3N0YXQg5Zyo6ZqQ6JeP5oCB5Y+q6LSf6LSjIGRyYWlu77yM5L2c5Li66YCa55+l5raI5oGv55qE5YWc5bqV77yMCiAgICAgICAgIyDkv53or4Hor4bliKvmloflrZfkuIDlrprov73liqDliLDmraPmlofvvIzkuI3kvp3otZYgUG9zdE1lc3NhZ2Ug5piv5ZCm6YCB6L6+44CCCiAgICAgICAgdHJ5OgogICAgICAgICAgICB3aW4zMmd1aS5TaG93V2luZG93KHNlbGYuaHduZCwgd2luMzJjb24uU1dfSElERSkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCiAgICAgICAgc2VsZi5fc2F5KCLov57mjqXlvJXlr7zpobXlt7LpmpDol4/vvIzlrp7ml7bor4bliKvku43lnKjnu6fnu63vvIzorqTlh7rnmoTmloflrZfkvJrnu6fnu63ov73liqDliLDpmIXor7vlmajmraPmloflubbmkq3miqXjgIIiCiAgICAgICAgICAgICAgICAgICLmg7Pph43mlrDmn6XnnIvlvJXlr7zpobXvvIzku47jgIzop4blm74g4oaSIOaJi+acuuebuOacuuWunuaXtuivhuWIq+OAjei/m+WFpeWNs+WPr+OAgiIsIFRydWUpCiAgICAgICAgdHJ5OgogICAgICAgICAgICB1MzIuUG9zdFRocmVhZE1lc3NhZ2VXKGN0eXBlcy53aW5kbGwua2VybmVsMzIuR2V0Q3VycmVudFRocmVhZElkKCksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgV01fQVBQX1FVSVQsIDAsIDApCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgcGFzcwoKICAgIGRlZiByZXN1bWUoc2VsZik6CiAgICAgICAgIiIi5LuO5Y6f5YWl5Y+j6YeN5paw5ZSk6YaS6ZqQ6JeP55qE5byV5a+86aG177ya5pyN5Yqh44CB5Zyw5Z2A5LiO6YWN5a+556CB6YO95LiN5Y+Y44CCIiIiCiAgICAgICAgaWYgc2VsZi5kb25lIG9yIG5vdCBzZWxmLl9oaWRkZW4gb3Igbm90IHdpbjMyZ3VpLklzV2luZG93KHNlbGYuaHduZCk6CiAgICAgICAgICAgIHJldHVybiBGYWxzZQogICAgICAgIHNlbGYuX2hpZGRlbiA9IEZhbHNlCiAgICAgICAgdHJ5OgogICAgICAgICAgICBzZWxmLl9yZWZyZXNoX3N0YXQoZm9yY2U9VHJ1ZSkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCiAgICAgICAgc2VsZi5fc2F5KCLov57mjqXlvJXlr7zpobXlt7Lph43mlrDmmL7npLrvvIzmiYvmnLrkuI7nlLXohJHku43lpITkuo7phY3lr7nnirbmgIHvvIzlnLDlnYDkuI7phY3lr7nnoIHmsqHmnInlj5jljJbjgIIiLCBUcnVlKQogICAgICAgIHJldHVybiBUcnVlCgogICAgZGVmIF9maXJzdF9mb2N1cyhzZWxmKToKICAgICAgICByZXR1cm4gc2VsZi5od25kc1tzZWxmLkNJRF9DT1BZXQoKICAgIGRlZiBvbl9jb21tYW5kKHNlbGYsIGNpZCwgY29kZSwgbHBhcmFtKToKICAgICAgICBpZiBjaWQgPT0gMjogICMgSXNEaWFsb2dNZXNzYWdlVyDmioogRXNjIOi9rOaIkCBJRENBTkNFTAogICAgICAgICAgICBzZWxmLmhpZGUoKQogICAgICAgIGVsaWYgY2lkID09IHNlbGYuQ0lEX0hJREU6CiAgICAgICAgICAgIHNlbGYuaGlkZSgpCiAgICAgICAgZWxpZiBjaWQgaW4gKHNlbGYuQ0lEX1FSLCBzZWxmLkNJRF9RUl9GVUxMKToKICAgICAgICAgICAgc2VsZi5fb3Blbl9mdWxsX3FyKCkKICAgICAgICBlbGlmIGNpZCA9PSBzZWxmLkNJRF9DT1BZOgogICAgICAgICAgICB1cmwgPSBzZWxmLnN2Yy5iZXN0X3VybCgpIGlmIHNlbGYuc3ZjLnJ1bm5pbmcgZWxzZSAiIgogICAgICAgICAgICBpZiBub3QgdXJsOgogICAgICAgICAgICAgICAgc2VsZi5fc2F5KCLmnI3liqHmnKrlvIDlkK/vvIzmsqHmnInlj6/lpI3liLbnmoTlnLDlnYDjgIIiLCBUcnVlKQogICAgICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIGltcG9ydCB3aW4zMmNsaXBib2FyZAogICAgICAgICAgICAgICAgd2luMzJjbGlwYm9hcmQuT3BlbkNsaXBib2FyZChOb25lKQogICAgICAgICAgICAgICAgdHJ5OgogICAgICAgICAgICAgICAgICAgIHdpbjMyY2xpcGJvYXJkLkVtcHR5Q2xpcGJvYXJkKCkKICAgICAgICAgICAgICAgICAgICB3aW4zMmNsaXBib2FyZC5TZXRDbGlwYm9hcmREYXRhKHdpbjMyY29uLkNGX1VOSUNPREVURVhULCB1cmwpCiAgICAgICAgICAgICAgICBmaW5hbGx5OgogICAgICAgICAgICAgICAgICAgIHdpbjMyY2xpcGJvYXJkLkNsb3NlQ2xpcGJvYXJkKCkKICAgICAgICAgICAgICAgIHNlbGYuX3NheSgi5Zyw5Z2A5bey5aSN5Yi25Yiw5Ymq6LS05p2/77yaIiArIHVybCwgVHJ1ZSkKICAgICAgICAgICAgICAgIG5vdGlmeV9hMTF5KHNlbGYuaHduZHNbc2VsZi5DSURfQ09QWV0sIDB4ODAwQykKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgICAgICAgICAgc2VsZi5fc2F5KCLlpI3liLblpLHotKXvvJolc++8jOWPr+WcqOWcsOWdgOahhumHjOaMiSBDdHJsK0Mg5aSN5Yi244CCIgogICAgICAgICAgICAgICAgICAgICAgICAgICUgc3RyKGUpWzo4MF0sIFRydWUpCiAgICAgICAgZWxpZiBjaWQgPT0gc2VsZi5DSURfU0FWRToKICAgICAgICAgICAgdGV4dCA9IHNlbGYuc3ZjLmFwcGVuZGVkX3RleHQoKQogICAgICAgICAgICBpZiBub3QgdGV4dC5zdHJpcCgpOgogICAgICAgICAgICAgICAgc2VsZi5fc2F5KCLov5jmsqHmnInor4bliKvliLDmloflrZfvvIzmmoLml7bmsqHmnInlj6/kv53lrZjnmoTlhoXlrrnjgIIiLCBUcnVlKQogICAgICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIHNlbGYuX2ZvbGRlci5ta2RpcihwYXJlbnRzPVRydWUsIGV4aXN0X29rPVRydWUpCiAgICAgICAgICAgICAgICBwID0gc2VsZi5fZm9sZGVyIC8gKCLlrp7ml7bor4bliKtfJXMudHh0IiAlIHRpbWUuc3RyZnRpbWUoIiVZJW0lZF8lSCVNJVMiKSkKICAgICAgICAgICAgICAgIHAud3JpdGVfdGV4dCh0ZXh0LCBlbmNvZGluZz0idXRmLTgtc2lnIikKICAgICAgICAgICAgICAgIHNlbGYuX3NheSgi5bey5L+d5a2Y5YiwICVz77yM5YWxICVkIOWtl+OAgiIgJSAocCwgbGVuKHRleHQpKSwgVHJ1ZSkKICAgICAgICAgICAgICAgIG9zLnN0YXJ0ZmlsZShzdHIoc2VsZi5fZm9sZGVyKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgICAgICAgICAgc2VsZi5fc2F5KCLkv53lrZjlpLHotKXvvJolcyIgJSBzdHIoZSlbOjgwXSwgVHJ1ZSkKICAgICAgICBlbGlmIGNpZCA9PSBzZWxmLkNJRF9DTEVBUjoKICAgICAgICAgICAgc2VsZi5zdmMuY2xlYXJfdGV4dCgpCiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIHNlbGYuYXBwLl9jbGVhcl9saXZlX3RleHQoKQogICAgICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICAgICAgcGFzcwogICAgICAgICAgICBzZWxmLl9zYXkoIuW3sua4heepuuacrOasoeWunuaXtuivhuWIq+eahOaWh+Wtl++8jOato+aWh+aBouWkjeWOn+agt+OAgiIsIFRydWUpCiAgICAgICAgICAgIHNlbGYuX3JlZnJlc2hfc3RhdChmb3JjZT1UcnVlKQogICAgICAgIGVsaWYgY2lkID09IHNlbGYuQ0lEX0NMT1NFOgogICAgICAgICAgICBzZWxmLmNsb3NlKFRydWUpCgogICAgZGVmIGNsb3NlKHNlbGYsIHJlc3VsdD1Ob25lKToKICAgICAgICB0cnk6CiAgICAgICAgICAgIHUzMi5LaWxsVGltZXIoc2VsZi5od25kLCBzZWxmLldNX1RJTUVSX0lEKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHBhc3MKICAgICAgICBzZWxmLl9yZWxlYXNlX3FyX2JtcCgpCiAgICAgICAgdHJ5OgogICAgICAgICAgICBzZWxmLnN2Yy5zdG9wKCkKICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICBwYXNzCiAgICAgICAgdHJ5OgogICAgICAgICAgICBzZWxmLmFwcC5fbGl2ZV9kbGcgPSBOb25lCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICAgICAgcGFzcwogICAgICAgIHN1cGVyKCkuY2xvc2UocmVzdWx0KQo=
+# -*- coding: utf-8 -*-
+"""「手机相机实时识别」窗口：地址、二维码、复制、开关服务、状态与文字保存。
+
+打开窗口即启动局域网服务；点「隐藏引导页」只把窗口藏起来，服务与配对
+保持不变，识别出的文字继续追加到阅读器正文；从「视图 → 手机相机实时识别」
+原入口可重新唤醒。只有点「关闭并停止识别」才结束服务。手机端每帧识别结果
+由服务线程通过窗口消息通知阅读器主线程，不在服务线程里碰任何 Win32 控件。
+"""
+import ctypes
+import os
+import time
+import win32con
+import win32gui
+from ctypes import wintypes
+from pathlib import Path
+
+from moxiang_reader_ui import ModalDialog, notify_a11y, u32, WM_APP_QUIT
+
+import moxiang_live_ocr as live
+
+
+class LiveOcrDialog(ModalDialog):
+    W, H = 660, 610
+    CID_ADDR, CID_COPY, CID_QR = 2701, 2702, 2703
+    CID_STAT, CID_TIP = 2704, 2705
+    CID_SAVE, CID_CLEAR, CID_CLOSE = 2706, 2707, 2708
+    CID_HIDE = 2709                 # 隐藏引导页（服务与配对保持不变）
+    CID_QR_FULL = 2710              # 全屏放大二维码（读屏聚焦 / 鼠标点击）
+    WM_TIMER_ID = 9
+
+    def __init__(self, app):
+        super().__init__(app, "手机相机实时识别")
+        self.svc = live.LiveOcrService(notify=self._notify)
+        self._last_stat = ""
+        self._hidden = False
+        self._folder = Path(app.settings.get(
+            "live_ocr_dir",
+            str(Path(os.environ.get("APPDATA") or Path.home()) /
+                "电子书阅读器" / "实时识别文字")))
+        self._build()
+        info = self.svc.start()
+        if not info.get("ok"):
+            self.set_text(self.CID_STAT, "服务启动失败：" + info.get("error", ""))
+            self._say("实时识别服务启动失败：" + info.get("error", ""), True)
+            self._enable(self.CID_COPY, False)
+        else:
+            # 实时取景必须用加密连接；只有证书不可用时才退回普通连拍地址。
+            url = self.svc.best_url()
+            self.set_text(self.CID_ADDR, url)
+            self._show_qr(url)
+            self._say("手机相机实时识别已开启，地址 %s；请复制到手机浏览器或扫码打开。"
+                      % url, True)
+        self._refresh_stat(force=True)
+        u32.SetTimer(self.hwnd, self.WM_TIMER_ID, 700, None)
+
+    # ---- 控件 ----
+    def _build(self):
+        self.label("用手机浏览器打开下面的地址，或直接用手机扫右侧二维码：",
+                   18, 12, 620, 22)
+        self.label("访问地址：", 18, 44, 80, 22)
+        self.ctl("Edit", "", 98, 40, 372, 26, self.CID_ADDR,
+                 win32con.ES_AUTOHSCROLL | win32con.ES_READONLY,
+                 win32con.WS_EX_CLIENTEDGE)
+        self.button("复制地址", 482, 38, 156, self.CID_COPY)
+        st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+              win32con.WS_VSCROLL | win32con.WS_BORDER)
+        hstat = self.ctl("Edit", "", 18, 78, 400, 208, self.CID_STAT, st,
+                         win32con.WS_EX_CLIENTEDGE)
+        # 二维码改成按钮：可 Tab 聚焦（读屏朗读控件名与帮助文本）、有焦点框，
+        # 回车 / 空格 / 鼠标点击都能全屏放大，低视力与全盲都好对准。
+        qr = self.ctl("Button", "", 434, 78, 204, 204, self.CID_QR,
+                      win32con.BS_BITMAP)
+        self.button("全屏二维码(&Z)", 434, 286, 204, self.CID_QR_FULL)
+        tip = [
+            "使用步骤：",
+            "一、点「复制地址」，通过微信文件传输助手发给自己，在手机 Safari 或 Chrome 地址栏粘贴打开；也可以直接扫右侧二维码。",
+            "二、首次打开若提示证书不安全，点「高级 → 继续访问」即可（局域网自签证书，只用于本机服务）。",
+            "三、相机打开后手机会连续取景并中文播报方向提示：把手机向右移一点、向左移一点、再靠近一点、已对准等；若浏览器不给连续取景，会自动降级为连拍模式，显示「拍一张并识别」按钮。",
+            "四、认出文字后电脑这边立刻用读屏播报，并直接追加到阅读器正文；手机上只播报方向提示，不重复念文字。",
+            "五、配对成功后点「隐藏引导页」即可回到阅读器正文，用光标浏览、编辑识别到的文字；"
+            "此时连接不会断开，认出的文字仍会继续追加并播报。想再看到引导页，"
+            "从「视图 → 手机相机实时识别」进入即可，配对码不变。",
+            "六、识别结果可点「保存为 TXT」；点「关闭并停止识别」才真正结束服务；"
+            "按 Esc 或点窗口右上角叉号只是隐藏引导页，不会断开连接。",
+            "七、右侧二维码可以用 Tab 聚焦，按回车或空格全屏放大；也可以直接用鼠标点击二维码放大。"
+            "放大后是白色背景上的黑色大二维码与黑色大字，按 Esc 返回引导页，连接与配对都不会中断。",
+            "注意：手机与电脑需在同一 WiFi，路由器不要开 AP 隔离；首次开启若弹出 Windows 防火墙提示，请点「允许访问网络」。不要在微信内置浏览器里直接点开链接。",
+        ]
+        ht = self.ctl("Edit", "", 18, 320, 620, 194, self.CID_TIP, st,
+                      win32con.WS_EX_CLIENTEDGE)
+        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        self.button("隐藏引导页(&H)", 18, 528, 168, self.CID_HIDE)
+        self.button("保存为 TXT", 196, 528, 140, self.CID_SAVE)
+        self.button("清空已识别文字", 344, 528, 140, self.CID_CLEAR)
+        self.button("关闭并停止识别", 492, 528, 150, self.CID_CLOSE, default=True)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
+                          help_text="把连接引导页藏起来并回到阅读器正文，但不断开手机与电脑的连接："
+                                    "识别服务继续运行，认出的文字继续追加到正文并播报。"
+                                    "想重新查看引导页，从「视图 → 手机相机实时识别」进入即可。")
+            a11y.annotate(self.hwnds[self.CID_ADDR], name="访问地址",
+                          help_text="手机浏览器要打开的完整地址，含配对码；可 Tab 选中后 Ctrl+C 复制")
+            a11y.annotate(self.hwnds[self.CID_COPY], name="复制地址",
+                          help_text="把完整地址写入剪贴板，可发到微信文件传输助手再粘贴到手机浏览器")
+            a11y.annotate(qr, name="访问二维码，按回车全屏放大",
+                          help_text="用手机相机或微信扫一扫直接打开实时识别页面；"
+                                    "按回车、空格或用鼠标点击都能把二维码全屏放大，"
+                                    "白色背景上的黑色大二维码更容易对准")
+            a11y.annotate(self.hwnds[self.CID_QR_FULL], name="全屏二维码",
+                          help_text="把右侧二维码全屏放大：白色背景上的黑色大二维码与黑色大字，"
+                                    "按 Esc 返回引导页；全盲用户也可以 Tab 到访问地址复制完整地址")
+            a11y.annotate(hstat, name="实时状态",
+                          help_text="服务状态、方向提示、已识别帧数与已追加字数")
+            a11y.annotate(ht, name="使用说明",
+                          help_text="手机相机实时识别的完整步骤与注意事项")
+        except Exception:
+            pass
+
+    def _enable(self, cid, on):
+        try:
+            win32gui.EnableWindow(self.hwnds[cid], 1 if on else 0)
+        except Exception:
+            pass
+
+    def _show_qr(self, url):
+        p = Path(os.environ.get("TEMP", ".")) / "moxiang_live_qr.bmp"
+        if not live.qrcode_bmp(url, p, 204):
+            return
+        try:
+            _li = u32.LoadImageW
+            _li.restype = ctypes.c_void_p
+            _li.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
+                            wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                            wintypes.UINT]
+            hbmp = _li(None, str(p), 0, 204, 204, 0x10)  # LR_LOADFROMFILE
+            if hbmp:
+                # 按钮位图用 BM_SETIMAGE（Static 才用 STM_SETIMAGE）
+                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0, hbmp)
+                if old:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+                self._qr_bmp = hbmp
+        except Exception:
+            pass
+
+    def _release_qr_bmp(self):
+        try:
+            if getattr(self, "_qr_bmp", 0):
+                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
+                                       ctypes.c_void_p(0))
+                if old:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+                self._qr_bmp = 0
+        except Exception:
+            pass
+
+    def _qr_speak(self, text):
+        """放大页播报：优先 NVDA 官方控制器（读屏主通道），失败回退 UIA 通知。
+
+        阅读器状态栏的 UIA 通知在部分环境里会被读屏静默丢弃，全盲用户
+        按回车放大后可能一句提示也听不到；这里显式请 NVDA 朗读一次。
+        """
+        try:
+            import moxiang_speech
+            if moxiang_speech.nvda_say(text):
+                return
+        except Exception:
+            pass
+        self._say(text, True)
+
+    def _open_full_qr(self):
+        """读屏聚焦二维码后按回车 / 空格，或鼠标点击二维码 / 全屏按钮。"""
+        if self.done or self._hidden:
+            return
+        url = self.svc.best_url() if self.svc.running else ""
+        if not url:
+            self._say("服务未开启，没有可放大的二维码。", True)
+            return
+        try:
+            from moxiang_qr_viewer import QrFullscreenViewer
+            QrFullscreenViewer(
+                parent=self.hwnd, caption="手机相机实时识别",
+                url=url, qr_fn=live.qrcode_bmp,
+                speak=self._qr_speak,
+                return_focus=self.hwnds[self.CID_QR]).show()
+        except Exception as e:
+            self._say("全屏二维码打开失败：%s" % str(e)[:80], True)
+
+    def _notify(self):
+        """服务线程 → 主线程：只投递消息，不碰任何控件。"""
+        try:
+            mid = getattr(self.app, "WM_APP_LIVE_TEXT", None)
+            if not mid:
+                # 常量定义在阅读器主模块里（模块级），窗口对象上没有时回退。
+                import moxiang_reader
+                mid = moxiang_reader.WM_APP_LIVE_TEXT
+            if mid:
+                win32gui.PostMessage(self.app.hwnd, mid, 0, 0)
+        except Exception:
+            pass
+
+    def _say(self, text, announce=False):
+        try:
+            fn = getattr(self.app, "_say", None)
+            if fn:
+                fn(text, force=True)
+            elif announce and self.app.hwnd:
+                from moxiang_reader import uia_notify
+                uia_notify(self.app.hwnd, text)
+        except Exception:
+            pass
+
+    def _refresh_stat(self, force=False):
+        # 主路径：对话框定时器在本线程（主线程）里 drain 服务结果。
+        # 服务线程只投递窗口消息，某些对话框消息循环会把它吞掉，
+        # 因此这里无条件再取一次，保证文字追加与读屏播报不依赖消息派发。
+        try:
+            self.app._drain_live_text()
+            self.app._flush_live_say()
+        except Exception:
+            pass
+        if self._hidden:
+            # 引导页隐藏时只做 drain：不刷隐藏控件、不发读屏事件，
+            # 让用户安静地在正文里用光标浏览与编辑追加的文字。
+            return
+        s = self.svc.stats()
+        hint = getattr(self.app, "_live_last_hint", "") or "（等待手机画面）"
+        text = ("识别服务：%s\r\n" % ("已开启" if self.svc.running else "已停止")
+                + "加密实时取景：%s\r\n" % ("可用" if self.svc.tls_ok else "不可用，自动用连拍")
+                + "访问地址：%s\r\n" % (self.svc.best_url() if self.svc.running else "（未开启）")
+                + "已识别画面：%d 帧\r\n" % s["frames"]
+                + "已追加文字：%d 字\r\n" % s["words"]
+                + "最近方向提示：%s\r\n" % hint
+                + "引擎状态：%s" % (s["engine_error"] or "正常"))
+        if force or text != self._last_stat:
+            self._last_stat = text
+            self.set_text(self.CID_STAT, text)
+            notify_a11y(self.hwnds[self.CID_STAT], 0x800C)  # NAMECHANGE
+
+    # ---- 消息 ----
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == win32con.WM_TIMER and wparam == self.WM_TIMER_ID:
+            self._refresh_stat()
+            return 0
+        # 点窗口叉号 / 按 Esc 都只隐藏，不断开连接（隐藏窗口 ≠ 断联）。
+        if msg == win32con.WM_CLOSE:
+            self.hide()
+            return 0
+        if msg == win32con.WM_KEYDOWN and wparam == win32con.VK_ESCAPE:
+            self.hide()
+            return 0
+        return super().on_msg(hwnd, msg, wparam, lparam)
+
+    def on_key(self, hwnd, vk):
+        # 焦点在二维码按钮上按回车/空格直接全屏放大；必须在
+        # IsDialogMessageW 之前拦下，否则回车会跳到默认按钮。
+        if (vk in (win32con.VK_RETURN, win32con.VK_SPACE)
+                and hwnd == self.hwnds.get(self.CID_QR)):
+            self._open_full_qr()
+            return True
+        return super().on_key(hwnd, vk)
+
+    def hide(self):
+        """隐藏引导页但保持连接：结束本轮模态循环，窗口与服务都留在后台。
+
+        与 close() 的区别：不销毁窗口、不停止服务、不换配对码；阅读器主窗口
+        重新启用后，服务线程仍通过 WM_APP_LIVE_TEXT 把文字追加到正文。
+        """
+        if self.done or self._hidden:
+            return
+        self._hidden = True
+        # 定时器故意保留：隐藏窗口的 WM_TIMER 仍由主循环派发回来，
+        # _refresh_stat 在隐藏态只负责 drain，作为通知消息的兜底，
+        # 保证识别文字一定追加到正文，不依赖 PostMessage 是否送达。
+        try:
+            win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
+        except Exception:
+            pass
+        self._say("连接引导页已隐藏，实时识别仍在继续，认出的文字会继续追加到阅读器正文并播报。"
+                  "想重新查看引导页，从「视图 → 手机相机实时识别」进入即可。", True)
+        try:
+            u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
+                                   WM_APP_QUIT, 0, 0)
+        except Exception:
+            pass
+
+    def resume(self):
+        """从原入口重新唤醒隐藏的引导页：服务、地址与配对码都不变。"""
+        if self.done or not self._hidden or not win32gui.IsWindow(self.hwnd):
+            return False
+        self._hidden = False
+        try:
+            self._refresh_stat(force=True)
+        except Exception:
+            pass
+        self._say("连接引导页已重新显示，手机与电脑仍处于配对状态，地址与配对码没有变化。", True)
+        return True
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_COPY]
+
+    def on_command(self, cid, code, lparam):
+        if cid == 2:  # IsDialogMessageW 把 Esc 转成 IDCANCEL
+            self.hide()
+        elif cid == self.CID_HIDE:
+            self.hide()
+        elif cid in (self.CID_QR, self.CID_QR_FULL):
+            self._open_full_qr()
+        elif cid == self.CID_COPY:
+            url = self.svc.best_url() if self.svc.running else ""
+            if not url:
+                self._say("服务未开启，没有可复制的地址。", True)
+                return
+            try:
+                import win32clipboard
+                win32clipboard.OpenClipboard(None)
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, url)
+                finally:
+                    win32clipboard.CloseClipboard()
+                self._say("地址已复制到剪贴板：" + url, True)
+                notify_a11y(self.hwnds[self.CID_COPY], 0x800C)
+            except Exception as e:
+                self._say("复制失败：%s，可在地址框里按 Ctrl+C 复制。"
+                          % str(e)[:80], True)
+        elif cid == self.CID_SAVE:
+            text = self.svc.appended_text()
+            if not text.strip():
+                self._say("还没有识别到文字，暂时没有可保存的内容。", True)
+                return
+            try:
+                self._folder.mkdir(parents=True, exist_ok=True)
+                p = self._folder / ("实时识别_%s.txt" % time.strftime("%Y%m%d_%H%M%S"))
+                p.write_text(text, encoding="utf-8-sig")
+                self._say("已保存到 %s，共 %d 字。" % (p, len(text)), True)
+                os.startfile(str(self._folder))
+            except Exception as e:
+                self._say("保存失败：%s" % str(e)[:80], True)
+        elif cid == self.CID_CLEAR:
+            self.svc.clear_text()
+            try:
+                self.app._clear_live_text()
+            except Exception:
+                pass
+            self._say("已清空本次实时识别的文字，正文恢复原样。", True)
+            self._refresh_stat(force=True)
+        elif cid == self.CID_CLOSE:
+            self.close(True)
+
+    def close(self, result=None):
+        try:
+            u32.KillTimer(self.hwnd, self.WM_TIMER_ID)
+        except Exception:
+            pass
+        self._release_qr_bmp()
+        try:
+            self.svc.stop()
+        except Exception:
+            pass
+        try:
+            self.app._live_dlg = None
+        except Exception:
+            pass
+        super().close(result)

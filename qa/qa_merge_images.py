@@ -1,1 +1,183 @@
-IyAtKi0gY29kaW5nOiB1dGYtOCAtKi0KIiIi5aSa5byg5Zu+54mH5ZCI5bm25a+85Ye65Zue5b2S77ya6YCQ5bygIE9DUiArIOi+ueivhuWIq+i+ueWGmeWHuiArIOWQhOagvOW8j+WvvOWHuuOAggoK5rWL6K+V6L6T5Ye65YWo6YOo5YaZ5ZyoIEQg55uY5bel5L2c5Yy6IG91dHB1dC9fbWVyZ2VfaW1hZ2VzX3Rlc3Qg5LiL44CCCiIiIgppbXBvcnQgb3MKaW1wb3J0IHN5cwppbXBvcnQgc2h1dGlsCmZyb20gcGF0aGxpYiBpbXBvcnQgUGF0aAoKUk9PVCA9IFBhdGgociJEOi/loqjpppnnlLXlrZDkuabovazmjaLlt6XlnYrlt6XkvZzljLoiKQpzeXMucGF0aC5pbnNlcnQoMCwgc3RyKFJPT1QgLyAic3JjIikpCgppbXBvcnQgbW94aWFuZ19jb3JlIGFzIGNvcmUKaW1wb3J0IG1veGlhbmdfbWVyZ2UgYXMgbWVyZ2UKCk9VVCA9IFJPT1QgLyAib3V0cHV0IiAvICJfbWVyZ2VfaW1hZ2VzX3Rlc3QiCk9VVC5ta2RpcihwYXJlbnRzPVRydWUsIGV4aXN0X29rPVRydWUpCgpSRVNVTFRTID0gW10KCgpkZWYgbWFrZV9pbWFnZXMobj0zKToKICAgICIiIueUn+aIkCBuIOW8oOW4puS4reaWh+aWh+Wtl+eahOWbvueJh++8jOS+m+ecn+WuniBPQ1Ig5L2/55So44CCIiIiCiAgICBmcm9tIFBJTCBpbXBvcnQgSW1hZ2UsIEltYWdlRHJhdywgSW1hZ2VGb250CiAgICBmb250ID0gSW1hZ2VGb250LnRydWV0eXBlKHIiQzovV2luZG93cy9Gb250cy9tc3loLnR0YyIsIDM4KQogICAgdGV4dHMgPSBbCiAgICAgICAgWyLnrKzkuIDnq6Ag5bGx6KGMIiwgIui/nOS4iuWvkuWxseefs+W+hOaWnCIsICLnmb3kupHnlJ/lpITmnInkurrlrrYiXSwKICAgICAgICBbIuesrOS6jOeroCDmsZ/pm6oiLCAi5Y2D5bGx6bif6aOe57udIiwgIuS4h+W+hOS6uui4queBrSJdLAogICAgICAgIFsi56ys5LiJ56ugIOaYpeaZkyIsICLmmKXnnKDkuI3op4nmmZMiLCAi5aSE5aSE6Ze75ZW86bifIl0sCiAgICBdCiAgICBwYXRocyA9IFtdCiAgICBmb3IgaSBpbiByYW5nZShuKToKICAgICAgICBsaW5lcyA9IHRleHRzW2kgJSBsZW4odGV4dHMpXQogICAgICAgIGltID0gSW1hZ2UubmV3KCJSR0IiLCAoOTAwLCA0MjApLCAid2hpdGUiKQogICAgICAgIGQgPSBJbWFnZURyYXcuRHJhdyhpbSkKICAgICAgICB5ID0gNDUKICAgICAgICBmb3IgbGluZSBpbiBsaW5lczoKICAgICAgICAgICAgZC50ZXh0KCg2MCwgeSksIGxpbmUsIGZvbnQ9Zm9udCwgZmlsbD0iYmxhY2siKQogICAgICAgICAgICB5ICs9IDkwCiAgICAgICAgcCA9IE9VVCAvICgi5Zu+54mHJTAyZC5wbmciICUgKGkgKyAxKSkKICAgICAgICBpbS5zYXZlKHApCiAgICAgICAgcGF0aHMuYXBwZW5kKHN0cihwKSkKICAgIHJldHVybiBwYXRocwoKCmRlZiBjaGVjayhmbXQsIHBhdGhzLCB1c2VfcmVhbF9vY3I9VHJ1ZSwgZXhwZWN0X2V4dD1Ob25lLCBzcGxpdF9tb2RlPU5vbmUsCiAgICAgICAgICBjb3Zlcl9tb2RlPU5vbmUsIHNldHRpbmdzPU5vbmUpOgogICAgZXh0ID0gZXhwZWN0X2V4dCBvciBjb3JlLk9VVFBVVF9FWFQuZ2V0KGZtdCwgIi4iICsgZm10KQogICAgZHN0ID0gT1VUIC8gKCLlkIjlubbnu5PmnpxfJXMlcyIgJSAoZm10LCBleHQpKQogICAgaWYgZHN0LmV4aXN0cygpOgogICAgICAgIGRzdC51bmxpbmsoKQogICAgbG9ncyA9IFtdCgogICAgZGVmIHByb2cobXNnLCByYXRpbz1Ob25lKToKICAgICAgICBsb2dzLmFwcGVuZCgoc3RyKG1zZyksIHJhdGlvKSkKCiAgICBrdyA9IHt9CiAgICBpZiBzcGxpdF9tb2RlOgogICAgICAgIGt3WyJzcGxpdF9tb2RlIl0gPSBzcGxpdF9tb2RlCiAgICBpZiBjb3Zlcl9tb2RlOgogICAgICAgIGt3WyJjb3Zlcl9tb2RlIl0gPSBjb3Zlcl9tb2RlCiAgICBpZiBzZXR0aW5nczoKICAgICAgICBrd1sic2V0dGluZ3MiXSA9IHNldHRpbmdzCiAgICB0cnk6CiAgICAgICAgcmVzID0gbWVyZ2UubWVyZ2VfYm9va3MocGF0aHMsIGRzdCwgZm10PWZtdCwgdGl0bGU9IuWkmuWbvuWQiOW5tua1i+ivlSIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgYXV0aG9yPSLmtYvor5UiLCBwcm9ncmVzcz1wcm9nLCAqKmt3KQogICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgIGltcG9ydCB0cmFjZWJhY2sKICAgICAgICBSRVNVTFRTLmFwcGVuZCgoZm10LCAiRkFJTCIsICIlczogJXMiICUgKHR5cGUoZSkuX19uYW1lX18sIGUpLAogICAgICAgICAgICAgICAgICAgICAgICB0cmFjZWJhY2suZm9ybWF0X2V4YygpWy04MDA6XSkpCiAgICAgICAgcHJpbnQoZm10LCAiRkFJTCIsIHR5cGUoZSkuX19uYW1lX18sIHN0cihlKVs6MzAwXSkKICAgICAgICByZXR1cm4KICAgIG9rID0gZHN0LmlzX2ZpbGUoKSBhbmQgZHN0LnN0YXQoKS5zdF9zaXplID4gMAogICAgIyDlhoXlrrnmoKHpqozvvJpkb2N4IOeUqCB6aXAg6K+7IGRvY3VtZW50LnhtbO+8jGVwdWIg55SoIHppcO+8jHR4dCDnm7TmjqXor7sKICAgIGNvbnRlbnQgPSAiIgogICAgaGFzX3RleHQgPSBGYWxzZQogICAgdHJ5OgogICAgICAgIGlmIGV4dCA9PSAiLnR4dCI6CiAgICAgICAgICAgIGNvbnRlbnQgPSBkc3QucmVhZF90ZXh0KGVuY29kaW5nPSJ1dGYtOCIpCiAgICAgICAgICAgIGhhc190ZXh0ID0gKCLmtYvor5XmloflrZciIGluIGNvbnRlbnQgb3IgIua1i+ivleeroOiKgiIgaW4gY29udGVudAogICAgICAgICAgICAgICAgICAgICAgICBvciAi5q2j5paH5YaF5a65IiBpbiBjb250ZW50KQogICAgICAgIGVsaWYgZXh0IGluICgiLmRvY3giLCAiLmVwdWIiKToKICAgICAgICAgICAgaW1wb3J0IHppcGZpbGUKICAgICAgICAgICAgd2l0aCB6aXBmaWxlLlppcEZpbGUoZHN0KSBhcyB6OgogICAgICAgICAgICAgICAgbmFtZXMgPSB6Lm5hbWVsaXN0KCkKICAgICAgICAgICAgICAgIHRhcmdldCA9ICJ3b3JkL2RvY3VtZW50LnhtbCIgaWYgZXh0ID09ICIuZG9jeCIgZWxzZSBOb25lCiAgICAgICAgICAgICAgICBpZiB0YXJnZXQgaXMgTm9uZToKICAgICAgICAgICAgICAgICAgICB0YXJnZXQgPSBuZXh0KChuIGZvciBuIGluIG5hbWVzIGlmIG4uZW5kc3dpdGgoIi54aHRtbCIpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgYW5kICJjaGFwIiBpbiBuKSwgbmFtZXNbMF0pCiAgICAgICAgICAgICAgICBjb250ZW50ID0gei5yZWFkKHRhcmdldCkuZGVjb2RlKCJ1dGYtOCIsICJpZ25vcmUiKQogICAgICAgICAgICBoYXNfdGV4dCA9ICgi5rWL6K+V5paH5a2XIiBpbiBjb250ZW50IG9yICLmtYvor5Xnq6DoioIiIGluIGNvbnRlbnQKICAgICAgICAgICAgICAgICAgICAgICAgb3IgIuato+aWh+WGheWuuSIgaW4gY29udGVudCkKICAgICAgICBlbGlmIGV4dCA9PSAiLnBkZiI6CiAgICAgICAgICAgIGhlYWQgPSBkc3QucmVhZF9ieXRlcygpWzo4XQogICAgICAgICAgICBoYXNfdGV4dCA9IGhlYWQuc3RhcnRzd2l0aChiIiVQREYiKQogICAgICAgIGVsaWYgZXh0IGluICgiLm1vYmkiLCAiLmF6dzMiKToKICAgICAgICAgICAgaGVhZCA9IGRzdC5yZWFkX2J5dGVzKClbOjgwXQogICAgICAgICAgICBoYXNfdGV4dCA9IGIiQk9PS01PQkkiIGluIGhlYWQgb3IgYiJNT0JJIiBpbiBoZWFkIG9yIGIiVFBaIiBpbiBoZWFkCiAgICAgICAgZWxpZiBleHQgPT0gIi5ydGYiOgogICAgICAgICAgICByYXcgPSBkc3QucmVhZF9ieXRlcygpCiAgICAgICAgICAgIGhhc190ZXh0ID0gcmF3LnN0YXJ0c3dpdGgoYiJ7XFxydGYiKSBhbmQgbGVuKHJhdykgPiAxMDAwCiAgICAgICAgZWxzZToKICAgICAgICAgICAgaGFzX3RleHQgPSBkc3Quc3RhdCgpLnN0X3NpemUgPiAxMDAwCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGU6CiAgICAgICAgY29udGVudCA9ICJSRUFERVJSOiIgKyBzdHIoZSkKICAgICMg5Lit6Ze05paH5Lu25b+F6aG75riF55CG5bmy5YeACiAgICBsZWZ0b3ZlcnMgPSBbcC5uYW1lIGZvciBwIGluIE9VVC5nbG9iKCIuKm1veGlhbmdfbWVyZ2UqIildCiAgICBwYXNzZWQgPSBvayBhbmQgaGFzX3RleHQgYW5kIG5vdCBsZWZ0b3ZlcnMKICAgIFJFU1VMVFMuYXBwZW5kKChmbXQsICJQQVNTIiBpZiBwYXNzZWQgZWxzZSAiRkFJTCIsCiAgICAgICAgICAgICAgICAgICAgInNpemU9JWQgY2hhcnM9JWQgY2hhcHRlcnM9JWQgZmFpbGVkPSVzIHdhcm5pbmdzPSVzIgogICAgICAgICAgICAgICAgICAgICUgKGRzdC5zdGF0KCkuc3Rfc2l6ZSBpZiBvayBlbHNlIDAsIHJlcy5jaGFycywgcmVzLmNoYXB0ZXJzLAogICAgICAgICAgICAgICAgICAgICAgIHJlcy5mYWlsZWQsIHJlcy53YXJuaW5nc1s6M10pLAogICAgICAgICAgICAgICAgICAgICJsZWZ0b3ZlcnM9JXMgbG9ncz0lZCIgJSAobGVmdG92ZXJzLCBsZW4obG9ncykpKSkKICAgIHByaW50KGZtdCwgIlBBU1MiIGlmIHBhc3NlZCBlbHNlICJGQUlMIiwKICAgICAgICAgICJzaXplIiwgZHN0LnN0YXQoKS5zdF9zaXplIGlmIG9rIGVsc2UgMCwgImNoYXJzIiwgcmVzLmNoYXJzLAogICAgICAgICAgImNoYXB0ZXJzIiwgcmVzLmNoYXB0ZXJzLCAiZmFpbGVkIiwgcmVzLmZhaWxlZCwKICAgICAgICAgICJsZWZ0b3ZlcnMiLCBsZWZ0b3ZlcnMsICJsb2dzIiwgbGVuKGxvZ3MpKQoKCmRlZiBtYWluKCk6CiAgICBmYWtlID0gW10KICAgIGZvciBpIGluIHJhbmdlKDMpOgogICAgICAgIHAgPSBPVVQgLyAoIuS8quWbviUwMmQucG5nIiAlIChpICsgMSkpCiAgICAgICAgcC53cml0ZV9ieXRlcyhiImZha2UiKQogICAgICAgIGZha2UuYXBwZW5kKHN0cihwKSkKICAgICMg5omT5qGp77ya6YG/5YWN5q+P5Liq5qC85byP6YO95Yqg6L29IE9DUiDlvJXmk47vvIzkuJPms6jpqozor4Hlr7zlh7rnrqHnur8KICAgIGNvcmUucmVhZF9pbWFnZSA9IGxhbWJkYSBzcmMsIG9jcl9lbmdpbmU9Tm9uZTogKAogICAgICAgICLnrKwlc+W8oOWbvueJh+ivhuWIq+WHuueahOa1i+ivleaWh+Wtl+OAglxuXG7nrKzkuIDnq6Ag5rWL6K+V56ug6IqCIiAlCiAgICAgICAgUGF0aChzcmMpLnN0ZW1bLTI6XSwgIiIpCgogICAgcHJpbnQoIj09PSDmiZPmoanvvJrlkITmoLzlvI/lr7zlh7rvvIjlkKvkuYvliY3miqXplJnnmoQgZG9jeF90cGzvvIk9PT0iKQogICAgZm9yIGZtdCBpbiAoInR4dCIsICJlcHViIiwgImRvY3hfdHBsIiwgImRvY3giLCAicGRmIiwgInBkZl9sYXlvdXQiLAogICAgICAgICAgICAgICAgIm1vYmkiLCAiYXp3MyIsICJydGYiKToKICAgICAgICBjaGVjayhmbXQsIGZha2UsIGV4cGVjdF9leHQ9Y29yZS5PVVRQVVRfRVhULmdldChmbXQsICIuIiArIGZtdCkpCgogICAgcHJpbnQoIj09PSDliIbnq6DmlrnlvI8gLyDlsIHpnaIgLyDorr7nva7kvKDpgJIgPT09IikKICAgIGNoZWNrKCJlcHViIiwgZmFrZSwgZXhwZWN0X2V4dD0iLmVwdWIiLCBzcGxpdF9tb2RlPW1lcmdlLlNQTElUX0ZJTEUpCiAgICBjaGVjaygiZXB1YiIsIGZha2UsIGV4cGVjdF9leHQ9Ii5lcHViIiwgY292ZXJfbW9kZT1tZXJnZS5DT1ZFUl9GSVJTVCkKICAgIGNoZWNrKCJkb2N4X3RwbCIsIGZha2UsIGV4cGVjdF9leHQ9Ii5kb2N4IiwKICAgICAgICAgIHNldHRpbmdzPXsidGhyZWFkcyI6IDIsICJ1c2VfZG1sIjogRmFsc2UsICJsZXhfZml4IjogVHJ1ZX0pCgogICAgcHJpbnQoIj09PSDmt7flkIggVFhUIOS4juWbvueJhyA9PT0iKQogICAgdHh0ID0gT1VUIC8gIuato+aWhy50eHQiCiAgICB0eHQud3JpdGVfdGV4dCgi6L+Z5pivIFRYVCDmlofku7bph4znmoTmraPmloflhoXlrrnjgIJcblxu56ys5LqM56ugIOihpeWFheeroOiKgiIsIGVuY29kaW5nPSJ1dGYtOCIpCiAgICBjaGVjaygidHh0IiwgW2Zha2VbMF0sIHN0cih0eHQpLCBmYWtlWzFdXSwgZXhwZWN0X2V4dD0iLnR4dCIpCgogICAgcHJpbnQoIj09PSDlpLHotKXmlofku7bot7Pov4cgPT09IikKICAgIGJhZCA9IE9VVCAvICLnqbrlm74ucG5nIgogICAgYmFkLndyaXRlX2J5dGVzKGIiIikKICAgIGNoZWNrKCJ0eHQiLCBbZmFrZVswXSwgc3RyKGJhZCksIGZha2VbMV1dLCBleHBlY3RfZXh0PSIudHh0IikKCiAgICBwcmludCgiPT09IOWBnOatouaXtuS/neeVmeW3suWGmeWHuuWGheWuuSA9PT0iKQogICAgY2xhc3MgU3RvcEFmdGVyVHdvOgogICAgICAgIGRlZiBfX2luaXRfXyhzZWxmKToKICAgICAgICAgICAgc2VsZi5uID0gMAoKICAgICAgICBkZWYgY2hlY2soc2VsZik6CiAgICAgICAgICAgIHNlbGYubiArPSAxCiAgICAgICAgICAgIHJldHVybiBzZWxmLm4gPD0gMgoKICAgIHAgPSBPVVQgLyAi5YGc5q2i5rWL6K+VLnR4dCIKICAgIGlmIHAuZXhpc3RzKCk6CiAgICAgICAgcC51bmxpbmsoKQogICAgdHJ5OgogICAgICAgIG1lcmdlLm1lcmdlX2Jvb2tzKGZha2UsIHAsIGZtdD0idHh0IiwgcGF1c2VfY3RybD1TdG9wQWZ0ZXJUd28oKSkKICAgIGV4Y2VwdCBjb3JlLlRhc2tTdG9wcGVkOgogICAgICAgIHBhc3MKICAgIHByaW50KCJzdG9wcGVkX3BhcnRpYWwiLCBwLmlzX2ZpbGUoKSwgcC5zdGF0KCkuc3Rfc2l6ZSBpZiBwLmlzX2ZpbGUoKSBlbHNlIDApCiAgICBSRVNVTFRTLmFwcGVuZCgoInN0b3Bfa2VlcHNfcGFydGlhbCIsCiAgICAgICAgICAgICAgICAgICAgIlBBU1MiIGlmIHAuaXNfZmlsZSgpIGFuZCBwLnN0YXQoKS5zdF9zaXplID4gMCBlbHNlICJGQUlMIiwKICAgICAgICAgICAgICAgICAgICAic2l6ZT0lZCIgJSAocC5zdGF0KCkuc3Rfc2l6ZSBpZiBwLmlzX2ZpbGUoKSBlbHNlIDApLCAiIikpCgogICAgcHJpbnQoIlxuPT09IFNVTU1BUlkgPT09IikKICAgIGJhZCA9IFtyIGZvciByIGluIFJFU1VMVFMgaWYgclsxXSAhPSAiUEFTUyJdCiAgICBmb3IgciBpbiBSRVNVTFRTOgogICAgICAgIHByaW50KHJbMF0sIHJbMV0sIHJbMl0sIHJbM10gaWYgclsxXSAhPSAiUEFTUyIgZWxzZSAiIikKICAgIHByaW50KCJUT1RBTCIsIGxlbihSRVNVTFRTKSwgIlBBU1MiLCBsZW4oUkVTVUxUUykgLSBsZW4oYmFkKSwgIkZBSUwiLCBsZW4oYmFkKSkKICAgIHJldHVybiAxIGlmIGJhZCBlbHNlIDAKCgppZiBfX25hbWVfXyA9PSAiX19tYWluX18iOgogICAgc3lzLmV4aXQobWFpbigpKQo=
+# -*- coding: utf-8 -*-
+"""多张图片合并导出回归：逐张 OCR + 边识别边写出 + 各格式导出。
+
+测试输出全部写在 D 盘工作区 output/_merge_images_test 下。
+"""
+import os
+import sys
+import shutil
+from pathlib import Path
+
+ROOT = Path(r"D:/墨香电子书转换工坊工作区")
+sys.path.insert(0, str(ROOT / "src"))
+
+import moxiang_core as core
+import moxiang_merge as merge
+
+OUT = ROOT / "output" / "_merge_images_test"
+OUT.mkdir(parents=True, exist_ok=True)
+
+RESULTS = []
+
+
+def make_images(n=3):
+    """生成 n 张带中文文字的图片，供真实 OCR 使用。"""
+    from PIL import Image, ImageDraw, ImageFont
+    font = ImageFont.truetype(r"C:/Windows/Fonts/msyh.ttc", 38)
+    texts = [
+        ["第一章 山行", "远上寒山石径斜", "白云生处有人家"],
+        ["第二章 江雪", "千山鸟飞绝", "万径人踪灭"],
+        ["第三章 春晓", "春眠不觉晓", "处处闻啼鸟"],
+    ]
+    paths = []
+    for i in range(n):
+        lines = texts[i % len(texts)]
+        im = Image.new("RGB", (900, 420), "white")
+        d = ImageDraw.Draw(im)
+        y = 45
+        for line in lines:
+            d.text((60, y), line, font=font, fill="black")
+            y += 90
+        p = OUT / ("图片%02d.png" % (i + 1))
+        im.save(p)
+        paths.append(str(p))
+    return paths
+
+
+def check(fmt, paths, use_real_ocr=True, expect_ext=None, split_mode=None,
+          cover_mode=None, settings=None):
+    ext = expect_ext or core.OUTPUT_EXT.get(fmt, "." + fmt)
+    dst = OUT / ("合并结果_%s%s" % (fmt, ext))
+    if dst.exists():
+        dst.unlink()
+    logs = []
+
+    def prog(msg, ratio=None):
+        logs.append((str(msg), ratio))
+
+    kw = {}
+    if split_mode:
+        kw["split_mode"] = split_mode
+    if cover_mode:
+        kw["cover_mode"] = cover_mode
+    if settings:
+        kw["settings"] = settings
+    try:
+        res = merge.merge_books(paths, dst, fmt=fmt, title="多图合并测试",
+                                author="测试", progress=prog, **kw)
+    except Exception as e:
+        import traceback
+        RESULTS.append((fmt, "FAIL", "%s: %s" % (type(e).__name__, e),
+                        traceback.format_exc()[-800:]))
+        print(fmt, "FAIL", type(e).__name__, str(e)[:300])
+        return
+    ok = dst.is_file() and dst.stat().st_size > 0
+    # 内容校验：docx 用 zip 读 document.xml，epub 用 zip，txt 直接读
+    content = ""
+    has_text = False
+    try:
+        if ext == ".txt":
+            content = dst.read_text(encoding="utf-8")
+            has_text = ("测试文字" in content or "测试章节" in content
+                        or "正文内容" in content)
+        elif ext in (".docx", ".epub"):
+            import zipfile
+            with zipfile.ZipFile(dst) as z:
+                names = z.namelist()
+                target = "word/document.xml" if ext == ".docx" else None
+                if target is None:
+                    target = next((n for n in names if n.endswith(".xhtml")
+                                   and "chap" in n), names[0])
+                content = z.read(target).decode("utf-8", "ignore")
+            has_text = ("测试文字" in content or "测试章节" in content
+                        or "正文内容" in content)
+        elif ext == ".pdf":
+            head = dst.read_bytes()[:8]
+            has_text = head.startswith(b"%PDF")
+        elif ext in (".mobi", ".azw3"):
+            head = dst.read_bytes()[:80]
+            has_text = b"BOOKMOBI" in head or b"MOBI" in head or b"TPZ" in head
+        elif ext == ".rtf":
+            raw = dst.read_bytes()
+            has_text = raw.startswith(b"{\\rtf") and len(raw) > 1000
+        else:
+            has_text = dst.stat().st_size > 1000
+    except Exception as e:
+        content = "READERR:" + str(e)
+    # 中间文件必须清理干净
+    leftovers = [p.name for p in OUT.glob(".*moxiang_merge*")]
+    passed = ok and has_text and not leftovers
+    RESULTS.append((fmt, "PASS" if passed else "FAIL",
+                    "size=%d chars=%d chapters=%d failed=%s warnings=%s"
+                    % (dst.stat().st_size if ok else 0, res.chars, res.chapters,
+                       res.failed, res.warnings[:3]),
+                    "leftovers=%s logs=%d" % (leftovers, len(logs))))
+    print(fmt, "PASS" if passed else "FAIL",
+          "size", dst.stat().st_size if ok else 0, "chars", res.chars,
+          "chapters", res.chapters, "failed", res.failed,
+          "leftovers", leftovers, "logs", len(logs))
+
+
+def main():
+    fake = []
+    for i in range(3):
+        p = OUT / ("伪图%02d.png" % (i + 1))
+        p.write_bytes(b"fake")
+        fake.append(str(p))
+    # 打桩：避免每个格式都加载 OCR 引擎，专注验证导出管线
+    core.read_image = lambda src, ocr_engine=None: (
+        "第%s张图片识别出的测试文字。\n\n第一章 测试章节" %
+        Path(src).stem[-2:], "")
+
+    print("=== 打桩：各格式导出（含之前报错的 docx_tpl）===")
+    for fmt in ("txt", "epub", "docx_tpl", "docx", "pdf", "pdf_layout",
+                "mobi", "azw3", "rtf"):
+        check(fmt, fake, expect_ext=core.OUTPUT_EXT.get(fmt, "." + fmt))
+
+    print("=== 分章方式 / 封面 / 设置传递 ===")
+    check("epub", fake, expect_ext=".epub", split_mode=merge.SPLIT_FILE)
+    check("epub", fake, expect_ext=".epub", cover_mode=merge.COVER_FIRST)
+    check("docx_tpl", fake, expect_ext=".docx",
+          settings={"threads": 2, "use_dml": False, "lex_fix": True})
+
+    print("=== 混合 TXT 与图片 ===")
+    txt = OUT / "正文.txt"
+    txt.write_text("这是 TXT 文件里的正文内容。\n\n第二章 补充章节", encoding="utf-8")
+    check("txt", [fake[0], str(txt), fake[1]], expect_ext=".txt")
+
+    print("=== 失败文件跳过 ===")
+    bad = OUT / "空图.png"
+    bad.write_bytes(b"")
+    check("txt", [fake[0], str(bad), fake[1]], expect_ext=".txt")
+
+    print("=== 停止时保留已写出内容 ===")
+    class StopAfterTwo:
+        def __init__(self):
+            self.n = 0
+
+        def check(self):
+            self.n += 1
+            return self.n <= 2
+
+    p = OUT / "停止测试.txt"
+    if p.exists():
+        p.unlink()
+    try:
+        merge.merge_books(fake, p, fmt="txt", pause_ctrl=StopAfterTwo())
+    except core.TaskStopped:
+        pass
+    print("stopped_partial", p.is_file(), p.stat().st_size if p.is_file() else 0)
+    RESULTS.append(("stop_keeps_partial",
+                    "PASS" if p.is_file() and p.stat().st_size > 0 else "FAIL",
+                    "size=%d" % (p.stat().st_size if p.is_file() else 0), ""))
+
+    print("\n=== SUMMARY ===")
+    bad = [r for r in RESULTS if r[1] != "PASS"]
+    for r in RESULTS:
+        print(r[0], r[1], r[2], r[3] if r[1] != "PASS" else "")
+    print("TOTAL", len(RESULTS), "PASS", len(RESULTS) - len(bad), "FAIL", len(bad))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
