@@ -751,7 +751,11 @@ def cleanup_downloads(keep=None):
         for name in os.listdir(folder):
             if not name.startswith(_CLEAN_PREFIXES):
                 continue
-            if not (name.endswith(".exe") or name.endswith(".part")):
+            # 补丁包是 .zip：以前只删 .exe/.part，导致每次补丁更新下载的
+            # zip 永久堆积在临时目录（本机曾残留 2.0.26~2.0.69、
+            # 1.4.9~1.4.45 十几个包）。成功后必须一并清掉。
+            if not (name.endswith(".exe") or name.endswith(".part")
+                    or name.endswith(".zip")):
                 continue
             path = os.path.join(folder, name)
             # 本次要用的目标文件与它的 .part 续传文件都要留着，
@@ -1556,11 +1560,13 @@ class UpdateDialog:
         except Exception:
             pass
         self._set(CID_STATE,
-                  "补丁已替换 %d 个文件。请关闭本窗口，再重新打开软件即完成更新。"
+                  "补丁已替换 %d 个文件，下载的补丁包已自动清理。"
+                  "请关闭本窗口，再重新打开软件即完成更新。"
                   % count, True)
         self._set(CID_NOTES,
                   "更新完成：已替换 %d 个程序文件，原文件备份在程序目录的 "
                   "_patch_backup_%s 里，确认新版本正常后可自行删除。\r\n\r\n"
+                  "下载的补丁包与断点缓存已自动清理，不会留在电脑上。\r\n\r\n"
                   "接下来请关闭本窗口，重新打开软件即可使用新版本；"
                   "如果打开后版本号没有变化，点「下载完整包」重装一次完整安装包。"
                   % (count, self.release.get("version", "")))

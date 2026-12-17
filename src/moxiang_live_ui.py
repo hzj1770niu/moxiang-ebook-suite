@@ -302,6 +302,13 @@ class LiveOcrDialog(ModalDialog):
         if self.done or self._hidden:
             return
         self._hidden = True
+        # 【修复假死】模态循环靠 while not self.done 退出，不能只靠投递
+        # WM_APP_QUIT：该线程消息一旦在竞态中丢失/被别处消费，循环就永久
+        # 卡住，主窗口被 EnableWindow(False) 后永不恢复——表现为识别后切回
+        # 阅读器却点不动、像假死。这里与基类 close() 一样置 done，保证循环
+        # 下一次判断必定退出；下方 WM_APP_QUIT 仅用于唤醒阻塞中的 GetMessageW。
+        # resume() 会把 done 复位为 False，隐藏后仍能按 F8 叫回引导页。
+        self.done = True
         # 定时器故意保留：隐藏窗口的 WM_TIMER 仍由主循环派发回来，
         # _refresh_stat 在隐藏态只负责 drain，作为通知消息的兜底，
         # 保证识别文字一定追加到正文，不依赖 PostMessage 是否送达。
@@ -320,8 +327,11 @@ class LiveOcrDialog(ModalDialog):
 
     def resume(self):
         """从原入口重新唤醒隐藏的引导页：服务、地址与配对码都不变。"""
-        if self.done or not self._hidden or not win32gui.IsWindow(self.hwnd):
+        if not self._hidden or not win32gui.IsWindow(self.hwnd):
             return False
+        # hide() 为可靠结束模态循环置过 done=True；唤醒时必须复位为 False，
+        # 否则紧接着的 run() 会因 done 已 True 立即退出，引导页刚显示就没了。
+        self.done = False
         self._hidden = False
         try:
             self._refresh_stat(force=True)

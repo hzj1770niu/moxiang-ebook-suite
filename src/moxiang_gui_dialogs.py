@@ -347,11 +347,16 @@ class ModalDialog:
             u.GetKeyState.argtypes = [wintypes.INT]
             u.GetKeyState.restype = ctypes.c_short
             msg = MSGSTRUCT()
-            while not self.done:
+            # 双保险：done 由 close()/hide() 可靠置位；_hidden 是引导页隐藏
+            # 时的额外标志。任一成立即退出模态循环、走 finally 恢复主窗口，
+            # 保证「关闭/自动隐藏/唤醒后再关」任何切换都能切回工坊窗口。
+            while not self.done and not getattr(self, "_hidden", False):
                 r = u.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if r in (0, -1):
                     break
                 if msg.message == WM_APP_QUIT:
+                    break
+                if self.done or getattr(self, "_hidden", False):
                     break
                 # 多行编辑框上的 Tab：IsDialogMessageW 在部分多行 Edit 上
                 # 不会走出来（实测焦点一直卡在框里），显式按 WS_TABSTOP
@@ -1217,6 +1222,13 @@ class PhoneUploadDialog(ModalDialog):
         if self.done or self._hidden:
             return
         self._hidden = True
+        # 【修复假死】模态循环靠 while not self.done 退出，不能只靠投递
+        # WM_APP_QUIT：该线程消息一旦在竞态中丢失/被别处消费，循环就永久
+        # 卡住，主窗口被 EnableWindow(False) 后永不恢复——表现为切回工坊
+        # 却点不动、像假死。这里与基类 close() 一样置 done，保证循环必定
+        # 退出；下方 WM_APP_QUIT 仅用于唤醒阻塞中的 GetMessageW。
+        # resume() 会把 done 复位为 False，隐藏后仍能唤醒引导页。
+        self.done = True
         # 定时器故意保留：隐藏窗口的 WM_TIMER 仍由主循环派发回来，
         # _refresh_stat 在隐藏态只负责把新照片 drain 进列表，作为兜底。
         try:
@@ -1233,8 +1245,11 @@ class PhoneUploadDialog(ModalDialog):
 
     def resume(self):
         """从原入口重新唤醒隐藏的引导页：服务、地址与配对码都不变。"""
-        if self.done or not self._hidden or not win32gui.IsWindow(self.hwnd):
+        if not self._hidden or not win32gui.IsWindow(self.hwnd):
             return False
+        # hide() 为可靠结束模态循环置过 done=True；唤醒时必须复位为 False，
+        # 否则紧接着的 run() 会因 done 已 True 立即退出，引导页刚显示就没了。
+        self.done = False
         self._hidden = False
         try:
             self._refresh_stat(force=True)

@@ -371,11 +371,18 @@ class ModalDialog:
             u.GetKeyState.argtypes = [wintypes.INT]
             u.GetKeyState.restype = ctypes.c_short
             msg = MSGSTRUCT()
-            while not self.done:
+            # 双保险：done 由 close()/hide() 可靠置位；_hidden 是引导页隐藏时
+            # 的额外标志。两条任一成立就退出模态循环，走 finally 恢复主窗口
+            # 启用。这样无论从「关闭」「自动隐藏」「F8 重新打开后再关闭」等
+            # 哪条路径切换，主窗口都不会卡在禁用态——即任何时候都能切回来。
+            # 隐藏态的引导页定时器仍派发 WM_TIMER，能唤醒这里作下一轮判断。
+            while not self.done and not getattr(self, "_hidden", False):
                 r = u.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if r in (0, -1):
                     break
                 if msg.message == WM_APP_QUIT:
+                    break
+                if self.done or getattr(self, "_hidden", False):
                     break
                 # 模态期间截住父窗口的「焦点交回正文」消息：它是对主窗口
                 # hwnd 投递的，本循环的 GetMessageW(None) 会取到并派发，
