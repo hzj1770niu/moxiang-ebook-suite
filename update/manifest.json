@@ -1,24 +1,24 @@
 {
   "schema": 1,
-  "updated": "2026-12-16",
+  "updated": "2026-12-17",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.41",
-        "date": "2026-12-16",
-        "file": "电子书阅读器_安装包_v1.4.41.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.41/ebook-reader-setup-v1.4.41-x64.exe",
-        "size": 703408716,
-        "sha256": "bd182f44d3fae5eeb46e61a85b3ed2c1999bc13f61b48dd23781d4c8a8a3ff2a",
+        "version": "1.4.42",
+        "date": "2026-12-17",
+        "file": "电子书阅读器_安装包_v1.4.42.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.42/ebook-reader-setup-v1.4.42-x64.exe",
+        "size": 703409417,
+        "sha256": "f3ee5ed30b9303c592daaeec12616d38409b5f4c75c8cbb99c094b6fe295aa40",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.41/ebook-reader-setup-v1.4.41-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.41/ebook-reader-setup-v1.4.41-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.42/ebook-reader-setup-v1.4.42-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.42/ebook-reader-setup-v1.4.42-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.41",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.42",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,15 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.42",
+          "date": "2026-12-17",
+          "notes": [
+            "扩展右键「打开方式」图片格式：15 种常见图片（含 HEIC/HEIF/AVIF）可用阅读器打开识别，关联表与可识别格式统一，避免出现有入口却打不开。",
+            "修复动态配对图形码反色导致手机无法扫码连接，改为黑码白底并通过解码验证。",
+            "回归：图片格式 37 项、图形码可扫 49 项全部通过，三副本一致。"
+          ]
+        },
         {
           "version": "1.4.41",
           "date": "2026-12-16",
@@ -701,18 +710,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.65",
-        "date": "2026-12-16",
-        "file": "墨香电子书转换工坊_安装包_v2.0.65.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.65/moxiang-converter-setup-v2.0.65-x64.exe",
-        "size": 697637110,
-        "sha256": "11f2e6e92d3cdc9ad817fb717fb10853a7e5eb0430158840f9b0781bc05695f7",
+        "version": "2.0.66",
+        "date": "2026-12-17",
+        "file": "墨香电子书转换工坊_安装包_v2.0.66.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.66/moxiang-converter-setup-v2.0.66-x64.exe",
+        "size": 697637699,
+        "sha256": "98f0774760b81ff437625d30bb69053cf4a12e868c3c137b83e28e017f50ce41",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.65/moxiang-converter-setup-v2.0.65-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.65/moxiang-converter-setup-v2.0.65-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.66/moxiang-converter-setup-v2.0.66-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.66/moxiang-converter-setup-v2.0.66-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.65",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.66",
         "patch": {
           "file": "",
           "url": "",
@@ -722,6 +731,15 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.66",
+          "date": "2026-12-17",
+          "notes": [
+            "扩展右键「打开方式」图片格式：15 种常见图片（含 HEIC/HEIF/AVIF）可用阅读器打开识别，关联表与可识别格式统一，避免出现有入口却打不开。",
+            "修复动态配对图形码反色导致手机无法扫码连接，改为黑码白底并通过解码验证。",
+            "回归：图片格式 37 项、图形码可扫 49 项全部通过，三副本一致。"
+          ]
+        },
         {
           "version": "2.0.65",
           "date": "2026-12-16",

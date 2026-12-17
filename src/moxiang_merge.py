@@ -40,8 +40,10 @@ COVER_LABEL = dict(COVER_CHOICES)
 
 # TXT 直接合并；图片先本地 OCR 成文字再合并（按列表/文件名顺序），
 # 与多 TXT 合并的命名、分章、导出流程完全一致。其它格式仍置灰。
-MERGE_EXTS = (".txt", ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp")
-COVER_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+# 图片格式直接取 core.IMAGE_INPUT_EXTS，与右键「打开方式」和转换输入一致。
+MERGE_EXTS = (".txt",) + tuple(core.IMAGE_INPUT_EXTS)
+COVER_EXTS = tuple(e for e in core.IMAGE_INPUT_EXTS
+                   if e in (".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".webp", ".bmp"))
 COVER_MAX_BYTES = 20 * 1024 * 1024
 COVER_MIN_SIDE = 300
 COVER_SIZE = (1200, 1800)     # 2:3，常见电子书封面比例

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """电子书阅读器 - 本地数据与 Windows 文件关联。
 
 所有用户数据放在 %APPDATA%\\电子书阅读器\\ 下，纯 JSON，无数据库、无网络。
@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.41"
+APP_VER = "1.4.42"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -63,13 +63,23 @@ DEFAULT_SETTINGS = {
 }
 
 # 注册到「打开方式」的格式（只添加候选，不强行抢默认程序）
+# 图片部分直接取 core.IMAGE_INPUT_EXTS：阅读器能识别的格式才注册右键入口，
+# 避免两处各写一份产生「右键有它、点开不识别」的假入口。
+# SVG 是矢量图，本地 PIL/OCR 无法识别，不注册。
+try:
+    import moxiang_core as _core
+    _IMAGE_ASSOC_EXTS = list(_core.IMAGE_INPUT_EXTS)
+except Exception:
+    _IMAGE_ASSOC_EXTS = [
+        ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".gif",
+        ".tif", ".tiff", ".webp", ".ico", ".cur", ".avif", ".heic", ".heif",
+    ]
+
 ASSOC_EXTS = [
     ".epub", ".mobi", ".azw", ".azw3", ".prc", ".fb2", ".djvu", ".chm",
     ".pdf", ".txt", ".rtf", ".html", ".htm", ".xhtml", ".mht",
     ".odt", ".doc", ".docx",
-    # 图片：单张可用阅读器打开识别文字，也可在转换工坊粘贴多张合并导出
-    ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp",
-]
+] + _IMAGE_ASSOC_EXTS
 
 
 def _ensure_dir():

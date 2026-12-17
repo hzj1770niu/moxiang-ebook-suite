@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 墨香电子书转换工坊 - 核心转换引擎
 功能：多格式电子书转换、文字层提取、扫描版 OCR、排版优化、缺字漏字弥补
@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.65"
+APP_VERSION = "2.0.66"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -27,7 +27,13 @@ CALIBRE_INPUT_EXTS = (".mobi", ".azw", ".azw3", ".prc", ".fb2", ".lit", ".pdb",
 WPS_INPUT_EXTS = (".wps", ".wpt")
 # 图片格式：作为「单页扫描件」走本地 OCR 识别（run_ocr_enhanced 会先增强
 # 模糊/手写图再识别），多张按文件名顺序排队，合并/导出流程与多 TXT 一致。
-IMAGE_INPUT_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp")
+# 这张表同时驱动：转换输入过滤器、阅读器「打开方式」关联、合并工具图片识别。
+# 新增格式只改这里；每个格式都必须能被 PIL 真正解码，否则右键会出现
+# 「点开却提示打不开」的假入口。HEIC/HEIF 由 read_image 注册 pillow_heif 解码。
+IMAGE_INPUT_EXTS = (
+    ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".gif",
+    ".tif", ".tiff", ".webp", ".ico", ".cur", ".avif", ".heic", ".heif",
+)
 INPUT_EXTS = (((".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml")
                + CALIBRE_INPUT_EXTS + WPS_INPUT_EXTS + IMAGE_INPUT_EXTS))
 
@@ -2603,6 +2609,13 @@ def read_image(src, ocr_engine=None):
     try:
         from PIL import Image
         import numpy as np
+        # 苹果原相机 HEIC/HEIF：PIL 需先注册 pillow-heif 解码器才能打开；
+        # 解码器随安装包分发，缺失时退回普通 PIL 格式，不影响其它图片。
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except Exception:
+            pass
         im = Image.open(str(src))
         # 手机照片常带 EXIF 旋转，先按方向摆正再识别
         try:

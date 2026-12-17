@@ -2986,9 +2986,11 @@ class NativeApp:
         self._sync_merge_controls()
 
     def _get_open_image(self, title):
-        """单选图片文件（封面）。"""
-        filt = ("图片文件\0*.jpg;*.jpeg;*.png;*.webp;*.bmp\0"
-                "所有文件\0*.*\0\0")
+        """单选图片文件（封面）：与 core 图片格式表同步。"""
+        _imgs = ";".join("*" + e for e in core.IMAGE_INPUT_EXTS
+                         if e in (".jpg", ".jpeg", ".jpe", ".jfif", ".png",
+                                  ".webp", ".bmp", ".gif", ".tif", ".tiff"))
+        filt = ("图片文件\0%s\0" % _imgs + "所有文件\0*.*\0\0")
         ofn = self._openfilename(title, filt)
         if ofn is None:
             return ""

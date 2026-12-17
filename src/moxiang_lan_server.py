@@ -181,9 +181,11 @@ def qrcode_bmp(text: str, path: Path, box=260):
         arr = np.asarray(arr)
         if arr.ndim == 3:
             arr = arr[:, :, 0]
-        # 0/1 或 0/255 都统一成 0/255，并加白色静区
+        # OpenCV 编码输出：255=白底、0=黑码（左上角定位角为白静区）。
+        # 直接按原值成图即「黑码白底」，切勿再取反：取反会变成白码黑底，
+        # 手机摄像头/微信扫一扫识别不了（静态打赏码无此问题，只有动态配对码受影响）。
         a = (arr > 0).astype("uint8") * 255
-        im = Image.fromarray(255 - a).convert("L")   # 黑码白底
+        im = Image.fromarray(a).convert("L")   # 黑码白底，手机可扫
         pad = 4
         q = im.size[0] + pad * 2
         canvas = Image.new("L", (q, q), 255)
