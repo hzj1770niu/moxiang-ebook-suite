@@ -27,10 +27,12 @@ class LiveOcrDialog(ModalDialog):
     CID_HIDE = 2709                 # 隐藏引导页（服务与配对保持不变）
     CID_QR_FULL = 2710              # 全屏放大二维码（读屏聚焦 / 鼠标点击）
     WM_TIMER_ID = 9
+    WM_APP_LIVE_CONNECT = win32con.WM_APP + 55  # 手机已连上：主线程自动隐藏引导页
 
     def __init__(self, app):
         super().__init__(app, "手机相机实时识别")
-        self.svc = live.LiveOcrService(notify=self._notify)
+        self.svc = live.LiveOcrService(notify=self._notify,
+                                       on_connect=self._on_connected)
         self._last_stat = ""
         self._hidden = False
         self._folder = Path(app.settings.get(
@@ -78,8 +80,8 @@ class LiveOcrDialog(ModalDialog):
             "二、须同一 WiFi，路由器勿开 AP 隔离；防火墙提示选「允许访问网络」，勿用微信内置浏览器。",
             "三、相机连续取景并播报方向提示；浏览器不支持时自动降级为连拍，显示「拍一张并识别」。",
             "四、认出的文字在电脑端播报并追加到阅读器正文；手机只播方向提示。",
-            "五、配对后点「隐藏引导页」回到正文，可浏览、编辑已追加文字；连接不断，文字继续追加。"
-            "从「视图 → 手机相机实时识别」唤醒，配对码不变。",
+            "五、手机一连上，引导页会自动隐藏并回到正文，可浏览、编辑已追加文字；连接不断，文字继续追加。"
+            "按 F8 键可随时重新显示引导页，配对码不变。",
             "六、结果可「保存为 TXT」；点「关闭并停止识别」才结束服务，Esc 或叉号仅隐藏窗口。",
             "七、二维码可 Tab 聚焦，回车、空格或鼠标点击全屏放大；白底黑码黑字，按 Esc 返回，配对不变。",
         ]
@@ -96,7 +98,7 @@ class LiveOcrDialog(ModalDialog):
             # 聚焦时朗读的关键要点，各控件各司其职，不重复播报同一信息。
             a11y.annotate(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
                           help_text="隐藏引导页并回到正文，连接与配对不变；"
-                                    "文字继续追加并播报。重新查看：视图 → 手机相机实时识别。")
+                                    "文字继续追加并播报。按 F8 键或视图 → 手机相机实时识别可重新查看。")
             a11y.annotate(self.hwnds[self.CID_ADDR], name="访问地址",
                           help_text="完整访问地址，含配对码；Ctrl+C 复制。")
             a11y.annotate(self.hwnds[self.CID_COPY], name="复制地址",
@@ -196,6 +198,28 @@ class LiveOcrDialog(ModalDialog):
         except Exception:
             pass
 
+    def _on_connected(self):
+        """手机浏览器首次打开页面：服务线程只投递消息给引导窗口，不碰控件。"""
+        try:
+            if win32gui.IsWindow(self.hwnd):
+                win32gui.PostMessage(self.hwnd, self.WM_APP_LIVE_CONNECT, 0, 0)
+        except Exception:
+            pass
+
+    def _screenreader_say(self, text):
+        """走读屏主通道朗读提示：优先 NVDA 官方控制器，失败回退 UIA 通知。
+
+        引导页隐藏后焦点已回到正文，仅写状态栏 / UIA 在部分读屏下会被静默
+        丢弃；这里显式请 NVDA 念一次，保证全盲用户一定听到"已连接、引导已隐藏"。
+        """
+        try:
+            import moxiang_speech
+            if moxiang_speech.nvda_say(text):
+                return
+        except Exception:
+            pass
+        self._say(text, True)
+
     def _say(self, text, announce=False):
         try:
             fn = getattr(self.app, "_say", None)
@@ -239,6 +263,16 @@ class LiveOcrDialog(ModalDialog):
         if msg == win32con.WM_TIMER and wparam == self.WM_TIMER_ID:
             self._refresh_stat()
             return 0
+        if msg == self.WM_APP_LIVE_CONNECT:
+            # 手机已连上：连接后引导页已无意义，自动隐藏回到阅读界面。
+            # 文字进来时仍会实时刷新到正文（隐藏态 _refresh_stat 只做 drain）。
+            if not self.done and not self._hidden:
+                self._screenreader_say(
+                    "手机已连接电脑，引导界面已隐藏，已回到阅读界面。"
+                    "识别到的文字会实时显示在正文中。"
+                    "如需重新显示引导界面，请按 F8 键。")
+                self.hide(announce=False)
+            return 0
         # 点窗口叉号 / 按 Esc 都只隐藏，不断开连接（隐藏窗口 ≠ 断联）。
         if msg == win32con.WM_CLOSE:
             self.hide()
@@ -257,11 +291,13 @@ class LiveOcrDialog(ModalDialog):
             return True
         return super().on_key(hwnd, vk)
 
-    def hide(self):
+    def hide(self, announce=True):
         """隐藏引导页但保持连接：结束本轮模态循环，窗口与服务都留在后台。
 
         与 close() 的区别：不销毁窗口、不停止服务、不换配对码；阅读器主窗口
         重新启用后，服务线程仍通过 WM_APP_LIVE_TEXT 把文字追加到正文。
+        announce=False 用于「手机已连接」自动隐藏：提示语已由读屏主通道念过，
+        这里不再重复播报。
         """
         if self.done or self._hidden:
             return
@@ -273,8 +309,9 @@ class LiveOcrDialog(ModalDialog):
             win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
         except Exception:
             pass
-        self._say("连接引导页已隐藏，实时识别仍在继续，认出的文字会继续追加到阅读器正文并播报。"
-                  "想重新查看引导页，从「视图 → 手机相机实时识别」进入即可。", True)
+        if announce:
+            self._say("连接引导页已隐藏，实时识别仍在继续，认出的文字会继续追加到阅读器正文并播报。"
+                      "想重新查看引导页，按 F8 键，或从「视图 → 手机相机实时识别」进入。", True)
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT, 0, 0)
@@ -290,7 +327,8 @@ class LiveOcrDialog(ModalDialog):
             self._refresh_stat(force=True)
         except Exception:
             pass
-        self._say("连接引导页已重新显示，手机与电脑仍处于配对状态，地址与配对码没有变化。", True)
+        self._say("连接引导页已重新显示，手机与电脑仍处于配对状态，地址与配对码没有变化。"
+                  "再次隐藏可按 F8 键。", True)
         return True
 
     def _first_focus(self):

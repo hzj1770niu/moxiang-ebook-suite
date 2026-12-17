@@ -1455,7 +1455,7 @@ class ReaderApp:
         _ocr_editable = bool(getattr(self, "_ocr_editable", False))
         item(vm, MID_EDIT_TEXT, "编辑识别文字(&E)...\tCtrl+E",
              grayed=not _ocr_editable)
-        item(vm, MID_LIVE_OCR, "手机相机实时识别(&K)...")
+        item(vm, MID_LIVE_OCR, "手机相机实时识别(&K)...\tF8")
         item(vm, MID_VIEW_STOP, "停止后台识别(&S)\tCtrl+Q",
              grayed=not getattr(self, "loading", False))
         submenu(m, vm, "视图(&V)")
@@ -4137,7 +4137,7 @@ class ReaderApp:
             "TXT 会先写出已识别内容，若识别尚未完成，后续每页结果自动续写；"
             "其它格式在识别完成后一次写出并朗读结果。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
-            "Ctrl+L 书库　F5 目录　F6 回到当前章\n"
+            "Ctrl+L 书库　F5 目录　F6 回到当前章　F8 显示手机识别引导页\n"
             "Ctrl+N 为选中文本写笔记　Ctrl+J 摘录选中文本　Ctrl+M 管理笔记与摘录\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
             "「设置 → 阅读」可选择识别性能档与 GPU 加速；GPU 加速用本机显卡，不联网。\n"
@@ -4772,6 +4772,13 @@ def main():
                     except Exception:
                         _log_exception("toc_typeahead")
                     continue
+        # F8：显示 / 唤醒「手机相机实时识别」引导页。连接后引导页自动隐藏，
+        # 全盲用户按 F8 即可随时把它叫回来（show_live_ocr 已处理唤醒或新建）。
+        if (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_F8):
+            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                                 MID_LIVE_OCR, 0)
+            continue
         # F6 回到当前章：焦点与正文同步到正在阅读的章节
         if (msg.message == win32con.WM_KEYDOWN
                 and msg.wParam == win32con.VK_F6):

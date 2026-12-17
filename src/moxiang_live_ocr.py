@@ -153,6 +153,21 @@ def incremental(appended: str, frame_text: str, min_new: int = 3):
     added = f[best:] if best else f
     if len(_norm(added)) < min_new:
         return ""
+    # 逐行去重：尾部重叠只切一刀，OCR 把同一短句识别成多份（如连读几遍
+    # 「小心台阶」）或重复句粘着新内容时，剩余重复份会被当成新增反复追加。
+    # 这里把「历史里已出现过的整行」和「本帧内重复的整行」都剔除，只留新行。
+    # 用归一化后整行精确匹配（非子串），避免误删恰好含相同片段的正常行。
+    na_lines = set(x for x in (_norm(ln) for ln in (appended or "").splitlines()) if x)
+    kept, seen = [], set()
+    for ln in added.splitlines():
+        n = _norm(ln)
+        if not n or n in na_lines or n in seen:
+            continue
+        seen.add(n)
+        kept.append(ln)
+    added = "\n".join(kept)
+    if len(_norm(added)) < min_new:
+        return ""
     # 抖动兜底：新增部分若几乎全是已追加文本里出现过的短碎片，忽略
     nadd = _norm(added)
     if len(nadd) <= 8 and nadd in na:
@@ -239,8 +254,7 @@ var v=document.getElementById('v'), hintEl=document.getElementById('hint'),
     stat=document.getElementById('stat'), textEl=document.getElementById('text'),
     cam=document.getElementById('cam'), shoot=document.getElementById('shootLabel');
 var paused=false, busy=false, stream=null, timer=null, lastHint='', lastHintAt=0,
-    frames=0, words=0, mode='init', lastFrameAt=0,
-    lastSpokenText='', lastSpokenTextAt=0;
+    frames=0, words=0, mode='init', lastFrameAt=0;
 function setHint(s,force){
   var now=Date.now();
   hintEl.textContent=s;
@@ -261,14 +275,11 @@ function frameUrl(){ return '/frame?k='+encodeURIComponent(CODE); }
 // 手机端朗读「本帧识别到的全部文字」：不管是否与之前重复、是否倒回扫描，
 // 只要有文字刷新就读出来，方便全盲用户靠声音确认镜头角度与落点。
 // 这与「送电脑」彻底解耦：电脑/文本框只收去重后的 added，这里读的是 j.text。
-// 同一段文字 1 秒内不重复朗读，避免 700ms 连拍把一句话读到刷屏；
-// 超过 1 秒或文字有变化（含倒回重扫）都会再读一次。
+// 去重只是不把重复文字送进电脑，绝不影响手机朗读——再次扫描到相同文字，
+// 哪怕刚读过，也要即时朗读一次。这里不做「文字相同就跳过」的节流。
 function speakText(s){
   s=(s||'').replace(/\s+/g,' ').trim();
   if(!s) return;
-  var now=Date.now();
-  if(s===lastSpokenText && now-lastSpokenTextAt<1000) return;
-  lastSpokenText=s; lastSpokenTextAt=now;
   try{
     if(window.speechSynthesis){
       var u=new SpeechSynthesisUtterance(s); u.lang='zh-CN'; u.rate=1.05;
@@ -562,6 +573,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok_code(q):
                 self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑上复制地址或扫码。</p>", 403)
                 return
+            # 手机首次成功打开页面 = 已连上电脑；通知主线程自动隐藏引导页。
+            self.server.live.mark_connected()
             tls = "1" if getattr(self.server, "is_tls", False) else "0"
             self._html(LIVE_PAGE.replace("__CODE__", self.server.lan_code).replace("__TLS__", tls))
             return
@@ -614,8 +627,11 @@ class LiveOcrService:
     """手机相机实时引导识别服务（HTTP 后台线程 + 主线程通知回调）。"""
 
     def __init__(self, notify=None, port=DEFAULT_PORT, tls_port=DEFAULT_TLS_PORT,
-                 code=None, cert=None, key=None):
+                 code=None, cert=None, key=None, on_connect=None):
         self.notify = notify
+        # 手机浏览器首次成功打开引导页面时回调：连接已建立，引导页可自动隐藏。
+        self.on_connect = on_connect
+        self.connected = False
         self.port = int(port or DEFAULT_PORT)
         self.tls_port = int(tls_port or DEFAULT_TLS_PORT)
         self.code = code or make_code()
@@ -716,6 +732,20 @@ class LiveOcrService:
                 except Exception:
                     pass
         return out
+
+    # ---- 连接状态 ----
+    def mark_connected(self):
+        """手机浏览器成功打开页面时调用：幂等，只回调一次。"""
+        first = False
+        with self._lock:
+            if not self.connected:
+                self.connected = True
+                first = True
+        if first and self.on_connect:
+            try:
+                self.on_connect()
+            except Exception:
+                pass
 
     # ---- 供主线程调用 ----
     def drain(self):
