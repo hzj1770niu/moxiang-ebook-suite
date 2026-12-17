@@ -1247,6 +1247,9 @@ class UpdateDialog:
         self.manifest = None
         self.release = None
         self.notes = []
+        # 上次检查若是「已是最新版本」已把下载按钮隐藏，重新检查先恢复显示；
+        # 检查结果出来后若仍是最新版本，check() 会再次隐藏它。
+        self._set_visible(CID_UPDATE, True)
         self._set_enabled(CID_UPDATE, True)
         try:
             win32gui.SetWindowText(self.hwnds[CID_UPDATE], "下载更新(&D)")
@@ -1300,10 +1303,15 @@ class UpdateDialog:
                         self.hwnds[CID_INFO],
                         "当前版本：%s    已是最新版本（清单日期 %s）"
                         % (self.current_ver, m.get("updated") or "未知"))
+                    # 已是最新版本：明确告知用户，不再显示「暂无更新日志」
+                    # 这种容易被误读成「没查到东西」的措辞。
                     _set_text_timeout(
                         self.hwnds[CID_NOTES],
-                        format_notes(self.notes) or
-                        "当前已是最新版本，暂无新的更新内容。")
+                        "当前已是最新版本 %s，无需更新。\r\n\r\n"
+                        "你安装的已是最新可用版本，没有新的更新内容。"
+                        % self.current_ver)
+                    # 最新版本下「下载更新」根本不该出现，隐藏按钮而不只是禁用变灰。
+                    self._set_visible(CID_UPDATE, False)
                     self._set_enabled(CID_UPDATE, False)
                     self._set_enabled(CID_RELEASE, True)
                     self._bar(100, "检查进度已完成", force=True)
@@ -1399,6 +1407,15 @@ class UpdateDialog:
     def _set_enabled(self, cid, on):
         try:
             win32gui.EnableWindow(self.hwnds[cid], bool(on))
+        except Exception:
+            pass
+
+    def _set_visible(self, cid, on):
+        """显示/隐藏按钮。已是最新版本时「下载更新」应根本不出现，
+        而不是变灰留在那儿（读屏 Tab/控件导航仍会读到）。"""
+        try:
+            win32gui.ShowWindow(self.hwnds[cid],
+                                win32con.SW_SHOW if on else win32con.SW_HIDE)
         except Exception:
             pass
 

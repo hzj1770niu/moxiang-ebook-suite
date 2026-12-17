@@ -38,7 +38,7 @@ from urllib.parse import parse_qs, urlparse
 DEFAULT_PORT = 8766          # HTTP：连拍降级 / 状态 / 备用页面
 DEFAULT_TLS_PORT = 8767      # HTTPS：实时取景
 PORT_TRIES = 12
-MAX_FRAME = 8 * 1024 * 1024
+MAX_FRAME = 20 * 1024 * 1024
 CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 _HERE = Path(__file__).resolve().parent
@@ -186,20 +186,49 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 #stat{font-size:14px;color:#5c6270;white-space:pre-wrap}
 #text{font-size:15px;white-space:pre-wrap;max-height:38vh;overflow:auto;margin-top:8px;border-top:1px solid #eee;padding-top:8px}
 .hide{display:none}
+.pickrow{display:flex;align-items:center;gap:8px}
+.pickrow .btn{margin:8px 0}
+.btn.mini{display:inline-block;width:auto;padding:10px 12px;margin:0 4px 0 0;font-size:15px;border-radius:9px}
+#pending{border-top:1px solid #eee;margin-top:8px;padding-top:6px}
+.pitem{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #f0f0f0}
+.pitem:focus{outline:2px solid #0b63c5}
+.pthumb{width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid #ddd;background:#f3f4f6}
+.pmeta{flex:1;min-width:0}
+.pname{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pno{font-size:13px;color:#5c6270}
+.pops{display:flex;flex-direction:column;gap:4px}
+#viewer{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+#viewerImg{max-width:100%;max-height:78vh;border-radius:8px}
+#viewerBar{display:flex;gap:10px;margin-top:14px}
 </style>
 </head>
 <body>
 <h1>墨香 · 手机相机实时识别</h1>
-<p class="tip">拿稳手机对准书页，手机会提示你往哪边移；认出的文字会立刻在电脑上播报，并追加到阅读器正文。</p>
+<p class="tip">实时取景会自动连续识别；也可点「拍一张发送到电脑」逐页拍，或点「相册多选发送」一次选多张、先排好顺序再发送。整页文字会按顺序追加到正文。</p>
 <div class="card">
   <video id="v" autoplay playsinline muted></video>
   <div id="hint" aria-live="assertive">正在准备相机…</div>
-  <label class="btn hide" id="shootLabel" for="cam">📷 拍一张并识别</label>
+  <label class="btn" id="shootLabel" for="cam">📷 拍一张发送到电脑</label>
   <input id="cam" type="file" accept="image/*" capture="environment">
+  <label class="btn sec" id="albumLabel" for="album">🖼️ 相册多选发送</label>
+  <input id="album" type="file" accept="image/*" multiple>
   <button class="btn sec" id="speak">重听方向提示</button>
   <button class="btn ghost" id="stop">暂停 / 继续</button>
   <div id="stat">准备就绪。</div>
   <div id="text" aria-live="polite"></div>
+</div>
+<div class="card hide" id="pendingCard">
+  <h2 style="font-size:17px;margin:0 0 4px">待发送照片</h2>
+  <p class="tip" style="margin:0 0 8px">默认按文件名数字从小到大排列。点缩略图可放大查看；用「上移 / 下移」调整顺序，确认后按顺序发送。</p>
+  <div id="pending" role="list" aria-label="待发送照片列表，可调整顺序"></div>
+  <button class="btn" id="sendPending">按顺序发送到电脑</button>
+  <button class="btn ghost" id="cancelPending">取消</button>
+</div>
+<div id="viewer" class="hide" role="dialog" aria-label="照片放大查看">
+  <img id="viewerImg" alt="放大的照片">
+  <div id="viewerBar">
+    <button class="btn mini" id="viewerClose">返回列表</button>
+  </div>
 </div>
 <div class="card">
   <p class="tip" style="margin:0">实时取景需要本页是加密连接。若浏览器提示证书不安全，点「高级 → 继续访问」；若相机打不开，会自动改为「拍一张并识别」按钮，效果一样。请勿在微信内置浏览器中打开，用 Safari 或 Chrome。</p>
@@ -210,7 +239,8 @@ var v=document.getElementById('v'), hintEl=document.getElementById('hint'),
     stat=document.getElementById('stat'), textEl=document.getElementById('text'),
     cam=document.getElementById('cam'), shoot=document.getElementById('shootLabel');
 var paused=false, busy=false, stream=null, timer=null, lastHint='', lastHintAt=0,
-    frames=0, words=0, mode='init', lastFrameAt=0;
+    frames=0, words=0, mode='init', lastFrameAt=0,
+    lastSpokenText='', lastSpokenTextAt=0;
 function setHint(s,force){
   var now=Date.now();
   hintEl.textContent=s;
@@ -226,22 +256,102 @@ function setHint(s,force){
     if(navigator.vibrate) navigator.vibrate(s.indexOf('已对准')>=0?[40]:[25,60,25]);
   }
 }
-function render(){ stat.textContent='模式：'+(mode==='live'?'实时取景':mode==='shot'?'连拍':'准备中')+'　已识别 '+frames+' 帧　电脑已收到 '+words+' 字'+(paused?'　（已暂停）':''); }
+function render(){ stat.textContent='模式：'+(mode==='live'?'实时取景':mode==='shot'?'逐页拍照':'准备中')+'　已识别 '+frames+' 帧　电脑已收到 '+words+' 字'+(paused?'　（已暂停）':''); }
 function frameUrl(){ return '/frame?k='+encodeURIComponent(CODE); }
+// 手机端朗读「本帧识别到的全部文字」：不管是否与之前重复、是否倒回扫描，
+// 只要有文字刷新就读出来，方便全盲用户靠声音确认镜头角度与落点。
+// 这与「送电脑」彻底解耦：电脑/文本框只收去重后的 added，这里读的是 j.text。
+// 同一段文字 1 秒内不重复朗读，避免 700ms 连拍把一句话读到刷屏；
+// 超过 1 秒或文字有变化（含倒回重扫）都会再读一次。
+function speakText(s){
+  s=(s||'').replace(/\s+/g,' ').trim();
+  if(!s) return;
+  var now=Date.now();
+  if(s===lastSpokenText && now-lastSpokenTextAt<1000) return;
+  lastSpokenText=s; lastSpokenTextAt=now;
+  try{
+    if(window.speechSynthesis){
+      var u=new SpeechSynthesisUtterance(s); u.lang='zh-CN'; u.rate=1.05;
+      speechSynthesis.speak(u);
+    }
+  }catch(e){}
+}
+// 是实时取景抓帧，还是逐页拍照发送（整页）。两者走同一个识别接口，但反馈不同。
+var pageMode=false;
+// 逐页回执：打断等待提示，立即把结果念出来（setHint 会 cancel，故单独处理）。
+function sayNow(s){
+  s=(s||'').trim(); if(!s) return;
+  hintEl.textContent=s;
+  try{
+    if(window.speechSynthesis){
+      speechSynthesis.cancel();
+      var u=new SpeechSynthesisUtterance(s); u.lang='zh-CN'; u.rate=1.05;
+      speechSynthesis.speak(u);
+    }
+  }catch(e){}
+}
 function handle(j){
   frames++;
-  if(j && j.hint) setHint(j.hint,false);
-  if(j && j.added){ words+=j.added.length; textEl.textContent+=j.added+'\n'; textEl.scrollTop=textEl.scrollHeight; }
+  if(!j || j.error){ sayNow('识别失败，请重拍这一页'); render(); return; }
+  if(pageMode){
+    // 逐页拍照：整页识别完成后给明确回执；重复页不重复送入电脑。
+    if(j.added){ words+=j.added.length; textEl.textContent+=j.added+'\n'; textEl.scrollTop=textEl.scrollHeight; }
+    sayNow(j.added ? ('整页已发送到电脑，新增 '+j.added.length+' 字，请拍下一页')
+                   : '这一页没有识别到新文字，请重拍');
+  } else {
+    if(j && j.hint) setHint(j.hint,false);
+    // 手机端：只要识别到文字就朗读（含重复、含倒回扫描），与去重/送电脑无关。
+    if(j && j.text) speakText(j.text);
+    // 电脑端/文本框：只写去重后的新增文字，重复内容不重复送入。
+    if(j && j.added){ words+=j.added.length; textEl.textContent+=j.added+'\n'; textEl.scrollTop=textEl.scrollHeight; }
+  }
   render();
 }
+var pageQueue=[]; // 串行队列，元素是 File；出队后压缩再上传，保证顺序一张一张追加
+function nextQueued(){
+  if(pageMode && pageQueue.length && !busy && !paused){
+    var f=pageQueue.shift();
+    setHint('正在识别下一页，请稍候…',true);
+    uploadPhoto(f); return true;
+  }
+  return false;
+}
+function enqueueFiles(files){
+  enterPageMode();
+  for(var i=0;i<files.length;i++) pageQueue.push(files[i]);
+  nextQueued();
+}
 function upload(blob){
-  if(paused||busy) return;
+  if(busy){ if(pageMode){ pageQueue.push(blob); setHint('这一页正在排队，请稍候…',true); } return; }
+  if(paused) return;
   busy=true;
-  var fd=new FormData(); // 不用：服务端按裸二进制读，保持与工坊上传一致
   fetch(frameUrl(),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:blob})
    .then(function(r){return r.json();})
-   .then(function(j){busy=false;handle(j);})
-   .catch(function(e){busy=false;setHint('网络中断，请检查手机和电脑是否在同一 WiFi',true);});
+   .then(function(j){busy=false;handle(j);nextQueued();})
+   .catch(function(e){busy=false;setHint('网络中断，请检查手机和电脑是否在同一 WiFi',true);nextQueued();});
+}
+// 拍照/相册原图常超 8MB 上限，先压到长边 1920、JPEG 0.86（整页识别足够清晰），
+// 解码失败（如个别 HEIC）则原样上传。压缩是异步的，完成后才上传下一张，保证顺序。
+function uploadPhoto(file){
+  if(!file){ nextQueued(); return; }
+  var u='';
+  var done=function(blob){ try{ if(u) URL.revokeObjectURL(u); }catch(e){} upload(blob||file); };
+  try{
+    var img=new Image();
+    img.onload=function(){
+      try{
+        var scale=Math.min(1,1920/Math.max(img.width||0,img.height||0));
+        var c=document.createElement('canvas');
+        c.width=Math.max(1,Math.round((img.width||1920)*scale));
+        c.height=Math.max(1,Math.round((img.height||1080)*scale));
+        c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+        c.toBlob(function(b){ done(b); },'image/jpeg',0.86);
+      }catch(e){ done(file); }
+    };
+    img.onerror=function(){ done(file); };
+    u=URL.createObjectURL(file);
+    img.src=u;
+  }catch(e){ done(file); }
 }
 function grab(){
   if(paused||!stream||busy) return;
@@ -254,14 +364,22 @@ function grab(){
 }
 function startLive(s){
   stream=s; mode='live'; v.srcObject=s; v.style.display='block';
-  shoot.classList.add('hide'); v.play().catch(function(){});
+  v.play().catch(function(){});
   setHint('相机已打开，请把镜头对准书页',true); render();
   timer=setInterval(grab,700); grab();
 }
+function enterPageMode(){
+  // 逐页拍照：停掉实时抓帧，避免两种模式并发上传互相打断；
+  // 页面会继续显示取景画面，拍完一张自动识别整页，可接着拍下一页。
+  if(timer){ clearInterval(timer); timer=null; }
+  pageMode=true; mode='shot'; paused=false;
+  render();
+}
 function fallback(reason){
-  mode='shot'; shoot.classList.remove('hide'); v.style.display='none';
-  setHint('相机连续取景不可用，已改为拍照识别。点「拍一张并识别」即可',true);
-  stat.textContent=(reason||'')+' 每拍一张会自动识别并提示方向。';
+  enterPageMode();
+  v.style.display='none';
+  setHint('已进入逐页拍照模式。点「拍一张发送到电脑」，拍完整页会自动识别并追加到正文',true);
+  stat.textContent=(reason||'')+' 每拍一张识别整页并追加。';
 }
 function init(){
   render();
@@ -272,9 +390,117 @@ function init(){
    .then(startLive)
    .catch(function(e){ fallback('相机权限被拒绝或浏览器不支持：'+(e&&e.name||e)); });
 }
+shoot.addEventListener('click',enterPageMode);
 cam.addEventListener('change',function(e){
-  var fs=e.target.files||[]; if(fs.length) upload(fs[0]); e.target.value='';
+  var fs=e.target.files||[];
+  if(fs.length){
+    setHint('照片已拍好，正在识别整页文字，请稍候…',true);
+    enqueueFiles([fs[0]]);
+  }
+  e.target.value='';
 });
+
+// ---------- 相册多选：待发送列表 / 排序 / 放大 / 按序发送 ----------
+var pending=[], purls=[], viewerIdx=-1;
+var pendingCard=document.getElementById('pendingCard'),
+    pendingEl=document.getElementById('pending'),
+    viewer=document.getElementById('viewer'),
+    viewerImg=document.getElementById('viewerImg');
+// 从文件名里取数值（最后一组数字），用于默认由小到大排序；无数字视为 0。
+function numOf(name){
+  var m=String(name||'').match(/\d+/g);
+  return m && m.length ? parseInt(m[m.length-1],10) : 0;
+}
+function sortPending(){
+  pending.sort(function(a,b){
+    var d=numOf(a.name)-numOf(b.name);
+    if(d) return d;
+    return String(a.name).localeCompare(String(b.name));
+  });
+}
+function clearPurls(){ for(var i=0;i<purls.length;i++){ try{ URL.revokeObjectURL(purls[i]); }catch(e){} } purls=[]; }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function renderPending(){
+  pendingEl.innerHTML='';
+  for(var i=0;i<pending.length;i++){
+    (function(f,idx){
+      var row=document.createElement('div');
+      row.className='pitem'; row.setAttribute('role','listitem'); row.tabIndex=0;
+      row.setAttribute('aria-label','第 '+(idx+1)+' 张，共 '+pending.length+' 张，'+f.name);
+      var url=URL.createObjectURL(f); purls.push(url);
+      var img=document.createElement('img');
+      img.className='pthumb'; img.src=url; img.alt='第 '+(idx+1)+' 张缩略图，'+f.name;
+      img.setAttribute('aria-label','放大查看第 '+(idx+1)+' 张，'+f.name);
+      img.addEventListener('click',function(){ openViewer(idx); });
+      var meta=document.createElement('div'); meta.className='pmeta';
+      meta.innerHTML='<div class="pname">'+esc(f.name)+'</div><div class="pno">第 '+(idx+1)+' / '+pending.length+' 张 · 约 '+Math.max(1,Math.round(f.size/1024))+' KB</div>';
+      var ops=document.createElement('div'); ops.className='pops';
+      var up=document.createElement('button'); up.className='btn mini';
+      up.textContent='↑ 上移'; up.setAttribute('aria-label','把第 '+(idx+1)+' 张上移');
+      up.disabled=(idx===0);
+      up.addEventListener('click',function(){ movePending(idx,-1); });
+      var dn=document.createElement('button'); dn.className='btn mini';
+      dn.textContent='↓ 下移'; dn.setAttribute('aria-label','把第 '+(idx+1)+' 张下移');
+      dn.disabled=(idx===pending.length-1);
+      dn.addEventListener('click',function(){ movePending(idx,1); });
+      ops.appendChild(up); ops.appendChild(dn);
+      row.appendChild(img); row.appendChild(meta); row.appendChild(ops);
+      pendingEl.appendChild(row);
+    })(pending[i],i);
+  }
+}
+function movePending(i,dir){
+  var j=i+dir;
+  if(j<0||j>=pending.length) return;
+  var t=pending[i]; pending[i]=pending[j]; pending[j]=t;
+  renderPending();
+  sayNow('已移到第 '+(j+1)+' 张，共 '+pending.length+' 张，'+pending[j].name);
+  var rows=pendingEl.querySelectorAll('.pitem');
+  if(rows[j]) try{ rows[j].focus(); }catch(e){}
+}
+function openViewer(i){
+  var f=pending[i]; if(!f) return;
+  viewerIdx=i;
+  viewerImg.src=URL.createObjectURL(f);
+  viewerImg.alt='放大的第 '+(i+1)+' 张，'+f.name;
+  viewer.classList.remove('hide');
+  document.getElementById('viewerClose').focus();
+  sayNow('第 '+(i+1)+' 张已放大，'+f.name+'，点返回列表继续排序');
+}
+function closeViewer(){
+  viewer.classList.add('hide');
+  try{ URL.revokeObjectURL(viewerImg.src); }catch(e){}
+  viewerImg.src='';
+  var rows=pendingEl.querySelectorAll('.pitem');
+  if(viewerIdx>=0 && rows[viewerIdx]) try{ rows[viewerIdx].focus(); }catch(e){}
+  if(viewerIdx>=0) sayNow('已返回待发送列表，第 '+(viewerIdx+1)+' 张，可继续排序或发送');
+}
+document.getElementById('album').addEventListener('change',function(e){
+  var fs=Array.prototype.slice.call(e.target.files||[]);
+  e.target.value='';
+  if(!fs.length) return;
+  if(timer){ clearInterval(timer); timer=null; }
+  pageMode=true; mode='shot'; paused=false; render();
+  clearPurls(); pending=fs; sortPending(); renderPending();
+  pendingCard.classList.remove('hide');
+  sayNow('已选择 '+pending.length+' 张照片，按数字顺序排好。可点缩略图放大、用上移下移调整顺序，然后点按顺序发送到电脑');
+});
+document.getElementById('sendPending').addEventListener('click',function(){
+  if(!pending.length){ sayNow('没有待发送的照片'); return; }
+  if(busy || pageQueue.length){ setHint('还有照片正在发送，请稍候…',true); return; }
+  var files=pending.slice();
+  clearPurls(); pending=[]; pendingEl.innerHTML='';
+  pendingCard.classList.add('hide');
+  sayNow('开始按顺序发送 '+files.length+' 张照片到电脑');
+  enqueueFiles(files);
+});
+document.getElementById('cancelPending').addEventListener('click',function(){
+  clearPurls(); pending=[]; pendingEl.innerHTML='';
+  pendingCard.classList.add('hide');
+  sayNow('已取消发送');
+});
+document.getElementById('viewerClose').addEventListener('click',closeViewer);
 document.getElementById('speak').addEventListener('click',function(){setHint(lastHint||'正在准备相机',true);});
 document.getElementById('stop').addEventListener('click',function(){
   paused=!paused; setHint(paused?'已暂停，点「暂停 / 继续」恢复':'已继续',true); render();
@@ -315,6 +541,20 @@ class _Handler(BaseHTTPRequestHandler):
     def _ok_code(self, q):
         return q.get("k", [""])[0] == self.server.lan_code
 
+    def _drain_body(self):
+        """拒绝请求前读掉请求体，否则 HTTP/1.1 下客户端还在发 body 时
+        连接被重置（WinError 10053），手机端会误报「网络中断」而非真实错误。"""
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except Exception:
+            n = 0
+        left = max(0, min(n, MAX_FRAME))
+        while left > 0:
+            c = self.rfile.read(min(256 * 1024, left))
+            if not c:
+                break
+            left -= len(c)
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
@@ -334,9 +574,11 @@ class _Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path != "/frame":
+            self._drain_body()
             self._json({"error": "Not found"}, 404)
             return
         if not self._ok_code(q):
+            self._drain_body()
             self._json({"error": "配对码不正确，请重新复制地址"}, 403)
             return
         try:
@@ -344,7 +586,8 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:
             n = 0
         if n <= 32 or n > MAX_FRAME:
-            self._json({"error": "画面大小不合法或超过 8MB 上限"}, 413)
+            self._drain_body()
+            self._json({"error": "画面大小不合法或超过 20MB 上限"}, 413)
             return
         chunks, got = [], 0
         try:

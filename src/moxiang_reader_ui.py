@@ -49,6 +49,11 @@ WM_NOTIFY = 0x004E
 # 撞号时模态循环 GetMessageW 一取到这条窗口消息就误判为退出，
 # 表现为新对话框刚打开就「已关闭」但窗口还留在屏幕上。
 WM_APP_QUIT = 0x8000 + 90
+# 主窗口在文档加载/窗口激活时投递的「把焦点交回正文」消息号（WM_APP+2）。
+# 模态对话框运行期间必须拦截它：该消息是对父窗口 hwnd 投递的，模态循环
+# 的 GetMessageW(None) 会取到并照常派发给父窗口过程，正文随即抢走焦点，
+# 表现为「设置对话框开着，读屏只读到标题，Tab 全落在正文里，切不进控件」。
+WM_APP_FOCUS_BODY = 0x8000 + 2
 # 多行编辑框内部导航键：必须直接派发给 Edit，不能交给 IsDialogMessageW
 # 当对话框导航键吃掉，否则按方向键时光标不能逐行移动。
 _EDIT_NAV_KEYS = frozenset((
@@ -113,6 +118,9 @@ class MSGSTRUCT(ctypes.Structure):
 
 _DLG_BY_HWND = {}
 _CLASS_REGISTERED = []
+# 当前是否有模态对话框在运行。主窗口的 _deliver_body_focus 会读取它，
+# 在对话框打开期间不把焦点抢回正文（详见 ModalDialog.run 的注释）。
+modal_dialog_open = False
 
 
 def _dlg_wndproc(hwnd, msg, wparam, lparam):
@@ -342,8 +350,10 @@ class ModalDialog:
                 pass
         except Exception:
             pass
+        global modal_dialog_open
         parent = self.app.hwnd
         win32gui.EnableWindow(parent, False)
+        modal_dialog_open = True
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
             first = self._first_focus()
@@ -367,6 +377,12 @@ class ModalDialog:
                     break
                 if msg.message == WM_APP_QUIT:
                     break
+                # 模态期间截住父窗口的「焦点交回正文」消息：它是对主窗口
+                # hwnd 投递的，本循环的 GetMessageW(None) 会取到并派发，
+                # 正文把焦点抢走后，读屏只读到对话框标题、Tab 切不进控件。
+                # 关窗后的 finally 会统一把焦点交回正文，这里丢弃不影响恢复。
+                if msg.message == WM_APP_FOCUS_BODY:
+                    continue
                 # 有菜单栏的对话框：Alt/F10 交给系统默认过程激活菜单，
                 # 必须在 IsDialogMessageW 之前处理，否则会被当导航键吞掉。
                 if getattr(self, "_has_menu", False) and (
@@ -411,6 +427,7 @@ class ModalDialog:
                     u.TranslateMessage(ctypes.byref(msg))
                     u.DispatchMessageW(ctypes.byref(msg))
         finally:
+            modal_dialog_open = False
             win32gui.EnableWindow(parent, True)
             # 只把键盘焦点交回正文区，不用 SetForegroundWindow：
             # 后者经 Shell 激活窗口并涉及 COM，曾触发 0x8001010d。
@@ -465,6 +482,10 @@ class SettingsDialog(ModalDialog):
     CID_ASSOC_REG = 1401
     CID_ASSOC_UNREG = 1402
     CID_ASSOC_INFO = 1403
+    # 文件关联页「设为默认打开程序」按钮。2.0.66 加入按钮时漏定义此 ID，
+    # 导致 _build() 抛 AttributeError，设置对话框建不完、焦点进不去，
+    # 表现为「Alt→设置→选项回车后只读到标题、切不到任何控件」。
+    CID_ASSOC_DEFAULT = 1404
     # 朗读页
     CID_SPK_RATE = 1501
     CID_SPK_VOICE = 1502
@@ -889,6 +910,10 @@ class SettingsDialog(ModalDialog):
             self.app._status(msg)
         elif cid == self.CID_ASSOC_UNREG:
             ok, msg = data.unregister_assoc()
+            self._refresh_assoc_info()
+            self.app._status(msg)
+        elif cid == self.CID_ASSOC_DEFAULT:
+            ok, msg = data.set_default_assoc()
             self._refresh_assoc_info()
             self.app._status(msg)
 

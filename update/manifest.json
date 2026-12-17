@@ -7,27 +7,44 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.42",
+        "version": "1.4.44",
         "date": "2026-12-17",
-        "file": "电子书阅读器_安装包_v1.4.42.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.42/ebook-reader-setup-v1.4.42-x64.exe",
-        "size": 703409417,
-        "sha256": "f3ee5ed30b9303c592daaeec12616d38409b5f4c75c8cbb99c094b6fe295aa40",
+        "file": "电子书阅读器_安装包_v1.4.44.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.44/ebook-reader-setup-v1.4.44-x64.exe",
+        "size": 703415178,
+        "sha256": "296a15c8b275cea026644e64871c06c94888a9bcf69b7694a1e769e18f6e3568",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.42/ebook-reader-setup-v1.4.42-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.42/ebook-reader-setup-v1.4.42-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.44/ebook-reader-setup-v1.4.44-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.44/ebook-reader-setup-v1.4.44-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.42",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.44",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.42.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.42/ebook-reader-patch-1.4.42.zip",
-          "size": 555069,
-          "sha256": "e164a2f305d3d6e11221731c8d0e7e896734ef6adb657c90756a6184bc759334",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.44",
+          "date": "2026-12-17",
+          "notes": [
+            "手机相机识别：重复文字也在手机朗读但不重复送入电脑，方便全盲用户靠声音确认拍摄角度；检查更新在最新版本明确提示并真正隐藏下载按钮。",
+            "手机送入正文可编辑删除：误扫文字可直接删，删除不清空去重历史，旧内容不重复送入；新增拍一张发送到电脑，整页识别逐页追加正文尾端。",
+            "新增相册多选发送：待发送列表可排序、缩略图放大、读屏可读、按序逐张追加；回归实时识别/拍照/相册/可编辑去重/检查更新共 156 项测试全部通过。"
+          ]
+        },
+        {
+          "version": "1.4.43",
+          "date": "2026-12-17",
+          "notes": [
+            "修复设置对话框无法用键盘操作：「设为默认打开程序」按钮漏定义控件编号导致对话框构建中断，打开后只读到标题、焦点进不去；现已补齐并接好命令，对话框完整打开、焦点落在选项卡。",
+            "回归：设置焦点 3 项及其余 9 组回归全部通过。"
+          ]
+        },
         {
           "version": "1.4.42",
           "date": "2026-12-17",
@@ -710,27 +727,44 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.66",
+        "version": "2.0.68",
         "date": "2026-12-17",
-        "file": "墨香电子书转换工坊_安装包_v2.0.66.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.66/moxiang-converter-setup-v2.0.66-x64.exe",
-        "size": 697637699,
-        "sha256": "98f0774760b81ff437625d30bb69053cf4a12e868c3c137b83e28e017f50ce41",
+        "file": "墨香电子书转换工坊_安装包_v2.0.68.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.68/moxiang-converter-setup-v2.0.68-x64.exe",
+        "size": 697643506,
+        "sha256": "fd6e39b778be75725b60e5f66bda99e206a37886948c3bbd39291983745f0b4d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.66/moxiang-converter-setup-v2.0.66-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.66/moxiang-converter-setup-v2.0.66-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.68/moxiang-converter-setup-v2.0.68-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.68/moxiang-converter-setup-v2.0.68-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.66",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.68",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.66.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.66/ebook-converter-patch-2.0.66.zip",
-          "size": 555069,
-          "sha256": "e10e3abbfdc396cd1978f715d32c3a2b699121448ffaf1a9ff2c37ddd109afab",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.68",
+          "date": "2026-12-17",
+          "notes": [
+            "手机相机识别：重复文字也在手机朗读但不重复送入电脑，方便全盲用户靠声音确认拍摄角度；检查更新在最新版本明确提示并真正隐藏下载按钮。",
+            "手机送入正文可编辑删除：误扫文字可直接删，删除不清空去重历史，旧内容不重复送入；新增拍一张发送到电脑，整页识别逐页追加正文尾端。",
+            "新增相册多选发送：待发送列表可排序、缩略图放大、读屏可读、按序逐张追加；回归实时识别/拍照/相册/可编辑去重/检查更新共 156 项测试全部通过。"
+          ]
+        },
+        {
+          "version": "2.0.67",
+          "date": "2026-12-17",
+          "notes": [
+            "修复设置对话框无法用键盘操作：「设为默认打开程序」按钮漏定义控件编号导致对话框构建中断，打开后只读到标题、焦点进不去；现已补齐并接好命令，对话框完整打开、焦点落在选项卡。",
+            "回归：设置焦点 3 项及其余 9 组回归全部通过。"
+          ]
+        },
         {
           "version": "2.0.66",
           "date": "2026-12-17",

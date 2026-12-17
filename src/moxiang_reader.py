@@ -1124,6 +1124,9 @@ class ReaderApp:
         self._text_lock = threading.Lock()
         self._doc_text_parts = []
         self._doc_text_len = 0
+        # 手机相机实时识别会话期间，正文保持可编辑：用户可删除误扫/不需要的
+        # 文字。服务端去重历史与之完全独立，删正文不会导致旧文字被重复送入。
+        self._live_body_editable = False
         self._export = None
         self._export_done_msg = None
         self._export_done_progress = None
@@ -2672,6 +2675,15 @@ class ReaderApp:
         """
         if not self.settings.get("focus_body", True):
             return
+        # 有模态对话框（设置/书签/书库等）打开时不要抢焦点：这类消息由
+        # 窗口激活或文档加载投递到主窗口，若此时正开着对话框，正文会把
+        # 焦点从对话框里拽走，读屏只读到对话框标题、Tab 全落在正文上，
+        # 表现为「设置打不开/切不进任何选项」。关窗后对话框自己会交回焦点。
+        try:
+            if ui.modal_dialog_open:
+                return
+        except Exception:
+            pass
         rich = self.hwnds.get(ID["rich"])
         if not rich:
             return
@@ -2956,6 +2968,13 @@ class ReaderApp:
         self._live_last_hint = ""
         self._live_pending_say = ""
         self._live_last_say_at = 0.0
+        # 实时识别会话期间正文保持可编辑：用户可删除误扫/不需要的文字。
+        # 注意只解除只读，不清空正文、不动服务端去重历史。
+        self._live_body_editable = True
+        try:
+            _user32.SendMessageW(self.hwnds[ID["rich"]], EM_SETREADONLY, 0, 0)
+        except Exception:
+            pass
         dlg = LiveOcrDialog(self)
         self._live_dlg = dlg
         self._live_svc = dlg.svc
@@ -2975,6 +2994,13 @@ class ReaderApp:
             return
         self._live_dlg = None
         self._live_svc = None
+        # 会话真正结束：正文恢复只读，用户已编辑/删除的文字原样保留在正文中；
+        # 服务端去重历史不因删字而清空，重扫旧文字仍不会再送入。
+        self._live_body_editable = False
+        try:
+            _user32.SendMessageW(self.hwnds[ID["rich"]], EM_SETREADONLY, 1, 0)
+        except Exception:
+            pass
         self._flush_live_say(force=True)
         self._status("手机相机实时识别已停止，识别到的文字保留在正文中。")
 
@@ -2990,12 +3016,15 @@ class ReaderApp:
                 prefix = "\r\n"
         except Exception:
             pass
-        # 正文平时是只读的，临时解除再恢复，追加后仍是只读且光标不动。
+        # 正文平时是只读的：临时解除再恢复，追加后光标不动。
+        # 但手机实时识别会话期间要保持可编辑，让用户能删除误扫/不需要的文字，
+        # 所以这种场景下追加后不锁回只读。
         _user32.SendMessageW(rich, EM_SETREADONLY, 0, 0)
         try:
             rich_append_text(rich, prefix + s)
         finally:
-            _user32.SendMessageW(rich, EM_SETREADONLY, 1, 0)
+            if not getattr(self, "_live_body_editable", False):
+                _user32.SendMessageW(rich, EM_SETREADONLY, 1, 0)
         # 导出为 TXT 用的累积文本同步跟上，避免追加的文字导出时丢失。
         try:
             with self._text_lock:
