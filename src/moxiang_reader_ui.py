@@ -496,6 +496,7 @@ class SettingsDialog(ModalDialog):
     CID_SKIP_BLANK = 1204
     CID_PERF = 1205
     CID_GPU = 1206
+    CID_LIVE_DEDUP = 1207      # 相机实时识别去重复选框
     CID_LIB_OPEN = 1301
     CID_LIB_CLEAR = 1302
     CID_LIB_INFO = 1303
@@ -594,7 +595,14 @@ class SettingsDialog(ModalDialog):
                       "光标跳过空白行（上下方向键不停在空行上，读屏不念空白）",
                       X, 92, W, 24, self.CID_SKIP_BLANK,
                       win32con.BS_AUTOCHECKBOX)
-        self.page_ctl(1, "Static", "", X, 116, W, 22, _auto_id(), tabstop=False)
+        # 相机实时识别去重开关：关闭后每帧识别文字都原样送入正文，
+        # 便于核对疑似被去重误杀的内容；代价是同一段文字会反复出现。
+        self.page_ctl(1, "Button",
+                      "相机实时识别去重复（关闭后每帧文字全部追加，可能大量重复）",
+                      X, 116, W, 24, self.CID_LIVE_DEDUP,
+                      win32con.BS_AUTOCHECKBOX)
+        win32gui.SendMessage(self.hwnds[self.CID_LIVE_DEDUP], BM_SETCHECK,
+                             1 if self.s.get("live_dedup", True) else 0, 0)
         win32gui.SendMessage(self.hwnds[self.CID_SKIP_BLANK], BM_SETCHECK,
                              1 if self.s.get("skip_blank_lines", True) else 0, 0)
         notes = [
@@ -831,6 +839,7 @@ class SettingsDialog(ModalDialog):
                 != bool(self.s.get("auto_check_update", False))),
             "stream_preview": self.is_checked(self.CID_STREAM),
             "skip_blank_lines": self.is_checked(self.CID_SKIP_BLANK),
+            "live_dedup": self.is_checked(self.CID_LIVE_DEDUP),
             "repair_garbled": self.is_checked(self.CID_REPAIR),
             "ocr_page_limit": lim,
             "max_recent": mr,
@@ -846,6 +855,15 @@ class SettingsDialog(ModalDialog):
         self.s = self.collect()
         data.save_settings(self.s)
         self.app.settings = self.s
+        # 立即应用到正在运行的实时识别会话：改完开关不用重开服务。
+        # 失败时明确提示，不能只显示「设置已保存」让用户以为已经生效。
+        try:
+            svc = getattr(self.app, "_live_svc", None)
+            if svc is not None and hasattr(svc, "set_dedup"):
+                svc.set_dedup(bool(self.s.get("live_dedup", True)))
+        except Exception as exc:
+            self.result_message = (
+                "设置已保存，但实时识别去重开关应用失败：%s" % (exc,))
         # 把当前文档按新默认字号重排（相对增量，保留标题/正文的字号差）
         delta = new_size - self.app.font_size
         if delta and hasattr(self.app, "_last_rtf"):

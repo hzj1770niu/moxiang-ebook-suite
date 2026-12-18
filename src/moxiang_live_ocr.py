@@ -749,8 +749,11 @@ class LiveOcrService:
     """手机相机实时引导识别服务（HTTP 后台线程 + 主线程通知回调）。"""
 
     def __init__(self, notify=None, port=DEFAULT_PORT, tls_port=DEFAULT_TLS_PORT,
-                 code=None, cert=None, key=None, on_connect=None):
+                 code=None, cert=None, key=None, on_connect=None, dedup=True):
         self.notify = notify
+        # 去重开关：默认开启；关闭后每帧 OCR 全文都原样追加到电脑正文，
+        # 用于核对被去重误杀的文字。手机端朗读的 text 始终不受影响。
+        self.dedup = bool(dedup)
         # 手机浏览器首次成功打开引导页面时回调：连接已建立，引导页可自动隐藏。
         self.on_connect = on_connect
         self.connected = False
@@ -788,6 +791,20 @@ class LiveOcrService:
                 except Exception as e:
                     self._engine_error = "OCR 引擎加载失败：%s" % str(e)[:120]
             return self._engine
+
+    def _compute_added(self, frame_text):
+        """本次要追加到电脑正文的文字；只影响 added，不影响手机朗读的 text。"""
+        if not frame_text:
+            return ""
+        if self.dedup:
+            return incremental(self._appended, frame_text)
+        # 用户关掉去重：整帧原样送入，宁可重复也不漏字。
+        return frame_text
+
+    def set_dedup(self, enabled):
+        """设置页改动后即时生效，不必重开实时识别服务。"""
+        with self._lock:
+            self.dedup = bool(enabled)
 
     def process_frame(self, data: bytes):
         """识别一帧画面，返回提示与新增文字，并通过 notify 通知主线程。"""
@@ -827,7 +844,7 @@ class LiveOcrService:
             ordered = [l[4] for l in sorted(lines, key=lambda L: (L[1], L[0]))]
         frame_text = "\n".join(str(x).strip() for x in ordered if str(x).strip())
         hint, aligned = guide(lines, w, h, score)
-        added = incremental(self._appended, frame_text) if frame_text else ""
+        added = self._compute_added(frame_text)
         if added:
             with self._lock:
                 self._appended = (self._appended + ("\n" if self._appended else "")
@@ -878,6 +895,7 @@ class LiveOcrService:
     def stats(self):
         with self._lock:
             return {"frames": self.frames, "words": self.words,
+                    "dedup": self.dedup,
                     "pending": len(self._pending), "engine_error": self._engine_error}
 
     def appended_text(self):

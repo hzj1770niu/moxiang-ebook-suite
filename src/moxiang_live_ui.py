@@ -32,7 +32,8 @@ class LiveOcrDialog(ModalDialog):
     def __init__(self, app):
         super().__init__(app, "手机相机实时识别")
         self.svc = live.LiveOcrService(notify=self._notify,
-                                       on_connect=self._on_connected)
+                                       on_connect=self._on_connected,
+                                       dedup=bool(app.settings.get("live_dedup", True)))
         self._last_stat = ""
         self._hidden = False
         self._folder = Path(app.settings.get(
@@ -79,7 +80,8 @@ class LiveOcrDialog(ModalDialog):
             "首次访问点「高级 → 继续访问」接受自签证书。",
             "二、须同一 WiFi，路由器勿开 AP 隔离；防火墙提示选「允许访问网络」，勿用微信内置浏览器。",
             "三、相机连续取景并播报方向提示；浏览器不支持时自动降级为连拍，显示「拍一张并识别」。",
-            "四、认出的文字在电脑端播报并追加到阅读器正文；手机只播方向提示。",
+            "四、认出的文字在电脑端播报并追加到阅读器正文；手机播方向提示与扫到的文字。"
+            "去重可在设置→阅读里关闭（关闭后每帧文字全部追加）。",
             "五、手机一连上，引导页会自动隐藏并回到正文，可浏览、编辑已追加文字；连接不断，文字继续追加。"
             "按 F8 键可随时重新显示引导页，配对码不变。",
             "六、结果可「保存为 TXT」；点「关闭并停止识别」才结束服务，Esc 或叉号仅隐藏窗口。",
@@ -252,6 +254,8 @@ class LiveOcrDialog(ModalDialog):
                 + "访问地址：%s\r\n" % (self.svc.best_url() if self.svc.running else "（未开启）")
                 + "已识别画面：%d 帧\r\n" % s["frames"]
                 + "已追加文字：%d 字\r\n" % s["words"]
+                + "重复文字过滤：%s\r\n" % (
+                    "开启" if s.get("dedup", True) else "关闭（每帧全送）")
                 + "最近方向提示：%s\r\n" % hint
                 + "引擎状态：%s" % (s["engine_error"] or "正常"))
         if force or text != self._last_stat:

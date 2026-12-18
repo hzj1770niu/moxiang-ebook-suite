@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.47"
+APP_VER = "1.4.48"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -36,6 +36,9 @@ DEFAULT_SETTINGS = {
     # 光标跳过空白行：上下方向键不停在纯空白行上（读屏逐行朗读不再念「空白」）。
     # 只改光标导航，不改文档文字、导出、目录/书签偏移与视觉排版；两种显示方式都生效。
     "skip_blank_lines": True,
+    # 相机实时识别去重：默认开启，同一段文字只追加一次；
+    # 关闭后每帧识别文字全部送入正文，用于核对被去重误杀的内容（会有大量重复）。
+    "live_dedup": True,
     "repair_garbled": True,    # 自动修复老式 PDF 损坏的中文文字层（改用 OCR）
     "ocr_page_limit": 0,       # 单次最多重新识别的页数，0 = 不限（整本）
     "perf": 0,                 # 识别性能档索引（0 = 自动（推荐））

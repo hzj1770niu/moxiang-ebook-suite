@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.47",
+        "version": "1.4.48",
         "date": "2026-12-18",
-        "file": "电子书阅读器_安装包_v1.4.47.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.47/ebook-reader-setup-v1.4.47-x64.exe",
-        "size": 703422099,
-        "sha256": "a1c0b3fd440e38b640c3b25cb943c3d94503ff56b16f6e2a7deb2ee88e7e2bcd",
+        "file": "电子书阅读器_安装包_v1.4.48.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.48/ebook-reader-setup-v1.4.48-x64.exe",
+        "size": 703422607,
+        "sha256": "3c1e4f88d30289a237e28646283dfe90e878881bb62ec4222c74386a18d6575a",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.47/ebook-reader-setup-v1.4.47-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.47/ebook-reader-setup-v1.4.47-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.48/ebook-reader-setup-v1.4.48-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.48/ebook-reader-setup-v1.4.48-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.47",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.48",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,16 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.48",
+          "date": "2026-12-18",
+          "notes": [
+            "设置 → 阅读新增「相机实时识别去重复」开关：默认开启；关闭后每帧识别文字全部送入正文，便于核对疑似被去重误杀的内容。",
+            "关闭去重只影响电脑端追加，手机朗读仍每次读出扫到的文字。",
+            "设置里点「应用/确定」即时作用于正在运行的识别服务；实时识别窗口显示当前过滤状态。",
+            "验证：接口层、真实图形界面开关与回显、运行中即时生效、实时窗口状态显示全部通过。"
+          ]
+        },
         {
           "version": "1.4.47",
           "date": "2026-12-17",
