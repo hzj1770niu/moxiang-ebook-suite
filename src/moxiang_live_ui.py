@@ -83,7 +83,7 @@ class LiveOcrDialog(ModalDialog):
             "五、手机一连上，引导页会自动隐藏并回到正文，可浏览、编辑已追加文字；连接不断，文字继续追加。"
             "按 F8 键可随时重新显示引导页，配对码不变。",
             "六、结果可「保存为 TXT」；点「关闭并停止识别」才结束服务，Esc 或叉号仅隐藏窗口。",
-            "七、二维码可 Tab 聚焦，回车、空格或鼠标点击全屏放大；白底黑码黑字，按 Esc 返回，配对不变。",
+            "七、二维码可放大查看；按 Esc 返回，配对不变。",
         ]
         ht = self.ctl("Edit", "", 18, 320, 620, 194, self.CID_TIP, st,
                       win32con.WS_EX_CLIENTEDGE)
@@ -104,15 +104,14 @@ class LiveOcrDialog(ModalDialog):
             a11y.annotate(self.hwnds[self.CID_COPY], name="复制地址",
                           help_text="把完整地址写入剪贴板，可经文件传输助手转至手机浏览器。")
             a11y.annotate(qr, name="访问二维码",
-                          help_text="手机扫码打开实时识别页面；回车或空格全屏放大。")
+                          help_text="手机扫码打开实时识别页面。")
             a11y.annotate(self.hwnds[self.CID_QR_FULL], name="全屏二维码",
-                          help_text="全屏显示二维码与访问地址；按 Esc 返回，配对状态不变。")
+                          help_text="全屏显示二维码与访问地址，配对状态不变。")
             a11y.annotate(hstat, name="实时状态",
                           help_text="服务状态、方向提示、已识别帧数与已追加字数。")
             a11y.annotate(ht, name="使用说明",
                           help_text="要点：复制到手机浏览器或扫码；首次访问接受自签证书；"
-                                    "须同一 WiFi；隐藏引导页不断联，视图菜单唤醒；"
-                                    "二维码回车放大，按 Esc 返回。详见框内文字。")
+                                    "须同一 WiFi；隐藏引导页不断联，视图菜单唤醒。")
         except Exception:
             pass
 
@@ -123,7 +122,9 @@ class LiveOcrDialog(ModalDialog):
             pass
 
     def _show_qr(self, url):
-        p = Path(os.environ.get("TEMP", ".")) / "moxiang_live_qr.bmp"
+        # 用带 PID 的唯一文件名：多开/残留进程时各写各的，
+        # 绝不会读到上一个进程遗留的旧二维码（旧码会报「配对码不正确」）。
+        p = Path(os.environ.get("TEMP", ".")) / ("moxiang_live_qr_%d.bmp" % os.getpid())
         if not live.qrcode_bmp(url, p, 204):
             return
         try:

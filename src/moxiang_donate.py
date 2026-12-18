@@ -242,31 +242,19 @@ class DonateDialog:
         self._button("两张并排(&B)", 306, y, 120, CID_BOTH)
         self._button("用图片查看器打开(&V)", 434, y, 180, CID_OPEN)
         self._button("关闭(&C)", 622, y, 138, CID_CLOSE)
-        _annotate(self.hwnds[CID_TITLE], "打赏声明文字：免费与自愿，可逐行朗读",
-                  DISCLAIMER + " 感谢支持。只读文字框，方向键逐行逐字朗读；"
-                  "Tab 依次到打赏状态、微信赞赏码、支付宝收款码与各按钮。"
-                  "收款码上按回车全屏放大。")
-        _annotate(self.hwnds[CID_INFO], "打赏状态文字：可聚焦朗读",
-                  "只读文字框：当前收款码与扫码方法；切换时主动朗读。")
-        _annotate(wx, "微信赞赏码，按回车全屏放大",
-                  "独立 Tab 停靠点；回车或空格全屏放大，白底黑色大码便于扫码；"
-                  "鼠标点击同样生效。微信『扫一扫』或长按识别。")
-        _annotate(zfb, "支付宝收款码，按回车全屏放大",
-                  "独立 Tab 停靠点；回车或空格全屏放大，白底黑色大码便于扫码；"
-                  "鼠标点击同样生效。支付宝『扫一扫』或『相册』识别。")
+        _annotate(self.hwnds[CID_TITLE], "打赏声明：免费与自愿",
+                  DISCLAIMER + " 感谢支持。")
+        _annotate(self.hwnds[CID_INFO], "打赏状态",
+                  "当前收款码与扫码方法。")
+        _annotate(wx, "微信赞赏码", "微信『扫一扫』或长按识别。")
+        _annotate(zfb, "支付宝收款码", "支付宝『扫一扫』或『相册』识别。")
         for cid, name, help_text in (
-                (CID_WECHAT, "微信赞赏入口",
-                 "按钮：按回车在窗口内放大微信赞赏码，并播报扫码方法；"
-                 "全屏放大：Tab 到微信赞赏码。" + BRIEF),
-                (CID_ALIPAY, "支付宝打赏入口",
-                 "按钮：按回车在窗口内放大支付宝收款码，并播报扫码方法；"
-                 "全屏放大：Tab 到支付宝收款码。" + BRIEF),
-                (CID_BOTH, "两张并排",
-                 "按钮：按回车恢复默认视图，同时显示微信赞赏码与支付宝收款码。"),
+                (CID_WECHAT, "微信赞赏入口", "在窗口内放大微信赞赏码。" + BRIEF),
+                (CID_ALIPAY, "支付宝打赏入口", "在窗口内放大支付宝收款码。" + BRIEF),
+                (CID_BOTH, "两张并排", "恢复默认视图，同时显示两张收款码。"),
                 (CID_OPEN, "用图片查看器打开",
-                 "按钮：按回车用系统图片查看器打开当前收款码，方便放大或另存到手机。"),
-                (CID_CLOSE, "关闭",
-                 "按钮：按回车或按 Esc 关闭打赏窗口，回到软件主界面。")):
+                 "用系统图片查看器打开当前收款码，便于放大或另存到手机。"),
+                (CID_CLOSE, "关闭", "关闭打赏窗口，回到软件主界面。")):
             _annotate(self.hwnds[cid], name, help_text)
 
     # ------------------------------------------------------------ 位图
@@ -344,8 +332,7 @@ class DonateDialog:
             ok1 = self._load_bitmap(CID_QR_WX, WX_SMALL, 40, 116, 300, 300)
             ok2 = self._load_bitmap(CID_QR_ZFB, ZFB_SMALL, 420, 116, 300, 309)
             ok = ok1 and ok2
-            text = ("两张收款码并排：左微信赞赏码，右支付宝收款码。"
-                    "Tab 到任一收款码按回车可全屏放大。")
+            text = "两张收款码并排：左微信赞赏码，右支付宝收款码。"
         if not ok:
             text = ("收款码图片缺失，安装可能不完整；"
                     "可用「图片查看器打开」查看 data 目录下的图片。")
@@ -448,11 +435,7 @@ class DonateDialog:
         _say(text)
 
     def _open_full_qr(self, cid):
-        """Tab 聚焦任一收款码后按回车 / 空格，或鼠标点击，全屏放大该码。
-
-        微信与支付宝走完全相同的查看器：白底黑色大码与大字，Esc、点击大码
-        或「返回打赏窗口」按钮都能关闭，关闭后焦点归还到刚才那张码。
-        """
+        """全屏放大选中的收款码。"""
         if self.done:
             return
         wechat = (cid == CID_QR_WX)
@@ -469,9 +452,9 @@ class DonateDialog:
                 parent=self.hwnd, caption=name, image_path=path,
                 speak=self._qr_speak,
                 return_focus=self.hwnds[cid],
-                tip_text="白底黑字：按 Esc 或点击大码返回打赏窗口；Tab 到返回按钮。",
-                open_text=(name + "已全屏放大：白底黑色大码与大字。按 Esc 返回。"),
-                back_text="已返回打赏窗口，二维码恢复原大小。",
+                tip_text="按 Esc 或点击二维码返回打赏窗口。",
+                open_text=(name + "已全屏放大。"),
+                back_text="已返回打赏窗口。",
             ).show()
         except Exception as e:
             self._set_info("全屏放大失败：%s" % str(e)[:80])
@@ -524,12 +507,9 @@ class DonateDialog:
                 win32gui.SetForegroundWindow(self.hwnd)
             except Exception:
                 pass
-            # 二维码显示以后，焦点先落在「赞赏纯属自愿，不解锁任何功能」
-            # 这段声明文字上：读屏一打开就朗读它，方向键可逐行逐字读。
+            # 打开即把焦点落在声明文字上，读屏朗读自愿打赏声明。
             self._focus_control(CID_TITLE)
-            _say(DISCLAIMER + " 感谢支持。打赏窗口已打开，焦点在打赏声明文字上，"
-                 "用方向键可逐行朗读；按 Tab 依次到打赏状态、微信赞赏码、"
-                 "支付宝收款码，收款码上按回车全屏放大；按 Esc 关闭。")
+            _say(DISCLAIMER + " 感谢支持。打赏窗口已打开。")
             u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                       wintypes.UINT, wintypes.UINT]
             u.GetMessageW.restype = wintypes.BOOL

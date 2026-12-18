@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.43"
+APP_VER = "1.4.47"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -80,6 +80,76 @@ ASSOC_EXTS = [
     ".pdf", ".txt", ".rtf", ".html", ".htm", ".xhtml", ".mht",
     ".odt", ".doc", ".docx",
 ] + _IMAGE_ASSOC_EXTS
+
+
+# ---------------- 朗读快捷键规范化 ----------------
+# 帮助文档 / 菜单里显示的是箭头符号（Ctrl+Shift+↑），而设置输入框以前只认
+# 英文键名（Ctrl+Shift+Up）。用户照着界面把箭头抄进输入框，parse_hotkey
+# 会判「格式无效」，表现就是「快捷键设了不生效」。这里把两种写法统一成
+# 规范的英文键名，既让解析通过，也让菜单/说明显示一致。
+_HOTKEY_KEY_ALIAS = {
+    "↑": "Up", "↓": "Down", "←": "Left", "→": "Right",
+    "上": "Up", "下": "Down", "左": "Left", "右": "Right",
+    "上箭头": "Up", "下箭头": "Down", "左箭头": "Left", "右箭头": "Right",
+    "方向键上": "Up", "方向键下": "Down", "方向键左": "Left", "方向键右": "Right",
+    "PgUp": "PgUp", "PgDn": "PgDn", "PageUp": "PgUp", "PageDown": "PgDn",
+    "上翻页": "PgUp", "下翻页": "PgDn",
+    "空格": "Space", "回车": "Enter", "退出": "Esc", "取消": "Esc",
+    "Del": "Del", "Delete": "Del", "Ins": "Ins", "Insert": "Ins",
+    "Esc": "Esc", "Escape": "Esc",
+    "加号": "Add", "减号": "Subtract",
+}
+_HOTKEY_MOD_ALIAS = {
+    "Ctrl": "Ctrl", "Control": "Ctrl",
+    "Alt": "Alt",
+    "Shift": "Shift",
+}
+
+
+def normalize_hotkey(spec):
+    """把用户输入的快捷键写法规范成 'Ctrl+Shift+Up' 形式。
+
+    接受箭头符号、中文键名、全角加号、大小写混写；无法识别的原样返回
+    （交给 parse_hotkey 判定格式无效）。规范化的目的是让「照着菜单抄」
+    的箭头写法与真正的解析/存储写法一致，避免设了却提示无效。
+    """
+    if not spec or not isinstance(spec, str):
+        return spec
+    s = spec.strip().replace("＋", "+").replace("﹢", "+")
+    parts = [p.strip() for p in s.split("+") if p.strip()]
+    if not parts:
+        return spec
+    out = []
+    for p in parts:
+        # 修饰键：大小写不敏感
+        matched = None
+        for k, v in _HOTKEY_MOD_ALIAS.items():
+            if p.lower() == k.lower():
+                matched = v
+                break
+        if matched:
+            if matched not in out:
+                out.append(matched)
+            continue
+        # 普通键：别名表（大小写不敏感，箭头/中文无大小写）
+        matched = None
+        for k, v in _HOTKEY_KEY_ALIAS.items():
+            if p.lower() == k.lower():
+                matched = v
+                break
+        if matched:
+            out.append(matched)
+        else:
+            # 单字母大写、单数字，或已是 F1-F12 / Up 等规范写法
+            if len(p) == 1 and p.isalpha():
+                p = p.upper()
+            out.append(p)
+    # 规范顺序：Ctrl / Alt / Shift / Win + 主键
+    order = {"Ctrl": 0, "Alt": 1, "Shift": 2, "Win": 3}
+    mods = [x for x in out if x in order]
+    keys = [x for x in out if x not in order]
+    mods.sort(key=lambda x: order[x])
+    return "+".join(mods + keys)
 
 
 def _ensure_dir():

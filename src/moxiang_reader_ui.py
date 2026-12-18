@@ -27,6 +27,11 @@ u32.SendMessageW.restype = ctypes.c_ssize_t
 # 64 位下 HWND 是指针宽度，不声明会被截断成 32 位导致 SetFocus 静默失败
 u32.SetFocus.argtypes = [wintypes.HWND]
 u32.SetFocus.restype = wintypes.HWND
+# 对话框关闭后投递「焦点交回正文」消息：HWND 同样是指针宽度，必须声明，
+# 否则 64 位句柄被截断，消息投递静默失败、焦点仍停在已关闭的对话框上。
+u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                             wintypes.WPARAM, wintypes.LPARAM]
+u32.PostMessageW.restype = wintypes.BOOL
 
 # 列表连选/全选/删除后主动通知读屏，否则用户只能听到状态栏的条数，
 # 不知道具体选中了哪些条目。
@@ -448,6 +453,16 @@ class ModalDialog:
                 notify_a11y(target, EVENT_OBJECT_FOCUS)
             except Exception:
                 pass
+            # 【修复：关闭对话框后读屏焦点丢失】同步 SetFocus 在窗口尚未激活时
+            # 只是线程内局部焦点，系统随后会把焦点重新分配，读屏就停在已关闭的
+            # 对话框上（表现为「能听到朗读但读不到正文/窗口消失」）。再投递一条
+            # 延迟焦点交付消息到主窗口：回到主消息循环、窗口已激活后再 SetFocus
+            # 并通知读屏，确保焦点稳定落在正文。_deliver_body_focus 内已有
+            # modal_dialog_open 判断，此处 modal_dialog_open 刚置 False，不会抢焦点。
+            try:
+                u32.PostMessageW(parent, WM_APP_FOCUS_BODY, 0, 0)
+            except Exception:
+                pass
         return self.done
 
     def _first_focus(self):
@@ -784,11 +799,16 @@ class SettingsDialog(ModalDialog):
         except Exception:
             pi = 0
         hotkeys = {
-            "toggle": self.edit_text(self.CID_SPK_TOGGLE).strip() or "Ctrl+P",
-            "rate_up": self.edit_text(self.CID_SPK_RATEUP).strip() or "Ctrl+Shift+Up",
-            "rate_down": self.edit_text(self.CID_SPK_RATEDN).strip() or "Ctrl+Shift+Down",
-            "voice_next": self.edit_text(self.CID_SPK_VNEXT).strip() or "Ctrl+Shift+Right",
-            "voice_prev": self.edit_text(self.CID_SPK_VPREV).strip() or "Ctrl+Shift+Left",
+            "toggle": data.normalize_hotkey(
+                self.edit_text(self.CID_SPK_TOGGLE).strip()) or "Ctrl+P",
+            "rate_up": data.normalize_hotkey(
+                self.edit_text(self.CID_SPK_RATEUP).strip()) or "Ctrl+Shift+Up",
+            "rate_down": data.normalize_hotkey(
+                self.edit_text(self.CID_SPK_RATEDN).strip()) or "Ctrl+Shift+Down",
+            "voice_next": data.normalize_hotkey(
+                self.edit_text(self.CID_SPK_VNEXT).strip()) or "Ctrl+Shift+Right",
+            "voice_prev": data.normalize_hotkey(
+                self.edit_text(self.CID_SPK_VPREV).strip()) or "Ctrl+Shift+Left",
         }
         # 以当前完整设置为底本：设置页只覆盖自己管理的项，避免把
         # page_view / toc_rule 等其它键整份写丢（旧行为保存后会丢键）。
@@ -844,8 +864,12 @@ class SettingsDialog(ModalDialog):
                 self.result_message = (
                     "设置已保存，但以下朗读快捷键未生效：%s；"
                     "请在「朗读」页改用其它组合键。" % "、".join(failed))
-        except Exception:
-            pass
+        except Exception as exc:
+            # 以前这里 except pass：重注册一旦抛异常，界面照旧显示「设置已保存」，
+            # 用户以为快捷键生效了，实际一条都没注册上。现在明确报错。
+            self.result_message = (
+                "设置已保存，但应用朗读快捷键失败：%s；请重试或改用其它组合键。"
+                % (exc,))
         if not self.result_message:
             self.result_message = ("设置已保存：默认字号 %d 磅，语速 %d。"
                                    % (new_size // 2, self.s.get("speech_rate", 20)))

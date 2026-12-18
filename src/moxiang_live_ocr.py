@@ -31,6 +31,8 @@ import secrets
 import ssl
 import threading
 import time
+import unicodedata
+from difflib import SequenceMatcher
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -91,6 +93,83 @@ def _norm(s):
     return re.sub(r"\s+", "", s or "")
 
 
+def _dedup_key(s):
+    """去重专用的归一化键：去掉所有空白与标点符号，只留文字/数字/字母。
+
+    OCR 对同一页文字逐帧识别时，标点、空格、全角半角会自然抖动
+    （「注意安全」/「注意安全。」/「注意安全!」），若用普通归一化做
+    精确匹配会把同一段话误判为新内容、反复追加进电脑正文。
+
+    注意：本函数只用于「判断是否为重复内容」，绝不改动 frame_text——
+    手机朗读读的是原始 frame_text（j.text），再次扫到同一段文字时
+    手机仍会照常朗读，去重只影响送进电脑的 added。
+    """
+    out = []
+    for ch in (s or ""):
+        cat = unicodedata.category(ch)
+        if cat.startswith("P") or cat.startswith("Z") or ch.isspace():
+            continue  # 标点 / 分隔符 / 空白：去重时视为噪声
+        out.append(ch)
+    return "".join(out)
+
+
+def _near_equal(a, b, max_diff=2, min_ratio=0.80):
+    """判断两段去重键是否只是「个别字 OCR 抖动」造成的差异。
+
+    真实手机对准时，OCR 偶尔会在一段话中间多认、少认或认错一两个字
+    （「泥土气息」→「泥土的气息」/「泥土气自」）。此时精确匹配和标点
+    归一化都会失效，整段被当成新内容反复追加到正文结尾。
+
+    这里用 SequenceMatcher 做近似比较：只允许两键长度相差不超过
+    ``max_diff`` 个字，且相似度不低于 ``min_ratio``，才视为同一段。
+    长度差太大说明是真正不同的内容，绝不能误判为重复。
+    """
+    if a == b:
+        return True
+    if not a or not b:
+        return False
+    if abs(len(a) - len(b)) > max_diff:
+        return False
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= min_ratio
+
+
+def _tail_new_part(appended_key, frame_key, min_new):
+    """在「近似重复」的帧里找出尾部真正的新内容（归一化后的键）。
+
+    场景：历史已有 A，本帧是 A 的抖动版 A' 后面接了新内容 B
+    （如「…泥土气自…不多。」后新认出「他笑了」）。这时整帧不是历史的
+    子串，但前面的绝大部分是重复的，只有尾部 B 才是真正新增。
+
+    做法：在历史键的尾部开一个长度与帧相近的滑窗，用 SequenceMatcher
+    的 opcodes 找到「帧里匹配不到的尾部连续段」。只有差异确实集中在
+    帧的尾部（前面大段能对上）才返回这段新内容；若差异散落在中间
+    （纯抖动），返回空串表示整帧重复。
+    """
+    n = len(frame_key)
+    if n < min_new or not appended_key:
+        return ""
+    # 取历史尾部做对齐窗口（重复内容总在最近追加的部分）
+    win = appended_key[-max(n + 8, 64):]
+    sm = SequenceMatcher(None, win, frame_key, autojunk=False)
+    ops = sm.get_matching_blocks()
+    # 帧里最后一个匹配块结束的位置；其后的未匹配尾部即为新增候选
+    last_end = 0
+    matched = 0
+    for blk in ops:
+        if blk.size == 0:  # SequenceMatcher 末尾的哨兵块，不计入
+            continue
+        last_end = max(last_end, blk.b + blk.size)
+        matched += blk.size
+    trailing = frame_key[last_end:]
+    # 前面必须有足够比例能对上，才认为「只是尾部新增」而不是全新一帧
+    covered = matched / n if n else 0.0
+    if covered < 0.60:
+        return ""
+    if len(trailing) < min_new:
+        return ""
+    return trailing
+
+
 def guide(lines, width, height, score=1.0):
     """按 OCR 文字块的位置与大小给出「对准文字」的方向提示。
 
@@ -137,40 +216,63 @@ def incremental(appended: str, frame_text: str, min_new: int = 3):
     f = (frame_text or "").strip()
     if not f:
         return ""
-    nf = _norm(f)
-    na = _norm(appended)
+    # 全部改用去重专用键：忽略标点/空白抖动，避免同一段文字被反复送进电脑。
+    # frame_text 本身保持原样，手机朗读（j.text）不受影响。
+    nf = _dedup_key(f)
+    na = _dedup_key(appended)
     if nf in na:
         return ""
+    # 【修复：中间一字抖动导致重复】整帧近似重复：本帧与历史某段只差一两个字
+    # （行边界/个别字 OCR 抖动），视为已追加过，整帧不重复送进电脑。
+    # 只比较历史尾部窗口，避免长正文中出现过的相同句子被误判。
+    hist_window = na[-max(len(nf) + 16, 80):]
+    if _near_equal(nf, hist_window):
+        return ""
     tail = (appended or "")[-400:]
-    ntail = _norm(tail)
+    ntail = _dedup_key(tail)
     best = 0
     # 从长到短找重叠；限制上界避免超大帧时 O(n^2)
     top = min(len(f), 160)
     for k in range(top, 1, -1):
-        if ntail.endswith(_norm(f[:k])):
+        if ntail.endswith(_dedup_key(f[:k])):
             best = k
             break
     added = f[best:] if best else f
-    if len(_norm(added)) < min_new:
+    if len(_dedup_key(added)) < min_new:
         return ""
     # 逐行去重：尾部重叠只切一刀，OCR 把同一短句识别成多份（如连读几遍
     # 「小心台阶」）或重复句粘着新内容时，剩余重复份会被当成新增反复追加。
     # 这里把「历史里已出现过的整行」和「本帧内重复的整行」都剔除，只留新行。
-    # 用归一化后整行精确匹配（非子串），避免误删恰好含相同片段的正常行。
-    na_lines = set(x for x in (_norm(ln) for ln in (appended or "").splitlines()) if x)
-    kept, seen = [], set()
+    # 用去重键整行精确匹配（非子串），避免误删恰好含相同片段的正常行；
+    # 去重键忽略标点/空白，因此「注意安全」与「注意安全。」视为同一行。
+    na_lines = [x for x in (_dedup_key(ln) for ln in (appended or "").splitlines()) if x]
+    kept, seen = [], []
     for ln in added.splitlines():
-        n = _norm(ln)
-        if not n or n in na_lines or n in seen:
+        n = _dedup_key(ln)
+        if not n:
             continue
-        seen.add(n)
+        # 精确重复：历史行里出现过，或本帧内已保留过
+        if n in na_lines or n in seen:
+            continue
+        # 【修复】近似重复：同一行只差一两个字的 OCR 抖动，视为重复行
+        if any(_near_equal(n, past) for past in na_lines):
+            continue
+        if any(_near_equal(n, s) for s in seen):
+            continue
+        seen.append(n)
         kept.append(ln)
     added = "\n".join(kept)
-    if len(_norm(added)) < min_new:
+    if len(_dedup_key(added)) < min_new:
         return ""
+    # 【修复】前面大段重复 + 尾部几个字是真新增：只留尾部新内容
+    nadd = _dedup_key(added)
+    tail_new = _tail_new_part(na, nadd, min_new)
+    if tail_new and tail_new != nadd and len(tail_new) < len(nadd):
+        # 用归一化后的尾部新内容，尽量还原到原文（按行顺序拼回）
+        added = tail_new
     # 抖动兜底：新增部分若几乎全是已追加文本里出现过的短碎片，忽略
-    nadd = _norm(added)
-    if len(nadd) <= 8 and nadd in na:
+    nadd = _dedup_key(added)
+    if len(nadd) <= 8 and (nadd in na or any(_near_equal(nadd, past) for past in na_lines)):
         return ""
     return added
 
@@ -200,7 +302,7 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 #hint{font-size:20px;font-weight:700;color:#0b63c5;min-height:1.6em;margin:6px 0}
 #stat{font-size:14px;color:#5c6270;white-space:pre-wrap}
 #text{font-size:15px;white-space:pre-wrap;max-height:38vh;overflow:auto;margin-top:8px;border-top:1px solid #eee;padding-top:8px}
-.hide{display:none}
+.hide{display:none!important}
 .pickrow{display:flex;align-items:center;gap:8px}
 .pickrow .btn{margin:8px 0}
 .btn.mini{display:inline-block;width:auto;padding:10px 12px;margin:0 4px 0 0;font-size:15px;border-radius:9px}
@@ -272,6 +374,13 @@ function setHint(s,force){
 }
 function render(){ stat.textContent='模式：'+(mode==='live'?'实时取景':mode==='shot'?'逐页拍照':'准备中')+'　已识别 '+frames+' 帧　电脑已收到 '+words+' 字'+(paused?'　（已暂停）':''); }
 function frameUrl(){ return '/frame?k='+encodeURIComponent(CODE); }
+// 点「拍照」或从相册选图时，立即让电脑端清掉实时识别积累的去重记录。
+// 这样对上一帧识别有怀疑、重新拍同一页时，整页文字会重新送入电脑，不会被去重挡住。
+function resetDedup(){
+  try{
+    fetch('/reset?k='+encodeURIComponent(CODE),{method:'POST',cache:'no-store'}).catch(function(){});
+  }catch(e){}
+}
 // 手机端朗读「本帧识别到的全部文字」：不管是否与之前重复、是否倒回扫描，
 // 只要有文字刷新就读出来，方便全盲用户靠声音确认镜头角度与落点。
 // 这与「送电脑」彻底解耦：电脑/文本框只收去重后的 added，这里读的是 j.text。
@@ -382,6 +491,8 @@ function startLive(s){
 function enterPageMode(){
   // 逐页拍照：停掉实时抓帧，避免两种模式并发上传互相打断；
   // 页面会继续显示取景画面，拍完一张自动识别整页，可接着拍下一页。
+  // 拍照/选图一开始就把电脑端实时识别的去重历史清掉，重新拍的同一页能整页送入。
+  resetDedup();
   if(timer){ clearInterval(timer); timer=null; }
   pageMode=true; mode='shot'; paused=false;
   render();
@@ -401,7 +512,8 @@ function init(){
    .then(startLive)
    .catch(function(e){ fallback('相机权限被拒绝或浏览器不支持：'+(e&&e.name||e)); });
 }
-shoot.addEventListener('click',enterPageMode);
+shoot.addEventListener('click',function(){ resetDedup(); enterPageMode(); });
+document.getElementById('albumLabel').addEventListener('click',resetDedup);
 cam.addEventListener('change',function(e){
   var fs=e.target.files||[];
   if(fs.length){
@@ -491,6 +603,8 @@ document.getElementById('album').addEventListener('change',function(e){
   var fs=Array.prototype.slice.call(e.target.files||[]);
   e.target.value='';
   if(!fs.length) return;
+  // 选好照片后也再清一次，确保相册入口一定不会沿用实时识别的去重记录。
+  resetDedup();
   if(timer){ clearInterval(timer); timer=null; }
   pageMode=true; mode='shot'; paused=false; render();
   clearPurls(); pending=fs; sortPending(); renderPending();
@@ -586,6 +700,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path == "/reset":
+            if not self._ok_code(q):
+                self._drain_body()
+                self._json({"error": "配对码不正确，请重新复制地址"}, 403)
+                return
+            self.server.live.reset_dedup()
+            self._json({"ok": True})
+            return
         if u.path != "/frame":
             self._drain_body()
             self._json({"error": "Not found"}, 404)
@@ -766,6 +888,11 @@ class LiveOcrService:
         with self._lock:
             self._appended = ""
             self.words = 0
+
+    def reset_dedup(self):
+        """拍照/相册选图时调用：只清空去重历史，正文与统计保持不变。"""
+        with self._lock:
+            self._appended = ""
 
     def _make(self, port, tls=False):
         for p in range(port, port + PORT_TRIES):

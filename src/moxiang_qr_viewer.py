@@ -216,8 +216,7 @@ class QrFullscreenViewer:
         addr = self._ctl("Edit", self.url, 40, sh - 146, sw - 80, 38,
                          CID_ADDR, st, win32con.WS_EX_CLIENTEDGE,
                          font=f_addr)
-        tip = ("白色背景上的黑色文字：按 Esc 或点击大二维码返回引导页；"
-               "Tab 到复制地址与返回按钮；连接与配对不变。")
+        tip = "按 Esc 或点击二维码返回引导页，连接与配对不变。"
         ptip = self._ctl("Edit", tip, 40, sh - 100, sw - 340, 60,
                          CID_TIP, st | win32con.ES_MULTILINE,
                          win32con.WS_EX_CLIENTEDGE, font=f_tip)
@@ -229,13 +228,11 @@ class QrFullscreenViewer:
                            bw, bh, CID_BACK, win32con.BS_DEFPUSHBUTTON,
                            font=f_tip)
 
-        _annotate(qr, name="全屏大二维码",
-                  help_text="屏幕中央的黑色大二维码，白色背景；手机扫码即可打开。"
-                            "点击二维码或按 Esc 返回。")
+        _annotate(qr, name="全屏二维码",
+                  help_text="手机扫码即可打开上传页面。")
         _annotate(addr, name="访问地址",
-                  help_text="完整访问地址，含配对码；Ctrl+C 复制。")
-        _annotate(ptip, name="全屏二维码使用说明",
-                  help_text="白色背景上的黑色文字，可用方向键逐行朗读。")
+                  help_text="完整访问地址，含配对码。")
+        _annotate(ptip, name="使用说明")
         _annotate(c_copy, name="复制地址",
                   help_text="把完整地址写入剪贴板。")
         _annotate(c_back, name="返回引导页",
@@ -244,7 +241,9 @@ class QrFullscreenViewer:
         return addr
 
     def _load_qr(self, hwnd, box):
-        p = Path(os.environ.get("TEMP", ".")) / "moxiang_qr_fullscreen.bmp"
+        # 每个进程用唯一文件名，避免多开/残留进程共享同一路径时
+        # 加载到过期二维码（旧配对码会让手机报「配对码不正确」）。
+        p = Path(os.environ.get("TEMP", ".")) / ("moxiang_qr_fullscreen_%d.bmp" % os.getpid())
         try:
             ok = self.qr_fn(self.url, p, box)
         except Exception:
@@ -416,8 +415,7 @@ class QrFullscreenViewer:
             _notify_focus(first)
         except Exception:
             pass
-        self._say("二维码已全屏放大：白底黑色大码与大字。按 Esc 返回；"
-                  "Tab 到复制地址可取完整地址。")
+        self._say("二维码已全屏放大。按 Esc 返回。")
 
         u32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                     wintypes.UINT, wintypes.UINT]
@@ -513,11 +511,9 @@ class ImageFullscreenViewer:
         self.image_path = image_path
         self.speak = speak
         self.return_focus = return_focus
-        self.tip_text = tip_text or ("按 Esc 或点击大二维码返回打赏窗口；"
-                                     "Tab 到返回按钮。")
-        self.open_text = open_text or (caption + "已全屏放大：白底黑色大码与大字。"
-                                       "按 Esc 返回。")
-        self.back_text = back_text or "已返回打赏窗口，二维码恢复原大小。"
+        self.tip_text = tip_text or "按 Esc 或点击二维码返回打赏窗口。"
+        self.open_text = open_text or (caption + "已全屏放大。")
+        self.back_text = back_text or "已返回打赏窗口。"
         self.done = False
         self.hwnd = 0
         self.hwnds = {}
@@ -566,10 +562,8 @@ class ImageFullscreenViewer:
         back = self._ctl("Button", "返回打赏窗口(&B)", sw - 290, sh - 100,
                          200, 42, CID_IMG_BACK, win32con.BS_DEFPUSHBUTTON,
                          font=f_small)
-        _annotate(qr, name=self.caption + "：全屏大二维码",
-                  help_text="屏幕中央黑色大码，白底；点击或按 Esc 返回打赏窗口。")
-        _annotate(tip, name="全屏二维码使用说明",
-                  help_text="白底黑字说明，方向键逐行朗读。")
+        _annotate(qr, name=self.caption + "：全屏二维码")
+        _annotate(tip, name="使用说明")
         _annotate(back, name="返回打赏窗口",
                   help_text="关闭放大页，原窗口状态不变。")
         self._load_image(qr, box)

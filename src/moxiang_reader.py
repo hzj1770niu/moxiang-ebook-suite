@@ -183,6 +183,13 @@ _user32.SetFocus.restype = wintypes.HWND
 # GetFocus 用来复核 SetFocus 是否真的生效（窗口未激活时会失败）
 _user32.GetFocus.argtypes = []
 _user32.GetFocus.restype = wintypes.HWND
+# 全局热键注册/注销：HWND 在 64 位下是指针宽度，同样必须声明 argtypes，
+# 否则句柄高位被截断，注册看似成功却投递不到本窗口（与 SetFocus 同类坑）。
+_user32.RegisterHotKey.argtypes = [wintypes.HWND, wintypes.UINT,
+                                   wintypes.UINT, wintypes.UINT]
+_user32.RegisterHotKey.restype = wintypes.BOOL
+_user32.UnregisterHotKey.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.UnregisterHotKey.restype = wintypes.BOOL
 
 def rich_set_sel(hwnd, start, end):
     """EM_SETSEL 需要两个独立参数，用 ctypes SendMessageW 传参。"""
@@ -1596,7 +1603,7 @@ class ReaderApp:
                     label, _HOTKEY_NAMES.get(seen[(mods, vk)], "其它功能")))
                 continue
             hid = 0xC100 + i
-            ok = ctypes.windll.user32.RegisterHotKey(
+            ok = _user32.RegisterHotKey(
                 self.hwnd, hid, mods | MOD_NOREPEAT, vk)
             if ok:
                 self._hotkey_ids[hid] = action
@@ -1606,6 +1613,10 @@ class ReaderApp:
                 fallback_mods = mods & (MOD_ALT | MOD_CONTROL | MOD_SHIFT)
                 self._key_fallback[(fallback_mods, vk)] = _SPEECH_CIDS[action]
                 failed.append("%s（%s 已被其它程序占用）" % (label, spec))
+        # 已成功注册为全局朗读热键的组合：窗口内兜底遇到这些组合时不再
+        # 走下面的硬编码表（Ctrl+D 添加书签、Ctrl+F 查找等），否则一次按键
+        # 会同时触发「朗读」和那个硬编码动作。全局 WM_HOTKEY 会独占处理。
+        self._hotkey_registered = set(seen)
         self._hotkey_failed = failed
         if failed:
             # 常见原因是刚退出的实例还没被系统回收、或其它程序的全局热键
@@ -1644,7 +1655,7 @@ class ReaderApp:
     def _unregister_speech_hotkeys(self):
         for hid in list(getattr(self, "_hotkey_ids", {})):
             try:
-                ctypes.windll.user32.UnregisterHotKey(self.hwnd, hid)
+                _user32.UnregisterHotKey(self.hwnd, hid)
             except Exception:
                 pass
         self._hotkey_ids = {}
@@ -2989,8 +3000,16 @@ class ReaderApp:
                 and getattr(dlg.svc, "running", False)
                 and win32gui.IsWindow(dlg.hwnd))
         if keep:
-            self._status("连接引导页已隐藏，实时识别仍在继续；在正文里用光标浏览或编辑"
-                         "追加的文字，从「视图 → 手机相机实时识别」可重新唤醒引导页。")
+            # 【修复：识别后读不到正文 / 感觉窗口消失】
+            # 引导页被 SW_HIDE 后，读屏（NVDA）的焦点会停留在已隐藏的引导页上；
+            # run() 结束时那次同步 SetFocus 在窗口刚启用、尚未成为前台时并不可靠，
+            # 于是 NVDA 不读正文——全盲用户的主观感受就是「窗口消失了、读不到字」。
+            # 这里走主窗口的延迟焦点交付机制：消息进主循环后再 SetFocus + 发
+            # EVENT_OBJECT_FOCUS，焦点真正落回正文，读屏才会跟着读到新识别的文字。
+            self._request_body_focus()
+            self._status("连接引导页已隐藏，实时识别仍在继续；焦点已回到正文，"
+                         "用光标浏览或编辑追加的文字，从「视图 → 手机相机实时识别」"
+                         "可重新唤醒引导页。")
             return
         self._live_dlg = None
         self._live_svc = None
@@ -4161,11 +4180,12 @@ class ReaderApp:
             "F6：把目录选中项与焦点同步到正在阅读的章节，并播报章节名。\n"
             "当前正在阅读的章节，标题后带「当前章」，不靠颜色区分。\n\n"
             "朗读（默认快捷键，均可在设置中自定义，且后台可用）：\n"
-            "Ctrl+P 朗读/停止　Ctrl+Shift+↑ 语速加快　Ctrl+Shift+↓ 语速减慢\n"
-            "Ctrl+Shift+→ 下一个语音库　Ctrl+Shift+← 上一个语音库\n"
+            "Ctrl+P 朗读/停止　Ctrl+Shift+Up 语速加快　Ctrl+Shift+Down 语速减慢\n"
+            "Ctrl+Shift+Right 下一个语音库　Ctrl+Shift+Left 上一个语音库\n"
             "语速以 5 为单位调整，范围 5–100（20 为正常语速）；朗读中切换语音库"
             "或调速，会先用新语音库报出名称/档位，再接着念正文。\n"
-            "若快捷键与其它软件冲突，在「设置」→「朗读」页修改后重新注册。\n\n"
+            "自定义时按键写英文键名（Up/Down/Left/Right），写箭头 ↑↓←→ 也能识别；"
+            "与其它软件冲突时在「设置」→「朗读」页改后重新注册。\n\n"
             "正文：方向键、Home / End、PageUp / PageDown、Ctrl+Home 开头、"
             "Ctrl+End 结尾、Ctrl+A 全选、Ctrl+C 复制。\n"
             "Tab / Shift+Tab 在工具栏与正文之间轮转。\n\n"
@@ -4418,9 +4438,15 @@ def _reader_perf_params(idx, labels):
 
 
 def parse_hotkey(spec):
-    """把 'Ctrl+Shift+Up' 解析为 (mods, vk)；失败返回 None。"""
+    """把 'Ctrl+Shift+Up' 解析为 (mods, vk)；失败返回 None。
+
+    先经 data.normalize_hotkey 统一写法：帮助文档/菜单里显示的箭头符号
+    （Ctrl+Shift+↑）、全角加号、大小写混写都能识别。以前这些写法一律判
+    「格式无效」，用户照着菜单抄进设置输入框就表现为「设了不生效」。
+    """
     if not spec or not isinstance(spec, str):
         return None
+    spec = data.normalize_hotkey(spec)
     parts = [p.strip() for p in spec.split("+") if p.strip()]
     if not parts:
         return None
@@ -4474,6 +4500,10 @@ def _handle_hotkey(app, msg):
     if cid_fb is not None:
         app._dispatch_hotkey(cid_fb)
         return True
+    # 已是全局朗读热键的组合交给 WM_HOTKEY 独占处理，避免与下面的硬编码
+    # 快捷键（Ctrl+D/F/O...）重复触发。
+    if (mods, key) in (getattr(app, "_hotkey_registered", None) or set()):
+        return False
     if not ctrl:
         return False
     table = {

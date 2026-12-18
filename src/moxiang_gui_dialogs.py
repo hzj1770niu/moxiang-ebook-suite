@@ -1056,7 +1056,7 @@ class PhoneUploadDialog(ModalDialog):
             "五、HEIC 自动转高质量 JPEG（尺寸、方向、拍摄信息不变），原图存「原图」子目录；其他格式原样保存。",
             "六、配对后点「隐藏引导页」回到列表，连接不断、照片继续入列；从「手机上传」入口唤醒，配对码不变。",
             "七、点「关闭并停止服务」才结束接收；Esc 或叉号仅隐藏窗口。",
-            "八、二维码可 Tab 聚焦，回车、空格或鼠标点击全屏放大；白底黑码黑字，按 Esc 返回，配对不变。",
+            "八、二维码可放大查看；按 Esc 返回，配对不变。",
         ]
         self.set_text(self.CID_TIP, "\r\n".join(tip))
         self.button("打开照片文件夹", 20, 492, 170, self.CID_FOLDER)
@@ -1069,16 +1069,15 @@ class PhoneUploadDialog(ModalDialog):
         self.set_acc(self.hwnds[self.CID_COPY], name="复制地址",
                      help_text="把完整地址写入剪贴板，可经文件传输助手转至手机浏览器。")
         self.set_acc(qr, name="访问二维码",
-                     help_text="手机扫码打开上传页面；回车或空格全屏放大。")
+                     help_text="手机扫码打开上传页面。")
         self.set_acc(self.hwnds[self.CID_QR_FULL], name="全屏二维码",
-                     help_text="全屏显示二维码与访问地址；按 Esc 返回，配对状态不变。")
+                     help_text="全屏显示二维码与访问地址，配对状态不变。")
         self.set_acc(h, name="接收状态",
                      help_text="已收到照片数、已加入列表数与最近文件名。")
         self.set_acc(t, name="使用说明",
                      help_text="要点：拍照或相册批量上传；须同一 WiFi；"
                                "照片按序编号入列、不自动识别；HEIC 自动转 JPEG；"
-                               "隐藏引导页不断联，手机上传入口唤醒；"
-                               "二维码回车放大，按 Esc 返回。详见框内文字。")
+                               "隐藏引导页不断联，手机上传入口唤醒。")
         self.set_acc(self.hwnds[self.CID_FOLDER], name="打开照片文件夹",
                      help_text="在资源管理器中打开接收照片的默认文件夹")
         self.set_acc(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
@@ -1095,7 +1094,9 @@ class PhoneUploadDialog(ModalDialog):
 
     def _show_qr(self, url):
         import os
-        p = Path(os.environ.get("TEMP", ".")) / "moxiang_lan_qr.bmp"
+        # 带 PID 的唯一文件名：多开/残留进程互不覆盖，
+        # 避免加载到过期二维码导致手机报「配对码不正确」。
+        p = Path(os.environ.get("TEMP", ".")) / ("moxiang_lan_qr_%d.bmp" % os.getpid())
         if not self.lan.qrcode_bmp(url, p, 190):
             self.set_acc(self.hwnds[self.CID_QR],
                          name="二维码生成失败，请使用复制地址")

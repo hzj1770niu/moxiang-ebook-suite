@@ -671,14 +671,49 @@ def apply_patch(zip_path, target_dir, progress=None):
             raise
 
     # 删掉旧的字节码缓存，免得重启后仍加载改动前的 .pyc
+    # 注意：必须连 mtime/size 一起失效。之前只删 moxiang_*.pyc，若同秒改写
+    # 且大小不变，Python 的基于时间戳的 .pyc 仍会被判为有效，重启后加载到
+    # 改动前字节码（表现为「关了重开还是旧版本号，要等很久才变新」）。
+    # 这里把整个 __pycache__ 清空，并写 .py 的 mtime 往前推 2 秒，双保险。
     try:
         cache = os.path.join(base, "__pycache__")
-        for f in os.listdir(cache):
-            if f.startswith("moxiang_"):
+        if os.path.isdir(cache):
+            for f in os.listdir(cache):
                 try:
                     os.remove(os.path.join(cache, f))
                 except Exception:
                     pass
+    except Exception:
+        pass
+    # mtime 双保险：确保 .py 一定比任何旧 .pyc 新，避免秒级同时间戳误判。
+    try:
+        now = os.path.getmtime(os.path.join(base, files[0]["name"]))
+        for item in files:
+            p = os.path.join(base, str(item.get("name") or ""))
+            if os.path.isfile(p):
+                os.utime(p, (now + 2, now + 2))
+    except Exception:
+        pass
+
+    # 更新已成功：删除本次备份，并清理历史遗留的备份目录。
+    # 用户诉求：更新成功即正常，不该留旧文件/备份让用户自己删。
+    # 失败回滚走上面的 except 分支，那时备份仍在，安全。
+    try:
+        shutil.rmtree(backup_dir, ignore_errors=True)
+    except Exception:
+        pass
+    try:
+        for d in os.listdir(base):
+            if d.startswith("_patch_backup_"):
+                shutil.rmtree(os.path.join(base, d), ignore_errors=True)
+    except Exception:
+        pass
+    # 程序目录不可写时的临时兜底备份也一并清理
+    try:
+        td = tempfile.gettempdir()
+        for d in os.listdir(td):
+            if d.startswith("moxiang_patch_backup_"):
+                shutil.rmtree(os.path.join(td, d), ignore_errors=True)
     except Exception:
         pass
     return len(files)
@@ -1564,11 +1599,10 @@ class UpdateDialog:
                   "请关闭本窗口，再重新打开软件即完成更新。"
                   % count, True)
         self._set(CID_NOTES,
-                  "更新完成：已替换 %d 个程序文件，原文件备份在程序目录的 "
-                  "_patch_backup_%s 里，确认新版本正常后可自行删除。\r\n\r\n"
-                  "下载的补丁包与断点缓存已自动清理，不会留在电脑上。\r\n\r\n"
-                  "接下来请关闭本窗口，重新打开软件即可使用新版本；"
-                  "如果打开后版本号没有变化，点「下载完整包」重装一次完整安装包。"
+                  "更新完成：已替换 %d 个程序文件。旧文件、备份、下载的补丁包与"
+                  "断点缓存都已自动清理，电脑上不留残留，无需你手动删除。\r\n\r\n"
+                  "接下来请关闭本窗口，再重新打开软件即可使用新版本；"
+                  "重开后标题栏版本号应立即变为 %s，不会滞后。"
                   % (count, self.release.get("version", "")))
         # 补丁已经落盘：清理下载缓存，不让临时目录堆积 zip
         cleanup_downloads()
