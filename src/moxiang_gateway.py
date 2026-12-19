@@ -1,0 +1,630 @@
+# -*- coding: utf-8 -*-
+"""墨香统一手机入口网关。
+
+设计原则（与需求一一对应）：
+  * 网关不内置任何具体功能名称，也不内置「哪个程序有哪些功能」的映射。
+    功能清单、显示文案、容量声明全部来自各程序运行时上报的注册表。
+  * 网关只做两件事：按注册结果渲染入口首页；按路径前缀把请求流式转发到
+    对应程序后台。无法识别、未注册、判活失败的一律不渲染、不转发。
+  * 唯一对外端口 8765，HTTPS（复用现有自签证书）。谁先绑定到 8765 谁承担
+    网关；绑定失败者只作为客户端注册，绝不重复监听 8765。
+  * 注册表位于 %APPDATA%\\墨香\\services.json，心跳 5 秒刷新；判活 =
+    PID 存在 + 后台端口可 TCP 连接 + 心跳 15 秒内更新，三重校验。
+
+注册表条目结构（程序侧自行上报，网关不解释语义）：
+  {
+    "converter": {
+      "pid": 1234, "beat": 1710000000.0,
+      "caps": [
+        {"key":"upload","label":"选文件","prefix":"/c/upload",
+         "port":8768,"proto":"http","capacity":"multi","kind":"form"},
+        ...
+      ]
+    }
+  }
+  key 为稳定标识；label/prefix/port/proto/capacity/kind 由程序侧生成。
+  网关渲染时仅用 label 显示、用 prefix 做路由、用 capacity 决定可否多选。
+"""
+import os
+import re
+import json
+import time
+import socket
+import ssl
+import threading
+import http.client
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs, urlencode, quote
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+GATEWAY_PORT = 8765
+BEAT_INTERVAL = 5
+BEAT_TIMEOUT = 15
+
+_HERE = Path(__file__).resolve().parent
+CERT_PEM = _HERE / "data" / "live_ocr_cert.pem"
+KEY_PEM = _HERE / "data" / "live_ocr_key.pem"
+
+
+def registry_path():
+    """注册表路径：%APPDATA%\\墨香\\services.json。"""
+    base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    d = Path(base) / "墨香"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return d / "services.json"
+
+
+def _read_registry():
+    p = registry_path()
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_registry(data):
+    p = registry_path()
+    tmp = p.with_suffix(".json.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(str(tmp), str(p))
+        return True
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False
+
+
+def register(app_id, pid, caps):
+    """程序侧调用：写入/刷新自身注册项。caps 为该程序实际启用的能力列表。"""
+    data = _read_registry()
+    data[app_id] = {"pid": int(pid), "beat": time.time(), "caps": list(caps or [])}
+    return _write_registry(data)
+
+
+def unregister(app_id):
+    """程序侧调用：真退出时移除自身注册项。"""
+    data = _read_registry()
+    if app_id in data:
+        data.pop(app_id, None)
+        _write_registry(data)
+
+
+def _pid_alive(pid):
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    try:
+        if os.name == "nt":
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return False
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+            ctypes.windll.kernel32.CloseHandle(h)
+            return bool(ok) and code.value == 259  # STILL_ACTIVE
+        else:
+            os.kill(pid, 0)
+            return True
+    except Exception:
+        return False
+
+
+def _port_open(port, host="127.0.0.1", timeout=0.35):
+    try:
+        s = socket.create_connection((host, int(port)), timeout=timeout)
+        s.close()
+        return True
+    except Exception:
+        return False
+
+
+def alive_entries(max_age=BEAT_TIMEOUT):
+    """实时读取注册表并判活，返回 {app_id: entry}（仅存活者）。
+
+    判活 = 心跳新鲜 + PID 存在 + 至少一个已声明后台端口可连接。
+    不缓存：每次调用都重新读文件，保证功能变更后首页立即可见。
+    """
+    now = time.time()
+    data = _read_registry()
+    alive = {}
+    for app_id, ent in data.items():
+        try:
+            beat = float(ent.get("beat", 0))
+        except Exception:
+            beat = 0
+        if now - beat > max_age:
+            continue
+        if not _pid_alive(ent.get("pid")):
+            continue
+        caps = ent.get("caps") or []
+        ports = set()
+        for c in caps:
+            try:
+                ports.add(int(c.get("port")))
+            except Exception:
+                pass
+        # 若声明了端口，要求至少一个可连；没有端口的能力（纯展示）不因此判死。
+        if ports and not any(_port_open(p) for p in ports):
+            continue
+        alive[app_id] = ent
+    return alive
+
+
+def collect_caps(alive=None):
+    """汇总存活程序声明的全部能力，供渲染与路由；按 prefix 长度降序。"""
+    if alive is None:
+        alive = alive_entries()
+    caps = []
+    for app_id, ent in alive.items():
+        for c in (ent.get("caps") or []):
+            if not isinstance(c, dict):
+                continue
+            if not c.get("key") or not c.get("prefix"):
+                continue
+            cc = dict(c)
+            cc["_app"] = app_id
+            caps.append(cc)
+    caps.sort(key=lambda x: len(str(x.get("prefix", ""))), reverse=True)
+    return caps
+
+
+class Heartbeat(threading.Thread):
+    """程序侧心跳线程：每 5 秒刷新 beat 与 caps，托盘隐藏期间照常运行。"""
+
+    def __init__(self, app_id, pid, caps_getter, interval=BEAT_INTERVAL):
+        super().__init__(name="MoxiangGatewayHeartbeat-%s" % app_id, daemon=True)
+        self.app_id = app_id
+        self.pid = int(pid)
+        self.caps_getter = caps_getter
+        self.interval = interval
+        self._stop = threading.Event()
+
+    def beat(self):
+        try:
+            caps = self.caps_getter() if callable(self.caps_getter) else []
+        except Exception:
+            caps = []
+        register(self.app_id, self.pid, caps)
+
+    def run(self):
+        self.beat()
+        while not self._stop.wait(self.interval):
+            self.beat()
+
+    def stop(self):
+        self._stop.set()
+
+
+def _esc(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+class _ExclusiveHTTPServer(ThreadingHTTPServer):
+    """独占端口的网关服务器：禁止第二实例复用同一端口。
+
+    Python 的 HTTPServer 默认 allow_reuse_address=True，Windows 上会让两个
+    进程同时绑定 8765，导致「谁绑定失败就只注册」的约定失效、手机配对码串台。
+    这里强制关掉端口复用，并在 Windows 上设置 SO_EXCLUSIVEADDRUSE，确保
+    第二个绑定者一定失败。
+    """
+    allow_reuse_address = False
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except Exception:
+                pass
+        return super().server_bind()
+
+
+class GatewayService:
+    """8765 HTTPS 网关：入口首页 + 按前缀流式反向代理。"""
+
+    def __init__(self, port=GATEWAY_PORT, cert=None, key=None, code=None):
+        self.port = int(port)
+        self.cert = Path(cert) if cert else CERT_PEM
+        self.key = Path(key) if key else KEY_PEM
+        self.code = code or "MWXG"
+        self.error = ""
+        self._httpd = None
+        self._thread = None
+        self.ip = "127.0.0.1"
+
+    def start(self):
+        from moxiang_lan_server import local_ipv4
+        self.ip = local_ipv4()
+        try:
+            httpd = _ExclusiveHTTPServer(("0.0.0.0", self.port), _GatewayHandler)
+            httpd.daemon_threads = True
+            httpd.gateway = self
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(str(self.cert), str(self.key))
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            self._httpd = httpd
+        except OSError as e:
+            self.error = "8765 绑定失败：%s" % str(e)[:120]
+            return {"ok": False, "error": self.error}
+        except Exception as e:
+            self.error = "网关启动失败：%s" % str(e)[:120]
+            return {"ok": False, "error": self.error}
+        self._thread = threading.Thread(target=self._httpd.serve_forever,
+                                        kwargs={"poll_interval": 0.3},
+                                        name="MoxiangGateway", daemon=True)
+        self._thread.start()
+        return {"ok": True, "ip": self.ip, "port": self.port, "code": self.code,
+                "url": self.url()}
+
+    def url(self):
+        return "https://%s:%d/?k=%s" % (self.ip, self.port, self.code)
+
+    def stop(self):
+        if self._httpd is not None:
+            try:
+                self._httpd.shutdown()
+                self._httpd.server_close()
+            except Exception:
+                pass
+            self._httpd = None
+        self._thread = None
+
+    # ---------- 首页 ----------
+    def home_html(self, code_ok=True):
+        caps = collect_caps()  # 实时读取，不缓存
+        alive = alive_entries()
+        # 按用途分组（仅用于生成入口，不硬编码功能名）：kind 由程序侧声明
+        convert_caps = [c for c in caps if c.get("kind") == "convert"]
+        live_caps = [c for c in caps if c.get("kind") == "live"]
+        has_converter = any(c.get("_app") == "converter" for c in caps)
+        has_reader = any(c.get("_app") == "reader" for c in caps)
+        multi_cap = next((c for c in convert_caps
+                          if str(c.get("capacity", "")).lower() in ("multi", "batch")), None)
+
+        # 能力数据以 JSON 注入页面，前端据此决定单/多文件路由，不做硬编码。
+        caps_json = json.dumps(caps, ensure_ascii=False)
+        notice = ""
+        if not has_converter and not has_reader:
+            notice = ("当前没有检测到正在运行的墨香程序。请先启动"
+                      "「墨香电子书转换工坊」或「电子书阅读器」后刷新本页。")
+        elif not has_converter:
+            notice = ("电子书阅读器已运行，转换工坊尚未启动。"
+                      "多文件排队、合并、批量导出与打包下载需启动「墨香电子书转换工坊」后使用；"
+                      "当前仅可单文件转换与实时识别。")
+        elif not has_reader:
+            notice = ("转换工坊已运行，电子书阅读器尚未启动。"
+                      "相机实时识别需启动「电子书阅读器」后使用；"
+                      "选文件、相册、批量转换等能力当前均可用。")
+
+        cards = []
+        if convert_caps:
+            # 选文件 / 相册：由程序侧声明的 kind=form 能力提供，合并为一个入口区。
+            form_caps = [c for c in caps if c.get("kind") == "form"]
+            if form_caps:
+                multi_ok = multi_cap is not None
+                multi_attr = "multiple" if multi_ok else ""
+                tip = ("选择文件或相册照片后，按数量自动分流：单个优先电子书阅读器，"
+                       "多个文件交给转换工坊，可合并或分别导出并打包下载。"
+                       if multi_ok else
+                       "电子书阅读器仅支持单文件；多个文件请启动转换工坊。")
+                cards.append(
+                    '<div class="card"><h2>选文件 / 相册上传</h2>'
+                    '<p class="tip">%s</p>'
+                    '<input type="file" id="files" %s accept="*/*"><div id="pick" class="tip"></div>'
+                    '<label class="lb">输出格式</label>'
+                    '<select id="fmt">'
+                    '<option value="txt">TXT</option>'
+                    '<option value="epub">EPUB</option>'
+                    '<option value="pdf">PDF</option>'
+                    '<option value="docx">DOCX</option>'
+                    '</select>'
+                    '<label class="chk"><input type="checkbox" id="zipAll"> 打包成 ZIP 一次下载全部成品</label>'
+                    '<button class="btn" id="go">开始转换</button>'
+                    '<div id="prog" class="tip" aria-live="polite"></div>'
+                    '<div id="dl"></div></div>' % (tip, multi_attr))
+        if live_caps:
+            c = live_caps[0]
+            href = "%s/?k=%s" % (c.get("prefix"), quote(str(c.get("code", ""))))
+            cards.append(
+                '<div class="card"><h2>%s</h2><p class="tip">手机相机实时识别，文字追加到阅读器正文。</p>'
+                '<a class="btn" href="%s">%s</a></div>'
+                % (_esc(c.get("label", "实时识别")), _esc(href), _esc(c.get("label", "打开实时识别"))))
+
+        if not cards:
+            cards.append('<div class="card"><p class="tip">%s</p></div>' % _esc(notice))
+
+        banner = ('<div class="card" style="border-left:4px solid #e8a300">%s</div>' % _esc(notice)) if notice else ""
+
+        if not code_ok:
+            body = ('<div class="card"><h2>配对码不正确</h2>'
+                    '<p class="tip">请在电脑上的引导页重新扫码，或核对网关地址与配对码。</p></div>')
+        else:
+            body = ('<div class="card"><h1>墨香 · 手机入口</h1>'
+                    '<p class="tip">一个地址，按当前运行的程序自动提供功能。无需关心背后是哪个程序。</p></div>'
+                    + banner + "".join(cards))
+
+        return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>墨香 · 手机入口</title>
+<style>
+body{margin:0;padding:16px 14px 40px;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
+.card{background:#fff;border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+h1{font-size:20px;margin:0 0 6px}h2{font-size:17px;margin:0 0 8px}
+.tip{color:#666;font-size:13px;margin:6px 0}
+.lb{display:block;margin-top:10px;font-size:14px;color:#444}
+select,input[type=file]{width:100%;padding:10px;margin-top:8px;border:1px solid #d5d8df;border-radius:10px;background:#fff;font-size:15px}
+.chk{display:block;margin-top:10px;font-size:14px}
+.btn{display:block;width:100%;padding:13px;margin-top:12px;border:0;border-radius:10px;background:#0a7a3f;color:#fff;font-weight:600;text-align:center;text-decoration:none;font-size:16px}
+.dl{display:block;padding:13px;border-radius:10px;background:#0a7a3f;color:#fff;text-decoration:none;font-weight:600;margin:8px 0;text-align:center}
+.dl.zip{background:#5b3fa8}
+#prog{margin-top:10px;min-height:20px}
+</style></head><body>""" + body + """<script>
+var CODE="__CODE__", SINGLE=__SINGLE__;
+var CAPS=__CAPS__;
+var convRouting=CAPS.filter(function(c){return c.kind==='convert';});
+var filesEl=document.getElementById('files');
+var pick=document.getElementById('pick'), prog=document.getElementById('prog'), dl=document.getElementById('dl');
+function $(id){return document.getElementById(id);}
+function selectedTokens(){var a=[];if(filesEl)for(var i=0;i<filesEl.files.length;i++)a.push(filesEl.files[i]);return a;}
+function hasMulti(){
+  return convRouting.some(function(c){var x=String(c.capacity||'').toLowerCase();return x==='multi'||x==='batch';});
+}
+function api(cap,path,obj){
+  var u=cap.prefix+path+'?k='+encodeURIComponent(cap.code||CODE);
+  return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj||{})})
+    .then(function(x){return x.json().then(function(j){return {r:x,j:j};});});
+}
+function uploadOne(cap,f){
+  var fd=new FormData();fd.append('file',f,f.name);
+  var u=cap.prefix+'/upload?k='+encodeURIComponent(cap.code||CODE);
+  return fetch(u,{method:'POST',body:fd}).then(function(x){return x.json().then(function(j){return {ok:x.ok,j:j};});});
+}
+function routeFor(n){
+  // n=文件数；单文件优先阅读器 single，多文件必须工坊 multi。
+  var singles=convRouting.filter(function(c){return String(c.capacity||'').toLowerCase()==='single';});
+  var multis=convRouting.filter(function(c){return String(c.capacity||'').toLowerCase()==='multi'||String(c.capacity||'').toLowerCase()==='batch';});
+  var readerSingle=singles.filter(function(c){return c['_app']==='reader';})[0];
+  var convSingle=singles.filter(function(c){return c['_app']==='converter';})[0];
+  if(n<=1){return readerSingle||convSingle||null;}
+  if(multis.length){return multis[0];}
+  return null;
+}
+function showResults(cap,items){
+  dl.innerHTML='';
+  items.forEach(function(r){
+    var a=document.createElement('a');a.className='dl'+(r.zip?' zip':'');
+    a.href=cap.prefix+'/download?k='+encodeURIComponent(cap.code||CODE)+'&f='+encodeURIComponent(r.token);
+    a.setAttribute('download',r.name);
+    a.textContent=(r.zip?'📦 打包下载 ':'⬇ 下载 ')+r.name+'（'+(r.size/1048576).toFixed(1)+'MB）';
+    dl.appendChild(a);
+  });
+}
+function poll(job,cap){
+  var u=cap.prefix+'/status?k='+encodeURIComponent(cap.code||CODE)+'&j='+encodeURIComponent(job);
+  fetch(u).then(function(x){return x.json();}).then(function(st){
+    prog.textContent=st.msg||'处理中…';
+    if(st.state==='done'||st.state==='stopped'||st.state==='error'){
+      if(st.state==='error'){prog.textContent='转换失败：'+(st.msg||'');return;}
+      showResults(cap,st.results||[]);return;
+    }
+    setTimeout(function(){poll(job,cap);},350);
+  }).catch(function(e){prog.textContent='状态查询失败：'+e;});
+}
+function doConvert(){
+  var fs=selectedTokens();if(!fs.length){prog.textContent='请先选择文件';return;}
+  // 上传与转换必须用同一个后台服务（token 只在上传的服务里有效）。
+  var target=routeFor(fs.length);
+  if(!target){
+    prog.textContent='多文件处理需要「墨香电子书转换工坊」，请先启动它再刷新本页。';return;
+  }
+  if(fs.length>1&&String(target.capacity||'').toLowerCase()==='single'){
+    prog.textContent='该文件数量超出目标程序处理范围（仅单文件），未执行。';return;
+  }
+  prog.textContent='正在上传 '+fs.length+' 个文件…';
+  var tokens=[];var i=0;
+  function next(){
+    if(i>=fs.length){
+      var mode=fs.length>1?'merge':'single';
+      var obj={fmt:$('fmt').value,mode:mode,files:tokens};
+      if($('zipAll').checked&&fs.length>1){obj.zip=true;mode='single';obj.mode='single';}
+      prog.textContent='正在转换…';
+      api(target,'/convert',obj).then(function(x){
+        var jid=x.j&&(x.j.job||x.j.id);
+        if(!jid){prog.textContent='转换启动失败：'+(x.j&&x.j.error||('HTTP '+x.r.status));return;}
+        poll(jid,target);
+      }).catch(function(e){prog.textContent='转换请求失败：'+e;});
+      return;
+    }
+    uploadOne(target,fs[i]).then(function(x){
+      if(!x.ok||!x.j||!x.j.token){prog.textContent='上传失败：'+(x.j&&x.j.error||('HTTP '+(x.r||{}).status));return;}
+      tokens.push(x.j.token);i++;next();
+    }).catch(function(e){prog.textContent='上传失败：'+e;});
+  }
+  next();
+}
+if($('go'))$('go').addEventListener('click',doConvert);
+if(filesEl)filesEl.addEventListener('change',function(){
+  var n=selectedTokens().length;var t=routeFor(n);
+  pick.textContent='已选 '+n+' 个文件；将交由 '+((t&&t.code)||'可用程序')+' 处理'+(n>1&&!t?'（不支持，需工坊）':'');
+});
+</script></body></html>""".replace("__CODE__", _esc(self.code)).replace(
+            "__SINGLE__", "false").replace(
+            "__CAPS__", caps_json)
+
+    def handle(self, handler, method):
+        u = urlparse(handler.path)
+        q = parse_qs(u.query)
+        k = (q.get("k") or [""])[0]
+        if u.path == "/" or u.path == "":
+            # 入口首页是公开的统一入口：无论从哪个程序的二维码进入、或手动
+            # 输入地址，都渲染同一份首页。具体的配对码鉴权在各能力代理时按
+            # 该程序上报的 code 校验，首页本身不做来源区分。
+            body = self.home_html(True).encode("utf-8")
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/html; charset=utf-8")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            handler.wfile.write(body)
+            return
+        # 按注册能力前缀匹配（最长前缀优先）；判活失败或未注册 → 404。
+        caps = collect_caps()
+        cap = None
+        for c in caps:
+            pref = str(c.get("prefix", ""))
+            if u.path == pref or u.path.startswith(pref + "/"):
+                cap = c
+                break
+        if cap is None:
+            handler._json({"error": "功能不存在或程序未运行"}, 404)
+            return
+        # 配对码校验：用能力自身的 code（程序上报），未设置则用网关码。
+        expect = str(cap.get("code") or self.code)
+        if k != expect:
+            handler._json({"error": "配对码错误"}, 403)
+            return
+        self._proxy(handler, cap, u, method)
+
+    def _rewrite_html_paths(self, txt, pref):
+        """把代理页面内 JS 的根路径 API 调用补上本能力前缀。
+
+        后台页面用 fetch('/reset') 这类绝对路径；经网关访问时这些请求会落到
+        网关根路径。统一改写为 fetch('{pref}/reset')，由网关按前缀转发。
+        仅匹配引号紧跟 /字母 的字符串字面量（即页面里的 API 路径），跳过
+        index.html 与已是 /c/、/r/ 的路径。不动任何其它内容。
+        """
+        def repl(m):
+            q, name = m.group(1), m.group(2)
+            if name in ("index.html", "c", "r"):
+                return m.group(0)
+            return "%s%s/%s" % (q, pref, name)
+        return re.sub(r"(['\"])/([a-zA-Z_][a-zA-Z0-9_]*)", repl, txt)
+
+    def _proxy(self, handler, cap, u, method):
+        """流式反向代理：不整体读入内存，逐块透传请求体与响应体。"""
+        pref = str(cap.get("prefix", ""))
+        rest = u.path[len(pref):] or "/"
+        target_q = dict(parse_qs(u.query, keep_blank_values=True))
+        target_q = {kk: vv[0] for kk, vv in target_q.items()}
+        target_path = rest + "?" + urlencode(target_q)
+        if u.query:
+            pass
+        host = "127.0.0.1"
+        port = int(cap.get("port"))
+        proto = str(cap.get("proto", "http")).lower()
+        try:
+            if proto == "https":
+                ctx = ssl._create_unverified_context()
+                conn = http.client.HTTPSConnection(host, port, timeout=180, context=ctx)
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=180)
+        except Exception as e:
+            handler._json({"error": "无法连接后台程序：%s" % str(e)[:100]}, 502)
+            return
+        length = 0
+        try:
+            length = int(handler.headers.get("Content-Length", "0") or 0)
+        except Exception:
+            length = 0
+        ctype = handler.headers.get("Content-Type")
+        headers = {}
+        if ctype:
+            headers["Content-Type"] = ctype
+        try:
+            if method == "POST" and length > 0:
+                conn.putrequest("POST", target_path, skip_host=True, skip_accept_encoding=True)
+                conn.putheader("Host", "%s:%d" % (host, port))
+                conn.putheader("Content-Length", str(length))
+                if ctype:
+                    conn.putheader("Content-Type", ctype)
+                conn.endheaders()
+                remain = length
+                while remain > 0:
+                    chunk = handler.rfile.read(min(65536, remain))
+                    if not chunk:
+                        break
+                    conn.send(chunk)
+                    remain -= len(chunk)
+            else:
+                conn.request(method, target_path, headers=headers)
+            resp = conn.getresponse()
+            body = resp.read()
+            ctype_out = resp.getheader("Content-Type") or ""
+            # 反向代理路径重写：后台页面里的 JS 用根路径 API（如 fetch('/reset')），
+            # 经网关访问必须补上本能力前缀，否则请求落到网关根路径而 404。
+            # 这是代理的通用 URL 重写职责，不改动后台源码、不硬编码功能名。
+            if ("text/html" in ctype_out and pref) and body:
+                try:
+                    txt = body.decode("utf-8")
+                    txt = self._rewrite_html_paths(txt, pref)
+                    body = txt.encode("utf-8")
+                except Exception:
+                    pass
+            handler.send_response(resp.status)
+            if ctype_out:
+                handler.send_header("Content-Type", ctype_out)
+            disp = resp.getheader("Content-Disposition")
+            if disp:
+                handler.send_header("Content-Disposition", disp)
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            handler.wfile.write(body)
+        except Exception as e:
+            try:
+                handler._json({"error": "转发失败：%s" % str(e)[:120]}, 502)
+            except Exception:
+                pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+class _GatewayHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.server.gateway.handle(self, "GET")
+
+    def do_POST(self):
+        self.server.gateway.handle(self, "POST")
+
+    def do_HEAD(self):
+        self.server.gateway.handle(self, "HEAD")
+
+
+# ---------- 便捷入口 ----------
+def try_bind_gateway(gateway):
+    """谁先绑定 8765 谁当网关；失败者只作为客户端注册。返回 start() 结果。"""
+    return gateway.start()

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """「手机相机实时识别」窗口：地址、二维码、复制、开关服务、状态与文字保存。
 
-打开窗口即启动局域网服务；点「隐藏引导页」只把窗口藏起来，服务与配对
-保持不变，识别出的文字继续追加到阅读器正文；从「视图 → 手机相机实时识别」
-原入口可重新唤醒。只有点「关闭并停止识别」才结束服务。手机端每帧识别结果
+打开窗口即启动局域网服务；关窗口 / Esc / 叉号 /「隐藏引导页」都只把窗口
+藏起来，服务与配对保持、手机可随时重连，识别出的文字继续追加到阅读器正文；
+从「视图 → 手机相机实时识别」原入口可重新唤醒。只有退出软件或关机才结束服务。手机端每帧识别结果
 由服务线程通过窗口消息通知阅读器主线程，不在服务线程里碰任何 Win32 控件。
 """
 import ctypes
@@ -29,32 +29,53 @@ class LiveOcrDialog(ModalDialog):
     WM_TIMER_ID = 9
     WM_APP_LIVE_CONNECT = win32con.WM_APP + 55  # 手机已连上：主线程自动隐藏引导页
 
-    def __init__(self, app):
+    def __init__(self, app, svc=None, url=None):
         super().__init__(app, "手机相机实时识别")
-        self.svc = live.LiveOcrService(notify=self._notify,
-                                       on_connect=self._on_connected,
-                                       dedup=bool(app.settings.get("live_dedup", True)))
+        binding = getattr(app, "_gw_binding", None)
+        self._external_svc = svc is not None
+        self.svc = svc if svc is not None else live.LiveOcrService(
+            notify=self._notify, on_connect=self._on_connected,
+            dedup=bool(app.settings.get("live_dedup", True)))
         self._last_stat = ""
         self._hidden = False
         self._folder = Path(app.settings.get(
             "live_ocr_dir",
             str(Path(os.environ.get("APPDATA") or Path.home()) /
                 "电子书阅读器" / "实时识别文字")))
+        # 手机端「导出识别文字」的结果目录：与「保存为 TXT」同一文件夹。
+        self.svc.set_export_folder(self._folder)
         self._build()
-        info = self.svc.start()
-        if not info.get("ok"):
-            self.set_text(self.CID_STAT, "服务启动失败：" + info.get("error", ""))
-            self._say("实时识别服务启动失败：" + info.get("error", ""), True)
-            self._enable(self.CID_COPY, False)
+        if self._external_svc:
+            show_url = url or (binding.url() if binding else self._display_url())
+            self.set_text(self.CID_ADDR, show_url)
+            self._show_qr(show_url)
+            self._say("实时识别已开启。统一手机入口：%s；复制到手机浏览器或扫码访问。"
+                      % show_url, True)
         else:
-            # 实时取景必须用加密连接；只有证书不可用时才退回普通连拍地址。
-            url = self.svc.best_url()
-            self.set_text(self.CID_ADDR, url)
-            self._show_qr(url)
-            self._say("实时识别已开启。地址：%s；复制到手机浏览器或扫码访问。"
-                      % url, True)
+            info = self.svc.start()
+            if not info.get("ok"):
+                self.set_text(self.CID_STAT, "服务启动失败：" + info.get("error", ""))
+                self._say("实时识别服务启动失败：" + info.get("error", ""), True)
+                self._enable(self.CID_COPY, False)
+            else:
+                # 实时取景必须用加密连接；只有证书不可用时才退回普通连拍地址。
+                url = self._display_url()
+                self.set_text(self.CID_ADDR, url)
+                self._show_qr(url)
+                self._say("实时识别已开启。地址：%s；复制到手机浏览器或扫码访问。"
+                          % url, True)
         self._refresh_stat(force=True)
         u32.SetTimer(self.hwnd, self.WM_TIMER_ID, 700, None)
+
+    def _display_url(self):
+        if getattr(self, "_external_svc", False):
+            binding = getattr(self.app, "_gw_binding", None)
+            if binding:
+                return binding.url()
+        try:
+            return self.svc.best_url()
+        except Exception:
+            return self.svc.url() if self.svc.running else ""
 
     # ---- 控件 ----
     def _build(self):
@@ -84,7 +105,7 @@ class LiveOcrDialog(ModalDialog):
             "去重可在设置→阅读里关闭（关闭后每帧文字全部追加）。",
             "五、手机一连上，引导页会自动隐藏并回到正文，可浏览、编辑已追加文字；连接不断，文字继续追加。"
             "按 F8 键可随时重新显示引导页，配对码不变。",
-            "六、结果可「保存为 TXT」；点「关闭并停止识别」才结束服务，Esc 或叉号仅隐藏窗口。",
+            "六、结果可「保存为 TXT」；关窗口、Esc 或叉号都只隐藏窗口，识别服务继续、手机可随时重连；只有退出软件或关机才停止识别。",
             "七、二维码可放大查看；按 Esc 返回，配对不变。",
         ]
         ht = self.ctl("Edit", "", 18, 320, 620, 194, self.CID_TIP, st,
@@ -93,7 +114,7 @@ class LiveOcrDialog(ModalDialog):
         self.button("隐藏引导页(&H)", 18, 528, 168, self.CID_HIDE)
         self.button("保存为 TXT", 196, 528, 140, self.CID_SAVE)
         self.button("清空已识别文字", 344, 528, 140, self.CID_CLEAR)
-        self.button("关闭并停止识别", 492, 528, 150, self.CID_CLOSE, default=True)
+        self.button("关闭窗口(&C)", 492, 528, 150, self.CID_CLOSE, default=True)
         try:
             import moxiang_a11y as a11y
             # 读屏提示：说明框内为精简后的书面语步骤；这里只给出
@@ -174,7 +195,7 @@ class LiveOcrDialog(ModalDialog):
         """读屏聚焦二维码后按回车 / 空格，或鼠标点击二维码 / 全屏按钮。"""
         if self.done or self._hidden:
             return
-        url = self.svc.best_url() if self.svc.running else ""
+        url = self._display_url() if self.svc.running else ""
         if not url:
             self._say("服务未开启，无法放大二维码。", True)
             return
@@ -251,7 +272,7 @@ class LiveOcrDialog(ModalDialog):
         hint = getattr(self.app, "_live_last_hint", "") or "（等待手机画面）"
         text = ("识别服务：%s\r\n" % ("已开启" if self.svc.running else "已停止")
                 + "加密实时取景：%s\r\n" % ("可用" if self.svc.tls_ok else "不可用，自动用连拍")
-                + "访问地址：%s\r\n" % (self.svc.best_url() if self.svc.running else "（未开启）")
+                + "访问地址：%s\r\n" % (self._display_url() if self.svc.running else "（未开启）")
                 + "已识别画面：%d 帧\r\n" % s["frames"]
                 + "已追加文字：%d 字\r\n" % s["words"]
                 + "重复文字过滤：%s\r\n" % (
@@ -357,7 +378,7 @@ class LiveOcrDialog(ModalDialog):
         elif cid in (self.CID_QR, self.CID_QR_FULL):
             self._open_full_qr()
         elif cid == self.CID_COPY:
-            url = self.svc.best_url() if self.svc.running else ""
+            url = self._display_url() if self.svc.running else ""
             if not url:
                 self._say("服务未开启，没有可复制的地址。", True)
                 return
@@ -396,7 +417,8 @@ class LiveOcrDialog(ModalDialog):
             self._say("已清空本次实时识别的文字，正文恢复原样。", True)
             self._refresh_stat(force=True)
         elif cid == self.CID_CLOSE:
-            self.close(True)
+            # 软件没真正退出前一律只隐藏窗口、服务继续，便于手机随时重连。
+            self.hide()
 
     def close(self, result=None):
         try:
@@ -404,10 +426,12 @@ class LiveOcrDialog(ModalDialog):
         except Exception:
             pass
         self._release_qr_bmp()
-        try:
-            self.svc.stop()
-        except Exception:
-            pass
+        # 外部服务由网关接入管理器随程序真退出统一停止，这里不重复 stop。
+        if not getattr(self, "_external_svc", False):
+            try:
+                self.svc.stop()
+            except Exception:
+                pass
         try:
             self.app._live_dlg = None
         except Exception:

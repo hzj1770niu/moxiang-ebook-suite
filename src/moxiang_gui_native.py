@@ -37,7 +37,8 @@ import moxiang_a11y as a11y
 import moxiang_tray as tray
 from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
                                  OptionsDialog, OcrProofreadDialog,
-                                 PhoneUploadDialog)
+                                 PhoneUploadDialog, PhoneConvertDialog,
+                                 PhoneConnectDialog)
 
 
 class _ICC(ctypes.Structure):
@@ -235,7 +236,8 @@ ID = {
     "log": 1201, "clearlog": 1202,
     # ---- 列表排序
     "up": 1030, "down": 1031, "proofread": 1034,
-    "phone_upload": 1035,
+    "phone_upload": 1035, "phone_convert": 1036,
+    "phone_connect": 1037,       # 统一「连接手机」入口（一个地址涵盖全部功能）
     # ---- 输出方式（单选）
     "mode_box": 1040, "mode_files": 1041, "mode_merge": 1042,
     # ---- 章节划分（单选）
@@ -271,7 +273,9 @@ MID = {
     "set_fmt_base": 5300,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
     "help_update": 5064, "help_home": 5065,
-    "tool_phone": 5066,          # 手机拍照上传（局域网接收）
+    "tool_phone": 5066,          # 手机拍照上传（旧入口，保留兼容）
+    "tool_phone_convert": 5068,  # 手机传文件转换（旧入口，保留兼容）
+    "tool_phone_connect": 5069,  # 统一「连接手机」入口
     "help_donate": 5067,         # 帮助 → 打赏作者（微信/支付宝收款码）
 }
 
@@ -562,6 +566,13 @@ class NativeApp:
         self.hwnds = {}
         self.q = queue.Queue()
         self.manager = mq.QueueManager()
+        # 启动时清理上一轮手机发来的文件/图片及转换产物：原文件只在手机上，
+        # 电脑端这些中转目录里的副本成书没有保留价值。服务尚未启动，清理安全。
+        try:
+            self._phone_cleanup = mq.cleanup_phone_artifacts(
+                self.manager.settings)
+        except Exception:
+            self._phone_cleanup = {}
         self.speech = speech.SpeechEngine(self.manager.settings.get("speech", True))
         self.executor = mq.QueueExecutor(self.manager, self._emit,
                                          self._request_conflict,
@@ -598,6 +609,7 @@ class NativeApp:
         self._merge_running = False
         self._lan_service = None      # 手机照片局域网接收服务（仅窗口打开期间存在）
         self._lan_added = 0           # 本次上传已加入列表的照片数
+        self._convert_dlg = None      # 手机传文件转换引导页（独立服务，端口 8768）
         # 时长统计：整队开始、当前任务开始，以及最近一次算出的已用/剩余，
         # 供任务页「任务详情」与托盘提示共用。
         self._run_started_at = 0.0
@@ -636,8 +648,27 @@ class NativeApp:
             on_hide=lambda: self.log_msg("[托盘] 窗口已隐藏，转换继续在后台运行。"),
             on_restore=lambda: self.log_msg("[托盘] 窗口已恢复。"),
             shutdown_after=True)
+        # 统一手机入口网关：程序启动即常驻局域网服务 + 注册 + 心跳 + 尝试绑定
+        # 8765 网关。托盘隐藏 / 关引导页都不影响；仅真退出时 stop()。
+        self.WM_APP_LAN_FILES = WM_APP_LAN_FILES
+        try:
+            import moxiang_gateway_binding as gbind
+            self._gw_binding = gbind.GatewayBinding(
+                self, "converter", notify_photo=self._lan_notify)
+            self._gw_binding.start()
+        except Exception as e:
+            self._gw_binding = None
+            self.log_msg("[手机网关] 接入失败：%s" % str(e)[:100])
         self.set_status("就绪。按 Alt 键或 F10 打开菜单，F1 打开帮助文档；"
                         "按 Esc 隐藏窗口到通知区域，后台继续转换。")
+
+    def _lan_notify(self):
+        """局域网照片服务线程 → 主线程：只投递消息，不碰控件。"""
+        try:
+            mid = getattr(self, "WM_APP_LAN_FILES", None) or WM_APP_LAN_FILES
+            win32gui.PostMessage(self.hwnd, mid, 0, 0)
+        except Exception:
+            pass
 
     # ---------------- 窗口 ----------------
     def _build_window(self):
@@ -1461,13 +1492,14 @@ class NativeApp:
         self._button("添加文件夹…", 162, 262, 130, I["add_folder"], P, h=30)
         self._button("移除选中项", 300, 262, 120, I["remove"], P, h=30)
         self._button("清空列表", 428, 262, 100, I["clear"], P, h=30)
-        self._button("↑ 上移", 536, 262, 96, I["up"], P, h=30)
-        self._button("↓ 下移", 640, 262, 96, I["down"], P, h=30)
-        self._button("校对识别文字…", 744, 262, 140, I["proofread"], P, h=30)
-        self._button("手机上传", 892, 262, 92, I["phone_upload"], P, h=30)
-        self.set_acc(I["phone_upload"], name="手机拍照上传",
-                     help_text="打开手机照片局域网上传窗口，显示访问地址、复制按钮和二维码；"
-                               "手机拍照或从相册批量选照片后，照片自动加入任务列表，不会自动开始识别",
+        self._button("↑ 上移", 536, 262, 84, I["up"], P, h=30)
+        self._button("↓ 下移", 628, 262, 84, I["down"], P, h=30)
+        self._button("校对识别文字…", 720, 262, 128, I["proofread"], P, h=30)
+        self._button("连接手机", 856, 262, 174, I["phone_connect"], P, h=30)
+        self.set_acc(I["phone_connect"], name="连接手机",
+                     help_text="打开统一手机入口引导页：一个二维码和地址涵盖全部功能；"
+                               "手机扫码进入首页后可选文件、相册、批量转换打包下载、"
+                               "相机实时识别，无需区分入口",
                      shortcut="")
         self.set_acc(I["add_files"], help_text="打开多选文件对话框，加入任务列表；"
                      "新文件排在列表光标所在项之后，没有选中时排在末尾",
@@ -1825,7 +1857,7 @@ class NativeApp:
              grayed=not has or running)
         item(tm, MID["task_proof"], "校对选中图片/PDF识别文字(&P)…",
              grayed=not has or running)
-        item(tm, MID["tool_phone"], "手机拍照上传(&H)…", grayed=running)
+        item(tm, MID["tool_phone_connect"], "连接手机(&P)…", grayed=running)
         sep(tm)
         fmtm = pop()
         # 与「设置 → 默认输出格式」的子项加前缀区分，避免两个菜单里
@@ -2097,6 +2129,21 @@ class NativeApp:
             pass
         self._save_merge_settings()
         self.manager.save()
+        # 真退出才停止手机局域网服务；隐藏窗口/托盘时服务常驻、随时可连。
+        # 网关接入管理器统一停止常驻服务 + 注销注册 + 停网关。
+        binding = getattr(self, "_gw_binding", None)
+        if binding:
+            try:
+                binding.stop()
+            except Exception:
+                pass
+        for _d in (getattr(self, "_lan_dlg", None),
+                   getattr(self, "_convert_dlg", None)):
+            try:
+                if _d is not None and getattr(_d, "svc", None) and not getattr(_d, "_external_svc", False):
+                    _d.svc.stop()
+            except Exception:
+                pass
         self.speech.shutdown()
 
     # ---------------- 控件命令 ----------------
@@ -2141,7 +2188,7 @@ class NativeApp:
             I["up"]: lambda: self.move_selected(-1),
             I["down"]: lambda: self.move_selected(1),
             I["proofread"]: lambda: self.proofread_selected(),
-            I["phone_upload"]: lambda: self.open_phone_upload(),
+            I["phone_connect"]: lambda: self.open_phone_connect(),
             I["mode_files"]: lambda: self.choose_mode("files"),
             I["mode_merge"]: lambda: self.choose_mode("merge"),
             I["split_rule"]: lambda: self._on_split_changed("rule"),
@@ -2720,8 +2767,8 @@ class NativeApp:
         # 或改书名，导致输出与界面显示不一致。
         editable = not running
         for cid in (ID["queue"], ID["up"], ID["down"], ID["add_files"],
-                    ID["add_folder"], ID["remove"], ID["clear"], ID["proofread"],
-                    ID["phone_upload"],
+                    ID["add_folder"], ID["remove"], ID["clear"],                     ID["proofread"],
+                    ID["phone_connect"],
                     ID["mode_files"], ID["mode_merge"], ID["out"],
                     ID["pickout"], ID["fmt"]):
             self._enable(cid, editable)
@@ -3238,8 +3285,23 @@ class NativeApp:
             names = "、".join(Path(t.source).name for t in res["encrypted"][:3])
             self.uia_notify("以下文件需要密码，已单独标记：" + names)
 
+    def open_phone_connect(self):
+        """统一「连接手机」入口：一个二维码/地址涵盖当前全部功能。
+
+        两个应用的二维码与地址已合并到 8765 网关；本窗口只展示统一入口，
+        手机扫码进首页后按当前运行的程序自动列出所有能力，无需再分
+        「手机上传 / 手机传文件 / 连接相机」。后台服务由 binding 常驻，
+        本窗口打开关闭都不启停服务。
+        """
+        binding = getattr(self, "_gw_binding", None)
+        if binding is None:
+            self.set_status("手机网关尚未就绪，请稍候重试。", announce=True)
+            return
+        dlg = PhoneConnectDialog(self, binding=binding)
+        dlg.run()
+
     def open_phone_upload(self):
-        """「手机上传」入口：打开或唤醒连接引导页。
+        """「手机上传」旧入口（保留兼容，主界面已合并到连接手机）。打开或唤醒连接引导页。
 
         引导页可隐藏但不断联：隐藏期间接收服务继续，手机上传的照片继续
         自动加入列表；从本入口再次进入会直接唤醒隐藏的窗口，不重启服务、
@@ -3260,7 +3322,8 @@ class NativeApp:
         if dlg is not None:
             self.set_status("手机拍照上传窗口已经打开。", announce=True)
             return
-        dlg = PhoneUploadDialog(self)
+        binding = getattr(self, "_gw_binding", None)
+        dlg = PhoneUploadDialog(self, svc=(binding.photo if binding else None))
         self.WM_APP_LAN_FILES = WM_APP_LAN_FILES
         self._lan_service = dlg.svc
         self._lan_dlg = dlg
@@ -3284,6 +3347,46 @@ class NativeApp:
         self.set_status("手机照片接收服务已停止，本次共收到并加入列表 %d 张照片；"
                         "照片不会自动开始识别，请在列表里调整顺序后再开始转换。"
                         % self._lan_added, announce=True)
+
+    def open_phone_convert(self):
+        """「手机传文件」入口：打开或唤醒传文件转换引导页。
+
+        与「手机拍照上传」互不干扰（不同服务、端口、配对码）。引导页可隐藏但
+        服务继续运行；再次进入直接唤醒，不重启服务、不换配对码。
+        """
+        dlg = getattr(self, "_convert_dlg", None)
+        if dlg is not None and getattr(dlg, "_hidden", False):
+            if not win32gui.IsWindow(dlg.hwnd):
+                self._convert_dlg = None
+            else:
+                dlg.resume()
+                try:
+                    dlg.run()
+                finally:
+                    self._after_phone_convert(dlg)
+                return
+        if dlg is not None:
+            self.set_status("手机传文件转换窗口已经打开。", announce=True)
+            return
+        binding = getattr(self, "_gw_binding", None)
+        dlg = PhoneConvertDialog(self, svc=(binding.conv if binding else None))
+        self._convert_dlg = dlg
+        try:
+            dlg.run()
+        finally:
+            self._after_phone_convert(dlg)
+
+    def _after_phone_convert(self, dlg):
+        """一轮模态循环结束：隐藏则保留服务，真正关闭才清理引用。"""
+        keep = (getattr(dlg, "_hidden", False)
+                and getattr(dlg.svc, "running", False)
+                and win32gui.IsWindow(dlg.hwnd))
+        if keep:
+            self.set_status("连接引导页已隐藏，手机传文件转换服务仍在运行；"
+                            "从「手机传文件」入口可重新唤醒。")
+            return
+        self._convert_dlg = None
+        self.set_status("手机传文件转换服务已停止。", announce=True)
 
     def _on_lan_files(self):
         """服务线程 PostMessage 过来：把新照片在主线程加入任务列表。"""
@@ -4129,8 +4232,8 @@ class NativeApp:
             self.move_selected(1)
         elif cid == M["task_proof"]:
             self.proofread_selected()
-        elif cid == M["tool_phone"]:
-            self.open_phone_upload()
+        elif cid == M["tool_phone_connect"]:
+            self.open_phone_connect()
         elif M["task_fmt_base"] <= cid < M["task_fmt_base"] + len(FORMAT_KEYS):
             self.set_queue_format(FORMAT_KEYS[cid - M["task_fmt_base"]])
         elif cid == M["task_fmt_sel"]:

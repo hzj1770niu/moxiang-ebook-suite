@@ -986,9 +986,9 @@ class FormatDialog(ModalDialog):
 class PhoneUploadDialog(ModalDialog):
     """「手机拍照上传」入口：显示地址、复制、二维码，开关局域网接收服务。
 
-    打开窗口即启动服务；点「隐藏引导页」只把窗口藏起来，服务与配对保持
-    不变，收到的照片继续加入任务列表；从「手机上传」原入口可重新唤醒。
-    只有点「关闭并停止服务」才结束监听，窗口不常驻后台。收到的照片由
+    打开窗口即启动服务；关窗口 / Esc / 叉号 /「隐藏引导页」都只把窗口藏起来，
+    服务与配对保持、手机可随时重连，收到的照片继续加入任务列表；从「手机上传」
+    原入口可重新唤醒。只有退出软件或关机才结束监听。收到的照片由
     服务线程通过 PostMessage 通知主窗口加入任务列表，不跨线程碰控件。
     """
     CID_ADDR, CID_COPY, CID_QR = 2401, 2402, 2403
@@ -998,7 +998,7 @@ class PhoneUploadDialog(ModalDialog):
     CID_QR_FULL = 2409              # 全屏放大二维码（读屏聚焦 / 鼠标点击）
     WM_TIMER_ID = 7
 
-    def __init__(self, app, folder=None):
+    def __init__(self, app, folder=None, svc=None, url=None):
         super().__init__(app, "手机拍照上传", 640, 560)
         import os
         import moxiang_lan_server as lan
@@ -1008,22 +1008,41 @@ class PhoneUploadDialog(ModalDialog):
         default_folder = mgr.settings.get("lan_photo_dir") if mgr is not None else None
         self.folder = Path(folder or default_folder or
                            (Path(os.environ.get("USERPROFILE", ".")) / "手机照片"))
-        self.svc = lan.LanUploadService(self.folder, notify=self._notify)
+        binding = getattr(app, "_gw_binding", None)
+        self._external_svc = svc is not None
+        self.svc = svc if svc is not None else lan.LanUploadService(
+            self.folder, notify=self._notify)
         self._last_stat = ""
         self._build()
-        info = self.svc.start()
-        if not info.get("ok"):
-            self.set_text(self.CID_STAT, "服务启动失败：" + info.get("error", ""))
-            self._enable(self.CID_COPY, False)
-            self.set_status("手机照片接收服务启动失败：" + info.get("error", ""),
-                            announce=True)
+        if self._external_svc:
+            # 服务由网关接入管理器常驻启动，这里只展示统一网关地址。
+            show_url = url or (binding.url() if binding else self.svc.url())
+            self.set_text(self.CID_ADDR, show_url)
+            self._show_qr(show_url)
+            self.set_status("照片接收已开启。统一手机入口：%s；复制到手机浏览器或扫码访问。"
+                            % show_url, announce=True)
         else:
-            self.set_text(self.CID_ADDR, info["url"])
-            self._show_qr(info["url"])
-            self.set_status("照片接收已开启。地址：%s；复制到手机浏览器或扫码访问。"
-                            % info["url"], announce=True)
+            info = self.svc.start()
+            if not info.get("ok"):
+                self.set_text(self.CID_STAT, "服务启动失败：" + info.get("error", ""))
+                self._enable(self.CID_COPY, False)
+                self.set_status("手机照片接收服务启动失败：" + info.get("error", ""),
+                                announce=True)
+            else:
+                self.set_text(self.CID_ADDR, info["url"])
+                self._show_qr(info["url"])
+                self.set_status("照片接收已开启。地址：%s；复制到手机浏览器或扫码访问。"
+                                % info["url"], announce=True)
         self._refresh_stat(force=True)
         u32.SetTimer(self.hwnd, self.WM_TIMER_ID, 600, None)
+
+    def _display_url(self):
+        """统一入口地址：外部服务时返回网关地址，兼容旧直连模式。"""
+        if getattr(self, "_external_svc", False):
+            binding = getattr(self.app, "_gw_binding", None)
+            if binding:
+                return binding.url()
+        return self.svc.url() if self.svc.running else ""
 
     # ---- 控件 ----
     def _build(self):
@@ -1055,13 +1074,13 @@ class PhoneUploadDialog(ModalDialog):
             "并加入工坊列表；不自动识别，调整顺序后再转换。",
             "五、HEIC 自动转高质量 JPEG（尺寸、方向、拍摄信息不变），原图存「原图」子目录；其他格式原样保存。",
             "六、配对后点「隐藏引导页」回到列表，连接不断、照片继续入列；从「手机上传」入口唤醒，配对码不变。",
-            "七、点「关闭并停止服务」才结束接收；Esc 或叉号仅隐藏窗口。",
+            "七、关窗口、Esc 或叉号都只隐藏窗口，服务继续、手机可随时重连；只有退出软件或关机才停止接收。",
             "八、二维码可放大查看；按 Esc 返回，配对不变。",
         ]
         self.set_text(self.CID_TIP, "\r\n".join(tip))
         self.button("打开照片文件夹", 20, 492, 170, self.CID_FOLDER)
         self.button("隐藏引导页(&H)", 200, 492, 170, self.CID_HIDE)
-        self.button("关闭并停止服务", 430, 492, 190, self.CID_CLOSE, default=True)
+        self.button("关闭窗口(&C)", 430, 492, 190, self.CID_CLOSE, default=True)
         # 读屏提示：说明框内为精简后的书面语步骤；这里只给出
         # 聚焦时朗读的关键要点，各控件各司其职，不重复播报同一信息。
         self.set_acc(self.hwnds[self.CID_ADDR], name="访问地址",
@@ -1083,8 +1102,9 @@ class PhoneUploadDialog(ModalDialog):
         self.set_acc(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
                      help_text="隐藏引导页并回到列表，连接与配对不变；"
                                "照片继续入列。重新查看：手机上传入口。")
-        self.set_acc(self.hwnds[self.CID_CLOSE], name="关闭并停止服务",
-                     help_text="关闭本窗口并停止局域网监听，已经收到的照片不受影响")
+        self.set_acc(self.hwnds[self.CID_CLOSE], name="关闭窗口，服务继续",
+                     help_text="只关闭本窗口，局域网服务继续运行、手机可随时重连；"
+                               "只有退出软件或关机才停止服务，已收到的照片不受影响")
 
     def _enable(self, cid, on):
         try:
@@ -1132,7 +1152,7 @@ class PhoneUploadDialog(ModalDialog):
         """读屏聚焦二维码后按回车 / 空格，或鼠标点击二维码 / 全屏按钮。"""
         if self.done or self._hidden:
             return
-        url = self.svc.url() if self.svc.running else ""
+        url = self._display_url()
         if not url:
             self.set_status("服务未开启，无法放大二维码。", announce=True)
             return
@@ -1183,7 +1203,7 @@ class PhoneUploadDialog(ModalDialog):
         s = self.svc.stats()
         added = int(getattr(self.app, "_lan_added", 0) or 0)
         text = ("接收服务：%s\r\n" % ("已开启" if self.svc.running else "已停止")
-                + "访问地址：%s\r\n" % (self.svc.url() if self.svc.running else "（未开启）")
+                + "访问地址：%s\r\n" % (self._display_url() or "（未开启）")
                 + "已收到照片：%d 张\r\n" % s["received"]
                 + "已加入列表：%d 张\r\n" % added
                 + "重复跳过：%d 张\r\n" % s["duplicates"]
@@ -1272,7 +1292,7 @@ class PhoneUploadDialog(ModalDialog):
         elif cid in (self.CID_QR, self.CID_QR_FULL):
             self._open_full_qr()
         elif cid == self.CID_COPY:
-            url = self.svc.url() if self.svc.running else ""
+            url = self._display_url()
             if not url:
                 self.set_status("服务未开启，没有可复制的地址。", announce=True)
                 return
@@ -1298,7 +1318,9 @@ class PhoneUploadDialog(ModalDialog):
             except Exception as e:
                 self.set_status("打开文件夹失败：%s" % str(e)[:80], announce=True)
         elif cid == self.CID_CLOSE:
-            self.close(True)
+            # 软件没真正退出前一律只隐藏窗口、服务继续，便于手机随时重连。
+            # 只有退出主程序（Alt+F4 / 文件→退出 / 关机）才真正停服务。
+            self.hide()
 
     def close(self, result=None):
         try:
@@ -1306,8 +1328,470 @@ class PhoneUploadDialog(ModalDialog):
         except Exception:
             pass
         self._release_qr_bmp()
+        # 外部服务由网关接入管理器统一随程序真退出停止，这里不重复 stop。
+        if not getattr(self, "_external_svc", False):
+            try:
+                self.svc.stop()
+            except Exception:
+                pass
+        super().close(result)
+
+
+# ==================== 手机传文件 · 局域网转换 ====================
+class PhoneConvertDialog(ModalDialog):
+    """「手机传文件转换」引导页：显示地址/复制/二维码，开关局域网转换服务。
+
+    与「手机拍照上传」是两个彼此独立的服务（不同端口、不同配对码、不同用途）：
+      拍照上传(8765) = 把照片加入工坊任务列表，仍需回电脑点开始转换；
+      传文件转换(8768) = 手机上传任意格式→选输出格式/合并→手机点转换→
+                        完成后手机点下载链接存回手机，全程不用碰电脑。
+    打开窗口即启动服务；关窗口 / Esc / 叉号 /「隐藏引导页」都只把窗口藏起来，
+    服务与配对保持、手机可随时重连；只有退出软件或关机才结束监听。转换进度与下载都在网页上，
+    本窗口只负责展示连接信息与接收状态，不需要 PostMessage 给主窗口。
+    """
+    CID_ADDR, CID_COPY, CID_QR = 2411, 2412, 2413
+    CID_STAT, CID_TIP = 2414, 2415
+    CID_FOLDER, CID_CLOSE = 2416, 2417
+    CID_HIDE = 2418
+    CID_QR_FULL = 2419
+    WM_TIMER_ID = 8
+
+    def __init__(self, app, folder=None, svc=None, url=None):
+        super().__init__(app, "手机传文件转换", 640, 560)
+        import os
+        import moxiang_lan_convert as conv
+        self.conv = conv
+        self._hidden = False
+        mgr = getattr(app, "manager", None)
+        default_folder = mgr.settings.get("lan_convert_dir") if mgr is not None else None
+        self.folder = Path(folder or default_folder or
+                           (Path(os.environ.get("USERPROFILE", ".")) / "手机传文件转换"))
+        binding = getattr(app, "_gw_binding", None)
+        self._external_svc = svc is not None
+        self.svc = svc if svc is not None else conv.LanConvertService(self.folder)
+        self._last_stat = ""
+        self._build()
+        if self._external_svc:
+            show_url = url or (binding.url() if binding else self.svc.url())
+            self.set_text(self.CID_ADDR, show_url)
+            self._show_qr(show_url)
+            self.set_status("手机传文件转换已开启。统一手机入口：%s；复制到手机浏览器或扫码访问。"
+                            % show_url, announce=True)
+        else:
+            info = self.svc.start()
+            if not info.get("ok"):
+                self.set_text(self.CID_STAT, "服务启动失败：" + info.get("error", ""))
+                self._enable(self.CID_COPY, False)
+                self.set_status("手机传文件转换服务启动失败：" + info.get("error", ""),
+                                announce=True)
+            else:
+                self.set_text(self.CID_ADDR, info["url"])
+                self._show_qr(info["url"])
+                self.set_status("手机传文件转换已开启。地址：%s；复制到手机浏览器或扫码访问。"
+                                % info["url"], announce=True)
+        self._refresh_stat(force=True)
+        u32.SetTimer(self.hwnd, self.WM_TIMER_ID, 600, None)
+
+    def _display_url(self):
+        """统一入口地址：外部服务时返回网关地址，兼容旧直连模式。"""
+        if getattr(self, "_external_svc", False):
+            binding = getattr(self.app, "_gw_binding", None)
+            if binding:
+                return binding.url()
+        return self.svc.url() if self.svc.running else ""
+
+    def _build(self):
+        self.label("用手机浏览器打开下面的地址，或直接用手机扫右侧二维码：",
+                   20, 14, 600, 22)
+        self.label("访问地址：", 20, 46, 80, 22)
+        self.ctl("Edit", "", 100, 42, 380, 26, self.CID_ADDR,
+                 win32con.ES_AUTOHSCROLL | win32con.ES_READONLY,
+                 win32con.WS_EX_CLIENTEDGE)
+        self.button("复制地址", 492, 40, 128, self.CID_COPY)
+        st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+              win32con.WS_VSCROLL | win32con.WS_BORDER)
+        h = self.ctl("Edit", "", 20, 84, 390, 200, self.CID_STAT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        qr = self.ctl("Button", "", 430, 84, 190, 190, self.CID_QR,
+                      win32con.BS_BITMAP)
+        self.button("全屏二维码(&Z)", 430, 280, 190, self.CID_QR_FULL)
+        t = self.ctl("Edit", "", 20, 320, 600, 158, self.CID_TIP, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        tip = [
+            "使用步骤：",
+            "一、复制地址（可经文件传输助手发送）到手机 Safari 或 Chrome 打开，或扫右侧二维码；"
+            "勿用微信内置浏览器。",
+            "二、须同一 WiFi；防火墙提示选「允许访问网络」。",
+            "三、网页「从文件 APP 选择」可一次勾选 PDF、EPUB、TXT、Word、图片等多种格式，逐份上传。",
+            "四、选输出格式（TXT/EPUB/PDF/Word 等），选「逐文件分别导出」或「合并成一本导出」，点开始转换。",
+            "五、转换在电脑后台进行，可锁屏等待；完成后回网页点下载链接，把文件存进手机「文件」APP。",
+            "六、配对后点「隐藏引导页」回到列表，连接不断；从「手机传文件」入口唤醒，配对码不变。",
+            "七、关窗口、Esc 或叉号都只隐藏窗口，服务继续、手机可随时重连；只有退出软件或关机才停止监听。",
+        ]
+        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        self.button("打开结果文件夹", 20, 492, 170, self.CID_FOLDER)
+        self.button("隐藏引导页(&H)", 200, 492, 170, self.CID_HIDE)
+        self.button("关闭窗口(&C)", 430, 492, 190, self.CID_CLOSE, default=True)
+        self.set_acc(self.hwnds[self.CID_ADDR], name="访问地址",
+                     help_text="完整访问地址，含配对码；Ctrl+C 复制。")
+        self.set_acc(self.hwnds[self.CID_COPY], name="复制地址",
+                     help_text="把完整地址写入剪贴板，可经文件传输助手转至手机浏览器。")
+        self.set_acc(qr, name="访问二维码", help_text="手机扫码打开传文件转换页面。")
+        self.set_acc(self.hwnds[self.CID_QR_FULL], name="全屏二维码",
+                     help_text="全屏显示二维码与访问地址，配对状态不变。")
+        self.set_acc(h, name="接收状态",
+                     help_text="接收服务状态、访问地址、已上传文件数与保存文件夹。")
+        self.set_acc(t, name="使用说明",
+                     help_text="要点：手机选任意格式上传；选输出格式与是否合并；"
+                               "点转换后后台处理；完成后点链接下载回手机。")
+        self.set_acc(self.hwnds[self.CID_FOLDER], name="打开结果文件夹",
+                     help_text="在资源管理器中打开接收与转换结果的文件夹")
+        self.set_acc(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
+                     help_text="隐藏引导页并回到列表，连接与配对不变；从「手机传文件」入口唤醒。")
+        self.set_acc(self.hwnds[self.CID_CLOSE], name="关闭窗口，服务继续",
+                     help_text="只关闭本窗口，局域网服务继续运行、手机可随时重连；"
+                               "只有退出软件或关机才停止服务，已上传文件与转换结果不受影响")
+
+    def _enable(self, cid, on):
         try:
-            self.svc.stop()
+            win32gui.EnableWindow(self.hwnds[cid], 1 if on else 0)
         except Exception:
             pass
+
+    def _show_qr(self, url):
+        import os
+        p = Path(os.environ.get("TEMP", ".")) / ("moxiang_convert_qr_%d.bmp" % os.getpid())
+        if not self.conv.qrcode_bmp(url, p, 190):
+            self.set_acc(self.hwnds[self.CID_QR], name="二维码生成失败，请使用复制地址")
+            return
+        try:
+            _li = u32.LoadImageW
+            _li.restype = ctypes.c_void_p
+            _li.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
+                            wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                            wintypes.UINT]
+            hbmp = _li(None, str(p), 0, 190, 190, 0x10)
+            if hbmp:
+                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0, hbmp)
+                if old:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+                self._qr_bmp = hbmp
+        except Exception:
+            pass
+
+    def _release_qr_bmp(self):
+        try:
+            if getattr(self, "_qr_bmp", 0):
+                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
+                                       ctypes.c_void_p(0))
+                if old:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+                self._qr_bmp = 0
+        except Exception:
+            pass
+
+    def _open_full_qr(self):
+        if self.done or self._hidden:
+            return
+        url = self._display_url()
+        if not url:
+            self.set_status("服务未开启，无法放大二维码。", announce=True)
+            return
+        try:
+            from moxiang_qr_viewer import QrFullscreenViewer
+            QrFullscreenViewer(
+                parent=self.hwnd, caption="手机传文件转换",
+                url=url, qr_fn=self.conv.qrcode_bmp,
+                speak=lambda text: self.set_status(text, announce=True),
+                return_focus=self.hwnds[self.CID_QR]).show()
+        except Exception as e:
+            self.set_status("全屏二维码打开失败：%s" % str(e)[:80], announce=True)
+
+    def set_status(self, text, announce=False):
+        try:
+            fn = getattr(self.app, "set_status", None)
+            if fn:
+                fn(text, announce=announce)
+        except Exception:
+            pass
+
+    def _refresh_stat(self, force=False):
+        if self._hidden:
+            return
+        s = dict(getattr(self.svc, "_uploads", {}))
+        text = ("接收服务：%s\r\n"
+                "访问地址：%s\r\n"
+                "已上传文件：%d 个\r\n"
+                "保存文件夹：%s\r\n"
+                "结果文件夹：%s\r\n"
+                "端口：%d" % (
+                    "已开启" if self.svc.running else "已停止",
+                    self._display_url() or "（未开启）",
+                    len(s), self.folder,
+                    getattr(self.svc, "results", ""), self.svc.port))
+        if force or text != self._last_stat:
+            self._last_stat = text
+            self.set_text(self.CID_STAT, text)
+            notify_a11y(self.hwnds[self.CID_STAT], 0x800C)
+
+    def on_msg(self, hwnd, msg, wparam, lparam):
+        if msg == win32con.WM_TIMER and wparam == self.WM_TIMER_ID:
+            self._refresh_stat()
+            return 0
+        if msg == win32con.WM_CLOSE:
+            self.hide()
+            return 0
+        if msg == win32con.WM_KEYDOWN and wparam == win32con.VK_ESCAPE:
+            self.hide()
+            return 0
+        return super().on_msg(hwnd, msg, wparam, lparam)
+
+    def on_key(self, hwnd, vk):
+        if (vk in (win32con.VK_RETURN, win32con.VK_SPACE)
+                and hwnd == self.hwnds.get(self.CID_QR)):
+            self._open_full_qr()
+            return True
+        return super().on_key(hwnd, vk)
+
+    def hide(self):
+        if self.done or self._hidden:
+            return
+        self._hidden = True
+        self.done = True
+        try:
+            win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
+        except Exception:
+            pass
+        self.set_status("连接引导页已隐藏，手机传文件转换仍在继续。"
+                        "从「手机传文件」入口可重新唤醒。", announce=True)
+        try:
+            u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
+                                   WM_APP_QUIT, 0, 0)
+        except Exception:
+            pass
+
+    def resume(self):
+        if not self._hidden or not win32gui.IsWindow(self.hwnd):
+            return False
+        self.done = False
+        self._hidden = False
+        try:
+            self._refresh_stat(force=True)
+        except Exception:
+            pass
+        self.set_status("连接引导页已重新显示，手机与电脑仍处于配对状态，"
+                        "地址与配对码没有变化。", announce=True)
+        return True
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_COPY]
+
+    def on_command(self, cid, code, lparam):
+        import os
+        if cid == 2:
+            self.hide()
+        elif cid == self.CID_HIDE:
+            self.hide()
+        elif cid in (self.CID_QR, self.CID_QR_FULL):
+            self._open_full_qr()
+        elif cid == self.CID_COPY:
+            url = self._display_url()
+            if not url:
+                self.set_status("服务未开启，没有可复制的地址。", announce=True)
+                return
+            try:
+                import win32clipboard
+                win32clipboard.OpenClipboard(None)
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, url)
+                finally:
+                    win32clipboard.CloseClipboard()
+                self.set_status("地址已复制到剪贴板：" + url, announce=True)
+                notify_a11y(self.hwnds[self.CID_COPY], 0x800C)
+            except Exception as e:
+                self.set_status("复制失败：%s，可在地址框里按 Ctrl+C 复制。"
+                                % str(e)[:80], announce=True)
+        elif cid == self.CID_FOLDER:
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(self.folder))
+                self.set_status("已打开文件夹：" + str(self.folder), announce=True)
+            except Exception as e:
+                self.set_status("打开文件夹失败：%s" % str(e)[:80], announce=True)
+        elif cid == self.CID_CLOSE:
+            # 软件没真正退出前一律只隐藏窗口、服务继续，便于手机随时重连。
+            # 只有退出主程序（Alt+F4 / 文件→退出 / 关机）才真正停服务。
+            self.hide()
+
+    def close(self, result=None):
+        try:
+            u32.KillTimer(self.hwnd, self.WM_TIMER_ID)
+        except Exception:
+            pass
+        self._release_qr_bmp()
+        if not getattr(self, "_external_svc", False):
+            try:
+                self.svc.stop()
+            except Exception:
+                pass
+        super().close(result)
+
+
+# ==================== 统一「连接手机」入口 ====================
+class PhoneConnectDialog(ModalDialog):
+    """统一手机入口引导页：一个地址 + 一张二维码，涵盖当前全部功能。
+
+    两个应用的二维码与访问地址已合并到 8765 统一网关；本窗口只展示网关
+    地址与二维码，不再区分「手机上传 / 手机传文件 / 连接相机」。手机扫码
+    进入首页后，网关按当前运行的程序自动列出可用功能（选文件、相册、批量
+    转换与打包下载、相机实时识别等），用户无需关心背后是哪个程序。
+
+    后台服务由 GatewayBinding 常驻，本窗口打开/关闭都不启停服务；关窗口只
+    是收起引导页，手机随时可连。
+    """
+    CID_ADDR, CID_COPY, CID_QR, CID_QR_FULL = 2501, 2502, 2503, 2504
+    CID_STAT, CID_TIP, CID_CLOSE = 2505, 2506, 2507
+
+    def __init__(self, app, binding=None):
+        super().__init__(app, "连接手机", 660, 560)
+        self.binding = binding or getattr(app, "_gw_binding", None)
+        self._hidden = False
+        self._url = self.binding.url() if self.binding else ""
+        stat = ("当前可用功能：\r\n· 选文件 / 相册上传\r\n· 批量转换与打包下载\r\n"
+                "· 单文件转换导出\r\n· 相机实时识别（需启动电子书阅读器）")
+        try:
+            if self.binding:
+                names = []
+                for c in self.binding.caps():
+                    lab = str(c.get("label", ""))
+                    if lab and lab not in names:
+                        names.append(lab)
+                if names:
+                    stat = "当前可用功能：\r\n" + "\r\n".join("· " + n for n in names)
+            else:
+                stat = "手机网关尚未就绪，请稍候或重新启动程序。"
+        except Exception:
+            pass
+        self._build(stat)
+        try:
+            self._show_qr(self._url)
+        except Exception:
+            pass
+        try:
+            self.app.set_status("连接手机：%s；复制到手机浏览器或扫二维码访问，"
+                                "一个地址涵盖全部功能。" % self._url, announce=True)
+        except Exception:
+            pass
+
+    def _build(self, stat=""):
+        self.label("用手机扫下方二维码，或复制地址到手机浏览器打开：",
+                   20, 14, 620, 22)
+        self.label("访问地址：", 20, 46, 80, 22)
+        self.ctl("Edit", self._url, 100, 42, 400, 26, self.CID_ADDR,
+                 win32con.ES_AUTOHSCROLL | win32con.ES_READONLY,
+                 win32con.WS_EX_CLIENTEDGE)
+        self.button("复制地址", 508, 40, 130, self.CID_COPY)
+        st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
+              win32con.WS_VSCROLL | win32con.WS_BORDER)
+        h = self.ctl("Edit", stat, 20, 84, 400, 200, self.CID_STAT, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        qr = self.ctl("Button", "", 430, 84, 208, 208, self.CID_QR,
+                      win32con.BS_BITMAP)
+        self.button("全屏二维码(&Z)", 430, 300, 208, self.CID_QR_FULL)
+        t = self.ctl("Edit", "", 20, 320, 618, 158, self.CID_TIP, st,
+                     win32con.WS_EX_CLIENTEDGE)
+        tip = [
+            "使用步骤：",
+            "一、用手机 Safari 或 Chrome 扫二维码，或复制地址到手机浏览器打开；勿用微信内置浏览器。",
+            "二、手机与电脑须连同一个 WiFi；首次连接核对页面上的配对码。",
+            "三、进入首页后，按当前运行的程序自动提供功能：选文件 / 相册上传、"
+            "批量转换与打包下载、相机实时识别（文字进阅读器正文），无需选择入口。",
+            "四、只启动了电子书阅读器时，批量转换与打包下载需再启动「墨香电子书转换工坊」。",
+            "五、关闭本窗口不影响连接，手机随时可重新扫码访问；只有退出软件或关机才停止服务。",
+        ]
+        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        self.button("关闭窗口(&C)", 430, 492, 208, self.CID_CLOSE, default=True)
+        self.set_acc(self.hwnds[self.CID_ADDR], name="访问地址",
+                     help_text="统一手机入口完整地址，含配对码；Ctrl加C复制。")
+        self.set_acc(self.hwnds[self.CID_COPY], name="复制地址",
+                     help_text="把完整地址写入剪贴板，可经文件传输助手转到手机浏览器。")
+        self.set_acc(qr, name="访问二维码", help_text="手机扫码打开统一入口首页。")
+        self.set_acc(self.hwnds[self.CID_QR_FULL], name="全屏二维码",
+                     help_text="全屏显示二维码与地址，便于手机对准。")
+        self.set_acc(h, name="当前可用功能",
+                     help_text="按当前运行的程序列出可用的手机功能。")
+        self.set_acc(t, name="使用说明",
+                     help_text="要点：同一WiFi；扫一次码进首页，全部功能都在里面；"
+                               "关窗口不断联。")
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_COPY]
+
+    def _show_qr(self, url):
+        import os
+        p = Path(os.environ.get("TEMP", ".")) / ("moxiang_connect_qr_%d.bmp" % os.getpid())
+        if not self.binding or not self.binding.qrcode(str(p), 208):
+            self.set_acc(self.hwnds[self.CID_QR],
+                         name="二维码生成失败，请使用复制地址")
+            return
+        try:
+            _li = u32.LoadImageW
+            _li.restype = ctypes.c_void_p
+            _li.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR,
+                            wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                            wintypes.UINT]
+            hbmp = _li(None, str(p), 0, 208, 208, 0x10)
+            if hbmp:
+                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0, hbmp)
+                if old:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+                self._qr_bmp = hbmp
+        except Exception:
+            pass
+
+    def _release_qr_bmp(self):
+        try:
+            if getattr(self, "_qr_bmp", 0):
+                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
+                                       ctypes.c_void_p(0))
+                if old:
+                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
+                self._qr_bmp = 0
+        except Exception:
+            pass
+
+    def _display_url(self):
+        return self._url
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_COPY:
+            try:
+                import win32clipboard
+                win32clipboard.OpenClipboard(None)
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, self._url)
+                finally:
+                    win32clipboard.CloseClipboard()
+                self.app.set_status("地址已复制，可发送到手机浏览器打开。", announce=True)
+            except Exception as e:
+                self.app.set_status("复制失败：%s" % str(e)[:60], announce=True)
+        elif cid == self.CID_QR_FULL:
+            if not self._url:
+                return
+            try:
+                from moxiang_qr_viewer import QrFullscreenViewer
+                QrFullscreenViewer(
+                    parent=self.hwnd, caption="连接手机",
+                    url=self._url, qr_fn=(self.binding.qrcode if self.binding else None),
+                    speak=lambda tx: self.app.set_status(tx, announce=True),
+                    return_focus=self.hwnds[self.CID_QR]).show()
+            except Exception as e:
+                self.app.set_status("全屏二维码打开失败：%s" % str(e)[:80], announce=True)
+        elif cid == self.CID_CLOSE:
+            self.close(None)
+
+    def close(self, result=None):
+        self._release_qr_bmp()
         super().close(result)

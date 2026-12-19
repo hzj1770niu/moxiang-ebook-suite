@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.48"
+APP_VER = "1.4.55"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -206,6 +206,39 @@ def load_settings():
 
 def save_settings(s):
     return save_json(SETTINGS_FILE, s)
+
+
+def cleanup_phone_artifacts(settings=None):
+    """阅读器启动时清理上一轮手机发来的文件/图片及转换产物。
+
+    只清三个中转目录内的内容（目录本身保留，服务会自行重建），不删目录、
+    更不碰用户自己电脑上的原文件——原文件始终只在手机上。返回 {目录: 条数}。
+    """
+    s = settings if settings is not None else load_settings()
+    home = Path(os.environ.get("USERPROFILE") or str(Path.home()))
+    roots = [
+        Path(s.get("lan_convert_dir") or (home / "手机传文件转换")),
+        Path(s.get("live_ocr_dir") or (DATA_DIR / "实时识别文字")),
+        Path(s.get("lan_photo_dir") or (DATA_DIR / "手机照片")),
+    ]
+    report = {}
+    for root in roots:
+        n = 0
+        try:
+            if root.exists():
+                for child in list(root.iterdir()):
+                    try:
+                        if child.is_dir() and not child.is_symlink():
+                            shutil.rmtree(child)
+                        else:
+                            child.unlink()
+                        n += 1
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        report[str(root)] = n
+    return report
 
 
 # ---------------- 书签 ----------------

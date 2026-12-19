@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import json
+import shutil
 import time
 import threading
 import traceback
@@ -225,6 +226,49 @@ def save_settings(s):
         except Exception:
             pass
     return ok
+
+
+def _phone_artifact_roots(settings):
+    """手机上传链路的三个中转目录（照片 / 传文件转换 / 实时识别导出）。"""
+    s = settings or {}
+    home = Path(os.environ.get("USERPROFILE", str(Path.home())))
+    appdata = Path(os.environ.get("APPDATA") or str(Path.home()))
+    return [
+        Path(s.get("lan_photo_dir") or (WORKSPACE / "手机照片")),
+        Path(s.get("lan_convert_dir") or (home / "手机传文件转换")),
+        Path(s.get("live_ocr_dir") or
+             (appdata / "电子书阅读器" / "实时识别文字")),
+    ]
+
+
+def cleanup_phone_artifacts(settings=None):
+    """启动时清理上一轮手机发来的文件/图片及转换产物。
+
+    只清这三个「中转目录」内的内容，不删目录本身（服务启动时会自行重建），
+    更不碰用户自己电脑上的任何原文件——原文件始终只在手机上，这些目录里
+    全是副本/产物，没有保留价值。返回 {目录: 删除条目数}。
+    """
+    s = settings if settings is not None else load_settings()
+    report = {}
+    for root in _phone_artifact_roots(s):
+        n = 0
+        try:
+            if not root.exists():
+                report[str(root)] = 0
+                continue
+            for child in list(root.iterdir()):
+                try:
+                    if child.is_dir() and not child.is_symlink():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
+                    n += 1
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        report[str(root)] = n
+    return report
 
 
 def probe_encrypted_pdf(path) -> bool:

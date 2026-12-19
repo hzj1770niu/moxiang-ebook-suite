@@ -102,6 +102,39 @@ def make_code(n=6):
     return "".join(secrets.choice(CODE_CHARS) for _ in range(n))
 
 
+def remote_shutdown(seconds=60, reason="墨香：手机远程关闭电脑"):
+    """从局域网手机端发起的关机请求。
+
+    只在配对码校验通过后由各服务的 /shutdown 路由调用；默认留 60 秒缓冲，
+    便于用户取消（shutdown.exe /a）。不弹控制台。返回 (ok, 说明)。
+    """
+    import subprocess
+    try:
+        seconds = max(0, min(int(seconds), 600))
+    except Exception:
+        seconds = 60
+    try:
+        subprocess.Popen(
+            ["shutdown.exe", "/s", "/t", str(seconds), "/c", reason[:120]],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=0x08000000)
+        return True, seconds
+    except Exception as e:
+        return False, str(e)[:160]
+
+
+def cancel_shutdown():
+    """取消尚未执行的关机（shutdown.exe /a）。返回 (ok, 说明)。"""
+    import subprocess
+    try:
+        subprocess.Popen(
+            ["shutdown.exe", "/a"], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, creationflags=0x08000000)
+        return True, "已取消关机"
+    except Exception as e:
+        return False, str(e)[:160]
+
+
 def safe_name(name: str, ext: str):
     """清洗上传文件名：只留主干，去掉路径与控制字符，补正确扩展名。
 
@@ -222,6 +255,13 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidde
 #list{font-size:13px;color:#5c6270;max-height:180px;overflow:auto;margin-top:8px}
 .ok{color:#0a7a3f}.bad{color:#c0392b}
 .hide{display:none}
+select,input[type=checkbox]{font-size:16px}
+select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;background:#fff;margin:6px 0}
+.exrow{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:15px}
+.exrow input{width:20px;height:20px}
+.dl{display:block;padding:12px;margin:8px 0;background:#0a7a3f;color:#fff;border-radius:10px;text-decoration:none;font-weight:600;text-align:center}
+.dl:active{opacity:.8}
+#expStat{font-size:14px;white-space:pre-wrap;margin-top:8px}
 </style>
 </head>
 <body>
@@ -237,11 +277,49 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidde
   <div id="stat" aria-live="polite">准备就绪。</div>
   <div id="list"></div>
 </div>
+<div class="card" id="exportCard">
+  <h2 style="font-size:17px;margin:0 0 4px">导出已上传的照片</h2>
+  <p class="tip" style="margin:0 0 8px">把传到电脑的照片识别成文字、导出成书，点下载存回手机。拍照/相册传过来的照片都在这里，可只导出本次上传的，也可导出全部。</p>
+  <label class="lb" for="expFmt">输出格式</label>
+  <select id="expFmt">__FMTS__</select>
+  <label class="exrow"><input type="checkbox" id="expOnly"> 只导出本次上传的照片（取消则导出全部）</label>
+  <button class="btn" id="expGo">识别并导出成书</button>
+  <div id="expStat" aria-live="polite">准备就绪。</div>
+  <div id="expResults"></div>
+</div>
+<div class="card" id="shutCard">
+  <h2 style="font-size:17px;margin:0 0 4px">关闭电脑</h2>
+  <p class="tip" style="margin:0 0 8px">确实不需要时，可从这里远程关掉这台电脑。点了以后有 60 秒缓冲，可在电脑上取消。</p>
+  <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
+  <button class="btn ghost hide" id="shutCancel">取消关机</button>
+  <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
+</div>
 <div class="card">
   <p class="tip" style="margin:0">提示：iPhone 若弹出「拍照 / 照片图库 / 选取文件」菜单，点「拍照」即可；多选时可在照片选择器里逐张勾选。请保持本页打开直到上传完成。请勿在微信内置浏览器中打开，用 Safari 或 Chrome。</p>
 </div>
 <script>
 var CODE = "__CODE__";
+// ---- 远程关机：二次确认 + 配对码鉴权；60 秒缓冲期间可取消 ----
+var shutBtn = document.getElementById('shutBtn'), shutCancel = document.getElementById('shutCancel'), shutStat = document.getElementById('shutStat');
+function shutApi(path, cb){
+  fetch(path+'?k='+encodeURIComponent(CODE),{method:'POST',cache:'no-store'})
+    .then(function(r){return r.json();}).then(cb)
+    .catch(function(e){shutStat.textContent='操作失败：'+e;});
+}
+shutBtn.addEventListener('click',function(){
+  if(!window.confirm('确定要在 60 秒后关闭这台电脑吗？\n如误点，可在电脑上或点下面的「取消关机」撤销。'))return;
+  shutApi('/shutdown',function(j){
+    if(j.ok){shutBtn.classList.add('hide');shutCancel.classList.remove('hide');
+      shutStat.textContent='已安排关机，'+j.seconds+' 秒后关闭电脑。';}
+    else{shutStat.textContent='关机失败：'+(j.error||'未知错误');}
+  });
+});
+shutCancel.addEventListener('click',function(){
+  shutApi('/shutdown_cancel',function(j){
+    shutStat.textContent=j.ok?'已取消关机。':('取消失败：'+(j.error||''));
+    if(j.ok){shutCancel.classList.add('hide');shutBtn.classList.remove('hide');}
+  });
+});
 var files = [], failed = [], idx = 0, done = 0, ok = 0, stop = false, busy = false;
 var stat = document.getElementById('stat'), list = document.getElementById('list');
 function say(s){ stat.textContent = s; }
@@ -265,6 +343,43 @@ document.getElementById('cam').addEventListener('change',function(e){ start(Arra
 document.getElementById('lib').addEventListener('change',function(e){ start(Array.prototype.slice.call(e.target.files||[])); e.target.value=''; });
 document.getElementById('stop').addEventListener('click',function(){ stop=true; say('已停止。'+(failed.length?'可点「重试失败的照片」。':'')); });
 document.getElementById('retry').addEventListener('click',function(){ if(!failed.length){ say('没有失败的照片。'); return; } start(failed.slice(0)); });
+// ---------- 导出已上传照片：识别成文字→成书→下载 ----------
+var expStat=document.getElementById('expStat'), expRes=document.getElementById('expResults'),
+    expOnly=document.getElementById('expOnly'), expGo=document.getElementById('expGo'), expTimer=null;
+function expSay(s){ expStat.textContent=s; }
+function pollExport(){
+  fetch('/export_status?k='+encodeURIComponent(CODE),{cache:'no-store'})
+   .then(function(r){return r.json();})
+   .then(function(j){
+     if(j.state==='running'){ expSay(j.msg||'正在电脑上识别照片，请稍候…'); expTimer=setTimeout(pollExport,1200); return; }
+     expTimer=null; expGo.disabled=false;
+     if(j.state==='error'){ expSay('导出失败：'+(j.msg||'未知错误')); return; }
+     if(j.state==='done'){
+       expSay('导出完成：'+(j.msg||''));
+       expRes.innerHTML='';
+       (j.results||[]).forEach(function(it){
+         var a=document.createElement('a'); a.className='dl';
+         a.href='/download?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
+         a.setAttribute('download',it.name);
+         a.textContent='⬇ 下载 '+it.name+'（'+(it.size/1048576).toFixed(2)+'MB）';
+         expRes.appendChild(a);
+       });
+     }
+   })
+   .catch(function(e){ expTimer=null; expGo.disabled=false; expSay('查询进度失败：'+e); });
+}
+expGo.addEventListener('click',function(){
+  expGo.disabled=true; expRes.innerHTML=''; expSay('已提交，正在电脑上识别照片…');
+  fetch('/export?k='+encodeURIComponent(CODE),{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({fmt:document.getElementById('expFmt').value,only:expOnly.checked})})
+   .then(function(r){return r.json().then(function(j){return {r:r,j:j};});})
+   .then(function(x){
+     if(!x.r.ok||!x.j.ok){ expGo.disabled=false; expSay('导出失败：'+((x.j&&x.j.error)||('HTTP '+x.r.status))); return; }
+     expSay(x.j.msg||'正在识别…'); expTimer=setTimeout(pollExport,800);
+   })
+   .catch(function(e){ expGo.disabled=false; expSay('提交失败：'+e); });
+});
 </script>
 </body>
 </html>
@@ -306,17 +421,68 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok_code(q):
                 self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑上复制地址或扫码。</p>", 403)
                 return
-            self._html(PAGE.replace("__CODE__", self.server.lan_code))
+            import moxiang_core as _core
+            fmts = "".join(
+                '<option value="%s">%s</option>' % (k, _label)
+                for k, _label, _ext in _core.OUTPUT_FORMATS)
+            self._html(PAGE.replace("__CODE__", self.server.lan_code)
+                            .replace("__FMTS__", fmts))
             return
         if u.path == "/ping":
             self._json({"ok": self._ok_code(q),
                         "received": self.server.lan_service.stats()["received"]})
+            return
+        svc = self.server.lan_service
+        if u.path == "/export_status":
+            if not self._ok_code(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(svc.export_status(), 200)
+            return
+        if u.path == "/download":
+            if not self._ok_code(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            token = q.get("f", [""])[0]
+            svc.download(self, token)
             return
         self._json({"error": "Not found"}, 404)
 
     def do_POST(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        svc0 = self.server.lan_service
+        if u.path in ("/shutdown", "/shutdown_cancel"):
+            if not self._ok_code(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            if u.path == "/shutdown":
+                ok, info = remote_shutdown(60)
+                self._json({"ok": ok, "seconds": info} if ok
+                           else {"ok": False, "error": info}, 200)
+            else:
+                ok, info = cancel_shutdown()
+                self._json({"ok": ok, "error": None if ok else info}, 200)
+            return
+        if u.path == "/export":
+            if not self._ok_code(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except Exception:
+                n = 0
+            if n <= 0 or n > 1024 * 64:
+                self._json({"error": "请求不合法"}, 400)
+                return
+            raw = self.rfile.read(n)
+            try:
+                req = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._json({"error": "请求格式错误"}, 400)
+                return
+            self._json(svc0.start_export(req or {}), 200)
+            return
         if u.path != "/upload":
             self._json({"error": "Not found"}, 404)
             return
@@ -411,8 +577,11 @@ class _Handler(BaseHTTPRequestHandler):
 class LanUploadService:
     """局域网照片接收服务（后台线程 + 主线程通知回调）。"""
 
-    def __init__(self, folder, notify=None, port=DEFAULT_PORT, code=None):
+    def __init__(self, folder, notify=None, port=DEFAULT_PORT, code=None,
+                 gpu_getter=None):
         self.folder = Path(folder)
+        # GPU 开关动态读取：手机照片导出成书时按当前设置决定是否走显卡。
+        self.gpu_getter = gpu_getter if callable(gpu_getter) else (lambda: False)
         self.notify = notify
         self.port = int(port or DEFAULT_PORT)
         self.code = code or make_code()
@@ -428,6 +597,12 @@ class LanUploadService:
         self._seq_day = ""          # 当前序号计数器对应的日期目录
         self._seq_next = 1
         self._seen = {}             # 内容摘要 -> 已保存文件名，避免重复占号
+        # ---- 手机端「导出已上传照片」状态 ----
+        self._batch = []            # 本次会话上传的照片路径（供「只导出本次」）
+        self._all_photos = []       # 会话内全部已上传照片路径（含历史，去重）
+        self._exp = {"state": "idle", "msg": "", "results": []}
+        self._download_tokens = {}  # 下载令牌 -> 结果文件路径
+        self._stop_exp = threading.Event()
 
     # ---- 供 HTTP 线程调用 ----
     def next_seq(self, day):
@@ -467,6 +642,10 @@ class LanUploadService:
             self._pending.append(path)
             self.received += 1
             self.last_name = Path(path).name
+            if path not in self._all_photos:
+                self._all_photos.append(path)
+            if path not in self._batch:
+                self._batch.append(path)
         if self.notify:
             try:
                 self.notify()
@@ -487,6 +666,149 @@ class LanUploadService:
         with self._lock:
             return {"received": self.received, "duplicates": self.duplicates,
                     "last_name": self.last_name, "pending": len(self._pending)}
+
+    # ---- 手机端导出已上传照片 ----
+    def _collect_photos(self, only):
+        """返回待导出照片路径列表。only=True 本次会话，否则全部（含历史目录）。"""
+        with self._lock:
+            if only:
+                return list(self._batch)
+            picked = list(self._all_photos)
+        # 全部：把接收目录里所有日期子目录的图片也纳入（服务重启前上传的历史）
+        try:
+            seen = set(picked)
+            for day in sorted(self.folder.iterdir()):
+                if not day.is_dir() or day.name in ("原图",):
+                    continue
+                for p in sorted(day.iterdir()):
+                    if p.is_file() and p.suffix.lower() in (
+                            ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff",
+                            ".webp", ".gif", ".heic", ".avif"):
+                        s = str(p)
+                        if s not in seen:
+                            seen.add(s)
+                            picked.append(s)
+        except Exception:
+            pass
+        return picked
+
+    def export_status(self):
+        with self._lock:
+            return {"state": self._exp["state"], "msg": self._exp["msg"],
+                    "results": list(self._exp["results"])}
+
+    def start_export(self, req):
+        import moxiang_core as core
+        fmt = str((req or {}).get("fmt", "txt") or "txt").lower()
+        only = bool((req or {}).get("only", False))
+        if fmt not in core.OUTPUT_KEYS:
+            return {"ok": False, "error": "不支持的输出格式：%s" % fmt}
+        photos = self._collect_photos(only)
+        if not photos:
+            return {"ok": False, "error": "还没有上传的照片，请先拍照或从相册选择上传。"}
+        with self._lock:
+            if self._exp["state"] == "running":
+                return {"ok": False, "error": "正在导出中，请稍候。"}
+            self._exp = {"state": "running",
+                         "msg": "准备识别 %d 张照片…" % len(photos), "results": []}
+            self._stop_exp.clear()
+        t = threading.Thread(target=self._run_export,
+                             args=(photos, fmt), name="MoxiangPhotoExport", daemon=True)
+        t.start()
+        return {"ok": True, "msg": "已开始识别 %d 张照片，请稍候…" % len(photos)}
+
+    def _run_export(self, photos, fmt):
+        """后台：逐张 OCR → 合并文字 → 成书 → 生成下载令牌。"""
+        import moxiang_core as core
+        try:
+            texts, errs = [], 0
+            engine = None
+            try:
+                loaded = core.load_ocr_engine(use_dml=bool(self.gpu_getter()))
+                engine = (loaded[0] if isinstance(loaded, tuple) else loaded)
+            except Exception:
+                engine = None
+            total = len(photos)
+            for i, p in enumerate(photos):
+                if self._stop_exp.is_set():
+                    break
+                try:
+                    txt, err = core.read_image(p, ocr_engine=engine)
+                except Exception as e:
+                    txt, err = "", str(e)
+                if txt and txt.strip():
+                    texts.append(txt.strip())
+                else:
+                    errs += 1
+                with self._lock:
+                    self._exp["msg"] = "正在识别第 %d / %d 张…（%d 张无文字）" % (
+                        i + 1, total, errs)
+            if not texts:
+                with self._lock:
+                    self._exp = {"state": "error",
+                                 "msg": "这些照片里没有识别到文字，无法导出成书。",
+                                 "results": []}
+                return
+            joined = "\n\n".join(texts)
+            base = self.folder / "导出"
+            base.mkdir(parents=True, exist_ok=True)
+            ext = core.OUTPUT_EXT.get(fmt) or ".txt"
+            # 规范名，不带时间戳/批次号；仅重名时加后缀区分。
+            out = base / ("照片识别" + ext)
+            k = 1
+            while out.exists():
+                out = base / ("照片识别_%d%s" % (k, ext))
+                k += 1
+            path, e2 = core.export_text_to(joined, out, fmt)
+            if e2 or not path or not Path(path).is_file():
+                with self._lock:
+                    self._exp = {"state": "error",
+                                 "msg": "导出失败：%s" % (e2 or "未生成文件"),
+                                 "results": []}
+                return
+            import secrets as _sec
+            token = _sec.token_hex(12)
+            with self._lock:
+                self._download_tokens[token] = str(path)
+                size = Path(path).stat().st_size
+                self._exp = {"state": "done",
+                             "msg": "识别 %d 张（%d 张无文字），共 %d 字。" % (
+                                 total, errs, len(joined)),
+                             "results": [{"token": token, "name": Path(path).name,
+                                          "size": size}]}
+        except Exception as e:
+            with self._lock:
+                self._exp = {"state": "error", "msg": "导出失败：%s" % str(e)[:160],
+                             "results": []}
+
+    def download(self, handler, token):
+        with self._lock:
+            path = self._download_tokens.get(token)
+        if not path or not Path(path).is_file():
+            handler._json({"error": "下载链接已失效，请重新导出"}, 404)
+            return
+        p = Path(path)
+        try:
+            n = p.stat().st_size
+            name = p.name
+            from urllib.parse import quote as _quote
+            fallback = re.sub(r"[^\x20-\x7e]", "_", name) or "download"
+            disp = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
+                fallback.replace('"', "_"), _quote(name))
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/octet-stream")
+            handler.send_header("Content-Length", str(n))
+            handler.send_header("Content-Disposition", disp)
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            with open(p, "rb") as f:
+                while True:
+                    c = f.read(1024 * 256)
+                    if not c:
+                        break
+                    handler.wfile.write(c)
+        except Exception:
+            pass
 
     # ---- 生命周期 ----
     def start(self):

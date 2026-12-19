@@ -458,8 +458,10 @@ MID_NOTE_EXCERPT   = 5081
 MID_NOTE_MANAGE    = 5082
 MID_NOTE_EXPORT    = 5083
 MID_NOTE_STATS     = 5084
-MID_LIVE_OCR       = 5085   # 视图 → 手机相机实时识别
+MID_LIVE_OCR       = 5085   # 视图 → 手机相机实时识别（旧入口，保留兼容）
+MID_PHONE_CONNECT  = 5088   # 统一「连接手机」入口（一个地址涵盖全部功能）
 MID_HELP_DONATE    = 5086   # 帮助 → 打赏作者（微信 / 支付宝收款码）
+MID_PHONE_CONVERT  = 5087   # 文件 → 手机传文件转换（手机选文件→电脑转换→下载）
 MID_SPEECH_VOICE_BASE = 5300  # 5300..5399 语音库动态列表
 MID_RECENT_BASE    = 5100   # 5100..5119 最近打开
 MID_BOOKMARK_BASE  = 5200   # 5200..5219 书签快捷跳转
@@ -1121,6 +1123,12 @@ class ReaderApp:
         self.hwnd = None
         self.hwnds = {}
         self.settings = data.load_settings()
+        # 启动时清理上一轮手机发来的文件/图片及转换产物：原文件只在手机上，
+        # 电脑端中转目录里的副本成书没有保留价值。手机服务尚未启动，清理安全。
+        try:
+            self._phone_cleanup = data.cleanup_phone_artifacts(self.settings)
+        except Exception:
+            self._phone_cleanup = {}
         self.font_size = int(self.settings.get("font_size", 24))  # 半点，24 = 12pt
         self.current_path = ""
         self.meta = {}
@@ -1251,6 +1259,19 @@ class ReaderApp:
             icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
             notify=lambda t: uia_notify(self.hwnd, t),
             on_restore=lambda: self._status("窗口已恢复。"))
+        # 统一手机入口网关：程序启动即常驻实时识别/单文件转换服务 + 注册 +
+        # 心跳 + 尝试绑定 8765。托盘隐藏/关引导页不停；仅真退出 stop()。
+        self.WM_APP_LIVE_TEXT = WM_APP_LIVE_TEXT
+        try:
+            import moxiang_gateway_binding as gbind
+            self._gw_binding = gbind.GatewayBinding(
+                self, "reader",
+                notify_live=self._live_notify,
+                on_connect=self._live_connected)
+            self._gw_binding.start()
+        except Exception as e:
+            self._gw_binding = None
+            self._status("手机网关接入失败：%s" % str(e)[:80])
         try:
             # 只用 SW_SHOWNORMAL 显示窗口，不调用 SetForegroundWindow：
             # 后者会通过 Shell 激活窗口并涉及 COM，在部分环境下触发
@@ -1433,6 +1454,7 @@ class ReaderApp:
         # 导出：一个「另存为」对话框，保存类型下拉里列出全部 13 种格式。
         # 旧版是 13 项子菜单，既啰嗦又因命令编号与「最近打开」重叠而跳到别的书。
         item(fm, MID_EXPORT_AS, "导出为(&E)...")
+        item(fm, MID_PHONE_CONNECT, "连接手机(&M)...\tF9")
         sep(fm)
         item(fm, MID_FILE_EXIT, "退出(&X)\tAlt+F4")
         submenu(m, fm, "文件(&F)")
@@ -1462,7 +1484,7 @@ class ReaderApp:
         _ocr_editable = bool(getattr(self, "_ocr_editable", False))
         item(vm, MID_EDIT_TEXT, "编辑识别文字(&E)...\tCtrl+E",
              grayed=not _ocr_editable)
-        item(vm, MID_LIVE_OCR, "手机相机实时识别(&K)...\tF8")
+        item(vm, MID_PHONE_CONNECT, "连接手机(&K)...\tF8")
         item(vm, MID_VIEW_STOP, "停止后台识别(&S)\tCtrl+Q",
              grayed=not getattr(self, "loading", False))
         submenu(m, vm, "视图(&V)")
@@ -1813,6 +1835,22 @@ class ReaderApp:
                     except Exception:
                         pass
                     self._cancel_switch_timer()
+                    # 真退出才停止手机局域网服务（隐藏窗口/托盘时服务一直在）。
+                    # 网关接入管理器统一停止常驻服务 + 注销注册 + 停网关。
+                    _gb = getattr(self, "_gw_binding", None)
+                    if _gb:
+                        try:
+                            _gb.stop()
+                        except Exception:
+                            pass
+                    for _d in (getattr(self, "_live_dlg", None),
+                               getattr(self, "_convert_dlg", None)):
+                        try:
+                            if (_d is not None and getattr(_d, "svc", None)
+                                    and not getattr(_d, "_external_svc", False)):
+                                _d.svc.stop()
+                        except Exception:
+                            pass
                     ctypes.windll.user32.KillTimer(hwnd, 1)
                     self.tray.remove()   # 真退出时移除托盘图标
                     self._unregister_speech_hotkeys()
@@ -2943,6 +2981,40 @@ class ReaderApp:
         self._status("未找到：%s" % term)
 
     # ---------------- 标准菜单命令 ----------------
+    def _live_notify(self):
+        """网关常驻的实时识别服务线程 → 主线程：只投递消息，不碰控件。"""
+        try:
+            mid = getattr(self, "WM_APP_LIVE_TEXT", 0) or WM_APP_LIVE_TEXT
+            win32gui.PostMessage(self.hwnd, mid, 0, 0)
+        except Exception:
+            pass
+
+    def _live_connected(self):
+        """手机浏览器首次打开实时识别页：给出状态提示（不自动隐藏窗口）。"""
+        try:
+            self._status("手机已连接实时识别。", announce=True)
+        except Exception:
+            pass
+
+    # ---------------- 统一「连接手机」入口 ----------------
+    def show_phone_connect(self):
+        """统一手机入口：一个二维码/地址涵盖当前全部功能。
+
+        两个应用二维码与地址已合并到 8765 网关。本窗口只展示统一入口，
+        手机扫码进首页后按当前运行的程序自动列出能力，无需分「传文件 /
+        连接相机」。后台服务由 binding 常驻，本窗口开关都不启停服务。
+        """
+        binding = getattr(self, "_gw_binding", None)
+        if binding is None:
+            self._status("手机网关尚未就绪，请稍候重试。", announce=True)
+            return
+        try:
+            from moxiang_reader_phone import ReaderPhoneConnectDialog
+            dlg = ReaderPhoneConnectDialog(self, binding=binding)
+            dlg.run()
+        except Exception as e:
+            self._status("连接手机窗口打开失败：%s" % str(e)[:80], announce=True)
+
     # ---------------- 手机相机实时识别 ----------------
     def show_live_ocr(self):
         """「视图 → 手机相机实时识别」：打开或唤醒连接引导页。
@@ -2986,7 +3058,8 @@ class ReaderApp:
             _user32.SendMessageW(self.hwnds[ID["rich"]], EM_SETREADONLY, 0, 0)
         except Exception:
             pass
-        dlg = LiveOcrDialog(self)
+        binding = getattr(self, "_gw_binding", None)
+        dlg = LiveOcrDialog(self, svc=(binding.live if binding else None))
         self._live_dlg = dlg
         self._live_svc = dlg.svc
         try:
@@ -3022,6 +3095,54 @@ class ReaderApp:
             pass
         self._flush_live_say(force=True)
         self._status("手机相机实时识别已停止，识别到的文字保留在正文中。")
+
+    # ---------------- 手机传文件转换 ----------------
+    def show_phone_convert(self):
+        """「文件 → 手机传文件转换」：打开或唤醒传文件转换引导页。
+
+        与「手机相机实时识别」互不干扰（不同服务、端口、配对码）。引导页可
+        隐藏但不断联：隐藏期间服务继续运行，从本入口或 F9 再次进入会直接
+        唤醒隐藏的窗口，不重启服务、不换配对码。
+        """
+        dlg = getattr(self, "_convert_dlg", None)
+        if dlg is not None and getattr(dlg, "_hidden", False):
+            if not win32gui.IsWindow(dlg.hwnd):
+                self._convert_dlg = None
+            else:
+                dlg.resume()
+                try:
+                    dlg.run()
+                finally:
+                    self._after_phone_convert(dlg)
+                return
+        if dlg is not None:
+            self._say("手机传文件转换窗口已经打开。", force=True)
+            return
+        try:
+            from moxiang_reader_phone import ReaderPhoneConvertDialog
+        except Exception as e:
+            self._say("手机传文件转换功能加载失败：%s" % str(e)[:100], force=True)
+            return
+        binding = getattr(self, "_gw_binding", None)
+        dlg = ReaderPhoneConvertDialog(self, svc=(binding.read_conv if binding else None))
+        self._convert_dlg = dlg
+        try:
+            dlg.run()
+        finally:
+            self._after_phone_convert(dlg)
+
+    def _after_phone_convert(self, dlg):
+        """一轮模态循环结束：隐藏则保留服务，真正关闭才清理引用。"""
+        keep = (getattr(dlg, "_hidden", False)
+                and getattr(dlg.svc, "running", False)
+                and win32gui.IsWindow(dlg.hwnd))
+        if keep:
+            self._request_body_focus()
+            self._status("连接引导页已隐藏，手机传文件转换仍在继续；"
+                         "从「文件 → 手机传文件转换」或按 F9 可重新唤醒。")
+            return
+        self._convert_dlg = None
+        self._status("手机传文件转换服务已停止。")
 
     def _append_live_text(self, s):
         """把新增识别文字追加到正文 RichEdit 末尾（不改原文件、保住光标）。"""
@@ -3142,6 +3263,8 @@ class ReaderApp:
                     self._status("书签对应的书已不存在：" + p)
         elif cid == MID_EXPORT_AS:
             self.export_as_dialog()
+        elif cid == MID_PHONE_CONVERT:
+            self.show_phone_connect()
         elif MID_EXPORT_BASE <= cid < MID_EXPORT_BASE + len(core.OUTPUT_KEYS):
             # 兼容旧命令号（若旧菜单残留）：直接按该格式导出
             self.export_as(core.OUTPUT_KEYS[cid - MID_EXPORT_BASE])
@@ -3172,8 +3295,8 @@ class ReaderApp:
             self._status("正在停止后台识别，已识别的内容会保留。")
         elif cid == MID_EDIT_TEXT:
             self.open_ocr_edit()
-        elif cid == MID_LIVE_OCR:
-            self.show_live_ocr()
+        elif cid in (MID_LIVE_OCR, MID_PHONE_CONNECT):
+            self.show_phone_connect()
         elif cid == MID_BM_ADD:
             self.add_bookmark_here()
         elif cid == MID_NOTE_ADD:
@@ -4156,7 +4279,7 @@ class ReaderApp:
             "TXT 会先写出已识别内容，若识别尚未完成，后续每页结果自动续写；"
             "其它格式在识别完成后一次写出并朗读结果。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
-            "Ctrl+L 书库　F5 目录　F6 回到当前章　F8 显示手机识别引导页\n"
+            "Ctrl+L 书库　F5 目录　F6 回到当前章　F8/F9 连接手机\n"
             "Ctrl+N 为选中文本写笔记　Ctrl+J 摘录选中文本　Ctrl+M 管理笔记与摘录\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
             "「设置 → 阅读」可选择识别性能档与 GPU 加速；GPU 加速用本机显卡，不联网。\n"
@@ -4808,6 +4931,12 @@ def main():
                 and msg.wParam == win32con.VK_F8):
             win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
                                  MID_LIVE_OCR, 0)
+            continue
+        # F9：显示 / 唤醒「手机传文件转换」引导页（手机选文件→电脑转换→下载）。
+        if (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_F9):
+            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                                 MID_PHONE_CONVERT, 0)
             continue
         # F6 回到当前章：焦点与正文同步到正在阅读的章节
         if (msg.message == win32con.WM_KEYDOWN

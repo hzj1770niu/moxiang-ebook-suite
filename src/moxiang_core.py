@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.71"
+APP_VERSION = "2.0.78"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2739,6 +2739,43 @@ def _ocr_worker_init(threads=None, use_dml=False):
     _OCR_WORKER_CFG = {"threads": threads, "use_dml": bool(use_dml)}
 
 
+def _engine_providers(eng):
+    """直接读引擎内 ORT 会话真正生效的 provider 列表（不依赖 import hook）。
+
+    RapidOCR 3.x 的 det/cls/rec 是懒加载子模块；会话藏在
+    eng.text_det.session.session（OrtInferSession.session 才是 InferenceSession）。
+    之前的做法是在 import rapidocr 前 hook onnxruntime.InferenceSession，
+    但 rapidocr 一旦被缓存，第二次调用 load_ocr_engine 就抓不到会话，
+    误判成 fallback —— 这正是「4060 显卡开了 GPU 却提示降级 CPU」的根因。
+    这里改为直接向引擎要真实会话，任何调用顺序都准确。
+    """
+    provs = []
+    try:
+        for part in ("text_det", "text_cls", "text_rec"):
+            holder = getattr(eng, part, None)
+            if holder is None:
+                continue
+            sess = getattr(holder, "session", None)
+            if sess is None:
+                continue
+            # OrtInferSession.session 是真正的 onnxruntime.InferenceSession
+            real = getattr(sess, "session", sess)
+            getter = getattr(real, "get_providers", None)
+            if callable(getter):
+                for p in (getter() or []):
+                    if p not in provs:
+                        provs.append(p)
+    except Exception:
+        pass
+    return provs
+
+
+def _dml_status_from_engine(eng):
+    """根据引擎真实 provider 得出 GPU 状态：'ok' / 'fallback'。"""
+    return "ok" if any("DmlExecutionProvider" in p
+                       for p in _engine_providers(eng)) else "fallback"
+
+
 def load_ocr_engine(threads=None, use_dml=False):
     """加载本地 OCR 引擎：优先 PP-OCRv6，回退 PP-OCRv3。
     返回 (engine, version) 二元组，兼容旧代码只取第一个值。
@@ -2751,72 +2788,50 @@ def load_ocr_engine(threads=None, use_dml=False):
     # GPU 模式下神经网络在显卡上跑，CPU 只需 1 线程做前后处理；
     # 仍吃满 8~10 线程正是转换时「CPU 卡死」的根因。
     eff_threads = 1 if use_dml else int(threads or HW.get("threads", 8))
-    # DML 会静默回退 CPU。必须赶在 import rapidocr 之前挂监听：引擎子模块用
-    # from onnxruntime import InferenceSession 绑定类，之后再改模块属性就抓不到。
-    created, ort_mod, orig_is = [], None, None
-    if use_dml:
+    # 说明：GPU 是否生效，构造引擎后直接读引擎内 ORT 会话的真实 provider
+    # （见 _engine_providers / _dml_status_from_engine）。不再 hook
+    # onnxruntime.InferenceSession —— 那招只在首次 import rapidocr 前有效，
+    # 第二次加载后误报 fallback，导致「4060 显卡开 GPU 却提示降级 CPU」。
+    # 1) 尝试 PP-OCRv6（rapidocr 3.x，独立环境）
+    for env_dir in _v6_candidate_dirs():
+        if env_dir not in sys.path:
+            sys.path.insert(0, env_dir)
         try:
-            import onnxruntime as ort_mod
-            orig_is = ort_mod.InferenceSession
-
-            def _spy(*a, **kw):
-                sess = orig_is(*a, **kw)
+            from rapidocr import RapidOCR as RapidOCR6
+            params = {
+                "Global.max_side_len": 4000,
+                "Global.text_score": 0.5,
+                "EngineConfig.onnxruntime.intra_op_num_threads": eff_threads,
+            }
+            if use_dml:
+                params["EngineConfig.onnxruntime.use_dml"] = True
+            eng = RapidOCR6(params=params)
+            if use_dml:
+                # RapidOCR 3.x 的 det/cls/rec 是懒加载：构造时不建会话，
+                # 必须跑一次极小图把会话真正建出来，才读得到实际 provider。
+                # 空白图只触发检测模型，日志会有一条「检测结果为空」，属预期。
                 try:
-                    created.append(list(sess.get_providers()))
-                except Exception:
-                    pass
-                return sess
-
-            ort_mod.InferenceSession = _spy
-        except Exception:
-            ort_mod = None
+                    import numpy as np
+                    eng(np.zeros((64, 64, 3), dtype=np.uint8))
+                except Exception as we:
+                    OCR_DML_PROBE_ERR = str(we)
+                OCR_DML_STATUS = _dml_status_from_engine(eng)
+            setattr(eng, "_moxiang_version", "PP-OCRv6")
+            return eng, "PP-OCRv6"
+        except Exception as e:
+            _last_err = str(e)
+            if env_dir in sys.path:
+                sys.path.remove(env_dir)
+    if use_dml:
+        OCR_DML_STATUS = "fallback"
+    # 2) 回退 PP-OCRv3
     try:
-        # 1) 尝试 PP-OCRv6（rapidocr 3.x，独立环境）
-        for env_dir in _v6_candidate_dirs():
-            if env_dir not in sys.path:
-                sys.path.insert(0, env_dir)
-            try:
-                from rapidocr import RapidOCR as RapidOCR6
-                params = {
-                    "Global.max_side_len": 4000,
-                    "Global.text_score": 0.5,
-                    "EngineConfig.onnxruntime.intra_op_num_threads": eff_threads,
-                }
-                if use_dml:
-                    params["EngineConfig.onnxruntime.use_dml"] = True
-                eng = RapidOCR6(params=params)
-                if use_dml:
-                    # RapidOCR 3.x 的 det/cls/rec 是懒加载：构造时不建会话，
-                    # 必须跑一次极小图把会话真正建出来，才读得到实际 provider。
-                    # 空白图只触发检测模型，日志会有一条「检测结果为空」，属预期。
-                    try:
-                        import numpy as np
-                        eng(np.zeros((64, 64, 3), dtype=np.uint8))
-                    except Exception as we:
-                        OCR_DML_PROBE_ERR = str(we)
-                    provs = [p for s in created for p in s]
-                    OCR_DML_STATUS = (
-                        "ok" if any("DmlExecutionProvider" in p for p in provs)
-                        else "fallback")
-                setattr(eng, "_moxiang_version", "PP-OCRv6")
-                return eng, "PP-OCRv6"
-            except Exception as e:
-                _last_err = str(e)
-                if env_dir in sys.path:
-                    sys.path.remove(env_dir)
-        if use_dml:
-            OCR_DML_STATUS = "fallback"
-        # 2) 回退 PP-OCRv3
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-            eng = RapidOCR()
-            setattr(eng, "_moxiang_version", "PP-OCRv3")
-            return eng, "PP-OCRv3"
-        except Exception:
-            return None, None
-    finally:
-        if ort_mod is not None and orig_is is not None:
-            ort_mod.InferenceSession = orig_is
+        from rapidocr_onnxruntime import RapidOCR
+        eng = RapidOCR()
+        setattr(eng, "_moxiang_version", "PP-OCRv3")
+        return eng, "PP-OCRv3"
+    except Exception:
+        return None, None
 
 
 _MP_NOCONSOLE_PATCHED = False

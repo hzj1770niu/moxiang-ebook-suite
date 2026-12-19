@@ -37,6 +37,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+# 复用照片服务的远程关机实现（配对码已在各路由校验通过后调用）。
+try:
+    from moxiang_lan_server import remote_shutdown, cancel_shutdown
+except Exception:  # 阅读器安装目录同样带 moxiang_lan_server.py
+    def remote_shutdown(seconds=60, reason=""):
+        return False, "关机模块不可用"
+    def cancel_shutdown():
+        return False, "关机模块不可用"
+
 DEFAULT_PORT = 8766          # HTTP：连拍降级 / 状态 / 备用页面
 DEFAULT_TLS_PORT = 8767      # HTTPS：实时取景
 PORT_TRIES = 12
@@ -76,6 +85,11 @@ def local_ipv4():
     except Exception:
         pass
     return best or "127.0.0.1"
+
+
+def esc_html(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
 
 
 def sniff_frame(head: bytes):
@@ -297,6 +311,10 @@ p.tip{font-size:14px;color:#5c6270;margin:0 0 14px}
 .btn.sec{background:#eaf2fd;color:#0b63c5}
 .btn.ghost{background:#f0f1f4;color:#333}
 .btn:active{opacity:.8}
+.btn:disabled{opacity:.45;cursor:default}
+select{width:100%;padding:12px;border-radius:10px;border:1px solid #c9ced8;font-size:16px;background:#fff;margin:6px 0}
+label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
+.dl{display:block;padding:13px;border-radius:10px;background:#0a7a3f;color:#fff;text-decoration:none;font-weight:600;margin:8px 0;text-align:center}
 input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh}
 #hint{font-size:20px;font-weight:700;color:#0b63c5;min-height:1.6em;margin:6px 0}
@@ -341,17 +359,58 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
   <button class="btn" id="sendPending">按顺序发送到电脑</button>
   <button class="btn ghost" id="cancelPending">取消</button>
 </div>
+<div class="card" id="exportCard">
+  <h2 style="font-size:17px;margin:0 0 4px">导出识别的文字</h2>
+  <p class="tip" style="margin:0 0 8px">把已追加到电脑正文的识别文字导出成书，点下载存回手机。可只导出刚才拍/选的这一批，也可导出全部。</p>
+  <label class="lb" for="expFmt">输出格式</label>
+  <select id="expFmt">__FMTS__</select>
+  <div class="radio" style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:15px">
+    <input type="checkbox" id="expOnly" style="width:20px;height:20px">
+    <label for="expOnly">只导出本次拍/选的照片识别出的文字（取消则导出全部）</label>
+  </div>
+  <button class="btn" id="expGo">导出并生成下载链接</button>
+  <div id="expStat" aria-live="polite" style="font-size:14px;white-space:pre-wrap;margin-top:8px"></div>
+  <div id="expResults"></div>
+</div>
 <div id="viewer" class="hide" role="dialog" aria-label="照片放大查看">
   <img id="viewerImg" alt="放大的照片">
   <div id="viewerBar">
     <button class="btn mini" id="viewerClose">返回列表</button>
   </div>
 </div>
+<div class="card" id="shutCard">
+  <h2 style="font-size:17px;margin:0 0 4px">关闭电脑</h2>
+  <p class="tip" style="margin:0 0 8px">确实不需要时，可从这里远程关掉这台电脑。点了以后有 60 秒缓冲，可在电脑上取消。</p>
+  <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
+  <button class="btn ghost hide" id="shutCancel">取消关机</button>
+  <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
+</div>
 <div class="card">
   <p class="tip" style="margin:0">实时取景需要本页是加密连接。若浏览器提示证书不安全，点「高级 → 继续访问」；若相机打不开，会自动改为「拍一张并识别」按钮，效果一样。请勿在微信内置浏览器中打开，用 Safari 或 Chrome。</p>
 </div>
 <script>
 var CODE="__CODE__", TLS="__TLS__";
+// ---- 远程关机：二次确认 + 配对码鉴权；60 秒缓冲期间可取消 ----
+var shutBtn=document.getElementById('shutBtn'), shutCancel=document.getElementById('shutCancel'), shutStat=document.getElementById('shutStat');
+function shutApi(path,cb){
+  fetch(path+'?k='+encodeURIComponent(CODE),{method:'POST',cache:'no-store'})
+    .then(function(r){return r.json();}).then(cb)
+    .catch(function(e){shutStat.textContent='操作失败：'+e;});
+}
+shutBtn.addEventListener('click',function(){
+  if(!window.confirm('确定要在 60 秒后关闭这台电脑吗？\n如误点，可在电脑上或点下面的「取消关机」撤销。'))return;
+  shutApi('/shutdown',function(j){
+    if(j.ok){shutBtn.classList.add('hide');shutCancel.classList.remove('hide');
+      shutStat.textContent='已安排关机，'+j.seconds+' 秒后关闭电脑。';}
+    else{shutStat.textContent='关机失败：'+(j.error||'未知错误');}
+  });
+});
+shutCancel.addEventListener('click',function(){
+  shutApi('/shutdown_cancel',function(j){
+    shutStat.textContent=j.ok?'已取消关机。':('取消失败：'+(j.error||''));
+    if(j.ok){shutCancel.classList.add('hide');shutBtn.classList.remove('hide');}
+  });
+});
 var v=document.getElementById('v'), hintEl=document.getElementById('hint'),
     stat=document.getElementById('stat'), textEl=document.getElementById('text'),
     cam=document.getElementById('cam'), shoot=document.getElementById('shootLabel');
@@ -625,6 +684,31 @@ document.getElementById('cancelPending').addEventListener('click',function(){
   pendingCard.classList.add('hide');
   sayNow('已取消发送');
 });
+// ---------- 导出识别文字成书（手机全程闭环：选格式→导出→下载） ----------
+var expStat=document.getElementById('expStat'), expRes=document.getElementById('expResults'),
+    expOnly=document.getElementById('expOnly'), expGo=document.getElementById('expGo');
+function expSay(s){expStat.textContent=s;}
+document.getElementById('expGo').addEventListener('click',function(){
+  expGo.disabled=true; expRes.innerHTML=''; expSay('正在电脑上导出，请稍候…');
+  fetch('/export?k='+encodeURIComponent(CODE),{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({fmt:document.getElementById('expFmt').value,only:expOnly.checked})})
+    .then(function(r){return r.json().then(function(j){return {r:r,j:j};});})
+    .then(function(x){
+      expGo.disabled=false;
+      var j=x.j;
+      if(!x.r.ok||!j.ok){expSay('导出失败：'+((j&&j.error)||('HTTP '+x.r.status)));return;}
+      expSay('导出完成，共 '+j.chars+' 字，点下面链接下载存回手机。');
+      (j.results||[]).forEach(function(it){
+        var a=document.createElement('a');a.className='dl';
+        a.href='/download?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
+        a.setAttribute('download',it.name);
+        a.textContent='⬇ 下载 '+it.name+'（'+(it.size/1048576).toFixed(2)+'MB）';
+        expRes.appendChild(a);
+      });
+      if(j.suggestReset) expSay(expStat.textContent+'\n提示：本次识别的去重记录已保留；如需重拍同一页，可先刷新本页再拍。');
+    }).catch(function(e){expGo.disabled=false;expSay('导出失败：'+e);});
+});
 document.getElementById('viewerClose').addEventListener('click',closeViewer);
 document.getElementById('speak').addEventListener('click',function(){setHint(lastHint||'正在准备相机',true);});
 document.getElementById('stop').addEventListener('click',function(){
@@ -680,6 +764,23 @@ class _Handler(BaseHTTPRequestHandler):
                 break
             left -= len(c)
 
+    def _read_body(self, limit):
+        """读取请求体，返回 (bytes, 长度)；为空或超限返回 (None, n)。"""
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except Exception:
+            n = 0
+        if n <= 0 or n > limit:
+            return None, n
+        chunks, got = [], 0
+        while got < n:
+            c = self.rfile.read(min(256 * 1024, n - got))
+            if not c:
+                break
+            chunks.append(c)
+            got += len(c)
+        return (b"".join(chunks) if got == n else None), n
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
@@ -690,16 +791,40 @@ class _Handler(BaseHTTPRequestHandler):
             # 手机首次成功打开页面 = 已连上电脑；通知主线程自动隐藏引导页。
             self.server.live.mark_connected()
             tls = "1" if getattr(self.server, "is_tls", False) else "0"
-            self._html(LIVE_PAGE.replace("__CODE__", self.server.lan_code).replace("__TLS__", tls))
+            import moxiang_core as core
+            fmts = "".join('<option value="%s">%s</option>' % (k, esc_html(label))
+                           for k, label in zip(core.OUTPUT_KEYS, core.OUTPUT_LABELS))
+            self._html(LIVE_PAGE.replace("__CODE__", self.server.lan_code)
+                                .replace("__TLS__", tls)
+                                .replace("__FMTS__", fmts))
             return
         if u.path == "/status":
             self._json({"ok": self._ok_code(q), "stats": self.server.live.stats()})
+            return
+        if u.path == "/download":
+            if not self._ok_code(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self.server.live.download(self, q.get("f", [""])[0])
             return
         self._json({"error": "Not found"}, 404)
 
     def do_POST(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path in ("/shutdown", "/shutdown_cancel"):
+            if not self._ok_code(q):
+                self._drain_body()
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            if u.path == "/shutdown":
+                ok, info = remote_shutdown(60)
+                self._json({"ok": ok, "seconds": info} if ok
+                           else {"ok": False, "error": info}, 200)
+            else:
+                ok, info = cancel_shutdown()
+                self._json({"ok": ok, "error": None if ok else info}, 200)
+            return
         if u.path == "/reset":
             if not self._ok_code(q):
                 self._drain_body()
@@ -707,6 +832,22 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.server.live.reset_dedup()
             self._json({"ok": True})
+            return
+        if u.path == "/export":
+            if not self._ok_code(q):
+                self._drain_body()
+                self._json({"error": "配对码不正确，请重新复制地址"}, 403)
+                return
+            raw, n = self._read_body(MAX_FRAME)
+            if raw is None:
+                self._json({"error": "请求无效"}, 400)
+                return
+            try:
+                req = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._json({"error": "请求格式错误"}, 400)
+                return
+            self._json(self.server.live.export_text(req))
             return
         if u.path != "/frame":
             self._drain_body()
@@ -749,8 +890,11 @@ class LiveOcrService:
     """手机相机实时引导识别服务（HTTP 后台线程 + 主线程通知回调）。"""
 
     def __init__(self, notify=None, port=DEFAULT_PORT, tls_port=DEFAULT_TLS_PORT,
-                 code=None, cert=None, key=None, on_connect=None, dedup=True):
+                 code=None, cert=None, key=None, on_connect=None, dedup=True,
+                 gpu_getter=None):
         self.notify = notify
+        # GPU 开关动态读取：实时识别引擎按当前设置决定是否走显卡。
+        self.gpu_getter = gpu_getter if callable(gpu_getter) else (lambda: False)
         # 去重开关：默认开启；关闭后每帧 OCR 全文都原样追加到电脑正文，
         # 用于核对被去重误杀的文字。手机端朗读的 text 始终不受影响。
         self.dedup = bool(dedup)
@@ -769,6 +913,9 @@ class LiveOcrService:
         self._engine = None
         self._engine_lock = threading.Lock()
         self._appended = ""
+        self._export_all = ""        # 会话内全部追加文字（reset_dedup 不清空），供「导出全部」
+        self._tokens = {}            # 下载令牌 -> 结果文件路径（一次性映射，杜绝穿越）
+        self._export_folder = None   # 导出结果目录（由桌面窗口注入）
         self._last_hint = ""
         self._last_hint_at = 0.0
         self.frames = 0
@@ -781,10 +928,16 @@ class LiveOcrService:
     # ---- OCR ----
     def _get_engine(self):
         with self._engine_lock:
+            want_gpu = bool(self.gpu_getter())
+            # 用户在设置里切换 GPU 开关后重建引擎，让开关即时生效。
+            if getattr(self, "_engine_gpu", None) != want_gpu:
+                self._engine = None
+                self._engine_error = ""
+                self._engine_gpu = want_gpu
             if self._engine is None and not self._engine_error:
                 try:
                     import moxiang_core as core
-                    eng, _ver = core.load_ocr_engine()
+                    eng, _ver = core.load_ocr_engine(use_dml=want_gpu)
                     if eng is None:
                         raise RuntimeError("OCR 引擎未加载")
                     self._engine = eng
@@ -849,6 +1002,8 @@ class LiveOcrService:
             with self._lock:
                 self._appended = (self._appended + ("\n" if self._appended else "")
                                   + added)
+                self._export_all = (self._export_all + ("\n" if self._export_all else "")
+                                    + added)
                 self.words += len(added)
         # 同一提示至少间隔 1.2 秒才重复返回，手机端也按此播报
         now = time.monotonic()
@@ -905,12 +1060,92 @@ class LiveOcrService:
     def clear_text(self):
         with self._lock:
             self._appended = ""
+            self._export_all = ""
             self.words = 0
 
     def reset_dedup(self):
         """拍照/相册选图时调用：只清空去重历史，正文与统计保持不变。"""
         with self._lock:
             self._appended = ""
+
+    def set_export_folder(self, folder):
+        """由桌面引导窗口注入导出结果目录。"""
+        self._export_folder = Path(folder) if folder else None
+
+    def export_text(self, req):
+        """把已追加的识别文字导出成书，返回可直接下载的结果列表。
+
+        only=True 只导出「本次拍/选」的文字（reset_dedup 以来的 _appended）；
+        only=False 导出会话内全部追加文字（_export_all）。全程复用阅读器
+        内核 core.export_text_to，格式与阅读器「导出为」完全一致。
+        """
+        fmt = str((req or {}).get("fmt", "txt") or "txt").lower()
+        only = bool((req or {}).get("only", False))
+        with self._lock:
+            src = self._appended if only else self._export_all
+            text = str(src or "")
+            folder = self._export_folder
+        if not text.strip():
+            return {"ok": False, "error": "还没有识别到文字，请先拍照或相册发送。"}
+        import moxiang_core as core
+        if fmt not in core.OUTPUT_KEYS:
+            return {"ok": False, "error": "不支持的输出格式：%s" % fmt}
+        base = folder or (Path(os.environ.get("TEMP", ".")) / "墨香识别文字导出")
+        try:
+            base = Path(base)
+            base.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            return {"ok": False, "error": "无法创建导出目录：%s" % str(e)[:120]}
+        ext = core.OUTPUT_EXT.get(fmt) or ".txt"
+        # 规范名，不带时间戳/批次号；仅重名时加后缀区分。
+        stem = "识别文字" + ext
+        out = base / stem
+        k = 1
+        while out.exists():
+            out = base / ("识别文字_%d%s" % (k, ext))
+            k += 1
+        try:
+            path, err = core.export_text_to(text, out, fmt)
+        except Exception as e:
+            return {"ok": False, "error": "导出失败：%s" % str(e)[:120]}
+        if err or not path or not Path(path).is_file():
+            return {"ok": False, "error": err or "导出未生成文件"}
+        p = Path(path)
+        tok = secrets.token_hex(12)
+        with self._lock:
+            self._tokens[tok] = str(p)
+        return {"ok": True, "chars": len(text),
+                "results": [{"name": p.name, "size": p.stat().st_size, "token": tok}]}
+
+    def download(self, handler, token):
+        """一次性令牌映射真实路径下载，带 Content-Disposition 供手机存文件。"""
+        with self._lock:
+            path = self._tokens.get(token)
+        if not path or not Path(path).is_file():
+            handler._json({"error": "下载链接已失效，请重新导出"}, 404)
+            return
+        p = Path(path)
+        try:
+            from urllib.parse import quote as _quote
+            n = p.stat().st_size
+            name = p.name
+            fallback = re.sub(r"[^\x20-\x7e]", "_", name) or "download"
+            disp = ("attachment; filename=\"%s\"; filename*=UTF-8''%s"
+                    % (fallback.replace('"', "_"), _quote(name)))
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/octet-stream")
+            handler.send_header("Content-Length", str(n))
+            handler.send_header("Content-Disposition", disp)
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            with open(p, "rb") as f:
+                while True:
+                    c = f.read(1024 * 256)
+                    if not c:
+                        break
+                    handler.wfile.write(c)
+        except Exception:
+            pass
 
     def _make(self, port, tls=False):
         for p in range(port, port + PORT_TRIES):

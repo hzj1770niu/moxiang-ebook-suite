@@ -1,24 +1,24 @@
 {
   "schema": 1,
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.48",
-        "date": "2026-12-18",
-        "file": "电子书阅读器_安装包_v1.4.48.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.48/ebook-reader-setup-v1.4.48-x64.exe",
-        "size": 703422607,
-        "sha256": "3c1e4f88d30289a237e28646283dfe90e878881bb62ec4222c74386a18d6575a",
+        "version": "1.4.55",
+        "date": "2026-12-19",
+        "file": "电子书阅读器_安装包_v1.4.55.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.55/ebook-reader-setup-v1.4.55-x64.exe",
+        "size": 703082294,
+        "sha256": "547e3f86fbc4353ebf207c8be39ee04335500d1b5c6affb089a7b80b53935711",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.48/ebook-reader-setup-v1.4.48-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.48/ebook-reader-setup-v1.4.48-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.55/ebook-reader-setup-v1.4.55-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.55/ebook-reader-setup-v1.4.55-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.48",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.55",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,18 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.55",
+          "date": "2026-12-19",
+          "notes": [
+            "新增统一手机入口：一个访问地址涵盖选文件、相册、批量转换打包下载、相机实时识别等全部功能。",
+            "修复 GPU 加速失效或误报降级：直接读取识别引擎真正生效的显卡通道，开关状态准确。",
+            "锁屏后手机继续可用：常驻服务期间阻止系统空闲睡眠，关窗和托盘隐藏都不影响手机连接。",
+            "新增网页只读浏览电脑磁盘选书，手机端勾选后仅复制副本，原文件不改动。",
+            "两个应用主界面与菜单统一为「连接手机」入口。",
+            "回归：网关单元20/20、绑定集成25/25、只读浏览、源码编译39文件、版本一致性12/12 全部通过。"
+          ]
+        },
         {
           "version": "1.4.48",
           "date": "2026-12-18",
@@ -770,18 +782,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.71",
-        "date": "2026-12-18",
-        "file": "墨香电子书转换工坊_安装包_v2.0.71.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.71/moxiang-converter-setup-v2.0.71-x64.exe",
-        "size": 697650354,
-        "sha256": "10feafae6a431e6ca625e9dee4c9ebfb4cf72eac14f8022a49ffd864d3a93cb6",
+        "version": "2.0.78",
+        "date": "2026-12-19",
+        "file": "墨香电子书转换工坊_安装包_v2.0.78.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.78/moxiang-converter-setup-v2.0.78-x64.exe",
+        "size": 697310619,
+        "sha256": "84a019a598e4e176d2c2d220397e9063b6f87f4822457707c78ee904f2f1aefb",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.71/moxiang-converter-setup-v2.0.71-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.71/moxiang-converter-setup-v2.0.71-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.78/moxiang-converter-setup-v2.0.78-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.78/moxiang-converter-setup-v2.0.78-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.71",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.78",
         "patch": {
           "file": "",
           "url": "",
@@ -791,6 +803,18 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.78",
+          "date": "2026-12-19",
+          "notes": [
+            "新增统一手机入口：一个访问地址涵盖选文件、相册、批量转换打包下载、相机实时识别等全部功能。",
+            "修复 GPU 加速失效或误报降级：直接读取识别引擎真正生效的显卡通道，开关状态准确。",
+            "锁屏后手机继续可用：常驻服务期间阻止系统空闲睡眠，关窗和托盘隐藏都不影响手机连接。",
+            "新增网页只读浏览电脑磁盘选书，手机端勾选后仅复制副本，原文件不改动。",
+            "两个应用主界面与菜单统一为「连接手机」入口。",
+            "回归：网关单元20/20、绑定集成25/25、只读浏览、源码编译39文件、版本一致性12/12 全部通过。"
+          ]
+        },
         {
           "version": "2.0.71",
           "date": "2026-12-17",
