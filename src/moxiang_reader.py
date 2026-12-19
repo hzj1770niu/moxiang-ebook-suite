@@ -2568,7 +2568,7 @@ class ReaderApp:
                     page_mode=_paged,
                     page_rows=_p_rows, page_cols=_p_cols,
                     threads=_r_threads, workers=_r_workers,
-                    use_dml=bool(self.settings.get("gpu", False)))
+                    use_dml=bool(self.settings.get("gpu", True)))
                 if rtf is None and isinstance(meta, dict) and "error" not in meta:
                     meta["error"] = "读取失败"
                 self._pending = (rtf, meta)

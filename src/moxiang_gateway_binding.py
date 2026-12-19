@@ -141,7 +141,7 @@ class GatewayBinding:
             if s is None:
                 s = getattr(self._app, "settings", None)
             try:
-                return bool((s or {}).get("gpu", False))
+                return bool((s or {}).get("gpu", True))
             except Exception:
                 return False
         return getter

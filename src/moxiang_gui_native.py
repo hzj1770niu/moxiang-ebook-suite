@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """墨香电子书转换工坊 - Windows 原生控件界面（菜单栏 + 选项卡 + 任务队列）。
 
 全部控件均为 Windows 原生控件（SysTabControl32 / ListBox / Button / ComboBox /
@@ -3868,7 +3868,7 @@ class NativeApp:
             lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
             deep_ready=deep_ready, keep_layout=s.get("keep_layout", False),
             ad_filter=s.get("ad_filter", False), abbyy=s.get("abbyy", False),
-            gpu=s.get("gpu", False))
+            gpu=s.get("gpu", True))
         res = dlg.run()
         if not res:
             return

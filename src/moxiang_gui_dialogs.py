@@ -592,7 +592,7 @@ class OcrProofreadDialog(ModalDialog):
                 pages = PR.load_cache(self.path)
                 if pages is None:
                     pages = PR.read_ocr_pages(
-                        self.path, gpu=bool(self.app.manager.settings.get("gpu", False)),
+                        self.path, gpu=bool(self.app.manager.settings.get("gpu", True)),
                         progress=lambda m, r=None: self._post("load_progress", (m, r)))
                 self._post("loaded", pages)
             except Exception as e:
@@ -706,7 +706,7 @@ class OcrProofreadDialog(ModalDialog):
                 import moxiang_proofread as PR
                 fixed, stats = PR.proofread_pages(
                     pages, target=target, deep=deep,
-                    gpu=bool(self.app.manager.settings.get("gpu", False)),
+                    gpu=bool(self.app.manager.settings.get("gpu", True)),
                     progress=lambda m, r=None: self._post("progress", (m, r)),
                     should_stop=lambda: bool(self._cancel))
                 self._post("done", (fixed, stats))

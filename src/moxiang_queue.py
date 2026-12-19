@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """墨香电子书转换工坊 - 任务队列引擎。
 
 职责：任务模型、按完整路径去重、目标文件冲突判定、加密 PDF 入队检测、
@@ -131,6 +131,7 @@ DEFAULT_SETTINGS = {
     "auto_check_update": False,  # 启动时自动检查更新：默认关闭，避免频繁发版打扰
     # 用户是否亲手在「设置」菜单里改过上面这项；True 时升级迁移不再动他的选择
     "auto_check_update_user_set": False,
+    "gpu": True,               # GPU 加速（Windows DirectML），默认开启
     "toast": True,               # 每个任务完成/失败时发 Windows 系统通知
     "lex_fix": True,             # 词库纠错：默认开，形近错字自动改
     "deep_fix": False,           # 深度校对（神经模型）：默认关，用户开关控制
@@ -745,7 +746,7 @@ class QueueExecutor:
                 settings["threads"] = _threads
             except Exception:
                 pass
-            settings["use_dml"] = bool(settings.get("gpu", False))
+            settings["use_dml"] = bool(settings.get("gpu", True))
             res = merge.merge_books(
                 job.get("sources") or [], job.get("out_path") or "",
                 fmt=job.get("fmt") or "epub",
@@ -917,7 +918,7 @@ class QueueExecutor:
                                    ad_filter=bool(self.m.settings.get("ad_filter", False)),
                                    abbyy=bool(self.m.settings.get("abbyy", False)),
                                    workers=workers, threads=threads,
-                                   use_dml=bool(self.m.settings.get("gpu", False)))
+                                   use_dml=bool(self.m.settings.get("gpu", True)))
                 output = res.output
                 if not output:
                     raise RuntimeError("; ".join(res.warnings or []) or "未生成输出文件")

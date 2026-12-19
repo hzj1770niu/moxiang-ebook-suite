@@ -651,10 +651,10 @@ class SettingsDialog(ModalDialog):
         except Exception:
             pass
         self.page_ctl(1, "Button",
-                      "GPU 加速：调用显卡识别文字，不联网（默认关闭）",
+                      "GPU 加速：调用显卡识别文字，不联网（默认开启）",
                       X, 382, W, 24, self.CID_GPU, win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_GPU], BM_SETCHECK,
-                             1 if self.s.get("gpu", False) else 0, 0)
+                             1 if self.s.get("gpu", True) else 0, 0)
 
         # --- 书库 ---
         self.page_ctl(2, "Static", "书库数据文件夹：", X, 56, W, 22,
@@ -2992,7 +2992,7 @@ class OcrEditDialog(ModalDialog):
                 import moxiang_proofread as PR
                 fixed, stats = PR.proofread_pages(
                     pages, target=target, deep=deep,
-                    gpu=bool(getattr(self.app, "settings", {}).get("gpu", False)),
+                    gpu=bool(getattr(self.app, "settings", {}).get("gpu", True)),
                     progress=lambda msg, ratio=None: self._post_proof(
                         "progress", (msg, ratio)),
                     should_stop=lambda: bool(self._proof_cancel))
