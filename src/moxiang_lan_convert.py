@@ -236,19 +236,24 @@ document.getElementById('brToggle').addEventListener('click',function(){
   if(!brBox.classList.contains('hide')&&!brCur)loadRoots();
 });
 function loadRoots(){
+  brPath.textContent='正在读取磁盘列表…';
+  say('正在读取磁盘列表，请稍候…');
   api('/browse_roots').then(function(r){return r.json();}).then(function(j){
     brRoots.innerHTML='';
     (j.roots||[]).forEach(function(rt){
       var b=document.createElement('button');b.textContent=rt.name;b.dataset.p=rt.path;
       b.addEventListener('click',function(){browse(rt.path);});brRoots.appendChild(b);
     });
-  }).catch(function(){brPath.textContent='加载磁盘列表失败。';});
+  }).catch(function(){brPath.textContent='加载磁盘列表失败。';say('加载磁盘列表失败。');});
 }
 function browse(path){
+  brPath.textContent='正在读取目录…';
+  say('正在读取目录，请稍候…');
   api('/browse?p='+encodeURIComponent(path)).then(function(r){return r.json();}).then(function(j){
-    if(!j.ok){brPath.textContent=j.error||'读取失败';return;}
+    if(!j.ok){brPath.textContent=j.error||'读取失败';say('读取失败：'+(j.error||'未知错误'));return;}
     brCur=j.path;brChecked={};
     brPath.textContent='当前：'+j.path;
+    say('已进入目录 '+j.path+'，共 '+((j.dirs||[]).length)+' 个子目录、'+((j.files||[]).length)+' 个文件。');
     brList.innerHTML='';
     (j.dirs||[]).forEach(function(d){
       var row=document.createElement('div');row.className='brrow';
@@ -269,7 +274,7 @@ function browse(path){
     if(!(j.dirs||[]).length&&!(j.files||[]).length){
       var e=document.createElement('div');e.className='brpath';e.textContent='（此目录没有可显示的书或子目录）';brList.appendChild(e);
     }
-  }).catch(function(){brPath.textContent='读取失败。';});
+  }).catch(function(){brPath.textContent='读取失败。';say('读取目录失败。');});
 }
 document.getElementById('brUp').addEventListener('click',function(){
   if(!brCur)return;
@@ -841,6 +846,9 @@ class LanConvertService:
                         zpath = self.results / ("批量成品_%d.zip" % k)
                         k += 1
                     seen = {}
+                    pack_files = [p for p in out if Path(p).is_file()]
+                    pack_total = len(pack_files)
+                    pack_done = 0
                     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
                         for p in out:
                             if not Path(p).is_file():
@@ -852,7 +860,10 @@ class LanConvertService:
                                 nm = "%s_%d%s" % (stem, seen[nm], ext)
                             else:
                                 seen[nm] = 1
+                            self._progress(jid, "正在打包 ZIP：第 %d/%d 个成品" % (pack_done + 1, pack_total),
+                                           0.98 + 0.02 * (pack_done + 1) / max(1, pack_total))
                             zf.write(p, nm)
+                            pack_done += 1
                     if zpath.is_file() and zpath.stat().st_size > 0:
                         zip_path = str(zpath)
                 except Exception:

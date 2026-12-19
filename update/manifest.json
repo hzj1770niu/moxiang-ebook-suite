@@ -7,27 +7,36 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.57",
+        "version": "1.4.58",
         "date": "2026-12-19",
-        "file": "电子书阅读器_安装包_v1.4.57.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.57/ebook-reader-setup-v1.4.57-x64.exe",
-        "size": 711680310,
-        "sha256": "9365eca1e5b4272ba5fce471838c5f7014178403241a534cf2bc42d1ae4b657c",
+        "file": "电子书阅读器_安装包_v1.4.58.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.58/ebook-reader-setup-v1.4.58-x64.exe",
+        "size": 711680618,
+        "sha256": "8ab35053422a4c88ac4b257a56e8d9570ff325c4ae1d5fc9a82a1d576a2ffd18",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.57/ebook-reader-setup-v1.4.57-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.57/ebook-reader-setup-v1.4.57-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.58/ebook-reader-setup-v1.4.58-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.58/ebook-reader-setup-v1.4.58-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.57",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.58",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.57.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.57/ebook-reader-patch-1.4.57.zip",
-          "size": 619237,
-          "sha256": "7350655b04c2fae798ca8587061cf34e2a995787ea542456299667f424688f74",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.58",
+          "date": "2026-12-19",
+          "notes": [
+            "ZIP 批量打包逐文件读屏报进度，大文件压缩不再长时间无反馈。",
+            "磁盘浏览加载/进入目录/失败全程读屏提示。",
+            "回归：网页读屏进度端到端 15/15、局域网导出 17/17、语法与五副本一致性校验全部通过。"
+          ]
+        },
         {
           "version": "1.4.57",
           "date": "2026-12-19",
@@ -800,27 +809,36 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.80",
+        "version": "2.0.81",
         "date": "2026-12-19",
-        "file": "墨香电子书转换工坊_安装包_v2.0.80.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.80/moxiang-converter-setup-v2.0.80-x64.exe",
-        "size": 705908452,
-        "sha256": "98cd67981345dae32cbc77121dd76c4316f34c34691127bc7172d55f2291484b",
+        "file": "墨香电子书转换工坊_安装包_v2.0.81.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.81/moxiang-converter-setup-v2.0.81-x64.exe",
+        "size": 705908832,
+        "sha256": "ef061f0bb36a58552c65578041452e90a3d93cf445ed37cdf29bdcb70cb5e83d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.80/moxiang-converter-setup-v2.0.80-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.80/moxiang-converter-setup-v2.0.80-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.81/moxiang-converter-setup-v2.0.81-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.81/moxiang-converter-setup-v2.0.81-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.80",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.81",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.80.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.80/ebook-converter-patch-2.0.80.zip",
-          "size": 619237,
-          "sha256": "4865291278d2af8c49cd0052a343c1b85fb29b234178afc022e201bc3fb7c32e",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.81",
+          "date": "2026-12-19",
+          "notes": [
+            "ZIP 批量打包逐文件读屏报进度，大文件压缩不再长时间无反馈。",
+            "磁盘浏览加载/进入目录/失败全程读屏提示。",
+            "回归：网页读屏进度端到端 15/15、局域网导出 17/17、语法与五副本一致性校验全部通过。"
+          ]
+        },
         {
           "version": "2.0.80",
           "date": "2026-12-19",
