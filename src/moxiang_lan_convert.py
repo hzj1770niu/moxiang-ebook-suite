@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
 
 import moxiang_core as core
+import moxiang_web_read as webread
 
 DEFAULT_PORT = 8768
 PORT_TRIES = 12
@@ -86,18 +87,30 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
 .radio input{width:20px;height:20px}
 .browser{border:1px solid #dfe3ea;border-radius:12px;padding:12px;margin-top:10px;background:#fafbfc}
 .browser.hide{display:none}
-.brpath{font-size:13px;color:#5c6270;word-break:break-all;margin:4px 0 10px}
+.brbar{display:flex;gap:6px;margin:0 0 8px}
+.brbar button{flex:1;min-width:0;padding:10px 4px;border-radius:9px;border:1px solid #c9ced8;background:#fff;color:#0b63c5;font-size:14px;cursor:pointer}
+.brbar button.primary{background:#0b63c5;color:#fff;border-color:#0b63c5}
+.brbar button:active{opacity:.75}
+.brpath{font-size:13px;color:#5c6270;word-break:break-all;margin:4px 0 8px;padding:8px 10px;background:#eef2f8;border-radius:8px}
 .brnav{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .brnav button{flex:1;min-width:88px;padding:9px;border-radius:9px;border:1px solid #c9ced8;background:#fff;color:#0b63c5;font-size:14px;cursor:pointer}
-.brlist{max-height:340px;overflow:auto;border-top:1px solid #eef0f4;margin-top:6px}
+.brlist{border-top:1px solid #eef0f4;margin-top:6px}
 .brrow{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid #eef0f4;font-size:15px}
 .brrow:last-child{border-bottom:0}
+.brrow.sel{background:#e8f1fd}
 .brico{flex:none;width:22px;text-align:center}
 .brname{flex:1;word-break:break-all;cursor:pointer}
 .brname.dir{color:#0b63c5}
 .brsize{color:#8a90a0;font-size:12px;flex:none}
 .brrow input[type=checkbox]{width:20px;height:20px;flex:none}
-.brhint{font-size:12px;color:#a8430b;margin:6px 0 0}
+.browser.single .brrow input[type=checkbox]{display:none}
+.brread{flex:none;padding:7px 10px;border-radius:9px;border:1px solid #0b63c5;background:#eaf2fd;color:#0b63c5;font-size:13px;cursor:pointer}
+.bracts{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+.bracts .btn{flex:1;min-width:130px;margin:0;font-size:15px;padding:12px 6px}
+#brDown{margin-top:8px}
+#brDown .dl{font-size:15px;padding:12px}
+.brhint{font-size:12px;color:#8a90a0;margin:10px 0 0}
+.brhint.hide{display:none}
 </style>
 </head>
 <body>
@@ -108,17 +121,23 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
   <input id="pick" type="file" accept="__ACCEPT__" __MULTIPLE__>
   <button class="btn ghost" id="clear">清空已上传</button>
   <button class="btn sec" id="brToggle">🖥️ 浏览电脑磁盘选书（只读）</button>
-  <div class="browser hide" id="browser">
-    <div class="brnav" id="brRoots"></div>
-    <div class="brnav">
-      <button id="brUp">⬆ 上一层</button>
-      <button id="brHome">🖥️ 根目录</button>
-      <button id="brRefresh">🔄 刷新</button>
+  <div class="browser single hide" id="browser">
+    <div class="brbar">
+      <button id="brUp" class="primary" aria-label="返回上一层文件夹">⬅ 上一层</button>
+      <button id="brHome" aria-label="回到根目录">🖥 根目录</button>
+      <button id="brRefresh" aria-label="刷新当前文件夹">🔄 刷新</button>
+      <button id="brMode" aria-pressed="false" aria-label="切换单选或多选模式">☑ 多选</button>
     </div>
     <div class="brpath" id="brPath">正在加载…</div>
+    <div class="brnav" id="brRoots"></div>
     <div class="brlist" id="brList"></div>
-    <p class="brhint">只读浏览：不会修改、删除或重命名电脑里的任何文件。选择后只是复制一份副本到转换区，原书保持不动。</p>
-    <button class="btn" id="brPick">加入转换列表</button>
+    <div class="bracts">
+      <button class="btn sec" id="brPick">加入转换列表</button>
+      <button class="btn ghost" id="brOnly">仅下载（不转换）</button>
+      <button class="btn ghost" id="brZip">打包下载</button>
+    </div>
+    <div id="brDown" aria-live="polite"></div>
+    <p class="brhint" id="brHint">只读浏览：不会修改、删除或重命名电脑里的任何文件。仅下载与打包下载只复制副本，退出软件后会自动丢弃，原文件保持不动。</p>
   </div>
   <div id="stat" aria-live="polite">准备就绪，请先选择文件。</div>
   <div id="list"></div>
@@ -227,16 +246,42 @@ document.getElementById('clear').addEventListener('click',function(){
     files=[];job=null;list.innerHTML='';results.innerHTML='';say('已清空。');
   });
 });
-// ---- 只读磁盘浏览器 ----
+// ---- 只读磁盘浏览器（正常文件管理器式：返回上一层 / 根目录 / 完整列表）----
 var brBox=document.getElementById('browser'), brRoots=document.getElementById('brRoots'),
     brPath=document.getElementById('brPath'), brList=document.getElementById('brList'),
-    brCur='', brChecked={};
+    brDown=document.getElementById('brDown'), brHint=document.getElementById('brHint'),
+    brCur='', brParent='', brChecked={}, brSingle='', brMulti=false;
+function brChrome(isRoot){
+  brRoots.classList.toggle('hide',!isRoot);
+  brHint.classList.toggle('hide',!isRoot);
+}
+function brClearSel(){
+  brChecked={};brSingle='';
+  brList.querySelectorAll('.brrow.sel').forEach(function(r){r.classList.remove('sel');});
+  brList.querySelectorAll('input[type=checkbox]').forEach(function(c){c.checked=false;});
+}
+function selectedPaths(){
+  return brMulti?Object.keys(brChecked):(brSingle?[brSingle]:[]);
+}
+function brSelect(row,cb,p){
+  if(brMulti){
+    if(brChecked[p])delete brChecked[p];else brChecked[p]=1;
+    row.classList.toggle('sel',!!brChecked[p]);
+    if(cb)cb.checked=!!brChecked[p];
+  }else{
+    brSingle=p;
+    brList.querySelectorAll('.brrow.sel').forEach(function(r){r.classList.remove('sel');});
+    row.classList.add('sel');
+  }
+}
 document.getElementById('brToggle').addEventListener('click',function(){
   brBox.classList.toggle('hide');
   if(!brBox.classList.contains('hide')&&!brCur)loadRoots();
 });
 function loadRoots(){
-  brPath.textContent='正在读取磁盘列表…';
+  brCur='';brParent='';brClearSel();brDown.innerHTML='';brChrome(true);
+  brPath.textContent='根目录 · 选择磁盘或常用文件夹';
+  brList.innerHTML='';
   say('正在读取磁盘列表，请稍候…');
   api('/browse_roots').then(function(r){return r.json();}).then(function(j){
     brRoots.innerHTML='';
@@ -244,57 +289,111 @@ function loadRoots(){
       var b=document.createElement('button');b.textContent=rt.name;b.dataset.p=rt.path;
       b.addEventListener('click',function(){browse(rt.path);});brRoots.appendChild(b);
     });
+    say('已进入根目录，共 '+(j.roots||[]).length+' 个磁盘或常用文件夹。');
   }).catch(function(){brPath.textContent='加载磁盘列表失败。';say('加载磁盘列表失败。');});
 }
 function browse(path){
+  brChrome(false);
   brPath.textContent='正在读取目录…';
   say('正在读取目录，请稍候…');
   api('/browse?p='+encodeURIComponent(path)).then(function(r){return r.json();}).then(function(j){
     if(!j.ok){brPath.textContent=j.error||'读取失败';say('读取失败：'+(j.error||'未知错误'));return;}
-    brCur=j.path;brChecked={};
-    brPath.textContent='当前：'+j.path;
+    brCur=j.path;brParent=j.parent||'';brClearSel();brDown.innerHTML='';
+    brPath.textContent=j.path;
     say('已进入目录 '+j.path+'，共 '+((j.dirs||[]).length)+' 个子目录、'+((j.files||[]).length)+' 个文件。');
     brList.innerHTML='';
     (j.dirs||[]).forEach(function(d){
       var row=document.createElement('div');row.className='brrow';
       var ico=document.createElement('span');ico.className='brico';ico.textContent='📁';
       var nm=document.createElement('span');nm.className='brname dir';nm.textContent=d.name;
+      nm.setAttribute('aria-label','打开文件夹 '+d.name);
       nm.addEventListener('click',function(){browse(d.path);});
       row.appendChild(ico);row.appendChild(nm);brList.appendChild(row);
     });
     (j.files||[]).forEach(function(f){
       var row=document.createElement('div');row.className='brrow';
       var cb=document.createElement('input');cb.type='checkbox';
-      cb.addEventListener('change',function(){if(cb.checked)brChecked[f.path]=f;else delete brChecked[f.path];});
-      var ico=document.createElement('span');ico.className='brico';ico.textContent='📖';
+      cb.setAttribute('aria-label','选择 '+f.name);
+      cb.addEventListener('change',function(){
+        if(cb.checked){brChecked[f.path]=1;row.classList.add('sel');}
+        else{delete brChecked[f.path];row.classList.remove('sel');}
+      });
+      var ico=document.createElement('span');ico.className='brico';ico.textContent=f.kind==='book'?'📖':'📄';
       var nm=document.createElement('span');nm.className='brname';nm.textContent=f.name;
+      nm.setAttribute('aria-label','选中文件 '+f.name);
+      nm.addEventListener('click',function(){brSelect(row,cb,f.path);});
       var sz=document.createElement('span');sz.className='brsize';sz.textContent=(f.size/1048576).toFixed(1)+'MB';
-      row.appendChild(cb);row.appendChild(ico);row.appendChild(nm);row.appendChild(sz);brList.appendChild(row);
+      row.appendChild(cb);row.appendChild(ico);row.appendChild(nm);row.appendChild(sz);
+      if(f.kind==='book'){
+        var rd=document.createElement('button');rd.className='brread';rd.textContent='在手机上阅读';
+        rd.setAttribute('aria-label','在手机上阅读 '+f.name);
+        rd.addEventListener('click',function(){
+          say('正在打开 '+f.name+'，识别出的文字会逐步显示…');
+          location.href='/read?p='+encodeURIComponent(f.path)+'&k='+encodeURIComponent(CODE);
+        });
+        row.appendChild(rd);
+      }
+      brList.appendChild(row);
     });
     if(!(j.dirs||[]).length&&!(j.files||[]).length){
-      var e=document.createElement('div');e.className='brpath';e.textContent='（此目录没有可显示的书或子目录）';brList.appendChild(e);
+      var e=document.createElement('div');e.className='brpath';e.textContent='（此文件夹是空的）';brList.appendChild(e);
     }
   }).catch(function(){brPath.textContent='读取失败。';say('读取目录失败。');});
 }
 document.getElementById('brUp').addEventListener('click',function(){
-  if(!brCur)return;
+  if(!brCur){say('已经在根目录。');return;}
   var p=brCur.replace(/[\\\/]+$/,'');
-  var m=p.match(/^([A-Za-z]:)$/);
-  if(m){loadRoots();return;}
-  var i=Math.max(p.lastIndexOf('\\'),p.lastIndexOf('/'));
-  if(i>0)browse(p.slice(0,i)||p.slice(0,i+1));else loadRoots();
+  var drive=/^[A-Za-z]:$/.test(p);
+  if(!drive&&brParent&&brParent!==brCur){browse(brParent);return;}
+  loadRoots();
 });
-document.getElementById('brHome').addEventListener('click',function(){brCur='';loadRoots();});
+document.getElementById('brHome').addEventListener('click',function(){loadRoots();});
 document.getElementById('brRefresh').addEventListener('click',function(){if(brCur)browse(brCur);else loadRoots();});
+document.getElementById('brMode').addEventListener('click',function(){
+  brMulti=!brMulti;brClearSel();
+  brBox.classList.toggle('single',!brMulti);
+  var b=document.getElementById('brMode');
+  b.textContent=brMulti?'☑ 多选':'☐ 单选';
+  b.setAttribute('aria-pressed',brMulti?'true':'false');
+  b.setAttribute('aria-label',brMulti?'当前多选模式，点此切换到单选模式':'当前单选模式，点此切换到多选模式');
+  say(brMulti?'已切换到多选模式，可勾选多个文件，再点下方的操作按钮。':'已切换到单选模式，点文件名选中一个文件。');
+});
+function showDownloads(items,zip){
+  brDown.innerHTML='';job=null;results.innerHTML='';
+  var h=document.createElement('div');h.className='brpath';
+  h.textContent=(zip?'打包下载':'仅下载')+'（源文件副本，未转换）：共 '+items.length+' 项，退出软件后自动丢弃，原文件不动。';
+  brDown.appendChild(h);
+  items.forEach(function(r){
+    var a=document.createElement('a');a.className='dl'+(r.zip?' zip':'');
+    a.href='/download?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(r.token);
+    a.setAttribute('download',r.name);
+    a.textContent=(r.zip?'📦 打包下载 ':'⬇ 下载 ')+r.name+'（'+(r.size/1048576).toFixed(1)+'MB）';
+    brDown.appendChild(a);
+  });
+  say((zip?'打包下载':'仅下载')+'已准备好 '+items.length+' 个源文件，没有做转换，点链接即可存回手机。');
+}
+function doDownload(zip){
+  var paths=selectedPaths();
+  if(!paths.length){say('请先选择文件，再点'+(zip?'打包下载':'仅下载（不转换）')+'。');return;}
+  if(zip&&paths.length<2){say('打包下载需要至少两个文件，请切到多选模式勾选多个，或改用仅下载。');return;}
+  say('正在准备'+(zip?'打包下载':'仅下载')+'：'+paths.length+' 个文件，请稍候…');
+  api('/download_only',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({paths:paths,zip:zip})}).then(function(r){return r.json();}).then(function(j){
+    if(!j.ok||!(j.items||[]).length){say('准备失败：'+(j.error||'没有可用文件'));return;}
+    showDownloads(j.items,zip);
+  }).catch(function(e){say('准备失败：'+e);});
+}
+document.getElementById('brOnly').addEventListener('click',function(){doDownload(false);});
+document.getElementById('brZip').addEventListener('click',function(){doDownload(true);});
 document.getElementById('brPick').addEventListener('click',function(){
-  var paths=Object.keys(brChecked);
-  if(!paths.length){say('请先在浏览列表里勾选要转换的书。');return;}
+  var paths=selectedPaths();
+  if(!paths.length){say('请先在浏览列表里选择要转换的书。');return;}
   if(SINGLE&&paths.length>1){say('一次只处理一个文件，已取第一个。');paths=paths.slice(0,1);}
   api('/browse_pick',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({paths:paths})}).then(function(r){return r.json();}).then(function(j){
     if(!j.ok||!(j.items||[]).length){say('导入失败：'+(j.error||'没有可用文件'));return;}
     if(job&&!job.done){say('转换进行中，请等完成再加文件。');return;}
-    files=j.items.slice();results.innerHTML='';job=null;render();
+    files=j.items.slice();results.innerHTML='';brDown.innerHTML='';job=null;render();
     say('已从电脑复制 '+files.length+' 本书到转换区（原文件未改动），选好格式点开始转换。');
     brBox.classList.add('hide');
   }).catch(function(e){say('导入失败：'+e);});
@@ -339,6 +438,103 @@ function showResults(rs){
 fetch('/ping?k='+encodeURIComponent(CODE)).then(function(r){return r.json();}).then(function(j){
   if(!j.ok)say('配对码不正确，请重新从电脑复制地址或扫码。');
 });
+</script>
+</body>
+</html>
+"""
+
+
+# ---------------------------------------------------------------------------
+# 手机网页「直接打开电脑里的书」：只读、边识别边显示、插图原位
+# ---------------------------------------------------------------------------
+READ_PAGE = r"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>墨香 · 手机阅读电脑里的书</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:16px 14px 60px;font:18px/1.9 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f7f7f5;color:#1b1b1f}
+h1{font-size:20px;margin:0 0 8px;word-break:break-all}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.bar button,.bar a{flex:1;min-width:110px;padding:12px;border-radius:10px;border:1px solid #c9ced8;background:#fff;color:#0b63c5;font-size:16px;text-align:center;text-decoration:none;cursor:pointer}
+.bar button:disabled{opacity:.45}
+#stat{font-size:15px;color:#0b63c5;white-space:pre-wrap;margin:8px 0;padding:10px;border-radius:10px;background:#eaf2fd}
+#count{font-size:14px;color:#5c6270;margin:0 0 8px}
+#body{background:#fff;border-radius:14px;padding:18px 16px;box-shadow:0 2px 10px rgba(0,0,0,.06);min-height:200px}
+#body p{margin:0 0 14px;white-space:pre-wrap;word-break:break-word}
+#body img{display:block;max-width:100%;height:auto;margin:14px auto;border-radius:8px}
+.tip{font-size:14px;color:#5c6270}
+</style>
+</head>
+<body>
+<h1 id="title">正在打开…</h1>
+<div class="bar">
+  <a id="back">← 返回电脑文件浏览</a>
+  <button id="stop">停止阅读</button>
+  <button id="reload">重新载入</button>
+</div>
+<div id="stat" aria-live="polite">正在准备…</div>
+<div id="count">已显示 0 段文字、0 张插图。</div>
+<div id="body" role="document" aria-label="正文"></div>
+<p class="tip">只读阅读：不会修改、删除或重命名电脑里的任何文件。扫描版 PDF 在电脑上边识别边显示，前面识别好的文字先出现；插图按原位置显示。</p>
+<script>
+var CODE="__CODE__", JID="", NEXT=0, TIMER=null, LAST="", CURP=null, IMGS=0, PARAS=0, BASE=location.pathname.replace(/\/[^\/]*$/,'/');
+var STS='/read_status?j=', IMG='/read_img?j=', START='/read_start', STOP='/read_stop';
+function api(path,opt){return fetch(path+(path.indexOf('?')<0?'?':'&')+'k='+encodeURIComponent(CODE),opt);}
+function qs(n){var m=new RegExp('[?&]'+n+'=([^&]*)').exec(location.search);return m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';}
+function say(s){if(s===LAST)return;LAST=s;document.getElementById('stat').textContent=s;}
+function count(){document.getElementById('count').textContent='已显示 '+PARAS+' 段文字、'+IMGS+' 张插图。';}
+function addText(s){
+  var body=document.getElementById('body'), parts=String(s).split('\n');
+  for(var i=0;i<parts.length;i++){
+    if(parts[i]){if(!CURP){CURP=document.createElement('p');body.appendChild(CURP);PARAS++;}CURP.appendChild(document.createTextNode(parts[i]));}
+    if(i<parts.length-1)CURP=null;
+  }
+  if(s.charAt(s.length-1)==='\n')CURP=null;
+}
+function addImg(b){
+  var im=document.createElement('img');
+  im.src=IMG+JID+'&n='+b.n+'&k='+encodeURIComponent(CODE);
+  im.alt=b.alt||'插图';im.loading='lazy';
+  document.getElementById('body').appendChild(im);IMGS++;CURP=null;
+}
+function render(j){
+  (j.blocks||[]).forEach(function(b){if(b.t==='img')addImg(b);else addText(b.s||'');});
+  NEXT=j.next||NEXT;count();
+  var s=j.msg||'';
+  if(j.state==='running'){
+    say('正在打开识别…'+(j.pages?('第 '+j.page+'/'+j.pages+' 页'):'')+(s?'：'+s:''));
+    TIMER=setTimeout(poll,900);
+  }else{
+    say((j.state==='done'?(s||'阅读完成。'):j.state==='stopped'?'已停止。':j.state==='error'?'读取失败。':'正在准备…'));
+    document.getElementById('stop').disabled=true;
+  }
+}
+function poll(){
+  api(STS+encodeURIComponent(JID)+'&from='+NEXT).then(function(r){return r.json();}).then(function(j){
+    if(j.error){say('出错：'+j.error);return;}render(j);
+  }).catch(function(){TIMER=setTimeout(poll,1500);});
+}
+function begin(){
+  var p=qs('p');
+  if(!p){say('没有指定要打开的文件，请返回浏览页重新选择。');return;}
+  document.getElementById('title').textContent=p.split(/[\\\/]/).pop();
+  say('正在打开并识别，请稍候…');
+  api(START,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p:p})})
+    .then(function(r){return r.json();}).then(function(j){
+      if(!j.ok){say('启动失败：'+(j.error||'未知错误'));return;}
+      JID=j.id;poll();
+    }).catch(function(e){say('启动失败：'+e);});
+}
+document.getElementById('back').href=BASE+'?k='+encodeURIComponent(CODE);
+document.getElementById('stop').addEventListener('click',function(){
+  if(!JID)return;
+  api(STOP,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({j:JID})}).then(function(){say('正在停止…');});
+});
+document.getElementById('reload').addEventListener('click',function(){location.reload();});
+begin();
 </script>
 </body>
 </html>
@@ -417,6 +613,30 @@ class _Handler(BaseHTTPRequestHandler):
                         .replace("__SINGLE__", "true" if single else "false"))
             self._html(page)
             return
+        if u.path == "/read":
+            if not self._ok(q):
+                self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
+                return
+            self._html(READ_PAGE.replace("__CODE__", self.server.lan_code))
+            return
+        if u.path == "/read_status":
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(self.server.svc.read_status(q.get("j", [""])[0],
+                                                   q.get("from", ["0"])[0]))
+            return
+        if u.path == "/read_img":
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            b, ct = self.server.svc.read_image(q.get("j", [""])[0],
+                                               q.get("n", ["0"])[0])
+            if b is None:
+                self._json({"error": "插图不存在"}, 404)
+                return
+            self._send(b, ct)
+            return
         if u.path == "/ping":
             self._json({"ok": self._ok(q)})
             return
@@ -482,6 +702,46 @@ class _Handler(BaseHTTPRequestHandler):
         if u.path == "/clear":
             svc.clear()
             self._json({"ok": True})
+            return
+        if u.path == "/read_start":
+            raw, _n = self._body(1024 * 1024)
+            if raw is None:
+                self._json({"error": "请求无效"}, 400)
+                return
+            try:
+                req = json.loads(raw.decode("utf-8"))
+                p = str(req.get("p") or "")
+            except Exception:
+                self._json({"error": "请求格式错误"}, 400)
+                return
+            jid, err = svc.start_read(p)
+            self._json({"ok": bool(jid), "id": jid, "error": err or None},
+                       200 if jid else 400)
+            return
+        if u.path == "/read_stop":
+            raw, _n = self._body(1024 * 1024)
+            try:
+                req = json.loads((raw or b"{}").decode("utf-8"))
+            except Exception:
+                req = {}
+            self._json({"ok": svc.stop_read(str(req.get("j") or ""))})
+            return
+        if u.path == "/download_only":
+            # 仅下载不转换：只给未转换的源文件副本，多文件可打包 ZIP。
+            raw, _n = self._body(1024 * 1024)
+            if raw is None:
+                self._json({"error": "请求无效"}, 400)
+                return
+            try:
+                req = json.loads(raw.decode("utf-8"))
+                paths = [str(x) for x in (req.get("paths") or [])]
+                want_zip = bool(req.get("zip", False))
+            except Exception:
+                self._json({"error": "请求格式错误"}, 400)
+                return
+            items = svc.download_only(paths, want_zip)
+            self._json({"ok": bool(items), "items": items,
+                        "error": None if items else "没有可用文件（文件不存在或不可读）"})
             return
         if u.path == "/browse_pick":
             # 只读选书：把本地书复制一份到中转目录，原文件绝不改动/删除。
@@ -565,7 +825,11 @@ def disk_roots():
 
 
 def list_dir_readonly(path):
-    """只读列出目录：仅子目录 + 支持格式的文件。绝不写/删/改名任何东西。"""
+    """只读列出目录：全部子目录 + 全部文件（正常文件管理器式，不按格式隐藏文件）。
+
+    每个文件带 kind：book 表示可转换/可在手机上阅读，other 表示其它格式
+    （仍可「仅下载」「打包下载」，只是不提供阅读与转换入口）。绝不写/删/改名。
+    """
     try:
         p = Path(path)
         if not p.is_dir():
@@ -574,11 +838,15 @@ def list_dir_readonly(path):
         dirs, files = [], []
         for child in p.iterdir():
             try:
+                if child.name.startswith("."):
+                    continue
                 if child.is_dir():
                     dirs.append({"name": child.name, "path": str(child)})
-                elif child.is_file() and child.suffix.lower() in _ALLOWED:
+                elif child.is_file():
+                    ext = child.suffix.lower()
                     files.append({"name": child.name, "path": str(child),
-                                  "size": child.stat().st_size})
+                                  "size": child.stat().st_size,
+                                  "kind": "book" if ext in _ALLOWED else "other"})
             except Exception:
                 pass
         dirs.sort(key=lambda x: x["name"].lower())
@@ -607,6 +875,7 @@ class LanConvertService:
         self._uploads = {}          # token -> {name, path}
         self._tokens = {}           # 下载令牌 -> 结果路径
         self._jobs = {}             # job id -> 状态 dict
+        self.read_hub = webread.SessionHub()  # 手机网页直接阅读的流式会话
         self._job_seq = 0
         self._cur = None            # 当前 job id
         self._stop = threading.Event()
@@ -615,6 +884,9 @@ class LanConvertService:
         self.error = ""
         self.uploads = self.folder / "待转换"
         self.results = self.folder / "转换结果"
+        # 「仅下载 / 打包下载」产生的源文件副本与 ZIP 都放在应用自己的中转目录，
+        # 启动清理会清掉 lan_convert_dir 下所有子项，退出软件下次打开即丢弃。
+        self.downloads = self.folder / "仅下载"
 
     # ---- 上传 / 下载 ----
     def save_upload(self, raw, name):
@@ -635,7 +907,7 @@ class LanConvertService:
             self._uploads[token] = {"name": realname, "path": str(dest)}
         return token, realname
 
-    def pick_local(self, paths):
+    def pick_local(self, paths, any_format=False):
         """只读取本地书并复制副本进中转目录；绝不改动/删除/重命名原文件。
 
         网页浏览到的磁盘文件是用户原文件，这里只做两件事：
@@ -643,6 +915,7 @@ class LanConvertService:
           2) 写入 self.uploads（应用自己的中转目录）里的副本。
         源文件路径只用于读取，从不出现在任何写/删/改名调用里。返回的 token
         与手机上传走完全相同的转换/下载/清理链路。
+        any_format=True 时不限于书籍格式，用于「仅下载不转换」。
         """
         import shutil
         items = []
@@ -654,7 +927,7 @@ class LanConvertService:
                     if not src.is_file():
                         continue
                     ext = src.suffix.lower()
-                    if ext not in _ALLOWED:
+                    if not any_format and ext not in _ALLOWED:
                         continue
                     stem = re.sub(r'[^\w\u4e00-\u9fff.-]', "_", src.stem)[:60] or "文件"
                     dest = self.uploads / (stem + ext)
@@ -703,12 +976,65 @@ class LanConvertService:
         except Exception:
             pass
 
+    def download_only(self, paths, want_zip=False):
+        """「仅下载（不转换）」：把选中的原文件复制一份到应用自己的中转目录，
+        注册下载令牌；多文件且 want_zip 时另打一个 ZIP。只提供未转换的源文件，
+        不启动任何转换。产物全在 self.folder 下，退出软件/下次启动会被清掉，
+        用户电脑上的原文件始终只读、不动。
+        """
+        import shutil
+        out, copies = [], []
+        self.downloads.mkdir(parents=True, exist_ok=True)
+        # 每批独立子目录：重复下载同名文件也不会出现 _1 后缀，启动清理时整批丢弃。
+        batch = self.downloads / ("批次_" + secrets.token_hex(6))
+        batch.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            used = set()
+            for raw in paths:
+                try:
+                    src = Path(raw)
+                    if not src.is_file():
+                        continue
+                    nm = src.name
+                    k = 1
+                    while nm in used:
+                        nm = "%s_%d%s" % (src.stem, k, src.suffix)
+                        k += 1
+                    used.add(nm)
+                    dest = batch / nm
+                    shutil.copy2(str(src), str(dest))   # 只读源 → 写应用自己的副本
+                    copies.append((nm, str(dest)))
+                    tok = secrets.token_hex(12)
+                    self._tokens[tok] = str(dest)
+                    out.append({"name": nm, "size": dest.stat().st_size,
+                                "token": tok})
+                except Exception:
+                    continue
+        if want_zip and len(copies) >= 2:
+            try:
+                import zipfile
+                zpath = batch / "源文件打包.zip"
+                with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for nm, cpath in copies:
+                        if Path(cpath).is_file():
+                            zf.write(cpath, nm)
+                if zpath.is_file() and zpath.stat().st_size > 0:
+                    tok = secrets.token_hex(12)
+                    with self._lock:
+                        self._tokens[tok] = str(zpath)
+                    out.insert(0, {"name": zpath.name,
+                                   "size": zpath.stat().st_size,
+                                   "token": tok, "zip": True})
+            except Exception:
+                pass
+        return out
+
     def clear(self):
         with self._lock:
             if self._cur and self._jobs.get(self._cur, {}).get("state") == "running":
                 return False
             import shutil
-            for d in (self.uploads, self.results):
+            for d in (self.uploads, self.results, self.downloads):
                 if d.exists():
                     shutil.rmtree(d, ignore_errors=True)
                 d.mkdir(parents=True, exist_ok=True)
@@ -913,6 +1239,39 @@ class LanConvertService:
                 return {"state": "none", "msg": "", "ratio": 0, "results": []}
             return {"state": j["state"], "msg": j["msg"], "ratio": j["ratio"],
                     "results": j["results"]}
+
+    # ---- 手机网页直接打开电脑里的书（只读、边识别边显示、含插图） ----
+    def start_read(self, path):
+        """只读打开：只读取源文件，绝不写/删/改用户磁盘。"""
+        try:
+            p = Path(str(path or ""))
+            if not p.is_file():
+                return None, "文件不存在或不是文件"
+            if p.suffix.lower() not in _ALLOWED:
+                return None, "暂不支持在网页上阅读这个格式"
+            use_dml = bool(self.gpu_getter())
+        except Exception as e:
+            return None, "无法打开文件：%s" % str(e)[:100]
+        return self.read_hub.start(str(p), use_dml=use_dml)
+
+    def read_status(self, jid, from_idx):
+        s = self.read_hub.get(jid)
+        if s is None:
+            return {"error": "阅读会话不存在或已结束，请返回浏览页重新打开"}
+        try:
+            frm = int(from_idx)
+        except Exception:
+            frm = 0
+        return s.status(frm)
+
+    def read_image(self, jid, n):
+        s = self.read_hub.get(jid)
+        if s is None:
+            return None, ""
+        return s.image(n)
+
+    def stop_read(self, jid):
+        return self.read_hub.stop(jid)
 
     # ---- 生命周期 ----
     def start(self):

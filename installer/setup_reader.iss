@@ -1,9 +1,9 @@
-﻿; 电子书阅读器 - Inno Setup 安装脚本
+; 电子书阅读器 - Inno Setup 安装脚本
 ; 独立阅读工具：在电脑上直接阅读已有电子书，不转换、不改动原文件
 ; 许可协议界面播放一次用户录制的产品简介音频（仅临时解压，不安装到目标目录）
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "1.4.41"
+#define MyAppVersion "1.4.59"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 

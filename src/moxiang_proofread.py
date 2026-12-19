@@ -89,8 +89,19 @@ def proofread_pages(page_texts, target=None, deep=False, gpu=False,
                 if CSC.available():
                     stats["deep_used"] = True
                     say(label + "：神经模型复核", min(1.0, (ratio or 0) + 0.05))
+                    # 把神经模型的逐窗进度透传给界面：深度校对往往比词库阶段
+                    # 慢得多，若这段不上报进度，用户会看到界面长时间不动、
+                    # 读屏也无声，误以为卡死（实测单页约 2~3 秒）。
+                    def _deep_progress(msg, r=None):
+                        say(msg, min(1.0, 0.1 + 0.85 * float(r or 0)))
                     model, _, _ = CSC.correct(
-                        new, use_dml=bool(gpu), should_stop=should_stop)
+                        new, use_dml=bool(gpu), should_stop=should_stop,
+                        progress=_deep_progress)
+                    # CSC.correct 内部遇到 should_stop 只会 break 返回，不会抛
+                    # 异常；若不在返回后复查取消，校对会照常走到"校对完成"，
+                    # 用户在神经模型阶段点的"取消校对"就石沉大海。这里补一刀
+                    # 统一抛 ProofreadCancelled，走"已取消、原文未改动"分支。
+                    _check(should_stop)
                     chars = list(new)
                     ndeep = 0
                     for i, (old, cand) in enumerate(zip(new, model)):

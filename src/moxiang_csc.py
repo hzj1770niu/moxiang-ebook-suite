@@ -166,8 +166,18 @@ def download(progress=None, timeout=1200):
 
 
 
-def load(progress=None, use_dml=False):
-    """加载 ONNX 会话；失败返回 (None, 原因)，不抛异常。"""
+def load(progress=None, use_dml=False, should_stop=None):
+    """加载 ONNX 会话；失败返回 (None, 原因)，不抛异常。
+
+    模型首次加载（建 InferenceSession，约 1~3 秒）期间也要能响应取消：
+    否则用户在这段时间点「取消校对」毫无反应，界面像卡死。取消时抛出
+    ProofreadCancelled，由上层统一走「已取消」分支。
+    """
+    def _cancel():
+        if should_stop and should_stop():
+            from moxiang_proofread import ProofreadCancelled
+            raise ProofreadCancelled()
+    _cancel()
     with _model_lock:
         if (_state["session"] is not None
                 and bool(_state.get("dml_mode")) == bool(use_dml)):
@@ -183,6 +193,7 @@ def load(progress=None, use_dml=False):
         except Exception as e:
             return None, "缺少 onnxruntime：%s" % e
         try:
+            _cancel()
             if progress:
                 progress("加载纠错模型", 0.0)
             so = ort.SessionOptions()
@@ -249,7 +260,8 @@ def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
     神经模型也会提出同义改写（把「商」改成「高」这种语义猜测），那不是
     我们要的——原书一个字都不能换说法，所以默认只认字形层面的替换。
     """
-    sess, err = load(use_dml=use_dml)
+    sess, err = load(use_dml=use_dml, progress=progress,
+                     should_stop=should_stop)
     if sess is None:
         if log:
             log("深度校对跳过：%s", err)

@@ -39,6 +39,7 @@ _notify = u32.NotifyWinEvent
 _notify.argtypes = [wintypes.DWORD, wintypes.HWND, ctypes.c_long, ctypes.c_long]
 EVENT_OBJECT_SELECTION = 0x8006   # 0x8004 是 EVENT_OBJECT_REORDER
 EVENT_OBJECT_FOCUS = 0x8005
+_ACTIVATE_TIMER_ID = 0x4D31   # 模态对话框「前台/焦点守卫」定时器
 OBJID_CLIENT = 0xFFFFFFFC
 
 
@@ -300,6 +301,14 @@ class ModalDialog:
         if msg == win32con.WM_KEYDOWN and wparam == win32con.VK_ESCAPE:
             self.close(False)
             return 0
+        if msg == win32con.WM_TIMER and wparam == _ACTIVATE_TIMER_ID:
+            # 焦点守卫：读屏/设置类窗口可能短暂抢走前台，等它让出后自动
+            # 把对话框重新激活，用户不必关掉重开窗口。
+            try:
+                self._activate_dialog()
+            except Exception:
+                pass
+            return 0
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
     def on_command(self, cid, code, lparam):
@@ -340,6 +349,61 @@ class ModalDialog:
         except Exception:
             pass
 
+    def _activate_dialog(self):
+        """让模态对话框真正成为前台窗口并拿到系统键盘焦点。
+
+        只 ShowWindow + SetFocus 时，若当前前台窗口属于别的进程/线程，
+        SetFocus 只是本线程内的局部焦点；系统键盘焦点仍在前台窗口，真实
+        Tab/方向键会被送过去，表现就是「对话框开着但 Tab 切不进控件、焦点
+        像跳回主界面」。用 AttachThreadInput 临时共享前台线程输入队列后再
+        BringWindowToTop/SetForegroundWindow，绕过前台激活锁；不走 Shell/COM
+        激活，避免启动主窗口时遇到过的 0x8001010d 崩溃。
+        """
+        try:
+            hwnd = self.hwnd
+            _u = ctypes.windll.user32
+            _u.GetForegroundWindow.restype = wintypes.HWND
+            _u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+            _u.GetWindowThreadProcessId.restype = wintypes.DWORD
+            _u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+            _u.AttachThreadInput.restype = wintypes.BOOL
+            _u.BringWindowToTop.argtypes = [wintypes.HWND]
+            _u.SetForegroundWindow.argtypes = [wintypes.HWND]
+            _u.SetActiveWindow.argtypes = [wintypes.HWND]
+            _u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND,
+                                        ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, wintypes.UINT]
+            fg = _u.GetForegroundWindow()
+            if fg == hwnd:
+                return True
+            cur = ctypes.windll.kernel32.GetCurrentThreadId()
+            other = _u.GetWindowThreadProcessId(fg, None)
+            attached = bool(other and other != cur
+                            and _u.AttachThreadInput(cur, other, True))
+            SWP = 0x0001 | 0x0002 | 0x0040  # NOSIZE | NOMOVE | SHOWWINDOW
+            try:
+                _u.BringWindowToTop(hwnd)
+                # 「NVDA 朗读查看器」这类常驻窗口可能是「总在最前」：普通
+                # SetForegroundWindow 提不上来，真实 Tab 会一直被它吃掉。
+                # 先短暂置顶再取消置顶，跨过置顶层级把对话框激活为前台。
+                _u.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, SWP)
+                # 模拟一次 ALT 按下：Windows 允许「用户最后一次输入为 ALT」
+                # 时后台进程设置前台窗口，绕过顽固的前台激活锁。
+                _u.keybd_event(0x12, 0, 0, 0)
+                try:
+                    fg_ret = _u.SetForegroundWindow(hwnd)
+                finally:
+                    _u.keybd_event(0x12, 0, 2, 0)
+                _u.SetActiveWindow(hwnd)
+                if _u.GetForegroundWindow() == hwnd:
+                    _u.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, SWP)
+            finally:
+                if attached:
+                    _u.AttachThreadInput(cur, other, False)
+            return _u.GetForegroundWindow() == hwnd
+        except Exception:
+            return False
+
     def run(self):
         """模态循环：父窗口禁用，自身用 IsDialogMessageW 保证键盘可达。"""
         # 上一个对话框 close() 用 PostThreadMessage 投递退出消息，模态循环
@@ -361,9 +425,15 @@ class ModalDialog:
         modal_dialog_open = True
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
+            self._activate_dialog()
+            try:
+                u32.SetTimer(self.hwnd, _ACTIVATE_TIMER_ID, 1200, None)
+            except Exception:
+                pass
             first = self._first_focus()
             if first:
                 win32gui.SetFocus(first)
+                notify_a11y(first, EVENT_OBJECT_FOCUS)
             u = ctypes.windll.user32
             u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                       wintypes.UINT, wintypes.UINT]
@@ -439,6 +509,10 @@ class ModalDialog:
                     u.TranslateMessage(ctypes.byref(msg))
                     u.DispatchMessageW(ctypes.byref(msg))
         finally:
+            try:
+                u32.KillTimer(self.hwnd, _ACTIVATE_TIMER_ID)
+            except Exception:
+                pass
             modal_dialog_open = False
             win32gui.EnableWindow(parent, True)
             # 只把键盘焦点交回正文区，不用 SetForegroundWindow：
@@ -2687,7 +2761,10 @@ class OcrEditDialog(ModalDialog):
     CID_DEEP = 2308
     CID_PROOF_INFO = 2309
     CID_PROOF_CANCEL = 2310
-    WM_APP_PROOF = win32con.WM_APP + 2
+    # 校对进度/完成/取消消息。绝不能用 WM_APP+2(0x8002)：
+    # 它与模块级 WM_APP_FOCUS_BODY 撞号，模态循环会把校对消息当焦点消息
+    # 直接 continue 丢弃，导致校对无进度、卡住、取消无反应。用 +25(0x8019)。
+    WM_APP_PROOF = win32con.WM_APP + 25
     # 页分隔标记（保存时按它切回各页；正文中出现此串的概率极低）
     PAGE_SEP = "────── 第%d页 ──────"
 
@@ -3019,12 +3096,19 @@ class OcrEditDialog(ModalDialog):
                                       int((ratio or 0) * 100))
                 except Exception:
                     pass
-                # 阶段进度按 1.5 秒节流播报，避免刷屏又不会全程无声
+                # 阶段切换（文本变化，如「词库纠错」→「神经模型复核」→
+                # 「深度校对 N/M 窗」）必定播报，让用户听得到进度在推进；
+                # 同一阶段内的密集进度按 0.9 秒节流，避免刷屏。旧版固定 1.5
+                # 秒节流会把短校对（1~3 秒）的中间阶段全吞掉，读屏全程无声，
+                # 用户误以为卡住。
                 import time as _time
                 now = _time.monotonic()
-                if now - getattr(self, "_proof_last_say", 0.0) >= 1.5:
+                text = str(msg)
+                stage_changed = text != getattr(self, "_proof_last_text", "")
+                if stage_changed or now - getattr(self, "_proof_last_say", 0.0) >= 0.9:
                     self._proof_last_say = now
-                    self._proof_status(str(msg))
+                    self._proof_last_text = text
+                    self._proof_status(text)
             elif kind == "done":
                 fixed, stats = payload
                 self._set_edit_text(self._join_pages(fixed))

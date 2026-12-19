@@ -169,7 +169,8 @@ class RtfBuilder:
     """累积正文段落与内联图片，产出完整 RTF 文档。"""
 
     def __init__(self, title="", font_size=24, on_text=None,
-                 page_mode=False, page_rows=0, page_cols=0, space_indent=True):
+                 page_mode=False, page_rows=0, page_cols=0, space_indent=True,
+                 on_block=None):
         self.parts = []
         self.font_size = font_size  # 半点，24 = 12pt
         self.title = title or ""
@@ -193,6 +194,11 @@ class RtfBuilder:
         # on_text(纯文本片段)：供阅读器在解析过程中「边识别边读」增量显示。
         # 回调在后台解析线程触发，实现方需自行做线程同步。
         self.on_text = on_text
+        # on_block(kind, data, extra)：结构化流式回调，按正文原始顺序输出
+        # ("text", 文本片段) 或 ("img", 图片字节, 标签)。供「手机网页直接阅读」
+        # 边识别边显示文字与插图；不传时零开销，桌面阅读器的 on_text 不受影响。
+        self.on_block = on_block
+        self._suppress_block_text = False
         # 已产出的纯文本长度。与 RichEdit 中的字符位置一一对应（RTF 渲染后
         # 就是这些文本），目录跳转据此把「第几页 / 第几个文件」换算成插入点。
         self.plain_len = 0
@@ -249,6 +255,11 @@ class RtfBuilder:
         if self.on_text and s:
             try:
                 self.on_text(s)
+            except Exception:
+                pass
+        if self.on_block and s and not self._suppress_block_text:
+            try:
+                self.on_block("text", s, "")
             except Exception:
                 pass
 
@@ -363,7 +374,16 @@ class RtfBuilder:
             # 图片按高度折成行数，避免一整页图被页界切成两半
             rows = max(2, int(round(height_px * 15.0 / (self.font_size * 12.0))) + 1)
             self._place(rows)
-        self._emit("[插图]\n")
+        self._suppress_block_text = True
+        try:
+            self._emit("[插图]\n")
+        finally:
+            self._suppress_block_text = False
+        if self.on_block:
+            try:
+                self.on_block("img", data, tag or "")
+            except Exception:
+                pass
         self.parts.append(
             "{\\pard\\qc\\sa160 %s\\par}" % _pict(hexdata, width_px, height_px, tag))
 
@@ -806,8 +826,9 @@ def probe_format_error(path, ext):
 def load_document(path, progress=None, font_size=24, on_text=None,
                   repair_garbled=True, ocr_page_limit=0, should_stop=None,
                   faithful=True, page_mode=False, page_rows=0, page_cols=0,
-                  threads=None, workers=None, use_dml=False):
+                  threads=None, workers=None, use_dml=False, on_block=None):
     """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
+    on_block(kind, data, extra)：可选，按原顺序回调文字片段与插图字节（网页阅读用）。
     后台线程调用，实现方需自行做线程同步；最终仍返回完整 RTF（含插图）。
 
     repair_garbled：自动检测损坏的老式中文 PDF 文字层并改用 OCR 重新识别。
@@ -822,7 +843,8 @@ def load_document(path, progress=None, font_size=24, on_text=None,
     path = str(path)
     ext = os.path.splitext(path)[1].lower()
     b = RtfBuilder(title=Path(path).stem, font_size=font_size, on_text=on_text,
-                   page_mode=page_mode, page_rows=page_rows, page_cols=page_cols)
+                   page_mode=page_mode, page_rows=page_rows, page_cols=page_cols,
+                   on_block=on_block)
     meta = {"path": path, "ext": ext, "pages": 0, "chars": 0,
             "images": 0, "mode": "", "warnings": [], "page_marks": []}
 
@@ -885,7 +907,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 # 回退：至少保证文字能读
                 b2 = RtfBuilder(title=Path(path).stem, font_size=font_size,
                                 page_mode=page_mode, page_rows=page_rows,
-                                page_cols=page_cols)
+                                page_cols=page_cols, on_block=on_block)
                 b2.heading(Path(path).name)
                 text, terr = core.read_epub_text(path)
                 if text is None:

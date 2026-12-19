@@ -32,6 +32,7 @@ import time
 import socket
 import ssl
 import threading
+import contextlib
 import http.client
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode, quote
@@ -39,6 +40,7 @@ from urllib.parse import urlparse, parse_qs, urlencode, quote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GATEWAY_PORT = 8765
+TRUST_PORT = 8772        # 纯 HTTP：iOS 首次安装本地根证书的引导页（不弹非私人连接）
 BEAT_INTERVAL = 5
 BEAT_TIMEOUT = 15
 
@@ -84,6 +86,170 @@ def _write_registry(data):
         except Exception:
             pass
         return False
+
+
+# ---------- 固定连接码：IP 不变则地址不变，免反复扫码 ----------
+# 字符集与后台服务一致（去掉易混淆的 0/O/1/I），便于读屏与手工输入。
+CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def make_code(n=6):
+    import secrets
+    return "".join(secrets.choice(CODE_CHARS) for _ in range(n))
+
+
+def code_path():
+    """固定连接码文件：%APPDATA%\\墨香\\pair_code.json。"""
+    base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    d = Path(base) / "墨香"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return d / "pair_code.json"
+
+
+def _valid_code(c):
+    return (isinstance(c, str) and len(c) == 6
+            and all(ch in CODE_CHARS for ch in c))
+
+
+def _read_code_file():
+    try:
+        with open(Path(code_path()), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_code_file(data):
+    """原子写：临时文件 + os.replace，避免多进程读到半截 JSON。"""
+    p = Path(code_path())
+    # 临时名带 pid/线程号：两程序或多线程同时写码时互不覆盖、互不误删。
+    tmp = p.with_name(p.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(str(tmp), str(p))
+        return True
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False
+
+
+def current_lan_ip():
+    try:
+        from moxiang_lan_server import local_ipv4
+        return str(local_ipv4() or "127.0.0.1")
+    except Exception:
+        return "127.0.0.1"
+
+
+_CODE_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _code_exclusive():
+    """进程内互斥 + 跨进程文件锁，让码文件的读-改-写真正原子。
+
+    工坊与阅读器可能同时启动，两个进程都要读同一份码记录；只有锁住整个
+    读-改-写过程，才能保证两者最终用同一个连接码。拿不到锁时降级为无锁
+    （仍可读到合法记录），绝不因为锁异常阻断程序启动。
+    """
+    with _CODE_LOCK:
+        f = None
+        try:
+            import msvcrt
+            p = Path(code_path()).with_suffix(".lock")
+            f = open(p, "a+b")
+            f.seek(0, 2)
+            if f.tell() == 0:
+                f.write(b"\0")
+                f.flush()
+            for _ in range(40):
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.02)
+            else:
+                f.close()
+                f = None
+        except Exception:
+            if f is not None:
+                try:
+                    f.close()
+                except Exception:
+                    pass
+            f = None
+        try:
+            yield
+        finally:
+            if f is not None:
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                except Exception:
+                    pass
+                f.close()
+
+
+def _codes_of(d):
+    c = d.get("codes")
+    return c if isinstance(c, dict) else {}
+
+
+def read_code(ip=None):
+    """查询某 IP 当前固定连接码；不存在返回空串。"""
+    return _codes_of(_read_code_file()).get(str(ip or current_lan_ip()), "") or ""
+
+
+def persistent_code(ip=None, force_new=False):
+    """返回与局域网 IP 绑定的固定连接码。
+
+    设计目标（用户诉求「只要 IP 不变，每次都用那一个连接码」）：
+      * 同一 IP 无论重启多少次软件，返回的码都不变；地址固定为
+        https://IP:8765/?k=CODE，手机存为书签即可，不必反复扫码。
+      * 按 IP 分别记码：换到另一个 WiFi 会为该 IP 生成另一个码，
+        切回原网络时原书签仍然有效；不同网络互不串用。
+      * 两个程序（工坊 / 阅读器）可能同时启动，都读同一文件，写后读回
+        以最终落盘记录为准，保证拿到完全相同的码。
+      * force_new=True 手动重新生成当前 IP 的码（安全轮换）。
+    """
+    ip = str(ip or current_lan_ip())
+    with _code_exclusive():
+        d = _read_code_file()
+        codes = _codes_of(d)
+        old = codes.get(ip)
+        if not force_new and _valid_code(old):
+            if d.get("current_ip") != ip:
+                d["current_ip"] = ip
+                _write_code_file(d)
+            return old
+        code = make_code()
+        while code == old:
+            code = make_code()
+        codes[ip] = code
+        _write_code_file({"v": 1, "current_ip": ip, "codes": codes,
+                          "ts": time.time()})
+        # 读回采用最终落盘记录：即使锁降级，也尽量与另一进程保持一致
+        c2 = _codes_of(_read_code_file()).get(ip)
+        if _valid_code(c2) and c2 != old:
+            return c2
+        return code
+
+
+def regenerate_code(ip=None):
+    """手动重新生成当前（或指定）IP 的连接码，返回新码。"""
+    return persistent_code(ip=ip, force_new=True)
 
 
 def register(app_id, pid, caps):
@@ -239,19 +405,31 @@ class _ExclusiveHTTPServer(ThreadingHTTPServer):
 class GatewayService:
     """8765 HTTPS 网关：入口首页 + 按前缀流式反向代理。"""
 
-    def __init__(self, port=GATEWAY_PORT, cert=None, key=None, code=None):
+    def __init__(self, port=GATEWAY_PORT, cert=None, key=None, code=None, trust_port=TRUST_PORT):
         self.port = int(port)
+        self.trust_port = int(trust_port)
         self.cert = Path(cert) if cert else CERT_PEM
         self.key = Path(key) if key else KEY_PEM
         self.code = code or "MWXG"
         self.error = ""
         self._httpd = None
         self._thread = None
+        self.trust = None
         self.ip = "127.0.0.1"
 
     def start(self):
         from moxiang_lan_server import local_ipv4
         self.ip = local_ipv4()
+        # Safari 严格校验证书：自签叶证书无法被 iOS 信任，且超 398 天会被持续
+        # 拒绝。改用本地根 CA 签发的短期叶证书（390 天）+ 证书链，手机安装并
+        # 信任根证书一次后不再弹「非私人连接」；同一 IP 证书稳定缓存。
+        try:
+            import moxiang_tls_cert
+            _dyn = moxiang_tls_cert.ensure_lan_cert(self.ip, key_pem=self.key)
+            if _dyn and Path(_dyn).is_file():
+                self.cert = Path(_dyn)
+        except Exception:
+            pass  # 异常回退内置静态证书，绝不阻断启动
         try:
             httpd = _ExclusiveHTTPServer(("0.0.0.0", self.port), _GatewayHandler)
             httpd.daemon_threads = True
@@ -270,6 +448,13 @@ class GatewayService:
                                         kwargs={"poll_interval": 0.3},
                                         name="MoxiangGateway", daemon=True)
         self._thread.start()
+        # 纯 HTTP 引导页：iOS 在「非私人连接」页无法下载描述文件，必须有一个
+        # 不弹窗的入口让用户安装根证书。启动失败不影响网关主体。
+        try:
+            self.trust = TrustService(port=self.trust_port, ip=self.ip, code=self.code)
+            self.trust.start()
+        except Exception:
+            self.trust = None
         return {"ok": True, "ip": self.ip, "port": self.port, "code": self.code,
                 "url": self.url()}
 
@@ -277,6 +462,12 @@ class GatewayService:
         return "https://%s:%d/?k=%s" % (self.ip, self.port, self.code)
 
     def stop(self):
+        if self.trust is not None:
+            try:
+                self.trust.stop()
+            except Exception:
+                pass
+            self.trust = None
         if self._httpd is not None:
             try:
                 self._httpd.shutdown()
@@ -339,6 +530,24 @@ class GatewayService:
                     '<button class="btn" id="go">开始转换</button>'
                     '<div id="prog" class="tip" aria-live="polite"></div>'
                     '<div id="dl"></div></div>' % (tip, multi_attr))
+        # 只读磁盘浏览入口：完整页面在后台转换服务里（磁盘列表 / 目录浏览 /
+        # 勾选导入），统一首页此前只拼了上传卡片，没有链接指向它，用户就看不到
+        # 这个已有功能。按当前运行的能力自动生成入口，未启动转换服务则不显示。
+        disk_caps = [c for c in caps
+                     if c.get("kind") in ("convert", "form") and c.get("prefix")]
+        disk_cap = (multi_cap
+                    or next((c for c in disk_caps if c.get("_app") == "converter"), None)
+                    or (disk_caps[0] if disk_caps else None))
+        if disk_cap is not None:
+            disk_href = "%s/?k=%s" % (disk_cap.get("prefix"),
+                                      quote(str(disk_cap.get("code") or self.code)))
+            cards.append(
+                '<div class="card"><h2>浏览电脑磁盘选书（只读）</h2>'
+                '<p class="tip">像文件管理器一样浏览这台电脑的磁盘与文件夹：左上角返回上一层，另有根目录、单选/多选。'
+                '点文件右侧「在手机上阅读」可直接打开这本书，扫描版 PDF 边识别边显示前面识别好的文字，'
+                '插图按原位置显示；也能仅下载不转换或打包下载源文件，或勾选要转换的书。'
+                '只读取，不会修改、删除或重命名电脑里的任何文件。</p>'
+                '<a class="btn" href="%s">打开电脑文件浏览与阅读</a></div>' % _esc(disk_href))
         if live_caps:
             c = live_caps[0]
             href = "%s/?k=%s" % (c.get("prefix"), quote(str(c.get("code", ""))))
@@ -352,13 +561,24 @@ class GatewayService:
 
         banner = ('<div class="card" style="border-left:4px solid #e8a300">%s</div>' % _esc(notice)) if notice else ""
 
+        # iOS 首次使用：自签根证书必须安装并在「证书信任设置」里信任一次，
+        # 否则 Safari 每次都弹「非私人连接」。引导页走纯 HTTP，不会自己再弹。
+        trust_card = ('<div class="card"><h2>首次在 iPhone / iPad 使用</h2>'
+                      '<p class="tip">若反复提示「非私人连接」，先安装一次本地根证书：'
+                      '点下方按钮，在设置里安装描述文件，再到「关于本机 → 证书信任设置」'
+                      '开启完全信任。之后不再弹窗，地址可存为书签长期使用。</p>'
+                      '<a class="btn" href="http://%s:%d/">安装本地根证书（只需一次）</a></div>'
+                      % (_esc(self.ip), self.trust_port))
+
         if not code_ok:
             body = ('<div class="card"><h2>配对码不正确</h2>'
                     '<p class="tip">请在电脑上的引导页重新扫码，或核对网关地址与配对码。</p></div>')
         else:
             body = ('<div class="card"><h1>墨香 · 手机入口</h1>'
-                    '<p class="tip">一个地址，按当前运行的程序自动提供功能。无需关心背后是哪个程序。</p></div>'
-                    + banner + "".join(cards))
+                    '<p class="tip">一个地址，按当前运行的程序自动提供功能。无需关心背后是哪个程序。</p>'
+                    '<p class="tip">局域网 IP 不变时地址与连接码保持固定，可在手机浏览器存为书签，'
+                    '以后直接打开、无需再扫码；换网络后请重新从电脑获取地址。</p></div>'
+                    + banner + trust_card + "".join(cards))
 
         return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -472,6 +692,39 @@ if(filesEl)filesEl.addEventListener('change',function(){
         u = urlparse(handler.path)
         q = parse_qs(u.query)
         k = (q.get("k") or [""])[0]
+        # 根证书下载：iOS 可在点一次「访问该网站」后从这里安装描述文件。
+        # 纯 HTTP 引导页（8772）也提供同样内容，避免首次就被证书弹窗挡住。
+        if u.path in ("/trust", "/trust.mobileconfig", "/moxiang-root.mobileconfig"):
+            try:
+                import moxiang_tls_cert
+                body = moxiang_tls_cert.mobileconfig()
+                handler.send_response(200)
+                handler.send_header("Content-Type", "application/x-apple-aspen-config")
+                handler.send_header("Content-Disposition",
+                                    'attachment; filename="moxiang-root.mobileconfig"')
+                handler.send_header("Content-Length", str(len(body)))
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+                if method != "HEAD":
+                    handler.wfile.write(body)
+            except Exception as e:
+                handler._json({"error": "根证书生成失败：" + str(e)[:100]}, 500)
+            return
+        if u.path in ("/trust/root.crt", "/root.crt"):
+            try:
+                import moxiang_tls_cert
+                body = moxiang_tls_cert.root_ca_der()
+                handler.send_response(200)
+                handler.send_header("Content-Type", "application/x-x509-ca-cert")
+                handler.send_header("Content-Disposition",
+                                    'attachment; filename="moxiang-root.crt"')
+                handler.send_header("Content-Length", str(len(body)))
+                handler.end_headers()
+                if method != "HEAD":
+                    handler.wfile.write(body)
+            except Exception as e:
+                handler._json({"error": "根证书生成失败：" + str(e)[:100]}, 500)
+            return
         if u.path == "/" or u.path == "":
             # 入口首页是公开的统一入口：无论从哪个程序的二维码进入、或手动
             # 输入地址，都渲染同一份首页。具体的配对码鉴权在各能力代理时按
@@ -622,6 +875,112 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self.server.gateway.handle(self, "HEAD")
+
+
+class _TrustHandler(BaseHTTPRequestHandler):
+    """8772 纯 HTTP：iOS 首次安装根证书的引导页与描述文件下载。"""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, body, ctype, filename=None):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        if filename:
+            self.send_header("Content-Disposition",
+                             'attachment; filename="%s"' % filename)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self):
+        import moxiang_tls_cert
+        u = urlparse(self.path)
+        try:
+            if u.path in ("/trust", "/trust.mobileconfig", "/moxiang-root.mobileconfig"):
+                self._send(moxiang_tls_cert.mobileconfig(),
+                           "application/x-apple-aspen-config",
+                           "moxiang-root.mobileconfig")
+            elif u.path in ("/trust/root.crt", "/root.crt"):
+                self._send(moxiang_tls_cert.root_ca_der(),
+                           "application/x-x509-ca-cert", "moxiang-root.crt")
+            elif u.path in ("/", ""):
+                self._send(self.server.trust.page_html().encode("utf-8"),
+                           "text/html; charset=utf-8")
+            else:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+        except Exception as e:
+            self.send_response(500)
+            b = ("根证书生成失败：" + str(e)[:100]).encode("utf-8")
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(b)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+
+class TrustService:
+    """纯 HTTP 引导页：不触发 Safari 证书弹窗，让 iOS 能装根证书。"""
+
+    def __init__(self, port=TRUST_PORT, ip="127.0.0.1", code=""):
+        self.port = int(port)
+        self.ip = ip
+        self.code = code
+        self._httpd = None
+        self._thread = None
+
+    def page_html(self):
+        url = "https://%s:%d/?k=%s" % (self.ip, GATEWAY_PORT, self.code)
+        return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>墨香 · 安装本地根证书</title>
+<style>body{margin:0;padding:18px 14px 40px;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
+.card{background:#fff;border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+h1{font-size:20px}h2{font-size:17px}.tip{color:#666;font-size:14px}
+.btn{display:block;padding:13px;margin:12px 0;border-radius:10px;background:#0a7a3f;color:#fff;text-align:center;text-decoration:none;font-weight:600}
+li{margin:9px 0}code{word-break:break-all;background:#eef1f5;padding:3px 6px;border-radius:5px}</style></head><body>
+<div class="card"><h1>安装本地根证书（只需一次）</h1>
+<p class="tip">用于让 iPhone / iPad 的 Safari 正常打开局域网 HTTPS 入口，避免反复提示「非私人连接」。
+本页是普通 HTTP，不会弹证书警告。</p></div>
+<div class="card"><h2>操作步骤</h2><ol>
+<li>点下方按钮下载配置描述文件，选择「允许」。</li>
+<li>打开 设置 → 通用 → VPN与设备管理，安装「墨香本地根证书」。</li>
+<li>再到 设置 → 通用 → 关于本机 → 证书信任设置，开启对「墨香本地根证书」的完全信任。</li>
+<li>回到手机浏览器打开入口地址 <code>%s</code>，之后不再弹窗；建议存为书签。</li>
+</ol>
+<p class="tip">根证书固定不变，只需安装一次；更换 WiFi 后入口地址会变，但已信任的根证书仍然有效。</p>
+<a class="btn" href="/moxiang-root.mobileconfig">下载配置描述文件（iOS / iPadOS）</a>
+<a class="btn" href="/root.crt">下载根证书 .crt（其他设备）</a></div>
+</body></html>""" % _esc(url)
+
+    def start(self):
+        httpd = ThreadingHTTPServer(("0.0.0.0", self.port), _TrustHandler)
+        httpd.daemon_threads = True
+        httpd.trust = self
+        self._httpd = httpd
+        self._thread = threading.Thread(target=httpd.serve_forever,
+                                        kwargs={"poll_interval": 0.3},
+                                        name="MoxiangTrust", daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self):
+        if self._httpd is not None:
+            try:
+                self._httpd.shutdown()
+                self._httpd.server_close()
+            except Exception:
+                pass
+            self._httpd = None
+        self._thread = None
 
 
 # ---------- 便捷入口 ----------

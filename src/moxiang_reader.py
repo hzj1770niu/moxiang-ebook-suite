@@ -211,6 +211,9 @@ WM_APP_VOICE_TEST = win32con.WM_APP + 8      # 语音库加载完后弹出「语
 # 不能用 WM_APP+9 / +10：那是托盘回调与单实例恢复消息（见 moxiang_tray），
 # 撞号时 wnd_proc 会被托盘分支抢先处理，识别文字永远追加不到正文。
 WM_APP_LIVE_TEXT = win32con.WM_APP + 40
+# 手机从统一首页进入实时识别页：服务线程只投递本消息，主线程建立会话归属。
+# 与 +40 分开，避免把「连接」当成「有文字」处理。
+WM_APP_LIVE_SESSION = win32con.WM_APP + 41
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -1142,6 +1145,12 @@ class ReaderApp:
         # 手机相机实时识别会话期间，正文保持可编辑：用户可删除误扫/不需要的
         # 文字。服务端去重历史与之完全独立，删正文不会导致旧文字被重复送入。
         self._live_body_editable = False
+        # 实时识别会话归属的书：换书后不再把识别文字写进新书（详见 _drain_live_text）。
+        self._live_owner_path = None
+        self._live_mismatch_notified = False
+        # 用户在阅读器里真正停止会话后置位：手机页面若仍在送帧，也不再自动接管，
+        # 直到手机重新连接（WM_APP_LIVE_SESSION wParam=1）或从菜单重开引导页。
+        self._live_stopped = False
         self._export = None
         self._export_done_msg = None
         self._export_done_progress = None
@@ -1709,6 +1718,15 @@ class ReaderApp:
                     self._drain_live_text()
                 except Exception:
                     _log_exception("live_text")
+                return 0
+            if msg == WM_APP_LIVE_SESSION:
+                # 手机浏览器打开实时识别页：服务线程只投递，会话建立交给主线程。
+                try:
+                    if wparam:
+                        self._live_stopped = False
+                    self._ensure_live_session()
+                except Exception:
+                    _log_exception("live_session")
                 return 0
             if msg == WM_APP_SPEECH_NOTICE:
                 self._status(getattr(self, "_speech_notice", "") or "")
@@ -2459,6 +2477,11 @@ class ReaderApp:
             except Exception:
                 pass
         self._save_speech_pos()
+        # 换书时若实时识别会话仍归属别的书：服务继续收手机字、但已不再写入
+        # 新书（_drain_live_text 会丢弃），并把换书前堆积的旧书文字立即取走，
+        # 避免它们留到下次会话被灌进新书。明确告知，想让识别写到新书，
+        # 需先停止再重新开始会话。
+        self._on_live_book_changed(path)
         self.loading = True
         self._cancel_loading = False
         self.current_path = path
@@ -2990,11 +3013,49 @@ class ReaderApp:
             pass
 
     def _live_connected(self):
-        """手机浏览器首次打开实时识别页：给出状态提示（不自动隐藏窗口）。"""
+        """手机浏览器首次打开实时识别页：只投递消息，会话建立交给主线程。
+
+        合并统一入口后，手机是从首页「相机实时识别」链接直接进 /r/live/，
+        不会再打开阅读器的引导页；此前本回调直接调用 _status(..., announce=True)
+        会抛 TypeError（_status 只收 text）被吞掉，且没有任何地方把常驻 live
+        服务绑定成电脑端会话，导致「手机在朗读、电脑没反应」。
+        """
         try:
-            self._status("手机已连接实时识别。", announce=True)
+            win32gui.PostMessage(self.hwnd, WM_APP_LIVE_SESSION, 1, 0)
         except Exception:
             pass
+
+    def _ensure_live_session(self):
+        """把网关常驻 live 服务绑定为主线程的实时识别会话（幂等，仅主线程调用）。
+
+        统一入口合并后 _live_svc 只在 show_live_ocr()（打开引导页）里设置，
+        而手机走首页链接时引导页从未打开：_drain_live_text() 直接 return，
+        识别文字堆在 _pending 无限积压、正文一片空白；同时常驻服务的去重
+        历史 _appended 自程序启动一直累积，新扫到的文字被判重，手机端也
+        几乎不再朗读。这里补上自动接管：绑定当前打开的书为归属、丢弃会话
+        前堆积、重置去重历史、正文转为可编辑；换书/清空的防串写逻辑沿用。
+        """
+        binding = getattr(self, "_gw_binding", None)
+        svc = getattr(binding, "live", None) if binding else None
+        if svc is None or getattr(self, "_live_stopped", False):
+            return False
+        cur = getattr(self, "_live_svc", None)
+        if cur is not None and getattr(self, "_live_owner_path", None) is not None:
+            return False
+        self._live_svc = svc
+        self._live_owner_path = str(getattr(self, "current_path", "") or "")
+        self._live_mismatch_notified = False
+        self._live_last_hint = ""
+        self._live_pending_say = ""
+        self._live_last_say_at = 0.0
+        self._live_body_editable = True
+        self._start_live_session(svc, external=True)
+        try:
+            _user32.SendMessageW(self.hwnds[ID["rich"]], EM_SETREADONLY, 0, 0)
+        except Exception:
+            pass
+        self._say("手机已连接实时识别，识别文字会追加到当前正文。", force=True)
+        return True
 
     # ---------------- 统一「连接手机」入口 ----------------
     def show_phone_connect(self):
@@ -3006,14 +3067,14 @@ class ReaderApp:
         """
         binding = getattr(self, "_gw_binding", None)
         if binding is None:
-            self._status("手机网关尚未就绪，请稍候重试。", announce=True)
+            self._say("手机网关尚未就绪，请稍候重试。", force=True)
             return
         try:
             from moxiang_reader_phone import ReaderPhoneConnectDialog
             dlg = ReaderPhoneConnectDialog(self, binding=binding)
             dlg.run()
         except Exception as e:
-            self._status("连接手机窗口打开失败：%s" % str(e)[:80], announce=True)
+            self._say("连接手机窗口打开失败：%s" % str(e)[:80], force=True)
 
     # ---------------- 手机相机实时识别 ----------------
     def show_live_ocr(self):
@@ -3048,6 +3109,13 @@ class ReaderApp:
             self._live_base_text = get_text(self.hwnds[ID["rich"]])
         except Exception:
             self._live_base_text = ""
+        # 记录本次实时识别会话「归属」哪本书。网关常驻服务不会因换书停止，
+        # 但识别文字只能追加到启动会话时打开的那本书；换书后继续 drain 会把
+        # 手机识别的字串到新书正文里（更糟的是「清空已识别文字」会用旧书的
+        # base 覆盖新书）。用归属路径挡住这种跨书串写。
+        self._live_owner_path = str(getattr(self, "current_path", "") or "")
+        self._live_mismatch_notified = False
+        self._live_stopped = False
         self._live_last_hint = ""
         self._live_pending_say = ""
         self._live_last_say_at = 0.0
@@ -3062,6 +3130,7 @@ class ReaderApp:
         dlg = LiveOcrDialog(self, svc=(binding.live if binding else None))
         self._live_dlg = dlg
         self._live_svc = dlg.svc
+        self._start_live_session(dlg.svc, external=bool(getattr(dlg, "_external_svc", False)))
         try:
             dlg.run()
         finally:
@@ -3084,8 +3153,13 @@ class ReaderApp:
                          "用光标浏览或编辑追加的文字，从「视图 → 手机相机实时识别」"
                          "可重新唤醒引导页。")
             return
+        self._end_live_session_queue()
         self._live_dlg = None
         self._live_svc = None
+        self._live_owner_path = None
+        self._live_mismatch_notified = False
+        # 真正停止：手机页面若还在送帧也不再自动接管，直到页面重连或菜单重开。
+        self._live_stopped = True
         # 会话真正结束：正文恢复只读，用户已编辑/删除的文字原样保留在正文中；
         # 服务端去重历史不因删字而清空，重扫旧文字仍不会再送入。
         self._live_body_editable = False
@@ -3208,9 +3282,75 @@ class ReaderApp:
         # 没有 NVDA 时退到标准 UIA 通知，读屏一样会把这句话念出来。
         uia_notify(self.hwnd, text)
 
+    def _start_live_session(self, svc, external=False):
+        """新建实时识别会话：绑定服务前先清掉会话建立前的残留。
+
+        网关常驻服务在程序启动即运行，引导页未打开时手机送来的帧会堆在
+        svc 的待取队列里；常驻服务的去重历史也可能属于上一本书或上一次
+        会话。启动自动恢复上次的书、或换书后重新开会话时若直接 drain，
+        堆积文字会被一次性灌进新书；去重历史不重置则会让新书里与旧书
+        相同的文字被判重而漏字。故：一律丢弃堆积队列，复用常驻服务时
+        再重置去重历史与统计（自建服务本来就是全新对象，无需重置）。
+        """
+        if svc is None:
+            return
+        try:
+            svc.drain()
+        except Exception:
+            pass
+        if external:
+            try:
+                svc.clear_text()
+            except Exception:
+                pass
+
+    def _on_live_book_changed(self, new_path):
+        """换书：常驻服务继续收手机字，但旧书文字立即丢弃并只提示一次。"""
+        try:
+            owner = getattr(self, "_live_owner_path", None)
+            svc = getattr(self, "_live_svc", None)
+            if owner is None or owner == str(new_path) or svc is None:
+                return
+            try:
+                svc.drain()
+            except Exception:
+                pass
+            self._status("已换书；正在进行的实时识别仍属于原来那本书，"
+                         "识别文字不会写入这本新书。")
+        except Exception:
+            pass
+
+    def _end_live_session_queue(self):
+        """真正关闭会话（常驻服务不停）：丢弃关闭期间堆积的识别文字。"""
+        svc = getattr(self, "_live_svc", None)
+        if svc is None:
+            return
+        try:
+            svc.drain()
+        except Exception:
+            pass
+
     def _drain_live_text(self):
         svc = getattr(self, "_live_svc", None)
         if svc is None:
+            # 兜底：手机页面已连接但 on_connect 未触发（重连/服务重启等），
+            # 第一帧文字到达时就地接管常驻服务，仍在主线程执行。
+            if not self._ensure_live_session():
+                return
+            svc = self._live_svc
+        # 会话归属的书已被换掉：手机识别文字不再写入新书，直接丢弃，
+        # 只提示一次，避免识别内容串进另一本书、也避免刷屏。
+        owner = getattr(self, "_live_owner_path", None)
+        current = str(getattr(self, "current_path", "") or "")
+        if owner is not None and current != owner:
+            try:
+                drained = list(svc.drain())  # 仍要取走，避免服务队列无限堆积
+            except Exception:
+                drained = []
+            if drained and not getattr(self, "_live_mismatch_notified", False):
+                self._live_mismatch_notified = True
+                self._status("实时识别仍在继续，但已换书，识别文字不再写入新书。"
+                             "如需把字写到这本书，请先停止实时识别再重新开始。")
             return
         for r in svc.drain():
             hint = r.get("hint") or ""
@@ -3226,6 +3366,12 @@ class ReaderApp:
 
     def _clear_live_text(self):
         """「清空已识别文字」：把正文恢复成实时识别开始前的样子。"""
+        # 换书后不能用旧书的 base 覆盖当前新书正文，否则新书内容被抹成旧书。
+        owner = getattr(self, "_live_owner_path", None)
+        current = str(getattr(self, "current_path", "") or "")
+        if owner is not None and current != owner:
+            self._status("实时识别属于另一本书，已跳过清空，避免覆盖当前书的正文。")
+            return
         base = getattr(self, "_live_base_text", "") or ""
         try:
             stream_in_text(self.hwnds[ID["rich"]], base)

@@ -1326,9 +1326,25 @@ class NativeApp:
             if focus == self.hwnd:
                 focus = 0
             # 下拉框展开时先收起，再移动焦点，和标准对话框一致。
+            # 注意：CB_GETDROPPEDSTATE 在部分自绘组合框上恒为真，不能拿它
+            # 去枚举所有下拉并改导航基准，否则 Tab 会永远卡在同一处。
             if focus and win32gui.GetClassName(focus) == "ComboBox":
-                if win32gui.SendMessage(focus, 0x0147, 0, 0):   # CB_GETDROPPEDSTATE
-                    win32gui.SendMessage(focus, 0x014F, 0, 0)   # CB_SHOWDROPDOWN
+                win32gui.SendMessage(focus, 0x014F, 0, 0)   # CB_SHOWDROPDOWN(0)
+            # 读屏/鼠标点开下拉时，鼠标捕获可能落在下拉列表这个独立窗口上，
+            # 按键会被它的捕获循环吞掉，表现为「Shift+Tab 反切没任何反应」。
+            # 只在确有外部捕获时释放，正常状态一律不干预。
+            try:
+                g = GUITHREADINFO()
+                g.cbSize = ctypes.sizeof(GUITHREADINFO)
+                pid = wintypes.DWORD()
+                tid = u32.GetWindowThreadProcessId(self.hwnd, ctypes.byref(pid))
+                if (tid and u32.GetGUIThreadInfo(tid, ctypes.byref(g))
+                        and int(g.hwndCapture or 0)):
+                    cap = int(g.hwndCapture)
+                    if cap != self.hwnd and not win32gui.IsChild(self.hwnd, cap):
+                        u32.ReleaseCapture()
+            except Exception:
+                pass
 
             target = u32.GetNextDlgTabItem(self.hwnd, focus, 1 if delta < 0 else 0)
             if not target:
@@ -1351,6 +1367,10 @@ class NativeApp:
                     return True
             win32gui.SetFocus(target)
             self._focus_cid = win32gui.GetDlgCtrlID(target)
+            # 自绘主窗口不走 IsDialogMessageW 的焦点导航，SetFocus 之后必须
+            # 显式发一次焦点事件，读屏（NVDA/争渡/讲述人）才会播报新控件；
+            # 否则用户按 Tab / Shift+Tab 焦点其实变了却「听不到任何反应」。
+            notify_a11y(target, EVENT_OBJECT_FOCUS)
             self._ensure_focus_visible()
         except Exception:
             self._crash_log("[tab] 焦点移动失败：" + traceback.format_exc())

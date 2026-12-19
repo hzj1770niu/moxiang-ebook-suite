@@ -386,6 +386,8 @@ class ReaderPhoneConnectDialog(ModalDialog):
             "单文件转换、相机实时识别（文字进正文）。",
             "四、批量转换与打包下载需再启动「墨香电子书转换工坊」。",
             "五、关闭本窗口不影响连接，手机随时可重新扫码访问；只有退出软件或关机才停止服务。",
+            "六、局域网 IP 不变时地址与连接码固定，手机存为书签即可长期直接打开；换网络后请重新从电脑复制地址。",
+            "七、iPhone/iPad 首次使用：点首页「安装本地根证书（只需一次）」，按引导装描述文件并在「证书信任设置」开启完全信任，之后 Safari 不再弹非私人连接。",
         ]
         self.set_text(self.CID_TIP, "\r\n".join(tip))
         self.button("关闭窗口(&C)", 430, 492, 208, self.CID_CLOSE, default=True)
@@ -394,7 +396,31 @@ class ReaderPhoneConnectDialog(ModalDialog):
         self._set_acc(self.CID_QR, "访问二维码", "手机扫码打开统一入口首页。")
         self._set_acc(self.CID_QR_FULL, "全屏二维码", "全屏显示二维码与地址，便于手机对准。")
         self._set_acc(self.CID_STAT, "当前可用功能", "按当前运行的程序列出可用的手机功能。")
-        self._set_acc(self.CID_TIP, "使用说明", "同一WiFi；扫一次码进首页，全部功能都在里面；关窗口不断联。")
+        self._set_acc(self.CID_TIP, "使用说明", "同一WiFi；扫一次码进首页，全部功能都在里面；关窗口不断联；IP不变地址固定，可存书签；iOS首次装一次根证书。")
+
+    def _set_acc(self, cid, name, help_text):
+        """无障碍标注：本类此前误用了 OcrEditDialog 的方法名，ModalDialog 基类
+        并没有 _set_acc，导致 _build 在这里抛 AttributeError、__init__ 失败、
+        run() 从未执行——窗口残缺残留且没有模态焦点循环，Tab 焦点跳回主窗口、
+        复制地址按钮够不到。改为与同文件 ReaderPhoneConvertDialog 一致的实现。"""
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(self.hwnds[cid], name=name, help_text=help_text)
+        except Exception:
+            pass
+
+    def _say(self, text, announce=False):
+        """播报：同样补齐本类缺失的方法（此前 __init__ 末尾调用会抛异常）。"""
+        try:
+            fn = getattr(self.app, "_say", None)
+            if fn:
+                fn(text, force=True)
+            else:
+                fn2 = getattr(self.app, "set_status", None)
+                if fn2:
+                    fn2(text, announce=True)
+        except Exception:
+            pass
 
     def _first_focus(self):
         return self.hwnds[self.CID_COPY]

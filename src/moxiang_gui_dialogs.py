@@ -1709,6 +1709,8 @@ class PhoneConnectDialog(ModalDialog):
             "批量转换与打包下载、相机实时识别（文字进阅读器正文），无需选择入口。",
             "四、只启动了电子书阅读器时，批量转换与打包下载需再启动「墨香电子书转换工坊」。",
             "五、关闭本窗口不影响连接，手机随时可重新扫码访问；只有退出软件或关机才停止服务。",
+            "六、局域网 IP 不变时地址与连接码固定，手机存为书签即可长期直接打开；换网络后请重新从电脑复制地址。",
+            "七、iPhone/iPad 首次使用：点首页「安装本地根证书（只需一次）」，按引导装描述文件并在「证书信任设置」开启完全信任，之后 Safari 不再弹非私人连接。",
         ]
         self.set_text(self.CID_TIP, "\r\n".join(tip))
         self.button("关闭窗口(&C)", 430, 492, 208, self.CID_CLOSE, default=True)
@@ -1723,7 +1725,7 @@ class PhoneConnectDialog(ModalDialog):
                      help_text="按当前运行的程序列出可用的手机功能。")
         self.set_acc(t, name="使用说明",
                      help_text="要点：同一WiFi；扫一次码进首页，全部功能都在里面；"
-                               "关窗口不断联。")
+                               "关窗口不断联；IP不变地址固定，可存书签；iOS首次装一次根证书。")
 
     def _first_focus(self):
         return self.hwnds[self.CID_COPY]

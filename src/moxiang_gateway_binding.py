@@ -112,10 +112,10 @@ class GatewayBinding:
         self.live = None                 # LiveOcrService（阅读器实时）
         self.read_conv = None            # LanConvertService（阅读器单文件）
         self._keepawake = _KeepAwake()   # 服务常驻期间阻止系统睡眠
-        self.code = gw.make_code() if hasattr(gw, "make_code") else None
-        if not self.code:
-            import secrets
-            self.code = "".join(secrets.choice("23456789ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(6))
+        # 连接码按局域网 IP 持久化：IP 不变时每次启动都是同一个码，
+        # 手机把地址存为书签即可，不必反复扫码；换网络自动用该网络的码。
+        # 两个程序读同一份记录，保证首页、各能力卡片与后台服务用同一个码。
+        self.code = gw.persistent_code()
         settings = getattr(getattr(app, "manager", None), "settings", None)
         if settings is None:
             settings = getattr(app, "settings", None)  # 阅读器：app.settings

@@ -5,8 +5,10 @@
 
 * 手机浏览器打开 ``https://<电脑局域网IP>:<端口>/?k=配对码``。
   局域网里的实时取景必须用加密连接，浏览器才肯把摄像头交给网页；
-  这里用随程序分发的一张**自签证书**，手机首次点「高级 → 继续访问」即可，
-  不需要公网域名、不需要装 App、不需要在手机上装根证书。
+  这里用本地根 CA 签发的短期叶证书（含当前局域网 IP、有效期 390 天）。
+  iPhone / iPad 首次需在统一入口首页安装一次本地根证书并在
+  「设置 → 通用 → 关于本机 → 证书信任设置」开启完全信任，之后不再弹
+  「非私人连接」；不需要公网域名、不需要装 App。
 * 页面优先用 ``getUserMedia`` 连续取景，每帧抓图上传 ``/frame``；
   浏览器不给摄像头时（iOS 证书未完全信任、微信内置浏览器等）自动降级为
   ``<input type=file capture>`` 连拍，拍一张传一张，功能完全一样。
@@ -1176,6 +1178,15 @@ class LiveOcrService:
 
     def start(self):
         self.ip = local_ipv4()
+        # Safari 严格校验证书：改用本地根 CA 签发的短期叶证书 + 证书链，
+        # 手机信任根证书一次后不再反复弹「非私人连接」。按当前 IP 缓存。
+        try:
+            import moxiang_tls_cert
+            _dyn = moxiang_tls_cert.ensure_lan_cert(self.ip, key_pem=self.key)
+            if _dyn and Path(_dyn).is_file():
+                self.cert = Path(_dyn)
+        except Exception:
+            pass  # 异常回退内置静态证书，绝不阻断启动
         p = self._make(self.port, tls=False)
         if p is None:
             self.error = self.error or "端口被占用，无法启动服务"
