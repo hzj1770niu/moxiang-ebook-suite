@@ -7,18 +7,18 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.55",
+        "version": "1.4.56",
         "date": "2026-12-19",
-        "file": "电子书阅读器_安装包_v1.4.55.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.55/ebook-reader-setup-v1.4.55-x64.exe",
-        "size": 703082294,
-        "sha256": "547e3f86fbc4353ebf207c8be39ee04335500d1b5c6affb089a7b80b53935711",
+        "file": "电子书阅读器_安装包_v1.4.56.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.56/ebook-reader-setup-v1.4.56-x64.exe",
+        "size": 711680243,
+        "sha256": "057dc55bece44b91f339e5d72b162808d6898d10a8418d418860913d0036f75c",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.55/ebook-reader-setup-v1.4.55-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.55/ebook-reader-setup-v1.4.55-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.56/ebook-reader-setup-v1.4.56-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.56/ebook-reader-setup-v1.4.56-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.55",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.56",
         "patch": {
           "file": "",
           "url": "",
@@ -28,6 +28,15 @@
         }
       },
       "releases": [
+        {
+          "version": "1.4.56",
+          "date": "2026-12-19",
+          "notes": [
+            "修复 GPU 加速运行库：安装包补齐 DirectML 执行库，缺少系统 DirectML 的电脑也能真正调用显卡识别，不再静默回退处理器。",
+            "升级安装自动替换旧识别运行库，显卡加速开关在更新后依然有效。",
+            "回归：识别引擎显卡与处理器通道、安装包图形界面安装、版本一致性校验全部通过。"
+          ]
+        },
         {
           "version": "1.4.55",
           "date": "2026-12-19",
@@ -782,18 +791,18 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.78",
+        "version": "2.0.79",
         "date": "2026-12-19",
-        "file": "墨香电子书转换工坊_安装包_v2.0.78.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.78/moxiang-converter-setup-v2.0.78-x64.exe",
-        "size": 697310619,
-        "sha256": "84a019a598e4e176d2c2d220397e9063b6f87f4822457707c78ee904f2f1aefb",
+        "file": "墨香电子书转换工坊_安装包_v2.0.79.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.79/moxiang-converter-setup-v2.0.79-x64.exe",
+        "size": 705908398,
+        "sha256": "1765c5dacc47310a503138511b70c20d7d3b51908f87da2136547cb5bf06aae7",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.78/moxiang-converter-setup-v2.0.78-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.78/moxiang-converter-setup-v2.0.78-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.79/moxiang-converter-setup-v2.0.79-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.79/moxiang-converter-setup-v2.0.79-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.78",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.79",
         "patch": {
           "file": "",
           "url": "",
@@ -803,6 +812,15 @@
         }
       },
       "releases": [
+        {
+          "version": "2.0.79",
+          "date": "2026-12-19",
+          "notes": [
+            "修复 GPU 加速运行库：安装包补齐 DirectML 执行库，缺少系统 DirectML 的电脑也能真正调用显卡识别，不再静默回退处理器。",
+            "升级安装自动替换旧识别运行库，显卡加速开关在更新后依然有效。",
+            "回归：识别引擎显卡与处理器通道、安装包图形界面安装、版本一致性校验全部通过。"
+          ]
+        },
         {
           "version": "2.0.78",
           "date": "2026-12-19",
