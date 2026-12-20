@@ -728,7 +728,7 @@ class SettingsDialog(ModalDialog):
                       "GPU 加速：调用显卡识别文字，不联网（默认开启）",
                       X, 382, W, 24, self.CID_GPU, win32con.BS_AUTOCHECKBOX)
         win32gui.SendMessage(self.hwnds[self.CID_GPU], BM_SETCHECK,
-                             1 if self.s.get("gpu", True) else 0, 0)
+                             1, 0)  # 强制 GPU：复选框恒为选中
 
         # --- 书库 ---
         self.page_ctl(2, "Static", "书库数据文件夹：", X, 56, W, 22,
@@ -920,7 +920,7 @@ class SettingsDialog(ModalDialog):
             "speech_rate": rate,
             "speech_hotkeys": hotkeys,
             "perf": max(0, pi),
-            "gpu": self.is_checked(self.CID_GPU),
+            "gpu": True,  # 强制 GPU 加速，不受勾选影响
         })
         return out
 
@@ -3069,7 +3069,7 @@ class OcrEditDialog(ModalDialog):
                 import moxiang_proofread as PR
                 fixed, stats = PR.proofread_pages(
                     pages, target=target, deep=deep,
-                    gpu=bool(getattr(self.app, "settings", {}).get("gpu", True)),
+                    gpu=True,  # 强制 GPU
                     progress=lambda msg, ratio=None: self._post_proof(
                         "progress", (msg, ratio)),
                     should_stop=lambda: bool(self._proof_cancel))

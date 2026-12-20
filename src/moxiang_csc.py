@@ -260,6 +260,24 @@ def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
     神经模型也会提出同义改写（把「商」改成「高」这种语义猜测），那不是
     我们要的——原书一个字都不能换说法，所以默认只认字形层面的替换。
     """
+    # 一次转换里 text_fix_elements 会被多个写出路径重复调用，每次都对整本
+    # 正文逐窗跑模型会成倍拉长耗时（网页端表现为进度卡住、迟迟不出成品）。
+    # 相同文本与相同参数的结果是确定的，缓存一份即可，模型不重复推理。
+    import hashlib
+    key = (hashlib.blake2b(str(text).encode("utf-8", "replace"),
+                           digest_size=16).hexdigest(),
+           bool(only_confusable), win, overlap, batch, bool(use_dml),
+           float(min_prob), float(min_ratio))
+
+    def finish(out, n, detail):
+        # 中途被「停止」打断的是半成品，不能作为缓存
+        if not (should_stop and should_stop()):
+            _state["cache"] = (key, out, n, detail)
+        return out, n, detail
+
+    cached = _state.get("cache")
+    if cached and cached[0] == key and not (should_stop and should_stop()):
+        return cached[1], cached[2], cached[3]
     sess, err = load(use_dml=use_dml, progress=progress,
                      should_stop=should_stop)
     if sess is None:
@@ -338,10 +356,10 @@ def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
             progress("深度校对 %d/%d 窗" % (done, total), done / total)
 
     if not changes:
-        return "".join(chars), 0, []
+        return finish("".join(chars), 0, [])
     out = "".join(chars)
     detail = []
     for idx, cand in changes[:200]:
         detail.append((cand, out[max(0, idx - 8):idx + 8].replace("\n", " ")))
-    return out, len(changes), detail
+    return finish(out, len(changes), detail)
 

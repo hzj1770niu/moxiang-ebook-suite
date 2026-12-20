@@ -131,7 +131,7 @@ DEFAULT_SETTINGS = {
     "auto_check_update": False,  # 启动时自动检查更新：默认关闭，避免频繁发版打扰
     # 用户是否亲手在「设置」菜单里改过上面这项；True 时升级迁移不再动他的选择
     "auto_check_update_user_set": False,
-    "gpu": True,               # GPU 加速（Windows DirectML），默认开启
+    "gpu": True,               # GPU 加速（Windows DirectML）：强制开启，初始设置即 GPU
     "toast": True,               # 每个任务完成/失败时发 Windows 系统通知
     "lex_fix": True,             # 词库纠错：默认开，形近错字自动改
     "deep_fix": False,           # 深度校对（神经模型）：默认关，用户开关控制
@@ -211,10 +211,26 @@ def load_settings():
             save_settings(s)
         except Exception:
             pass
+    # ---- 强制 GPU 加速 ----
+    # 不论旧设置/镜像里存过什么（包括用户曾经取消勾选、覆盖安装遗留的
+    # settings.json），一律按开启处理，并立刻写回，保证新安装与升级后的
+    # 初始设置文件本身就是 GPU 加速。DirectML 不可用时引擎内部仍会静默
+    # 回退 CPU，不会让转换失败。
+    if s.get("gpu") is not True:
+        s["gpu"] = True
+        try:
+            save_settings(s)
+        except Exception:
+            pass
     return s
 
 
 def save_settings(s):
+    # 写盘时同样强制：任何路径保存设置都不会把 GPU 关掉。
+    try:
+        s["gpu"] = True
+    except Exception:
+        pass
     ok = False
     try:
         _atomic_json(SETTINGS_FILE, s)
@@ -746,7 +762,7 @@ class QueueExecutor:
                 settings["threads"] = _threads
             except Exception:
                 pass
-            settings["use_dml"] = bool(settings.get("gpu", True))
+            settings["use_dml"] = True  # 强制 GPU：合并与单文件一律 DirectML
             res = merge.merge_books(
                 job.get("sources") or [], job.get("out_path") or "",
                 fmt=job.get("fmt") or "epub",
@@ -918,7 +934,7 @@ class QueueExecutor:
                                    ad_filter=bool(self.m.settings.get("ad_filter", False)),
                                    abbyy=bool(self.m.settings.get("abbyy", False)),
                                    workers=workers, threads=threads,
-                                   use_dml=bool(self.m.settings.get("gpu", True)))
+                                   use_dml=True)  # 强制 GPU
                 output = res.output
                 if not output:
                     raise RuntimeError("; ".join(res.warnings or []) or "未生成输出文件")

@@ -592,7 +592,7 @@ class OcrProofreadDialog(ModalDialog):
                 pages = PR.load_cache(self.path)
                 if pages is None:
                     pages = PR.read_ocr_pages(
-                        self.path, gpu=bool(self.app.manager.settings.get("gpu", True)),
+                        self.path, gpu=True,  # 强制 GPU
                         progress=lambda m, r=None: self._post("load_progress", (m, r)))
                 self._post("loaded", pages)
             except Exception as e:
@@ -706,7 +706,7 @@ class OcrProofreadDialog(ModalDialog):
                 import moxiang_proofread as PR
                 fixed, stats = PR.proofread_pages(
                     pages, target=target, deep=deep,
-                    gpu=bool(self.app.manager.settings.get("gpu", True)),
+                    gpu=True,  # 强制 GPU
                     progress=lambda m, r=None: self._post("progress", (m, r)),
                     should_stop=lambda: bool(self._cancel))
                 self._post("done", (fixed, stats))
@@ -945,7 +945,7 @@ class OptionsDialog(ModalDialog):
                         "keep_layout": self.is_checked(self.CID_KEEP),
                         "ad_filter": self.is_checked(self.CID_AD),
                         "abbyy": self.is_checked(self.CID_ABYY),
-                        "gpu": self.is_checked(self.CID_GPU)})
+                        "gpu": True})  # 强制 GPU 加速，不受勾选影响
         elif cid == self.CID_CANCEL:
             self.close(None)
 
@@ -1062,27 +1062,12 @@ class PhoneUploadDialog(ModalDialog):
         qr = self.ctl("Button", "", 430, 84, 190, 190, self.CID_QR,
                       win32con.BS_BITMAP)
         self.button("全屏二维码(&Z)", 430, 280, 190, self.CID_QR_FULL)
-        t = self.ctl("Edit", "", 20, 320, 600, 158, self.CID_TIP, st,
-                     win32con.WS_EX_CLIENTEDGE)
-        tip = [
-            "使用步骤：",
-            "一、复制地址（可经文件传输助手发送）到手机 Safari 或 Chrome 打开，或扫右侧二维码；"
-            "勿用微信内置浏览器，拍照按钮可能失效。",
-            "二、须同一 WiFi；防火墙提示选「允许访问网络」。",
-            "三、网页「拍照」调用系统相机；「从相册批量选择」可一次选多张逐张上传，页面显示成功与失败张数。",
-            "四、照片按接收顺序编号 001、002、003……（与手机端原名无关），存入按日期分目录的默认文件夹"
-            "并加入工坊列表；不自动识别，调整顺序后再转换。",
-            "五、HEIC 自动转高质量 JPEG（尺寸、方向、拍摄信息不变），原图存「原图」子目录；其他格式原样保存。",
-            "六、配对后点「隐藏引导页」回到列表，连接不断、照片继续入列；从「手机上传」入口唤醒，配对码不变。",
-            "七、关窗口、Esc 或叉号都只隐藏窗口，服务继续、手机可随时重连；只有退出软件或关机才停止接收。",
-            "八、二维码可放大查看；按 Esc 返回，配对不变。",
-        ]
-        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        # 冗长的「使用步骤」说明框已移除：完整功能说明集中到 F1 帮助文档
+        # 「手机连接与网页功能说明」章，避免每个引导页都放一大段描述干扰读屏。
         self.button("打开照片文件夹", 20, 492, 170, self.CID_FOLDER)
         self.button("隐藏引导页(&H)", 200, 492, 170, self.CID_HIDE)
         self.button("关闭窗口(&C)", 430, 492, 190, self.CID_CLOSE, default=True)
-        # 读屏提示：说明框内为精简后的书面语步骤；这里只给出
-        # 聚焦时朗读的关键要点，各控件各司其职，不重复播报同一信息。
+        # 读屏提示：只给出聚焦时朗读的关键要点，各控件各司其职，不重复播报。
         self.set_acc(self.hwnds[self.CID_ADDR], name="访问地址",
                      help_text="完整访问地址，含配对码；Ctrl+C 复制。")
         self.set_acc(self.hwnds[self.CID_COPY], name="复制地址",
@@ -1093,10 +1078,6 @@ class PhoneUploadDialog(ModalDialog):
                      help_text="全屏显示二维码与访问地址，配对状态不变。")
         self.set_acc(h, name="接收状态",
                      help_text="已收到照片数、已加入列表数与最近文件名。")
-        self.set_acc(t, name="使用说明",
-                     help_text="要点：拍照或相册批量上传；须同一 WiFi；"
-                               "照片按序编号入列、不自动识别；HEIC 自动转 JPEG；"
-                               "隐藏引导页不断联，手机上传入口唤醒。")
         self.set_acc(self.hwnds[self.CID_FOLDER], name="打开照片文件夹",
                      help_text="在资源管理器中打开接收照片的默认文件夹")
         self.set_acc(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
@@ -1415,20 +1396,8 @@ class PhoneConvertDialog(ModalDialog):
         qr = self.ctl("Button", "", 430, 84, 190, 190, self.CID_QR,
                       win32con.BS_BITMAP)
         self.button("全屏二维码(&Z)", 430, 280, 190, self.CID_QR_FULL)
-        t = self.ctl("Edit", "", 20, 320, 600, 158, self.CID_TIP, st,
-                     win32con.WS_EX_CLIENTEDGE)
-        tip = [
-            "使用步骤：",
-            "一、复制地址（可经文件传输助手发送）到手机 Safari 或 Chrome 打开，或扫右侧二维码；"
-            "勿用微信内置浏览器。",
-            "二、须同一 WiFi；防火墙提示选「允许访问网络」。",
-            "三、网页「从文件 APP 选择」可一次勾选 PDF、EPUB、TXT、Word、图片等多种格式，逐份上传。",
-            "四、选输出格式（TXT/EPUB/PDF/Word 等），选「逐文件分别导出」或「合并成一本导出」，点开始转换。",
-            "五、转换在电脑后台进行，可锁屏等待；完成后回网页点下载链接，把文件存进手机「文件」APP。",
-            "六、配对后点「隐藏引导页」回到列表，连接不断；从「手机传文件」入口唤醒，配对码不变。",
-            "七、关窗口、Esc 或叉号都只隐藏窗口，服务继续、手机可随时重连；只有退出软件或关机才停止监听。",
-        ]
-        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        # 冗长的「使用步骤」说明框已移除：完整功能说明集中到 F1 帮助文档
+        # 「手机连接与网页功能说明」章，避免每个引导页都放一大段描述干扰读屏。
         self.button("打开结果文件夹", 20, 492, 170, self.CID_FOLDER)
         self.button("隐藏引导页(&H)", 200, 492, 170, self.CID_HIDE)
         self.button("关闭窗口(&C)", 430, 492, 190, self.CID_CLOSE, default=True)
@@ -1441,9 +1410,6 @@ class PhoneConvertDialog(ModalDialog):
                      help_text="全屏显示二维码与访问地址，配对状态不变。")
         self.set_acc(h, name="接收状态",
                      help_text="接收服务状态、访问地址、已上传文件数与保存文件夹。")
-        self.set_acc(t, name="使用说明",
-                     help_text="要点：手机选任意格式上传；选输出格式与是否合并；"
-                               "点转换后后台处理；完成后点链接下载回手机。")
         self.set_acc(self.hwnds[self.CID_FOLDER], name="打开结果文件夹",
                      help_text="在资源管理器中打开接收与转换结果的文件夹")
         self.set_acc(self.hwnds[self.CID_HIDE], name="隐藏引导页，保持连接",
@@ -1699,20 +1665,8 @@ class PhoneConnectDialog(ModalDialog):
         qr = self.ctl("Button", "", 430, 84, 208, 208, self.CID_QR,
                       win32con.BS_BITMAP)
         self.button("全屏二维码(&Z)", 430, 300, 208, self.CID_QR_FULL)
-        t = self.ctl("Edit", "", 20, 320, 618, 158, self.CID_TIP, st,
-                     win32con.WS_EX_CLIENTEDGE)
-        tip = [
-            "使用步骤：",
-            "一、用手机 Safari 或 Chrome 扫二维码，或复制地址到手机浏览器打开；勿用微信内置浏览器。",
-            "二、手机与电脑须连同一个 WiFi；首次连接核对页面上的配对码。",
-            "三、进入首页后，按当前运行的程序自动提供功能：选文件 / 相册上传、"
-            "批量转换与打包下载、相机实时识别（文字进阅读器正文），无需选择入口。",
-            "四、只启动了电子书阅读器时，批量转换与打包下载需再启动「墨香电子书转换工坊」。",
-            "五、关闭本窗口不影响连接，手机随时可重新扫码访问；只有退出软件或关机才停止服务。",
-            "六、局域网 IP 不变时地址与连接码固定，手机存为书签即可长期直接打开；换网络后请重新从电脑复制地址。",
-            "七、iPhone/iPad 首次使用：点首页「安装本地根证书（只需一次）」，按引导装描述文件并在「证书信任设置」开启完全信任，之后 Safari 不再弹非私人连接。",
-        ]
-        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        # 冗长的「使用步骤」说明框已移除：完整功能说明集中到 F1 帮助文档
+        # 「手机连接与网页功能说明」章，避免每个引导页都放一大段描述干扰读屏。
         self.button("关闭窗口(&C)", 430, 492, 208, self.CID_CLOSE, default=True)
         self.set_acc(self.hwnds[self.CID_ADDR], name="访问地址",
                      help_text="统一手机入口完整地址，含配对码；Ctrl加C复制。")
@@ -1723,9 +1677,6 @@ class PhoneConnectDialog(ModalDialog):
                      help_text="全屏显示二维码与地址，便于手机对准。")
         self.set_acc(h, name="当前可用功能",
                      help_text="按当前运行的程序列出可用的手机功能。")
-        self.set_acc(t, name="使用说明",
-                     help_text="要点：同一WiFi；扫一次码进首页，全部功能都在里面；"
-                               "关窗口不断联；IP不变地址固定，可存书签；iOS首次装一次根证书。")
 
     def _first_focus(self):
         return self.hwnds[self.CID_COPY]

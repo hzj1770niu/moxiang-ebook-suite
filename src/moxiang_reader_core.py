@@ -580,6 +580,9 @@ def html_flow(html_str, lookup, css_text=""):
         if tag is not None:
             p["align"] = _align_of(tag, p)
         if name in _HEAD_SIZE:
+            # 标题层级随结构化回调一起给网页阅读页做目录；RTF 排版完全不变，
+            # 桌面端不传 on_block 时零开销，规则仍只有这一份。
+            p["head_level"] = int(name[1])
             # 标题默认居中，但作者显式写了左对齐/靠右时要尊重
             if tag is None or p.get("align", "left") == "left":
                 p["align"] = "center"
@@ -650,6 +653,15 @@ def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None,
                 size=builder.font_size + int(props.get("size_delta", 0) or 0),
                 bold=bool(props.get("bold")))
             meta["chars"] += sum(len(t) for t, _b, _i in runs)
+            lvl = int(props.get("head_level") or 0)
+            if lvl and getattr(builder, "on_block", None):
+                # 标题标签与层级（h1~h6）作为结构化目录信号，文字仍由
+                # styled→_emit→on_block("text") 正常输出，不重复、不改顺序。
+                try:
+                    builder.on_block("h",
+                                     "".join(str(t) for t, _b, _i in runs), lvl)
+                except Exception:
+                    pass
         else:
             data = item[1]
             if img_counter is not None and img_counter[0] >= MAX_IMAGES:
@@ -930,7 +942,17 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                     return d.get(src) or d.get(os.path.basename(str(src)))
 
                 counter = [0]
-                for _title, frag in (data.get("chapters") or []):
+                levels = list(data.get("chapter_levels") or [])
+                for _ci, (_title, frag) in enumerate(data.get("chapters") or []):
+                    # 章首标题作为结构化目录信号给网页阅读页；桌面端不传
+                    # on_block 时零开销，正文与解析规则完全不变。
+                    if getattr(b, "on_block", None) and _title:
+                        try:
+                            b.on_block("hnext", str(_title),
+                                       max(1, min(3, int(levels[_ci] or 1)))
+                                       if _ci < len(levels) else 1)
+                        except Exception:
+                            pass
                     if faithful:
                         _render_html_faithful(b, frag, _lk, meta, counter)
                     else:

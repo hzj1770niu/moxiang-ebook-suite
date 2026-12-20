@@ -95,22 +95,8 @@ class LiveOcrDialog(ModalDialog):
         qr = self.ctl("Button", "", 434, 78, 204, 204, self.CID_QR,
                       win32con.BS_BITMAP)
         self.button("全屏二维码(&Z)", 434, 286, 204, self.CID_QR_FULL)
-        tip = [
-            "使用步骤：",
-            "一、复制地址（可经文件传输助手发送）到手机 Safari 或 Chrome 打开，或扫右侧二维码；"
-            "首次访问点「高级 → 继续访问」接受自签证书。",
-            "二、须同一 WiFi，路由器勿开 AP 隔离；防火墙提示选「允许访问网络」，勿用微信内置浏览器。",
-            "三、相机连续取景并播报方向提示；浏览器不支持时自动降级为连拍，显示「拍一张并识别」。",
-            "四、认出的文字在电脑端播报并追加到阅读器正文；手机播方向提示与扫到的文字。"
-            "去重可在设置→阅读里关闭（关闭后每帧文字全部追加）。",
-            "五、手机一连上，引导页会自动隐藏并回到正文，可浏览、编辑已追加文字；连接不断，文字继续追加。"
-            "按 F8 键可随时重新显示引导页，配对码不变。",
-            "六、结果可「保存为 TXT」；关窗口、Esc 或叉号都只隐藏窗口，识别服务继续、手机可随时重连；只有退出软件或关机才停止识别。",
-            "七、二维码可放大查看；按 Esc 返回，配对不变。",
-        ]
-        ht = self.ctl("Edit", "", 18, 320, 620, 194, self.CID_TIP, st,
-                      win32con.WS_EX_CLIENTEDGE)
-        self.set_text(self.CID_TIP, "\r\n".join(tip))
+        # 冗长的「使用步骤」说明框已移除：完整功能说明集中到 F1 帮助文档
+        # 「手机连接与网页功能说明」章，避免每个引导页都放一大段描述干扰读屏。
         self.button("隐藏引导页(&H)", 18, 528, 168, self.CID_HIDE)
         self.button("保存为 TXT", 196, 528, 140, self.CID_SAVE)
         self.button("清空已识别文字", 344, 528, 140, self.CID_CLEAR)
@@ -132,9 +118,6 @@ class LiveOcrDialog(ModalDialog):
                           help_text="全屏显示二维码与访问地址，配对状态不变。")
             a11y.annotate(hstat, name="实时状态",
                           help_text="服务状态、方向提示、已识别帧数与已追加字数。")
-            a11y.annotate(ht, name="使用说明",
-                          help_text="要点：复制到手机浏览器或扫码；首次访问接受自签证书；"
-                                    "须同一 WiFi；隐藏引导页不断联，视图菜单唤醒。")
         except Exception:
             pass
 

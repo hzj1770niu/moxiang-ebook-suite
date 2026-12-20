@@ -38,6 +38,137 @@ PORT_TRIES = 12
 MAX_UPLOAD = 80 * 1024 * 1024      # iPhone 原图 / ProRAW 可能较大
 CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 去掉易混淆的 0/O/1/I
 
+# 下载响应的真实 MIME。与 moxiang_lan_convert._DOWNLOAD_MIME 保持一致，
+# 改动时两边同步；一律 application/octet-stream 会被 Chrome 判成「不常见内容」，
+# 手机上就一直弹「继续/取消」下不了文件。
+_DOWNLOAD_MIME = {
+    ".pdf": "application/pdf",
+    ".epub": "application/epub+zip",
+    ".mobi": "application/x-mobipocket-ebook",
+    ".azw": "application/vnd.amazon.ebook",
+    ".azw3": "application/vnd.amazon.ebook",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".wps": "application/msword",
+    ".rtf": "application/rtf",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".zip": "application/zip",
+    ".cbz": "application/vnd.comicbook+zip",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".heic": "image/heic",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+}
+
+
+def download_mime(name):
+    return _DOWNLOAD_MIME.get(Path(str(name or "")).suffix.lower(),
+                             "application/octet-stream")
+
+
+def serve_download(handler, path):
+    """统一的文件下载响应，供照片服务/实时识别/转换服务的 /download 共用。
+
+    安卓 Chrome 的下载管理器先发 HEAD 探测，再带 Range 分段取回；不回精确
+    MIME、不回 206、不支持 HEAD，都会表现成「待下载 → 点继续 → 取消」。
+    """
+    try:
+        p = Path(path)
+        n = p.stat().st_size
+        name = p.name
+        from urllib.parse import quote as _quote
+        fallback = re.sub(r"[^\x20-\x7e]", "_", name) or "download"
+        disp = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
+            fallback.replace('"', "_"), _quote(name))
+        start, end, status = 0, n - 1, 200
+        rng = handler.headers.get("Range") or ""
+        mt = re.match(r"bytes=(\d*)-(\d*)", rng.strip())
+        if mt:
+            a, b = mt.group(1), mt.group(2)
+            if a:
+                start = int(a)
+                end = int(b) if b else n - 1
+            elif b:
+                start = max(0, n - int(b))
+            end = min(end, n - 1)
+            if start >= n or start > end:
+                handler.send_response(416)
+                handler.send_header("Content-Range", "bytes */%d" % n)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+                return
+            # 请求整个文件（bytes=0-）时回 200：安卓下载管理器把它当首次请求，
+            # 回 206 会被当成续传已有分片，容易直接取消下载。
+            if not (start == 0 and end == n - 1):
+                status = 206
+        length = max(0, end - start + 1)
+        handler.send_response(status)
+        handler.send_header("Content-Type", download_mime(name))
+        handler.send_header("Content-Length", str(length))
+        handler.send_header("Content-Disposition", disp)
+        handler.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            handler.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, n))
+        # no-store 会让部分手机下载管理器取回内容失败，改用可缓存但不复用。
+        handler.send_header("Cache-Control", "private, max-age=0")
+        # 禁止 MIME 嗅探，避免 Chrome 把成品当成「内容类型不明」触发深度扫描。
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.end_headers()
+        if getattr(handler, "head_only", False):
+            return
+        with open(p, "rb") as f:
+            f.seek(start)
+            remain = length
+            while remain > 0:
+                c = f.read(min(1024 * 256, remain))
+                if not c:
+                    break
+                handler.wfile.write(c)
+                remain -= len(c)
+    except Exception:
+        pass
+
+
+def _export_reason(e, stage):
+    """导出失败给中文可读原因：说明哪一步、哪一类问题，不抛英文异常。"""
+    s = str(e or "").lower()
+    raw = str(e or "")
+    if "no module named" in s or "modulenotfound" in s or "importerror" in s:
+        kind = "第三方库限制（缺少运行库）"
+    elif "encoding" in s or "codec" in s or "utf-" in s or "编码" in raw:
+        kind = "编码"
+    elif "style" in s or "样式" in raw:
+        kind = "样式映射"
+    elif "tpl" in s or "template" in s or "模板" in raw:
+        kind = "模板渲染"
+    elif "picture" in s or "image" in s or "插图" in raw:
+        kind = "图片占位"
+    elif "calibre" in s:
+        kind = "格式转换（内置转换工具）"
+    elif "permission" in s or "denied" in s or "占用" in raw:
+        kind = "文件权限或占用"
+    else:
+        kind = "写出结果"
+    return ("导出未完成：%s环节出现%s问题，文件没有生成。"
+            "可换一种格式重试；电脑上已记录详细信息。" % (stage, kind))
+
 # 文件头 → (扩展名, 说明)
 _MAGIC = (
     (b"\xff\xd8\xff", "jpg", "JPEG"),
@@ -238,7 +369,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>墨香 · 手机照片上传</title>
+<title>手机照片上传</title>
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box}
@@ -265,8 +396,7 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
 </style>
 </head>
 <body>
-<h1>墨香 · 手机照片上传</h1>
-<p class="tip">拍好的照片会传到电脑的固定文件夹，并自动加入转换工坊的列表；<b>不会自动开始识别</b>，请回到电脑调整顺序后再运行。</p>
+<h1>手机照片上传</h1>
 <div class="card">
   <label class="btn" for="cam">📷 拍照（打开相机）</label>
   <input id="cam" type="file" accept="image/*" capture="environment">
@@ -279,23 +409,18 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
 </div>
 <div class="card" id="exportCard">
   <h2 style="font-size:17px;margin:0 0 4px">导出已上传的照片</h2>
-  <p class="tip" style="margin:0 0 8px">把传到电脑的照片识别成文字、导出成书，点下载存回手机。拍照/相册传过来的照片都在这里，可只导出本次上传的，也可导出全部。</p>
   <label class="lb" for="expFmt">输出格式</label>
   <select id="expFmt">__FMTS__</select>
-  <label class="exrow"><input type="checkbox" id="expOnly"> 只导出本次上传的照片（取消则导出全部）</label>
+  <label class="exrow"><input type="checkbox" id="expOnly"> 只导出本次上传的照片</label>
   <button class="btn" id="expGo">识别并导出成书</button>
   <div id="expStat" aria-live="polite">准备就绪。</div>
   <div id="expResults"></div>
 </div>
 <div class="card" id="shutCard">
   <h2 style="font-size:17px;margin:0 0 4px">关闭电脑</h2>
-  <p class="tip" style="margin:0 0 8px">确实不需要时，可从这里远程关掉这台电脑。点了以后有 60 秒缓冲，可在电脑上取消。</p>
   <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
   <button class="btn ghost hide" id="shutCancel">取消关机</button>
   <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
-</div>
-<div class="card">
-  <p class="tip" style="margin:0">提示：iPhone 若弹出「拍照 / 照片图库 / 选取文件」菜单，点「拍照」即可；多选时可在照片选择器里逐张勾选。请保持本页打开直到上传完成。请勿在微信内置浏览器中打开，用 Safari 或 Chrome。</p>
 </div>
 <script>
 var CODE = "__CODE__";
@@ -353,13 +478,27 @@ function pollExport(){
    .then(function(j){
      if(j.state==='running'){ expSay(j.msg||'正在电脑上识别照片，请稍候…'); expTimer=setTimeout(pollExport,1200); return; }
      expTimer=null; expGo.disabled=false;
-     if(j.state==='error'){ expSay('导出失败：'+(j.msg||'未知错误')); return; }
+     if(j.state==='error'){ expSay(j.msg||'导出未完成。'); return; }
+     if(j.state==='no_text'){
+       expSay(j.msg||'这些照片里没有可识别文字，未生成空文档。');
+       expRes.innerHTML='';
+       var h=document.createElement('div');h.className='tip';
+       h.textContent='仅导出图片 / 直接下载原图（未转换）：';expRes.appendChild(h);
+       (j.results||[]).forEach(function(it){
+         var a=document.createElement('a');a.className='dl';
+         a.href='/download/'+encodeURIComponent(it.name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
+         a.setAttribute('download',it.name);
+         a.textContent='⬇ 下载原图 '+it.name+'（'+(it.size/1048576).toFixed(2)+'MB）';
+         expRes.appendChild(a);
+       });
+       return;
+     }
      if(j.state==='done'){
        expSay('导出完成：'+(j.msg||''));
        expRes.innerHTML='';
        (j.results||[]).forEach(function(it){
          var a=document.createElement('a'); a.className='dl';
-         a.href='/download?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
+         a.href='/download/'+encodeURIComponent(it.name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
          a.setAttribute('download',it.name);
          a.textContent='⬇ 下载 '+it.name+'（'+(it.size/1048576).toFixed(2)+'MB）';
          expRes.appendChild(a);
@@ -400,7 +539,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "head_only", False):
+            self.wfile.write(body)
 
     def _html(self, text, status=200):
         body = text.encode("utf-8")
@@ -409,10 +549,20 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "head_only", False):
+            self.wfile.write(body)
 
     def _ok_code(self, q):
         return q.get("k", [""])[0] == self.server.lan_code
+
+    def do_HEAD(self):
+        # 安卓 Chrome 下载管理器会先发 HEAD 探测；复用 GET 的响应头逻辑，
+        # 只跳过正文，保证 Content-Length 与 GET 一致。
+        self.head_only = True
+        try:
+            self.do_GET()
+        finally:
+            self.head_only = False
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -439,7 +589,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(svc.export_status(), 200)
             return
-        if u.path == "/download":
+        if u.path == "/download" or u.path.startswith("/download/"):
             if not self._ok_code(q):
                 self._json({"error": "配对码不正确"}, 403)
                 return
@@ -581,7 +731,7 @@ class LanUploadService:
                  gpu_getter=None):
         self.folder = Path(folder)
         # GPU 开关动态读取：手机照片导出成书时按当前设置决定是否走显卡。
-        self.gpu_getter = gpu_getter if callable(gpu_getter) else (lambda: False)
+        self.gpu_getter = gpu_getter if callable(gpu_getter) else (lambda: True)  # 强制 GPU
         self.notify = notify
         self.port = int(port or DEFAULT_PORT)
         self.code = code or make_code()
@@ -744,10 +894,26 @@ class LanUploadService:
                     self._exp["msg"] = "正在识别第 %d / %d 张…（%d 张无文字）" % (
                         i + 1, total, errs)
             if not texts:
+                # 无可识别文字：不是报错，也不静默产出空文档；明确提示并给
+                # 「直接下载原图 / 仅导出图片」的路径（一次性令牌指向原图）。
+                items = []
+                for p in photos:
+                    try:
+                        pp = Path(p)
+                        if not pp.is_file():
+                            continue
+                        tok = secrets.token_hex(12)
+                        with self._lock:
+                            self._download_tokens[tok] = str(pp)
+                        items.append({"token": tok, "name": pp.name,
+                                      "size": pp.stat().st_size})
+                    except Exception:
+                        pass
                 with self._lock:
-                    self._exp = {"state": "error",
-                                 "msg": "这些照片里没有识别到文字，无法导出成书。",
-                                 "results": []}
+                    self._exp = {"state": "no_text",
+                                 "msg": ("这些照片里没有可识别文字，未生成空文档。"
+                                         "可直接下载原图，或换一张带文字的照片再导出。"),
+                                 "results": items}
                 return
             joined = "\n\n".join(texts)
             base = self.folder / "导出"
@@ -763,7 +929,8 @@ class LanUploadService:
             if e2 or not path or not Path(path).is_file():
                 with self._lock:
                     self._exp = {"state": "error",
-                                 "msg": "导出失败：%s" % (e2 or "未生成文件"),
+                                 "msg": _export_reason(e2 or "未生成文件",
+                                                       "格式写出（%s）" % fmt),
                                  "results": []}
                 return
             import secrets as _sec
@@ -778,7 +945,8 @@ class LanUploadService:
                                           "size": size}]}
         except Exception as e:
             with self._lock:
-                self._exp = {"state": "error", "msg": "导出失败：%s" % str(e)[:160],
+                self._exp = {"state": "error",
+                             "msg": _export_reason(e, "识别与导出流程"),
                              "results": []}
 
     def download(self, handler, token):
@@ -787,28 +955,7 @@ class LanUploadService:
         if not path or not Path(path).is_file():
             handler._json({"error": "下载链接已失效，请重新导出"}, 404)
             return
-        p = Path(path)
-        try:
-            n = p.stat().st_size
-            name = p.name
-            from urllib.parse import quote as _quote
-            fallback = re.sub(r"[^\x20-\x7e]", "_", name) or "download"
-            disp = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
-                fallback.replace('"', "_"), _quote(name))
-            handler.send_response(200)
-            handler.send_header("Content-Type", "application/octet-stream")
-            handler.send_header("Content-Length", str(n))
-            handler.send_header("Content-Disposition", disp)
-            handler.send_header("Cache-Control", "no-store")
-            handler.end_headers()
-            with open(p, "rb") as f:
-                while True:
-                    c = f.read(1024 * 256)
-                    if not c:
-                        break
-                    handler.wfile.write(c)
-        except Exception:
-            pass
+        serve_download(handler, path)
 
     # ---- 生命周期 ----
     def start(self):

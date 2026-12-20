@@ -39,6 +39,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from moxiang_lan_server import serve_download
+
 # 复用照片服务的远程关机实现（配对码已在各路由校验通过后调用）。
 try:
     from moxiang_lan_server import remote_shutdown, cancel_shutdown
@@ -301,7 +303,7 @@ LIVE_PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>墨香 · 手机相机实时识别</title>
+<title>手机相机实时识别</title>
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box}
@@ -340,8 +342,7 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 </style>
 </head>
 <body>
-<h1>墨香 · 手机相机实时识别</h1>
-<p class="tip">实时取景会自动连续识别；也可点「拍一张发送到电脑」逐页拍，或点「相册多选发送」一次选多张、先排好顺序再发送。整页文字会按顺序追加到正文。</p>
+<h1>手机相机实时识别</h1>
 <div class="card">
   <video id="v" autoplay playsinline muted></video>
   <div id="hint" aria-live="assertive">正在准备相机…</div>
@@ -356,19 +357,17 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 </div>
 <div class="card hide" id="pendingCard">
   <h2 style="font-size:17px;margin:0 0 4px">待发送照片</h2>
-  <p class="tip" style="margin:0 0 8px">默认按文件名数字从小到大排列。点缩略图可放大查看；用「上移 / 下移」调整顺序，确认后按顺序发送。</p>
   <div id="pending" role="list" aria-label="待发送照片列表，可调整顺序"></div>
   <button class="btn" id="sendPending">按顺序发送到电脑</button>
   <button class="btn ghost" id="cancelPending">取消</button>
 </div>
 <div class="card" id="exportCard">
   <h2 style="font-size:17px;margin:0 0 4px">导出识别的文字</h2>
-  <p class="tip" style="margin:0 0 8px">把已追加到电脑正文的识别文字导出成书，点下载存回手机。可只导出刚才拍/选的这一批，也可导出全部。</p>
   <label class="lb" for="expFmt">输出格式</label>
   <select id="expFmt">__FMTS__</select>
   <div class="radio" style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:15px">
     <input type="checkbox" id="expOnly" style="width:20px;height:20px">
-    <label for="expOnly">只导出本次拍/选的照片识别出的文字（取消则导出全部）</label>
+    <label for="expOnly">只导出本次拍/选的照片识别出的文字</label>
   </div>
   <button class="btn" id="expGo">导出并生成下载链接</button>
   <div id="expStat" aria-live="polite" style="font-size:14px;white-space:pre-wrap;margin-top:8px"></div>
@@ -382,13 +381,9 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 </div>
 <div class="card" id="shutCard">
   <h2 style="font-size:17px;margin:0 0 4px">关闭电脑</h2>
-  <p class="tip" style="margin:0 0 8px">确实不需要时，可从这里远程关掉这台电脑。点了以后有 60 秒缓冲，可在电脑上取消。</p>
   <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
   <button class="btn ghost hide" id="shutCancel">取消关机</button>
   <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
-</div>
-<div class="card">
-  <p class="tip" style="margin:0">实时取景需要本页是加密连接。若浏览器提示证书不安全，点「高级 → 继续访问」；若相机打不开，会自动改为「拍一张并识别」按钮，效果一样。请勿在微信内置浏览器中打开，用 Safari 或 Chrome。</p>
 </div>
 <script>
 var CODE="__CODE__", TLS="__TLS__";
@@ -699,11 +694,12 @@ document.getElementById('expGo').addEventListener('click',function(){
     .then(function(x){
       expGo.disabled=false;
       var j=x.j;
-      if(!x.r.ok||!j.ok){expSay('导出失败：'+((j&&j.error)||('HTTP '+x.r.status)));return;}
+      if(j&&j.no_text){expSay(j.msg||'还没有可识别文字，未生成空文档。');return;}
+      if(!x.r.ok||!j.ok){expSay((j&&j.error)?('导出未完成：'+j.error):('HTTP '+x.r.status));return;}
       expSay('导出完成，共 '+j.chars+' 字，点下面链接下载存回手机。');
       (j.results||[]).forEach(function(it){
         var a=document.createElement('a');a.className='dl';
-        a.href='/download?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
+        a.href='/download/'+encodeURIComponent(it.name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
         a.setAttribute('download',it.name);
         a.textContent='⬇ 下载 '+it.name+'（'+(it.size/1048576).toFixed(2)+'MB）';
         expRes.appendChild(a);
@@ -738,7 +734,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "head_only", False):
+            self.wfile.write(body)
 
     def _html(self, text, status=200):
         body = text.encode("utf-8")
@@ -747,7 +744,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "head_only", False):
+            self.wfile.write(body)
 
     def _ok_code(self, q):
         return q.get("k", [""])[0] == self.server.lan_code
@@ -783,6 +781,15 @@ class _Handler(BaseHTTPRequestHandler):
             got += len(c)
         return (b"".join(chunks) if got == n else None), n
 
+    def do_HEAD(self):
+        # 安卓 Chrome 下载管理器会先发 HEAD 探测；复用 GET 的响应头逻辑，
+        # 只跳过正文，保证 Content-Length 与 GET 一致。
+        self.head_only = True
+        try:
+            self.do_GET()
+        finally:
+            self.head_only = False
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
@@ -803,7 +810,7 @@ class _Handler(BaseHTTPRequestHandler):
         if u.path == "/status":
             self._json({"ok": self._ok_code(q), "stats": self.server.live.stats()})
             return
-        if u.path == "/download":
+        if u.path == "/download" or u.path.startswith("/download/"):
             if not self._ok_code(q):
                 self._json({"error": "配对码不正确"}, 403)
                 return
@@ -896,7 +903,7 @@ class LiveOcrService:
                  gpu_getter=None):
         self.notify = notify
         # GPU 开关动态读取：实时识别引擎按当前设置决定是否走显卡。
-        self.gpu_getter = gpu_getter if callable(gpu_getter) else (lambda: False)
+        self.gpu_getter = gpu_getter if callable(gpu_getter) else (lambda: True)  # 强制 GPU
         # 去重开关：默认开启；关闭后每帧 OCR 全文都原样追加到电脑正文，
         # 用于核对被去重误杀的文字。手机端朗读的 text 始终不受影响。
         self.dedup = bool(dedup)
@@ -1088,7 +1095,9 @@ class LiveOcrService:
             text = str(src or "")
             folder = self._export_folder
         if not text.strip():
-            return {"ok": False, "error": "还没有识别到文字，请先拍照或相册发送。"}
+            return {"ok": True, "no_text": True, "chars": 0, "results": [],
+                    "msg": ("还没有可识别文字，未生成空文档。可先在手机上"
+                            "直接保存原图，或拍一张带文字的照片再导出。")}
         import moxiang_core as core
         if fmt not in core.OUTPUT_KEYS:
             return {"ok": False, "error": "不支持的输出格式：%s" % fmt}
@@ -1109,7 +1118,13 @@ class LiveOcrService:
         try:
             path, err = core.export_text_to(text, out, fmt)
         except Exception as e:
-            return {"ok": False, "error": "导出失败：%s" % str(e)[:120]}
+            try:
+                from moxiang_lan_server import _export_reason
+                reason = _export_reason(e, "格式写出（%s）" % fmt)
+            except Exception:
+                reason = ("导出未完成：格式写出环节出现问题，未生成文件；"
+                          "可换一种格式重试，电脑上已记录详细信息。")
+            return {"ok": False, "error": reason}
         if err or not path or not Path(path).is_file():
             return {"ok": False, "error": err or "导出未生成文件"}
         p = Path(path)
@@ -1126,28 +1141,7 @@ class LiveOcrService:
         if not path or not Path(path).is_file():
             handler._json({"error": "下载链接已失效，请重新导出"}, 404)
             return
-        p = Path(path)
-        try:
-            from urllib.parse import quote as _quote
-            n = p.stat().st_size
-            name = p.name
-            fallback = re.sub(r"[^\x20-\x7e]", "_", name) or "download"
-            disp = ("attachment; filename=\"%s\"; filename*=UTF-8''%s"
-                    % (fallback.replace('"', "_"), _quote(name)))
-            handler.send_response(200)
-            handler.send_header("Content-Type", "application/octet-stream")
-            handler.send_header("Content-Length", str(n))
-            handler.send_header("Content-Disposition", disp)
-            handler.send_header("Cache-Control", "no-store")
-            handler.end_headers()
-            with open(p, "rb") as f:
-                while True:
-                    c = f.read(1024 * 256)
-                    if not c:
-                        break
-                    handler.wfile.write(c)
-        except Exception:
-            pass
+        serve_download(handler, path)
 
     def _make(self, port, tls=False):
         for p in range(port, port + PORT_TRIES):

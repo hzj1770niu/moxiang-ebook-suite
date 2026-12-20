@@ -5,26 +5,52 @@
 复用 moxiang_reader_core.load_document 的全部格式分支（PDF 文字层 / 扫描版
 OCR、EPUB / HTML / Calibre 系列 / 图片 / WPS），通过 on_block 按原文顺序
 拿到文字片段与插图字节，手机网页边识别边显示。
+
+位置坐标统一为「块序号 bi」（与 on_block 产出顺序一致）：书签、目录跳转、
+正文定位共用这一套坐标，扫描版边识别边读时也能标记当前位置。
+目录规则只复用桌面端 moxiang_toc 与解析链路里的标题层级，不另写规则：
+EPUB 用自带 nav/NCX、PDF 用书签大纲、TXT 用统一分章规则，HTML/DOCX 用
+解析链路给出的 h1~h6 标题层级；识别不出目录时返回空，前端不显示该区域。
 """
+import bisect
+import hashlib
+import json
 import os
 import re
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import moxiang_reader_core as rcore
+import moxiang_toc as tocm
+
+def _desktop_toc_rule():
+    """读桌面端阅读器当前使用的章节规则文本，网页端不另写规则。
+
+    桌面端 moxiang_reader_toc 用 settings["toc_rule"] 调 tocm.read；
+    这里读同一份设置、传给同一个 tocm.read，保证同一本书章数一致。
+    """
+    try:
+        import moxiang_reader_data as rd
+        s = rd.load_settings() or {}
+        return str(s.get("toc_rule") or "")
+    except Exception:
+        return ""
+
 
 MAX_SESSIONS = 8          # 同时保留的会话数
 MAX_IMAGES = 2000
 MAX_IMAGE_BYTES = 96 * 1024 * 1024
 MAX_BLOCKS = 200000
 BATCH = 400               # 单次轮询最多返回的块数
+TOC_REFRESH = 1.5         # 目录重算节流（秒），避免大书每次轮询都全量匹配
 
 
 class WebReadSession:
     """一次「打开电脑里的书」的流式阅读会话。"""
 
-    def __init__(self, path, use_dml=False):
+    def __init__(self, path, use_dml=True):  # 强制 GPU
         self.path = str(path)
         self.name = os.path.basename(self.path)
         self.use_dml = bool(use_dml)
@@ -42,6 +68,15 @@ class WebReadSession:
         self._progress_seen = False
         self.ts = time.time()
         self.thread = None
+        # 位置坐标：每块开始时的累计字符数、纯文本片段，供目录 resolve 与书签定位
+        self.block_char_starts = []
+        self.plain_parts = []
+        self.headings = []        # [(bi, 标题, 层级)]，解析链路 h1~h6 结构化信号
+        self._pending_headings = []   # 章首标题：指向下一个即将产出的块
+        self.toc_raw = None       # 桌面端 moxiang_toc.read() 的结构化目录
+        self.toc_source = "none"
+        self.toc_cache = []
+        self.toc_at = 0.0
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True,
@@ -63,12 +98,28 @@ class WebReadSession:
         if self.stop_ev.is_set():
             return
         with self.lock:
+            if kind in ("h", "hnext"):
+                # 标题标签与层级：文字已由解析链路输出，这里只记目录项，
+                # 不重复追加正文块。h 指向刚产出的块；hnext 是章首标题，
+                # 指向下一个即将产出的块，扫描版边识别边读时同样可用。
+                title = str(data or "").strip()
+                try:
+                    lvl = max(1, min(3, int(extra or 1)))
+                except Exception:
+                    lvl = 1
+                if title and kind == "hnext":
+                    self._pending_headings.append((title[:80], lvl))
+                elif title and self.blocks:
+                    self.headings.append((len(self.blocks) - 1, title[:80], lvl))
+                return
             if len(self.blocks) >= MAX_BLOCKS:
                 return
+            self.block_char_starts.append(self.chars)
             if kind == "img":
                 b = bytes(data)
                 if (len(self.images) >= MAX_IMAGES
                         or self.image_bytes + len(b) > MAX_IMAGE_BYTES):
+                    self.block_char_starts.pop()
                     return
                 ctype = "image/jpeg" if b[:2] == b"\xff\xd8" else "image/png"
                 n = len(self.images)
@@ -76,17 +127,37 @@ class WebReadSession:
                 self.image_bytes += len(b)
                 self.blocks.append({"t": "img", "n": n,
                                     "alt": "插图第 %d 张" % (n + 1)})
+                self._bind_pending()
             else:
                 s = str(data)
                 if not s:
+                    self.block_char_starts.pop()
                     return
                 self.chars += len(s)
+                self.plain_parts.append(s)
                 self.blocks.append({"t": "text", "s": s})
+                self._bind_pending()
+
+    def _bind_pending(self):
+        """章首标题绑定到刚产出的块序号，与目录/书签共用同一套 bi。"""
+        if not self._pending_headings:
+            return
+        bi = len(self.blocks) - 1
+        for title, lvl in self._pending_headings:
+            self.headings.append((bi, title, lvl))
+        self._pending_headings = []
 
     def _run(self):
         with self.lock:
             self.state = "running"
             self.msg = "正在打开并识别，请稍候…"
+        # 结构化目录：只用桌面端唯一的章节规则模块，不另写规则。
+        try:
+            d = tocm.read(self.path, rule=_desktop_toc_rule())
+            self.toc_raw = list(d.get("items") or [])
+            self.toc_source = str(d.get("source") or "none")
+        except Exception:
+            self.toc_raw, self.toc_source = [], "none"
         try:
             _rtf, meta = rcore.load_document(
                 self.path, progress=self._progress,
@@ -104,6 +175,8 @@ class WebReadSession:
                 with self.lock:
                     self.state, self.msg = "error", err[:160]
                     self.blocks.append({"t": "text", "s": "无法读取：" + err[:160]})
+                    self.block_char_starts.append(self.chars)
+                    self.plain_parts.append("无法读取：" + err[:160])
             else:
                 with self.lock:
                     self.state = "done"
@@ -114,10 +187,56 @@ class WebReadSession:
                 self.state = "error"
                 self.msg = "读取失败：%s" % str(e)[:120]
                 if not self.blocks:
-                    self.blocks.append({"t": "text", "s": self.msg})
+                    t = self.msg
+                    self.blocks.append({"t": "text", "s": t})
+                    self.block_char_starts.append(self.chars)
+                    self.plain_parts.append(t)
         finally:
             with self.lock:
                 self.ts = time.time()
+
+    def _toc_items(self):
+        """目录项统一带块序号 bi；识别不出目录时返回空列表。"""
+        n = len(self.blocks)
+        if not n:
+            return []
+        items = []
+        if self.toc_raw:
+            # 桌面端规则：EPUB nav/NCX、PDF 书签大纲、TXT 分章规则。
+            # resolve 用当前已产出的纯文本换算字符位置（渐进可用）。
+            plain = "".join(self.plain_parts)
+            try:
+                buf = [dict(x) for x in self.toc_raw]
+                tocm.resolve(buf, plain)
+                for it in buf:
+                    pos = it.get("pos")
+                    if pos is None:
+                        continue
+                    bi = bisect.bisect_right(self.block_char_starts, int(pos)) - 1
+                    if bi < 0:
+                        bi = 0
+                    title = str(it.get("title") or "").strip()
+                    if title:
+                        items.append({"title": title[:80],
+                                      "level": max(1, min(3, int(it.get("level") or 1))),
+                                      "bi": bi})
+            except Exception:
+                items = []
+        if not items and self.headings:
+            # HTML/DOCX 等：解析链路给出的 h1~h6 标题标签与层级。
+            for bi, title, lvl in self.headings:
+                if bi < n:
+                    items.append({"title": title, "level": lvl, "bi": bi})
+        return items[:2000]
+
+    def toc(self):
+        with self.lock:
+            now = time.time()
+            if now - self.toc_at < TOC_REFRESH and self.state == "running":
+                return list(self.toc_cache)
+            self.toc_cache = self._toc_items()
+            self.toc_at = now
+            return list(self.toc_cache)
 
     def status(self, from_idx=0):
         with self.lock:
@@ -137,7 +256,7 @@ class WebReadSession:
                     "page": self.page, "pages": self.pages,
                     "chars": self.chars, "images": len(self.images),
                     "next": i + len(batch), "total": len(self.blocks),
-                    "blocks": batch}
+                    "blocks": batch, "toc": self.toc()}
 
     def image(self, n):
         with self.lock:
@@ -158,7 +277,7 @@ class SessionHub:
         self.lock = threading.RLock()
         self.sessions = {}
 
-    def start(self, path, use_dml=False):
+    def start(self, path, use_dml=True):  # 强制 GPU
         with self.lock:
             if len(self.sessions) >= MAX_SESSIONS:
                 olds = sorted(self.sessions.values(), key=lambda s: s.ts)
@@ -184,3 +303,98 @@ class SessionHub:
         if s:
             s.stop()
         return bool(s)
+
+
+class BookmarkStore:
+    """网页阅读书签：按「书」为单位保存在电脑端应用数据目录，重开同一本书保留。
+
+    同一台设备内有效（存在提供网页服务的这台电脑上），不做跨设备同步：
+    手机只是浏览器，书签随书走而不是随手机走，避免引入账号与同步服务。
+    """
+
+    def __init__(self, folder):
+        self.dir = Path(folder) / "阅读书签"
+        self.lock = threading.RLock()
+
+    @staticmethod
+    def key(path):
+        p = os.path.normcase(os.path.abspath(str(path)))
+        try:
+            size = os.path.getsize(p)
+        except Exception:
+            size = 0
+        return hashlib.sha256((p + "|" + str(size)).encode("utf-8")).hexdigest()[:20]
+
+    def _file(self, key):
+        return self.dir / (key + ".json")
+
+    def _load(self, key):
+        try:
+            d = json.loads(self._file(key).read_text(encoding="utf-8"))
+            if isinstance(d, dict) and isinstance(d.get("items"), list):
+                return d
+        except Exception:
+            pass
+        return {"items": []}
+
+    def list(self, key):
+        with self.lock:
+            return list(self._load(key)["items"])
+
+    def add(self, key, name, bi, title=""):
+        with self.lock:
+            d = self._load(key)
+            name = str(name or "").strip()[:60] or ("书签 %d" % (len(d["items"]) + 1))
+            item = {"id": uuid.uuid4().hex[:10], "name": name,
+                    "bi": max(0, int(bi or 0)), "title": str(title or "")[:80],
+                    "ts": time.time()}
+            d["items"].append(item)
+            self.dir.mkdir(parents=True, exist_ok=True)
+            f = self._file(key)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                           encoding="utf-8")
+            os.replace(str(tmp), str(f))
+            return item
+
+    def delete(self, key, bid):
+        with self.lock:
+            d = self._load(key)
+            n = len(d["items"])
+            d["items"] = [x for x in d["items"] if x.get("id") != bid]
+            if len(d["items"]) == n:
+                return False
+            self.dir.mkdir(parents=True, exist_ok=True)
+            f = self._file(key)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                           encoding="utf-8")
+            os.replace(str(tmp), str(f))
+            return True
+
+    def get_pos(self, key):
+        """上次阅读位置（块序号 bi）；没有记录时返回 0。"""
+        with self.lock:
+            try:
+                return max(0, int(self._load(key).get("last_bi", 0) or 0))
+            except Exception:
+                return 0
+
+    def set_pos(self, key, bi):
+        """记录阅读位置，供下次打开同一本书时直接从这里开始读。"""
+        with self.lock:
+            try:
+                d = self._load(key)
+                v = max(0, int(bi or 0))
+                if d.get("last_bi") == v:
+                    return v
+                d["last_bi"] = v
+                self.dir.mkdir(parents=True, exist_ok=True)
+                f = self._file(key)
+                tmp = f.with_suffix(".tmp")
+                tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                               encoding="utf-8")
+                os.replace(str(tmp), str(f))
+                return v
+            except Exception:
+                return 0

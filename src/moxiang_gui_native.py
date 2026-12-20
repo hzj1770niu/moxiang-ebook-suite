@@ -3888,7 +3888,7 @@ class NativeApp:
             lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
             deep_ready=deep_ready, keep_layout=s.get("keep_layout", False),
             ad_filter=s.get("ad_filter", False), abbyy=s.get("abbyy", False),
-            gpu=s.get("gpu", True))
+            gpu=True)  # 强制 GPU：设置里恒显示开启
         res = dlg.run()
         if not res:
             return
@@ -3902,7 +3902,7 @@ class NativeApp:
         s["keep_layout"] = bool(res["keep_layout"])
         s["ad_filter"] = bool(res["ad_filter"])
         s["abbyy"] = bool(res["abbyy"])
-        s["gpu"] = bool(res["gpu"])
+        s["gpu"] = True  # 强制 GPU 加速：设置里取消勾选也不关闭
         mq.save_settings(s)
         self.speech.set_enabled(s["speech"])
         self._refresh_menus()

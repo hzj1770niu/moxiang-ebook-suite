@@ -366,7 +366,7 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
         try:
             loaded = core.load_ocr_engine(
                 threads=st.get("threads"),
-                use_dml=bool(st.get("use_dml", st.get("gpu", True))))
+                use_dml=True)  # 强制 GPU
             ocr_engine = loaded[0] if isinstance(loaded, tuple) else loaded
         except Exception as e:
             ocr_engine = None
@@ -557,7 +557,7 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
                 pause_ctrl=pause_ctrl,
                 lex_fix=bool(st.get("lex_fix", True)),
                 deep_fix=bool(st.get("deep_fix", False)),
-                use_dml=bool(st.get("use_dml", st.get("gpu", True))),
+                use_dml=True,  # 强制 GPU
                 threads=st.get("threads"))
             if not cv.output or not Path(cv.output).is_file():
                 raise RuntimeError("PDF 生成失败：%s" %

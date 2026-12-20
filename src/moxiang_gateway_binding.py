@@ -131,19 +131,14 @@ class GatewayBinding:
         self._live_folder = _folder(settings, "live_ocr_dir", str(Path(home) / "实时识别文字"))
 
     def _gpu_getter(self):
-        """动态读当前 GPU 加速开关。
+        """网页端 GPU 开关：一律强制开启（DirectML）。
 
-        工坊设置原地更新（manager.settings），阅读器设置会整体替换 app.settings，
-        所以每次调用都重新取对象引用，兼容两者；设置里改开关后无需重启服务。
+        工坊、阅读器、网页转换/阅读/实时识别全部强制走 GPU，不再读设置里的
+        勾选状态；GPU 不可用时 OCR 引擎内部仍会静默回退 CPU，不会中断转换。
+        保留 getter 形态，兼容各服务既有接口。
         """
         def getter():
-            s = getattr(getattr(self._app, "manager", None), "settings", None)
-            if s is None:
-                s = getattr(self._app, "settings", None)
-            try:
-                return bool((s or {}).get("gpu", True))
-            except Exception:
-                return False
+            return True
         return getter
 
     # ---------- 能力声明（程序侧自行生成，网关不解释） ----------

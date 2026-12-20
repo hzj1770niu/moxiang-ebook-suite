@@ -44,6 +44,214 @@ TRUST_PORT = 8772        # 纯 HTTP：iOS 首次安装本地根证书的引导�
 BEAT_INTERVAL = 5
 BEAT_TIMEOUT = 15
 
+# 网页端「开始转换」之前可勾选的增强型识别/导出选项。必须与
+# moxiang_lan_convert.ENHANCE_OPTIONS 逐项一致（回归脚本会断言两处一致）；
+# 网关是独立进程，不 import 转换服务模块，避免拉进 OCR 依赖。
+ENHANCE_OPTIONS = (
+    ("lex_fix", "词库纠错：自动修正形近错字（推荐）", True),
+    ("deep_fix", "深度校对：神经模型逐段复核（语义级复核，较慢）", False),
+    ("keep_layout", "保留原排版：另存一份原页画面保真副本", False),
+    ("ad_filter", "广告与水印过滤：滤除每页重复的引流广告", False),
+    ("abbyy", "ABBYY 文档结构分析：滤除递增页码/页眉/装饰线", False),
+)
+# 与转换服务里的 _enhance_reset_js 保持一致：网页勾选是一次性的，浏览器在
+# 刷新/后退/bfcache 时恢复 checkbox 表单状态会让上次勾选连带生效到下一次，
+# 因此页面加载、pageshow(persisted)、DOMContentLoaded 都按 data-def 复位，
+# 并暴露 mxResetOpts 供「开始转换」提交后立即调用。两处清单/脚本由回归脚本断言一致。
+def _enhance_reset_js(field_id):
+    return ("<script>(function(){"
+            "function reset(){document.querySelectorAll('#%s input[data-opt]')"
+            ".forEach(function(c){c.checked=c.getAttribute('data-def')==='1';});}"
+            "reset();"
+            "window.addEventListener('pageshow',function(e){if(e.persisted)reset();});"
+            "document.addEventListener('DOMContentLoaded',reset);"
+            "window.mxResetOpts=reset;"
+            "})();</script>" % field_id)
+
+
+ENHANCE_HTML = ("<style>"
+                ".mxopts{border:1px solid #dfe3ea;border-radius:10px;padding:8px 10px 10px;"
+                "margin:10px 0;font-size:14px;text-align:left}"
+                ".mxopts legend{padding:0 4px;color:#5c6270;font-size:13px}"
+                ".mxopt{display:flex;align-items:center;gap:8px;padding:5px 0;line-height:1.45}"
+                ".mxopt input{width:20px;height:20px;flex:none}"
+                ".acts .mxopts{flex:1 1 100%;margin:0 0 6px}"
+                "</style>"
+                '<fieldset class="mxopts" id="gw_opts" autocomplete="off">'
+                '<legend>增强型识别与导出选项（可多选，只影响本次转换）</legend>'
+                # 标签为下面常量里自有的中文文案，不含需转义的 HTML 字符；
+                # _esc 定义在文件后半部分，模块级常量不能依赖它。
+                + "".join('<label class="mxopt"><input type="checkbox" data-opt="%s" '
+                          'id="gw_%s" autocomplete="off" data-def="%s"%s> %s</label>'
+                          % (k, k, "1" if d else "0", " checked" if d else "", t)
+                          for k, t, d in ENHANCE_OPTIONS)
+                + "</fieldset>" + _enhance_reset_js("gw_opts"))
+
+# 全局转换进度小窗：注入到所有经网关的页面与首页。有任务在转换时显示实时
+# 进度，完成后在这里直接给出下载链接，超过展示期或没有任务时完全不出现。
+# 刻意不拦截 <a download>：安卓 Chrome 必须走浏览器原生下载链路，后端已给出
+# 精确 MIME / Content-Disposition / Content-Length / Accept-Ranges / 206 / HEAD，
+# 任何 fetch+blob 兜底都会脱离用户手势，反而变成「待下载 → 继续 → 取消」。
+TASK_WINDOW_HTML = """<style>
+#mxTaskWin{position:fixed;right:12px;bottom:12px;z-index:2147483000;width:min(310px,86vw);
+ background:#fff;color:#1b1b1f;border:1px solid #c9ced8;border-radius:12px;
+ box-shadow:0 6px 22px rgba(0,0,0,.18);padding:10px 12px 12px;
+ font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+#mxTaskWin[hidden]{display:none}
+#mxTaskWin .mx-hd{display:flex;align-items:center;gap:8px;justify-content:space-between}
+#mxTaskWin .mx-st{font-weight:600;font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mxTaskWin .mx-x{border:1px solid #c9ced8;background:#fff;color:#333;border-radius:8px;
+ padding:2px 9px;font-size:18px;line-height:1.3;cursor:pointer;flex:none}
+#mxTaskWin .mx-x:focus-visible,#mxTaskWin a:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
+#mxTaskWin .mx-bar{height:8px;border-radius:6px;background:#e8ebf1;overflow:hidden;margin:8px 0 6px}
+#mxTaskWin .mx-bar i{display:block;height:100%;width:0;background:#0a7a3f;transition:width .3s}
+#mxTaskWin .mx-msg{color:#555;font-size:13px;max-height:3em;overflow:hidden}
+#mxTaskWin .mx-links{margin-top:8px;max-height:150px;overflow:auto}
+#mxTaskWin a.mx-dl{display:block;padding:8px 10px;margin:5px 0;border-radius:9px;
+ background:#0a7a3f;color:#fff;text-decoration:none;font-size:14px}
+</style>
+<div id="mxTaskWin" role="region" aria-label="转换任务进度" hidden>
+ <div class="mx-hd"><span class="mx-st" id="mxTaskState"></span>
+ <button type="button" class="mx-x" id="mxTaskClose" aria-label="关闭转换进度小窗">×</button></div>
+ <div class="mx-bar" id="mxTaskBarBox" role="progressbar" aria-label="转换进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="mxTaskBar"></i></div>
+ <div class="mx-msg" id="mxTaskMsg"></div>
+ <div class="mx-links" id="mxTaskLinks"></div>
+ <div id="mxTaskLive" role="status" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></div>
+</div>
+<script>
+(function(){
+  var BASE=__BASE__, CODE=__CODE__;
+  var win=document.getElementById('mxTaskWin');
+  if(!win)return;
+  var st=document.getElementById('mxTaskState'),bar=document.getElementById('mxTaskBar'),
+      box=document.getElementById('mxTaskBarBox'),msg=document.getElementById('mxTaskMsg'),
+      links=document.getElementById('mxTaskLinks'),live=document.getElementById('mxTaskLive'),
+      close=document.getElementById('mxTaskClose');
+  var dismissed='',lastKey='',lastLive='',lastSay=0;
+  function setText(el,s){if(el.textContent!==s)el.textContent=s;}
+  // 增强型阶段（深度校对逐窗）会频繁更新文案，播报节流到 5 秒一次，避免刷屏
+  function say(s,force){
+    var now=Date.now();
+    if(s!==lastLive&&(force||now-lastSay>=5000)){lastLive=s;lastSay=now;setText(live,s);}
+  }
+  close.addEventListener('click',function(){
+    dismissed=lastKey;win.hidden=true;
+  });
+  function dlUrl(tok,name){return BASE+'/download/'+encodeURIComponent(name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(tok);}
+  function showLinks(rs){
+    links.innerHTML='';
+    (rs||[]).forEach(function(r){
+      if(!r||!r.token)return;
+      var a=document.createElement('a');a.className='mx-dl';
+      a.href=dlUrl(r.token,r.name);a.setAttribute('download',r.name||'download');
+      a.setAttribute('aria-label','下载 '+(r.name||'成品'));
+      a.textContent='⬇ 下载 '+(r.name||'成品');
+      links.appendChild(a);
+    });
+  }
+  function render(j){
+    var a=j&&j.active, r=j&&j.recent, cur=a||r;
+    if(!cur){win.hidden=true;links.innerHTML='';lastKey='';return;}
+    var key=(a?'A':'R')+cur.id;
+    if(key!==dismissed&&(a||key!==lastKey))win.hidden=false;
+    if(key===dismissed)return;
+    lastKey=key;
+    var pct=Math.max(0,Math.min(100,Math.round((cur.ratio||0)*100)));
+    box.setAttribute('aria-valuenow',String(pct));
+    box.setAttribute('aria-valuetext',a?('转换进度 '+pct+'%'):('已完成 '+pct+'%'));
+    bar.style.width=pct+'%';
+    setText(msg,cur.msg||'');
+    if(a){
+      setText(st,'正在转换 '+pct+'%');
+      links.innerHTML='';
+      var m=(cur.msg||'').replace(/（仍在处理[^）]*）/g,'');
+      say('正在转换 '+pct+'%'+(m?('，'+m):''));
+    }else{
+      setText(st,'转换完成，可下载');
+      showLinks(cur.results||[]);
+      say('转换完成，共 '+((cur.results||[]).length)+' 个成品可下载，进度小窗里可找到下载链接',true);
+    }
+  }
+  function tick(){
+    fetch(BASE+'/tasks?k='+encodeURIComponent(CODE),{cache:'no-store'})
+      .then(function(x){return x.json();}).then(render)
+      .catch(function(){});
+  }
+  tick();setInterval(tick,600);
+})();
+</script>
+<script>
+/* 移动设备的下载管理器只信任系统根证书，不认用户安装的本地根 CA，
+   从本网关 HTTPS 取回成品时会反复要求继续或取消。这里在用户点之前把成品
+   预取成同源 blob: 并把链接 href 换成 blob:，用户点击仍是同步的原生
+   <a download>（用户手势完整），不再发起网络下载请求，绕开证书校验。
+   其它浏览器不受影响，预取失败则保留原链接。 */
+(function(){
+  var ua=navigator.userAgent;
+  if(!/Android/i.test(ua)||!/Chrom/.test(ua))return;
+  var MAX=120*1024*1024;
+  function prep(a){
+    if(a.getAttribute('data-mx-prefetch'))return;
+    var url=a.getAttribute('href')||'';
+    if(url.indexOf('blob:')===0||url.indexOf('/download/')<0)return;
+    a.setAttribute('data-mx-prefetch','busy');
+    fetch(url,{method:'HEAD'}).then(function(r){
+      var n=parseInt(r.headers.get('Content-Length')||'0',10);
+      if(!r.ok||n<=0||n>MAX)throw new Error('skip');
+      return fetch(url).then(function(x){
+        if(!x.ok)throw new Error('HTTP '+x.status);return x.blob();
+      });
+    }).then(function(b){
+      a.href=URL.createObjectURL(b);
+      a.setAttribute('data-mx-prefetch','ready');
+    }).catch(function(){a.setAttribute('data-mx-prefetch','');});
+  }
+  function scan(){
+    try{document.querySelectorAll('a[download]').forEach(prep);}catch(e){}
+  }
+  try{
+    new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
+  }catch(e){}
+  scan();setInterval(scan,1500);
+})();
+</script>"""
+
+
+def _task_window_html(pref="", code=""):
+    import json as _json
+    return (TASK_WINDOW_HTML.replace("__BASE__", _json.dumps(str(pref or "")))
+            .replace("__CODE__", _json.dumps(str(code or ""))))
+
+
+# 网页端唯一的通用帮助入口：所有经网关的页面（首页与各功能页）注入同一个
+# 链接，指向同一个 /help 说明页。/help 的内容是内嵌快照，与当前运行的是
+# 转换工坊、电子书阅读器、还是两者同时运行完全无关；电脑端 F1 帮助文档
+# 入口不受影响。放在文档流末尾，不用 fixed 定位，避免遮挡各页已有工具栏。
+HELP_LINK_HTML = """<style>
+#mxHelpLink{display:block;margin:18px auto 6px;padding:12px 16px;max-width:760px;
+ border-radius:10px;background:#fff;color:#0a63c9;border:1px solid #cbd7e6;
+ text-align:center;text-decoration:none;font-size:15px}
+#mxHelpLink:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
+</style>
+<a id="mxHelpLink" href="/help" aria-label="功能说明，查看转换工坊与电子书阅读器全部功能模块的说明">功能说明</a>
+"""
+
+
+def _inject_page_extras(txt, pref="", code=""):
+    """给所有经过网关的页面与首页统一补上进度小窗与唯一帮助入口。"""
+    if "</body>" not in txt.lower():
+        return txt
+    add = ""
+    if "mxTaskWin" not in txt:
+        add += _task_window_html(pref, code)
+    if "mxHelpLink" not in txt:
+        add += HELP_LINK_HTML
+    if not add:
+        return txt
+    i = txt.lower().rfind("</body>")
+    return txt[:i] + add + txt[i:]
+
+
 _HERE = Path(__file__).resolve().parent
 CERT_PEM = _HERE / "data" / "live_ocr_cert.pem"
 KEY_PEM = _HERE / "data" / "live_ocr_key.pem"
@@ -493,43 +701,34 @@ class GatewayService:
         caps_json = json.dumps(caps, ensure_ascii=False)
         notice = ""
         if not has_converter and not has_reader:
-            notice = ("当前没有检测到正在运行的墨香程序。请先启动"
-                      "「墨香电子书转换工坊」或「电子书阅读器」后刷新本页。")
+            notice = "当前没有检测到正在运行的电脑端程序，请先启动程序后刷新本页。"
         elif not has_converter:
-            notice = ("电子书阅读器已运行，转换工坊尚未启动。"
-                      "多文件排队、合并、批量导出与打包下载需启动「墨香电子书转换工坊」后使用；"
-                      "当前仅可单文件转换与实时识别。")
+            notice = "转换工坊尚未启动，多文件排队与打包下载暂不可用。"
         elif not has_reader:
-            notice = ("转换工坊已运行，电子书阅读器尚未启动。"
-                      "相机实时识别需启动「电子书阅读器」后使用；"
-                      "选文件、相册、批量转换等能力当前均可用。")
+            notice = "电子书阅读器尚未启动，相机实时识别暂不可用。"
 
         cards = []
         if convert_caps:
             # 选文件 / 相册：由程序侧声明的 kind=form 能力提供，合并为一个入口区。
             form_caps = [c for c in caps if c.get("kind") == "form"]
             if form_caps:
-                multi_ok = multi_cap is not None
-                multi_attr = "multiple" if multi_ok else ""
-                tip = ("选择文件或相册照片后，按数量自动分流：单个优先电子书阅读器，"
-                       "多个文件交给转换工坊，可合并或分别导出并打包下载。"
-                       if multi_ok else
-                       "电子书阅读器仅支持单文件；多个文件请启动转换工坊。")
+                multi_attr = "multiple" if multi_cap is not None else ""
                 cards.append(
-                    '<div class="card"><h2>选文件 / 相册上传</h2>'
-                    '<p class="tip">%s</p>'
-                    '<input type="file" id="files" %s accept="*/*"><div id="pick" class="tip"></div>'
-                    '<label class="lb">输出格式</label>'
-                    '<select id="fmt">'
-                    '<option value="txt">TXT</option>'
-                    '<option value="epub">EPUB</option>'
-                    '<option value="pdf">PDF</option>'
-                    '<option value="docx">DOCX</option>'
-                    '</select>'
-                    '<label class="chk"><input type="checkbox" id="zipAll"> 打包成 ZIP 一次下载全部成品</label>'
-                    '<button class="btn" id="go">开始转换</button>'
-                    '<div id="prog" class="tip" aria-live="polite"></div>'
-                    '<div id="dl"></div></div>' % (tip, multi_attr))
+                    ('<div class="card"><h2>选文件 / 相册上传</h2>'
+                     '<input type="file" id="files" %s accept="*/*"><div id="pick" class="tip"></div>'
+                     '<label class="lb">输出格式</label>'
+                     '<select id="fmt">'
+                     '<option value="txt">TXT</option>'
+                     '<option value="epub">EPUB</option>'
+                     '<option value="pdf">PDF</option>'
+                     '<option value="docx">DOCX</option>'
+                     '</select>'
+                     '<label class="chk"><input type="checkbox" id="zipAll"> 打包成 ZIP 一次下载全部成品</label>'
+                     % (multi_attr,))
+                    + ENHANCE_HTML
+                    + '<button class="btn" id="go">开始转换</button>'
+                      '<div id="prog" class="tip" aria-live="polite"></div>'
+                      '<div id="dl"></div></div>')
         # 只读磁盘浏览入口：完整页面在后台转换服务里（磁盘列表 / 目录浏览 /
         # 勾选导入），统一首页此前只拼了上传卡片，没有链接指向它，用户就看不到
         # 这个已有功能。按当前运行的能力自动生成入口，未启动转换服务则不显示。
@@ -539,20 +738,18 @@ class GatewayService:
                     or next((c for c in disk_caps if c.get("_app") == "converter"), None)
                     or (disk_caps[0] if disk_caps else None))
         if disk_cap is not None:
-            disk_href = "%s/?k=%s" % (disk_cap.get("prefix"),
-                                      quote(str(disk_cap.get("code") or self.code)))
+            # 直接进独立文件浏览页：打开即显示所有磁盘与常用文件夹，
+            # 不再经过转换页的展开按钮、根目录按钮等多余确认。
+            disk_href = "%s/files?k=%s" % (disk_cap.get("prefix"),
+                                          quote(str(disk_cap.get("code") or self.code)))
             cards.append(
                 '<div class="card"><h2>浏览电脑磁盘选书（只读）</h2>'
-                '<p class="tip">像文件管理器一样浏览这台电脑的磁盘与文件夹：左上角返回上一层，另有根目录、单选/多选。'
-                '点文件右侧「在手机上阅读」可直接打开这本书，扫描版 PDF 边识别边显示前面识别好的文字，'
-                '插图按原位置显示；也能仅下载不转换或打包下载源文件，或勾选要转换的书。'
-                '只读取，不会修改、删除或重命名电脑里的任何文件。</p>'
                 '<a class="btn" href="%s">打开电脑文件浏览与阅读</a></div>' % _esc(disk_href))
         if live_caps:
             c = live_caps[0]
             href = "%s/?k=%s" % (c.get("prefix"), quote(str(c.get("code", ""))))
             cards.append(
-                '<div class="card"><h2>%s</h2><p class="tip">手机相机实时识别，文字追加到阅读器正文。</p>'
+                '<div class="card"><h2>%s</h2>'
                 '<a class="btn" href="%s">%s</a></div>'
                 % (_esc(c.get("label", "实时识别")), _esc(href), _esc(c.get("label", "打开实时识别"))))
 
@@ -561,28 +758,24 @@ class GatewayService:
 
         banner = ('<div class="card" style="border-left:4px solid #e8a300">%s</div>' % _esc(notice)) if notice else ""
 
-        # iOS 首次使用：自签根证书必须安装并在「证书信任设置」里信任一次，
-        # 否则 Safari 每次都弹「非私人连接」。引导页走纯 HTTP，不会自己再弹。
-        trust_card = ('<div class="card"><h2>首次在 iPhone / iPad 使用</h2>'
-                      '<p class="tip">若反复提示「非私人连接」，先安装一次本地根证书：'
-                      '点下方按钮，在设置里安装描述文件，再到「关于本机 → 证书信任设置」'
-                      '开启完全信任。之后不再弹窗，地址可存为书签长期使用。</p>'
-                      '<a class="btn" href="http://%s:%d/">安装本地根证书（只需一次）</a></div>'
-                      % (_esc(self.ip), self.trust_port))
+        # 功能说明与证书安装说明统一收进 F1 帮助文档「手机连接与网页功能
+        # 说明」章；8772 首次连接引导页保留可展开的一处一次性配置说明。
+        # 日常首页与各功能页不再出现长描述或安装引导文案。
 
         if not code_ok:
             body = ('<div class="card"><h2>配对码不正确</h2>'
-                    '<p class="tip">请在电脑上的引导页重新扫码，或核对网关地址与配对码。</p></div>')
+                    '<p class="tip">请在电脑上的引导页重新扫码，或核对网关地址与配对码。</p>'
+                    '<a class="mx-help" id="mxHelpLink" href="/help"'
+                    ' aria-label="功能说明，查看转换工坊与电子书阅读器全部功能模块的说明">功能说明</a></div>')
         else:
-            body = ('<div class="card"><h1>墨香 · 手机入口</h1>'
-                    '<p class="tip">一个地址，按当前运行的程序自动提供功能。无需关心背后是哪个程序。</p>'
-                    '<p class="tip">局域网 IP 不变时地址与连接码保持固定，可在手机浏览器存为书签，'
-                    '以后直接打开、无需再扫码；换网络后请重新从电脑获取地址。</p></div>'
-                    + banner + trust_card + "".join(cards))
+            body = ('<div class="card"><h1>手机入口</h1>'
+                    '<a class="mx-help" id="mxHelpLink" href="/help"'
+                    ' aria-label="功能说明，查看转换工坊与电子书阅读器全部功能模块的说明">功能说明</a></div>'
+                    + banner + "".join(cards))
 
         return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>墨香 · 手机入口</title>
+<title>手机入口</title>
 <style>
 body{margin:0;padding:16px 14px 40px;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
 .card{background:#fff;border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
@@ -595,6 +788,8 @@ select,input[type=file]{width:100%;padding:10px;margin-top:8px;border:1px solid 
 .dl{display:block;padding:13px;border-radius:10px;background:#0a7a3f;color:#fff;text-decoration:none;font-weight:600;margin:8px 0;text-align:center}
 .dl.zip{background:#5b3fa8}
 #prog{margin-top:10px;min-height:20px}
+.mx-help{display:inline-block;margin-top:8px;padding:8px 14px;border-radius:9px;border:1px solid #cbd7e6;background:#fff;color:#0a63c9;text-decoration:none;font-size:15px}
+.mx-help:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
 </style></head><body>""" + body + """<script>
 var CODE="__CODE__", SINGLE=__SINGLE__;
 var CAPS=__CAPS__;
@@ -612,9 +807,11 @@ function api(cap,path,obj){
     .then(function(x){return x.json().then(function(j){return {r:x,j:j};});});
 }
 function uploadOne(cap,f){
-  var fd=new FormData();fd.append('file',f,f.name);
-  var u=cap.prefix+'/upload?k='+encodeURIComponent(cap.code||CODE);
-  return fetch(u,{method:'POST',body:fd}).then(function(x){return x.json().then(function(j){return {ok:x.ok,j:j};});});
+  // 两个转换后台的 /upload 都收「二进制 body + name 查询参数」（Python 3.13
+  // 无 cgi 模块），用 FormData 会被当成文件内容、且取不到扩展名，直接报
+  // 「不支持的格式」，导致首页点了开始转换却永远启动不了。与转换页保持一致。
+  var u=cap.prefix+'/upload?k='+encodeURIComponent(cap.code||CODE)+'&name='+encodeURIComponent(f.name);
+  return fetch(u,{method:'POST',body:f}).then(function(x){return x.json().then(function(j){return {ok:x.ok,j:j};});});
 }
 function routeFor(n){
   // n=文件数；单文件优先阅读器 single，多文件必须工坊 multi。
@@ -630,7 +827,7 @@ function showResults(cap,items){
   dl.innerHTML='';
   items.forEach(function(r){
     var a=document.createElement('a');a.className='dl'+(r.zip?' zip':'');
-    a.href=cap.prefix+'/download?k='+encodeURIComponent(cap.code||CODE)+'&f='+encodeURIComponent(r.token);
+    a.href=cap.prefix+'/download/'+encodeURIComponent(r.name||'download')+'?k='+encodeURIComponent(cap.code||CODE)+'&f='+encodeURIComponent(r.token);
     a.setAttribute('download',r.name);
     a.textContent=(r.zip?'📦 打包下载 ':'⬇ 下载 ')+r.name+'（'+(r.size/1048576).toFixed(1)+'MB）';
     dl.appendChild(a);
@@ -652,7 +849,7 @@ function doConvert(){
   // 上传与转换必须用同一个后台服务（token 只在上传的服务里有效）。
   var target=routeFor(fs.length);
   if(!target){
-    prog.textContent='多文件处理需要「墨香电子书转换工坊」，请先启动它再刷新本页。';return;
+    prog.textContent='多文件处理需要「电子书转换工坊」，请先启动它再刷新本页。';return;
   }
   if(fs.length>1&&String(target.capacity||'').toLowerCase()==='single'){
     prog.textContent='该文件数量超出目标程序处理范围（仅单文件），未执行。';return;
@@ -662,8 +859,10 @@ function doConvert(){
   function next(){
     if(i>=fs.length){
       var mode=fs.length>1?'merge':'single';
-      var obj={fmt:$('fmt').value,mode:mode,files:tokens};
+      var opts={};document.querySelectorAll('#gw_opts input[data-opt]').forEach(function(c){opts[c.dataset.opt]=c.checked;});
+      var obj={fmt:$('fmt').value,mode:mode,files:tokens,opts:opts};
       if($('zipAll').checked&&fs.length>1){obj.zip=true;mode='single';obj.mode='single';}
+      if(window.mxResetOpts)mxResetOpts();  // 勾选一次性：本次请求已带走当时的选择
       prog.textContent='正在转换…';
       api(target,'/convert',obj).then(function(x){
         var jid=x.j&&(x.j.job||x.j.id);
@@ -725,17 +924,42 @@ if(filesEl)filesEl.addEventListener('change',function(){
             except Exception as e:
                 handler._json({"error": "根证书生成失败：" + str(e)[:100]}, 500)
             return
-        if u.path == "/" or u.path == "":
-            # 入口首页是公开的统一入口：无论从哪个程序的二维码进入、或手动
-            # 输入地址，都渲染同一份首页。具体的配对码鉴权在各能力代理时按
-            # 该程序上报的 code 校验，首页本身不做来源区分。
-            body = self.home_html(True).encode("utf-8")
+        if u.path in ("/help", "/help/", "/help.html", "/docs"):
+            # 网页端唯一的通用功能说明页：内容是内嵌快照，与当前运行的是
+            # 转换工坊、电子书阅读器、还是两者同时运行完全无关；不校验配对码，
+            # 也不影响电脑端原有的 F1 帮助文档入口。
+            try:
+                import moxiang_help_page
+                body = moxiang_help_page.render_help_html().encode("utf-8")
+            except Exception as e:
+                body = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+                        '<title>功能说明</title></head><body><h1>功能说明</h1>'
+                        '<p>说明内容暂不可用：%s</p><a href="/">返回首页</a></body></html>'
+                        % str(e)[:100]).encode("utf-8")
             handler.send_response(200)
             handler.send_header("Content-Type", "text/html; charset=utf-8")
             handler.send_header("Content-Length", str(len(body)))
             handler.send_header("Cache-Control", "no-store")
             handler.end_headers()
-            handler.wfile.write(body)
+            if method != "HEAD":
+                handler.wfile.write(body)
+            return
+        if u.path == "/" or u.path == "":
+            # 入口首页是公开的统一入口：无论从哪个程序的二维码进入、或手动
+            # 输入地址，都渲染同一份首页。具体的配对码鉴权在各能力代理时按
+            # 该程序上报的 code 校验，首页本身不做来源区分。
+            conv_cap = next((c for c in collect_caps()
+                             if c.get("kind") == "convert" and c.get("prefix")), None)
+            tw_pref = str((conv_cap or {}).get("prefix") or "/c/convert")
+            tw_code = str((conv_cap or {}).get("code") or self.code)
+            body = _inject_page_extras(self.home_html(True), tw_pref, tw_code).encode("utf-8")
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/html; charset=utf-8")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            if method != "HEAD":
+                handler.wfile.write(body)
             return
         # 按注册能力前缀匹配（最长前缀优先）；判活失败或未注册 → 404。
         caps = collect_caps()
@@ -800,6 +1024,11 @@ if(filesEl)filesEl.addEventListener('change',function(){
         headers = {}
         if ctype:
             headers["Content-Type"] = ctype
+        # 手机浏览器下载管理器会用 Range 分段/续传取回文件，必须原样带给后台，
+        # 否则后台返回 200 全量，下载会被判定失败并反复弹「继续/取消」。
+        rng = handler.headers.get("Range")
+        if rng:
+            headers["Range"] = rng
         try:
             if method == "POST" and length > 0:
                 conn.putrequest("POST", target_path, skip_host=True, skip_accept_encoding=True)
@@ -823,23 +1052,44 @@ if(filesEl)filesEl.addEventListener('change',function(){
             # 反向代理路径重写：后台页面里的 JS 用根路径 API（如 fetch('/reset')），
             # 经网关访问必须补上本能力前缀，否则请求落到网关根路径而 404。
             # 这是代理的通用 URL 重写职责，不改动后台源码、不硬编码功能名。
-            if ("text/html" in ctype_out and pref) and body:
+            disp_out = resp.getheader("Content-Disposition") or ""
+            # 只对「页面」做路径重写；带 attachment 的是下载文件（含 .html 成品、
+            # 仅下载的源文件副本），整字节改写会破坏成品内容。
+            rewritten = False
+            if ("text/html" in ctype_out and pref and body
+                    and "attachment" not in disp_out.lower()):
                 try:
                     txt = body.decode("utf-8")
                     txt = self._rewrite_html_paths(txt, pref)
+                    txt = _inject_page_extras(txt, pref,
+                                              str(cap.get("code") or self.code))
                     body = txt.encode("utf-8")
+                    rewritten = True
                 except Exception:
                     pass
             handler.send_response(resp.status)
-            if ctype_out:
-                handler.send_header("Content-Type", ctype_out)
-            disp = resp.getheader("Content-Disposition")
-            if disp:
-                handler.send_header("Content-Disposition", disp)
-            handler.send_header("Content-Length", str(len(body)))
-            handler.send_header("Cache-Control", "no-store")
+            # 下载相关响应头全部透传：精确 MIME、attachment 文件名、206 的
+            # Content-Range 与 Accept-Ranges 缺一个都会让手机下载卡在确认框。
+            got_cache = False
+            for key in ("Content-Type", "Content-Disposition", "Accept-Ranges",
+                        "Content-Range", "Cache-Control", "X-Content-Type-Options"):
+                val = resp.getheader(key)
+                if val:
+                    handler.send_header(key, val)
+                    if key == "Cache-Control":
+                        got_cache = True
+            # HEAD 没有正文，但 Content-Length 必须等于 GET 会返回的字节数，
+            # 否则安卓下载管理器拿不到文件大小，「继续下载」会立刻失败。
+            orig_len = resp.getheader("Content-Length")
+            if method == "HEAD" and orig_len and not rewritten:
+                handler.send_header("Content-Length", orig_len)
+            else:
+                handler.send_header("Content-Length", str(len(body)))
+            if not got_cache:
+                handler.send_header("Cache-Control", "no-store")
             handler.end_headers()
-            handler.wfile.write(body)
+            if method != "HEAD":
+                handler.wfile.write(body)
         except Exception as e:
             try:
                 handler._json({"error": "转发失败：%s" % str(e)[:120]}, 502)
@@ -865,7 +1115,8 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def do_GET(self):
         self.server.gateway.handle(self, "GET")
@@ -928,7 +1179,7 @@ class _TrustHandler(BaseHTTPRequestHandler):
 
 
 class TrustService:
-    """纯 HTTP 引导页：不触发 Safari 证书弹窗，让 iOS 能装根证书。"""
+    """8772 纯 HTTP 首次连接引导页与描述文件下载。"""
 
     def __init__(self, port=TRUST_PORT, ip="127.0.0.1", code=""):
         self.port = int(port)
@@ -941,24 +1192,25 @@ class TrustService:
         url = "https://%s:%d/?k=%s" % (self.ip, GATEWAY_PORT, self.code)
         return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>墨香 · 安装本地根证书</title>
+<title>首次连接引导</title>
 <style>body{margin:0;padding:18px 14px 40px;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
 .card{background:#fff;border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
 h1{font-size:20px}h2{font-size:17px}.tip{color:#666;font-size:14px}
+summary{font-size:17px;font-weight:600;padding:6px 0;cursor:pointer}
 .btn{display:block;padding:13px;margin:12px 0;border-radius:10px;background:#0a7a3f;color:#fff;text-align:center;text-decoration:none;font-weight:600}
 li{margin:9px 0}code{word-break:break-all;background:#eef1f5;padding:3px 6px;border-radius:5px}</style></head><body>
-<div class="card"><h1>安装本地根证书（只需一次）</h1>
-<p class="tip">用于让 iPhone / iPad 的 Safari 正常打开局域网 HTTPS 入口，避免反复提示「非私人连接」。
-本页是普通 HTTP，不会弹证书警告。</p></div>
-<div class="card"><h2>操作步骤</h2><ol>
+<div class="card"><h1>首次连接引导</h1>
+<p class="tip">入口地址固定，可在手机浏览器存为书签长期使用。若首次无法正常打开，可展开下方说明完成一次性配置；已能正常访问的用户无需操作。</p></div>
+<div class="card"><details><summary>首次连接：一次性配置（可展开）</summary>
+<ol>
 <li>点下方按钮下载配置描述文件，选择「允许」。</li>
-<li>打开 设置 → 通用 → VPN与设备管理，安装「墨香本地根证书」。</li>
-<li>再到 设置 → 通用 → 关于本机 → 证书信任设置，开启对「墨香本地根证书」的完全信任。</li>
+<li>在系统设置的设备管理里安装「墨香本地根证书」。</li>
+<li>再到系统设置的证书信任设置，开启对「墨香本地根证书」的完全信任。</li>
 <li>回到手机浏览器打开入口地址 <code>%s</code>，之后不再弹窗；建议存为书签。</li>
 </ol>
-<p class="tip">根证书固定不变，只需安装一次；更换 WiFi 后入口地址会变，但已信任的根证书仍然有效。</p>
-<a class="btn" href="/moxiang-root.mobileconfig">下载配置描述文件（iOS / iPadOS）</a>
-<a class="btn" href="/root.crt">下载根证书 .crt（其他设备）</a></div>
+<p class="tip">根证书固定不变，只需配置一次；换到另一个网络后地址会变，但已信任的根证书仍然有效。</p>
+<a class="btn" href="/moxiang-root.mobileconfig">下载配置描述文件</a>
+<a class="btn" href="/root.crt">下载根证书 .crt</a></details></div>
 </body></html>""" % _esc(url)
 
     def start(self):

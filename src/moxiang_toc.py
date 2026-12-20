@@ -410,7 +410,29 @@ def read(path, rule=None, meta=None):
             text = ""
         items = split_txt(text, rule)
         return {"items": items, "source": "txt-rule" if items else "none"}
-    # 其它格式（html/doc 等）没有自带目录可读
+    if ext in (".html", ".htm", ".xhtml"):
+        # 结构化来源优先：直接复用转换/阅读共用的 HTML 解析器给出的
+        # h1~h3 标题与层级，不另写章节识别规则。桌面端与网页端因此
+        # 对同一本 HTML 得到相同章数；没有标题标签时返回空目录。
+        try:
+            import moxiang_core as core
+            d, _err = core.read_html(path)
+            chs = (d or {}).get("chapters") or []
+            levels = (d or {}).get("chapter_levels") or []
+            items = []
+            for i, ch in enumerate(chs):
+                title = str(ch[0] or "").strip()
+                if not title or title == "正文":
+                    continue
+                items.append({"title": title, "kind": "html",
+                              "level": max(1, min(3, int(levels[i] or 1)
+                                                  if i < len(levels) else 1))})
+            if len(items) >= 2:
+                return {"items": items, "source": "html-headings"}
+        except Exception:
+            pass
+        return {"items": [], "source": "none"}
+    # 其它格式（doc 等）没有自带目录可读，靠转换后的 EPUB/HTML 结构化来源
     return {"items": [], "source": "none"}
 
 

@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.82"
+APP_VERSION = "2.0.83"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -4109,6 +4109,7 @@ def read_html(path):
 
         # 按标题标签分段形成章节
         chapters = []
+        chapter_levels = []   # 与 chapters 一一对应的标题层级（桌面端不读，零影响）
         headings = soup.find_all(["h1", "h2", "h3"])
         if headings and len(headings) >= 2:
             # 有标题层级：按标题分割
@@ -4122,6 +4123,7 @@ def read_html(path):
             if intro_nodes:
                 chapters.append(("引言", "<p>" + "</p><p>".join(
                     re.sub(r"\s+", " ", x) for x in intro_nodes if x) + "</p>"))
+                chapter_levels.append(1)
             for h in headings:
                 htitle = h.get_text(" ", strip=True) or "章节"
                 nodes = []
@@ -4131,6 +4133,7 @@ def read_html(path):
                         nodes.append(str(n))
                     n = n.next_sibling
                 chapters.append((htitle, "".join(nodes)))
+                chapter_levels.append(max(1, min(3, int(h.name[1]))))
         else:
             # 无标题层级：整体作为一章，保留 <pre> 排版
             for tag in soup(["script", "style"]):
@@ -4141,6 +4144,7 @@ def read_html(path):
             # 清理 <pre> 里带出的回车实体，避免正文出现 &#13;
             content = content.replace("&#13;", "").replace("\r", "")
             chapters.append(("正文", content))
+            chapter_levels.append(1)
 
         if not chapters:
             return None, "HTML 中没有可提取的正文"
@@ -4153,7 +4157,8 @@ def read_html(path):
         if failed:
             notes.append("有 %d 张图片在本机找不到文件，已跳过（%s）"
                          % (len(failed), failed[0][:80]))
-        return {"title": title, "chapters": chapters, "images": images,
+        return {"title": title, "chapters": chapters,
+                "chapter_levels": chapter_levels, "images": images,
                 "warnings": notes}, None
     except Exception as e:
         return None, f"HTML 读取失败: {e}"
@@ -5342,7 +5347,11 @@ def epub_repair(src, out, progress=None):
     return str(out), warns
 
 
-TEXT_FIX = {"lex": True, "deep": False, "trad": True}
+# progress / deep_stop 由 convert() 每次调用时注入：深度校对（神经模型逐窗
+# 复核）是很长的附加阶段，必须把「第几窗」回报给界面并响应停止，否则打开
+# 该选项后网页进度会一直停着不动、也不出下载链接。GUI 未注入时为 None。
+TEXT_FIX = {"lex": True, "deep": False, "trad": True,
+            "progress": None, "deep_stop": None}
 
 
 def text_fix_elements(elements, force_trad=False):
@@ -5378,7 +5387,9 @@ def text_fix_elements(elements, force_trad=False):
                 import moxiang_csc
                 if moxiang_csc.available():
                     blob2, n2, _ = moxiang_csc.correct(
-                        blob, use_dml=TEXT_FIX.get("gpu", False))
+                        blob, use_dml=TEXT_FIX.get("gpu", False),
+                        progress=TEXT_FIX.get("progress"),
+                        should_stop=TEXT_FIX.get("deep_stop"))
                     if n2:
                         blob, total = blob2, total + n2
             except Exception:
@@ -6193,11 +6204,21 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
     if fmt == "docx_tpl":
         # Word 样式模板：按公开 OOXML 样式机制本地写出，不走 Calibre，
         # 标题套内置 Heading 样式、带 TOC 域与页眉页码，可继续编辑。
-        import moxiang_docx_tpl as dtpl
-        return dtpl.write_docx_template(
-            text, out_path, title=title or out_path.stem,
-            elements=elements, chapters=split_chapters(text),
-            progress=progress)
+        # 缺运行库时不能把英文异常抛给网页/桌面，明确报出环节与问题类别。
+        try:
+            import moxiang_docx_tpl as dtpl
+        except Exception:
+            return None, ("Word 样式模板渲染环节缺少文档生成运行库"
+                         "（第三方库限制类问题），无法写出可编辑 Word，"
+                         "请改用其他格式或稍后重试；电脑上已记录详细信息。")
+        try:
+            return dtpl.write_docx_template(
+                text, out_path, title=title or out_path.stem,
+                elements=elements, chapters=split_chapters(text),
+                progress=progress)
+        except Exception:
+            return None, ("Word 样式模板渲染环节失败（模板渲染类问题），"
+                         "未能写出可编辑 Word；电脑上已记录详细信息。")
     if has_img:
         return _via_calibre(lambda p: write_epub_elements(
             elements, {}, p, title or out_path.stem))
@@ -6274,6 +6295,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     TEXT_FIX["lex"] = bool(lex_fix)
     TEXT_FIX["deep"] = bool(deep_fix)
     TEXT_FIX["gpu"] = bool(use_dml)
+    TEXT_FIX["progress"] = progress
+    TEXT_FIX["deep_stop"] = ((lambda: not pause_ctrl.check())
+                            if pause_ctrl is not None else None)
     global _OCR_WORKER_CFG
     _OCR_WORKER_CFG = {"threads": threads, "use_dml": bool(use_dml)}
     src = str(src)
@@ -7096,10 +7120,16 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if els:
             els, _n = text_fix_elements(els)
             fixed += _n
-        import moxiang_docx_tpl as dtpl
-        ret, err = dtpl.write_docx_template(
-            text, out, title=title or stem, elements=els,
-            chapters=split_chapters(text), progress=progress)
+        try:
+            import moxiang_docx_tpl as dtpl
+            ret, err = dtpl.write_docx_template(
+                text, out, title=title or stem, elements=els,
+                chapters=split_chapters(text), progress=progress)
+        except Exception:
+            # 运行库缺失/模板渲染异常一律转成中文可读原因，不抛英文异常给上层。
+            ret, err = None, ("Word 样式模板渲染环节缺少文档生成运行库或渲染失败"
+                             "（第三方库限制 / 模板渲染类问题），无法写出可编辑 Word；"
+                             "电脑上已记录详细信息。")
         if ret:
             warnings.append("已生成带标题样式、自动目录域与页眉页码的可编辑 Word 文档")
     else:

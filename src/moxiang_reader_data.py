@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.59"
+APP_VER = "1.4.60"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -42,7 +42,7 @@ DEFAULT_SETTINGS = {
     "repair_garbled": True,    # 自动修复老式 PDF 损坏的中文文字层（改用 OCR）
     "ocr_page_limit": 0,       # 单次最多重新识别的页数，0 = 不限（整本）
     "perf": 0,                 # 识别性能档索引（0 = 自动（推荐））
-    "gpu": True,               # GPU 加速（Windows DirectML），默认开启
+    "gpu": True,               # GPU 加速（Windows DirectML）：强制开启，初始设置即 GPU
     "restore_position": True,  # 恢复上次阅读位置
     "remember_recent": True,
     "max_recent": 12,
@@ -201,10 +201,24 @@ def load_settings():
             save_settings(s)
         except Exception:
             pass
+    # ---- 强制 GPU 加速 ----
+    # 旧设置文件里哪怕存过 gpu=false，加载后一律按开启处理并写回，
+    # 保证新安装和以后每次启动的初始设置都是 GPU 加速。
+    if s.get("gpu") is not True:
+        s["gpu"] = True
+        try:
+            save_settings(s)
+        except Exception:
+            pass
     return s
 
 
 def save_settings(s):
+    # 写盘时同样强制：任何路径保存设置都不会把 GPU 关掉。
+    try:
+        s["gpu"] = True
+    except Exception:
+        pass
     return save_json(SETTINGS_FILE, s)
 
 
