@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.64"
+APP_VER = "1.4.65"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -177,15 +177,40 @@ def load_json(path, default):
 
 
 def save_json(path, data):
+    """原子写 JSON：每次用独立的临时文件名再 os.replace。
+
+    以前固定写 `xxx.json.tmp`：阅读器与网关两个进程（以及多个线程）同时
+    保存书库/进度时会同时写同一个临时文件，内容互相覆盖，落盘后变成
+    多出一个大括号的损坏 JSON，下次读取直接回退成空书库。改成每次调用
+    各自建唯一临时文件，写完整后再原子替换，杜绝并发写坏数据文件。
+    """
     _ensure_dir()
+    import tempfile
+    tmp = None
     try:
-        tmp = str(path) + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        p = str(path)
+        folder = os.path.dirname(p) or "."
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(p) + ".",
+                                   suffix=".tmp", dir=folder)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-        return True
+        # Windows 上并发替换偶发 PermissionError（另一进程正在读），短暂重试
+        for _ in range(25):
+            try:
+                os.replace(tmp, p)
+                tmp = None
+                return True
+            except PermissionError:
+                time.sleep(0.04)
+        return False
     except Exception:
         return False
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
 
 
 # ---------------- 设置 ----------------

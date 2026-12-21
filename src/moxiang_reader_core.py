@@ -1622,48 +1622,64 @@ def _load_via_calibre(path, b, meta, say, font_size, faithful=False, title=None)
     title：书内标题用的文件名。WPS 文档会先转成临时 .docx，读的虽然是临时
     文件，标题仍要用用户原来的文件名，不能把中转文件名显示出来。
     """
+    import shutil
     import tempfile
+    # Word 自动化兜底只适用于 Word 能真正打开的格式；MOBI/AZW3/CHM/DJVU 等
+    # 喂给 Word 会弹出不可见的格式错误框并永久卡住，绝不能再走这条兜底。
+    _WORD_EXTS = (".doc", ".docx", ".rtf", ".mht", ".odt", ".wps", ".wpt")
+    _ext = Path(str(path)).suffix.lower()
     tmp = tempfile.mkdtemp(prefix="moxiang_reader_")
-    epub_path = os.path.join(tmp, "converted.epub")
-    say("转换中：%s" % (title or Path(path).name), 0.05)
-    out, err = core.calibre_to_epub(path, epub_path, progress=None)
-    b.heading(title or Path(path).name)
-    if not out or not os.path.exists(str(out)):
-        # DOC/DOCX/RTF/MHT 可用 Word COM 兜底
-        html_path = os.path.join(tmp, "converted.html")
-        hout, herr = core.word_to_html(path, html_path, progress=None)
-        if hout and os.path.exists(str(hout)):
-            hdata, hterr = core.read_html(hout)
-            if isinstance(hdata, dict):
-                imgs = dict(hdata.get("images") or [])
+    try:
+        epub_path = os.path.join(tmp, "converted.epub")
+        say("转换中：%s" % (title or Path(path).name), 0.05)
+        out, err = core.calibre_to_epub(path, epub_path, progress=None)
+        b.heading(title or Path(path).name)
+        if not out or not os.path.exists(str(out)):
+            if _ext in _WORD_EXTS:
+                # DOC/DOCX/RTF/MHT 等可用 Word COM 兜底；限时执行，超时即结束
+                # 本次兜底并清掉新开的 Word 进程，绝不无限卡住阅读会话。
+                html_path = os.path.join(tmp, "converted.html")
+                hout, herr = core.word_to_html(path, html_path, progress=None,
+                                               timeout=60)
+                if hout and os.path.exists(str(hout)):
+                    hdata, hterr = core.read_html(hout)
+                    if isinstance(hdata, dict):
+                        imgs = dict(hdata.get("images") or [])
 
-                def _lk(src, d=imgs):
-                    return d.get(src) or d.get(os.path.basename(str(src)))
+                        def _lk(src, d=imgs):
+                            return d.get(src) or d.get(os.path.basename(str(src)))
 
-                counter = [0]
-                for _t, frag in (hdata.get("chapters") or []):
-                    if faithful:
-                        _render_html_faithful(b, frag, _lk, meta, counter)
-                    else:
-                        _render_html(b, frag, _lk, meta, counter)
-                meta["mode"] = "word-html"
-                if meta["chars"] > 0:
-                    return True
-        meta["error"] = err or herr or "转换失败"
-        return False
+                        counter = [0]
+                        for _t, frag in (hdata.get("chapters") or []):
+                            if faithful:
+                                _render_html_faithful(b, frag, _lk, meta, counter)
+                            else:
+                                _render_html(b, frag, _lk, meta, counter)
+                        meta["mode"] = "word-html"
+                        if meta["chars"] > 0:
+                            return True
+                meta["error"] = err or herr or "转换失败"
+                return False
+            # 非 Word 格式：如实返回 Calibre 失败原因，不再落入 Word 兜底。
+            meta["error"] = err or "转换失败"
+            return False
 
-    # 转出的 EPUB 已保留插图与原位置，用图文解析路径
-    ok, e2 = _load_epub(out, b, meta, faithful=faithful)
-    if ok:
-        meta["mode"] = "calibre-epub"
+        # 转出的 EPUB 已保留插图与原位置，用图文解析路径
+        ok, e2 = _load_epub(out, b, meta, faithful=faithful)
+        if ok:
+            meta["mode"] = "calibre-epub"
+            return True
+        # 回退纯文本
+        text, terr = core.read_epub_text(out)
+        if text is None:
+            meta["error"] = terr or e2 or "EPUB 读取失败"
+            return False
+        b.text(text)
+        meta["chars"] = len(text)
+        meta["mode"] = "calibre-epub-text"
+        meta["warnings"].append(e2 or "插图不可用")
         return True
-    # 回退纯文本
-    text, terr = core.read_epub_text(out)
-    if text is None:
-        meta["error"] = terr or e2 or "EPUB 读取失败"
-        return False
-    b.text(text)
-    meta["chars"] = len(text)
-    meta["mode"] = "calibre-epub-text"
-    meta["warnings"].append(e2 or "插图不可用")
-    return True
+    finally:
+        # 临时转换目录只在本次读取期间需要，结束后清掉，避免每次打开都在
+        # 系统临时目录留下几十 MB 的中转文件。
+        shutil.rmtree(tmp, ignore_errors=True)

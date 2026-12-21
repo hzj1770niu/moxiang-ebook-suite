@@ -212,33 +212,49 @@ class WebReadSession:
                 threads=threads,
                 use_dml=self.use_dml, on_block=self._on_block)
             err = ""
+            real_chars = 0
             if isinstance(meta, dict):
                 err = str(meta.get("error") or "")
+                try:
+                    real_chars = int(meta.get("chars") or 0)
+                except Exception:
+                    real_chars = 0
             elif isinstance(meta, str):
                 err = meta
             if self.stop_ev.is_set():
                 with self.lock:
                     self.state, self.msg = "stopped", "已停止阅读。"
-            elif err and not self.blocks:
+            elif err and real_chars == 0:
+                # 读取失败且没有拿到任何正文（例如只剩一个文件名标题）：必须
+                # 报错并把错误文字放进正文，不能显示成「阅读完成」的空白页。
+                msg = "无法读取：" + err[:160]
                 with self.lock:
                     self.state, self.msg = "error", err[:160]
-                    self.blocks.append({"t": "text", "s": "无法读取：" + err[:160]})
-                    self.block_char_starts.append(self.chars)
-                    self.plain_parts.append("无法读取：" + err[:160])
+                    self.blocks = [{"t": "text", "s": msg}]
+                    self.block_char_starts = [0]
+                    self.plain_parts = [msg]
+                    self.chars = len(msg)
+                    self.images = []
+                    self.image_bytes = 0
+                    self.headings = []
+                    self._pending_headings = []
             else:
                 with self.lock:
                     self.state = "done"
                     self.msg = "阅读完成：%d 字、%d 张插图。" % (
                         self.chars, len(self.images))
         except Exception as e:
+            msg = "无法读取：%s" % str(e)[:120]
             with self.lock:
                 self.state = "error"
                 self.msg = "读取失败：%s" % str(e)[:120]
-                if not self.blocks:
-                    t = self.msg
-                    self.blocks.append({"t": "text", "s": t})
-                    self.block_char_starts.append(self.chars)
-                    self.plain_parts.append(t)
+                if len(self.blocks) <= 1 and not self.images:
+                    self.blocks = [{"t": "text", "s": msg}]
+                    self.block_char_starts = [0]
+                    self.plain_parts = [msg]
+                    self.chars = len(msg)
+                    self.headings = []
+                    self._pending_headings = []
         finally:
             with self.lock:
                 self.ts = time.time()
@@ -328,15 +344,17 @@ class SessionHub:
     def start(self, path, use_dml=True, src=""):  # 强制 GPU
         with self.lock:
             if len(self.sessions) >= MAX_SESSIONS:
-                olds = sorted(self.sessions.values(), key=lambda s: s.ts)
-                for s in olds:
-                    if len(self.sessions) < MAX_SESSIONS:
-                        break
-                    if s.state != "running":
+                # 名额满时主动腾位：先淘汰已结束的旧会话，再淘汰最早的运行中
+                # 会话（并通知其停止），绝不因为旧会话卡住就让新书打不开。
+                olds = sorted(self.sessions.values(),
+                              key=lambda s: (s.state == "running", s.ts))
+                while len(self.sessions) >= MAX_SESSIONS and olds:
+                    s = olds.pop(0)
+                    try:
                         s.stop()
-                        self.sessions.pop(s.id, None)
-            if len(self.sessions) >= MAX_SESSIONS:
-                return None, "同时阅读的书太多，请先关闭其它阅读页或点停止。"
+                    except Exception:
+                        pass
+                    self.sessions.pop(s.id, None)
             s = WebReadSession(path, use_dml=use_dml, src=src)
             self.sessions[s.id] = s
         s.start()

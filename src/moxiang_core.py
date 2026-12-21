@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.87"
+APP_VERSION = "2.0.88"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -3703,13 +3703,32 @@ def _calibre_err_text(raw, limit=200):
     if not raw:
         return "未知原因"
     lines = [x.strip() for x in raw.replace("\r", "\n").split("\n") if x.strip()]
-    tail = lines[-1] if lines else raw
-    # Calibre 的报错最后一行通常是「Error: xxx」，优先取它
+    tail = ""
+    # 报错最后一行通常是「ValueError: 具体原因」：只取原因本身，不要把
+    # 前面 Traceback 里的磁盘路径碎片（如 rsion\\plugins\\xxx.py"）带给用户。
+    pat = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)\s*:\s*(.+)$")
     for x in reversed(lines):
-        if x.lower().startswith("error") or "error:" in x.lower():
-            tail = x
+        m = pat.match(x)
+        if m:
+            tail = m.group(1)
             break
+    if not tail:
+        tail = lines[-1] if lines else raw
+        # Calibre 的报错最后一行通常是「Error: xxx」，优先取它
+        for x in reversed(lines):
+            if x.lower().startswith("error") or "error:" in x.lower():
+                tail = x
+                break
     tail = " ".join(tail.split())
+    low = tail.lower()
+    # 常见英文原因翻成中文人话，用户能看懂发生了什么、下一步怎么办。
+    if "contains no text, only images" in low or ("djvu" in low and "only images" in low):
+        return ("这本 DJVU 是扫描图片版，里面没有文字层，暂时无法直接读取；"
+                "可以先用其他工具把它转成 PDF 再打开。")
+    if re.search(r"\bdrm\b", low) or "encrypted" in low or "encryption" in low:
+        return "这个文件带有加密保护，无法读取或转换。"
+    if "no such file" in low or "file not found" in low:
+        return "找不到要读取的文件。"
     return tail[-limit:]
 
 
@@ -3727,8 +3746,13 @@ def calibre_to_epub(src, dst, progress=None):
         r, raw = _calibre_run(exe, [str(src), str(dst), "--enable-heuristics"],
                               progress=progress, base=0.01, span=0.30)
         if r.returncode != 0 or not os.path.exists(str(dst)):
-            return None, "Calibre 转换失败：%s" % _calibre_err_text(
-                raw or (r.stderr or r.stdout))
+            reason = _calibre_err_text(raw or (r.stderr or r.stdout))
+            if reason == "未知原因":
+                return None, "Calibre 转换失败：转换组件异常退出（代码 %s）" % r.returncode
+            # 已经是给人看的完整中文说明时不再叠一层英文组件名
+            if reason.endswith("。"):
+                return None, reason
+            return None, "Calibre 转换失败：%s" % reason
         return str(dst), None
     except Exception as e:
         return None, f"Calibre 转换异常: {e}"
@@ -3761,11 +3785,49 @@ def calibre_convert(src, dst, progress=None):
 
 
 
-def word_to_html(src, dst_html, progress=None):
-    """用本机 Word 自动化把 DOC/DOCX/RTF/MHT/CHM 转成 HTML。
+def _word_pids():
+    """列出当前 WINWORD.EXE 进程号（用于只清理本次兜底新开的 Word）。"""
+    import subprocess
+    try:
+        out = subprocess.check_output(
+            ['tasklist', '/FI', 'IMAGENAME eq WINWORD.EXE', '/FO', 'CSV', '/NH'],
+            text=True, errors='replace',
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000))
+        pids = set()
+        for line in out.splitlines():
+            parts = [x.strip('"') for x in line.split('","')]
+            if len(parts) > 1 and parts[0].lower().startswith('winword'):
+                try:
+                    pids.add(int(parts[1]))
+                except Exception:
+                    pass
+        return pids
+    except Exception:
+        return set()
 
-    Word 对这些格式的支持完整，能保留目录标题层级与图片；作为 Calibre
+
+def _kill_word_pids(pids):
+    import subprocess
+    for pid in pids:
+        try:
+            subprocess.run(['taskkill', '/PID', str(pid), '/F'],
+                           capture_output=True,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW',
+                                                 0x08000000))
+        except Exception:
+            pass
+
+
+def word_to_html(src, dst_html, progress=None, timeout=None):
+    """用本机 Word 自动化把 DOC/DOCX/RTF/MHT 转成 HTML。
+
+    Word 对这些格式的支持完整，可保留目录标题层级与图片；作为 Calibre
     转换失败时的兜底路径。返回 (html路径, 错误信息)。
+
+    timeout：可选秒数。Word 遇到打不开的格式会弹出不可见的对话框并永久
+    卡住调用线程，网页阅读里这会把整条阅读会话与名额一起占死。传了
+    timeout 就放到后台线程执行，超时结束本次新开的 Word 进程并返回失败，
+    绝不让兜底无限阻塞。
     """
     if progress:
         progress("调用 Word 转换文档格式（保留插图）...", 0.02)
@@ -3773,51 +3835,93 @@ def word_to_html(src, dst_html, progress=None):
     # 明明文件就在那里（命令行/脚本调用最容易踩到）。
     src = os.path.abspath(str(src))
     dst_html = os.path.abspath(str(dst_html))
-    app = None
-    last_err = ""
-    for attempt in range(2):
+    result = []
+    cancel = threading.Event()
+
+    def _work():
         try:
-            import win32com.client
-            app = win32com.client.Dispatch("Word.Application")
-            try:
-                app.Visible = False
-            except Exception:
-                pass          # 残留实例可能拒绝设置该属性，忽略即可
-            try:
-                app.DisplayAlerts = 0
-            except Exception:
-                pass
-            try:
-                # 扩展名与内容不符的文件（.wps 改名成 .doc、老式 WPS 存盘等）会被
-                # Word 的文件校验拦下，报「Office 检测到此文件存在一个问题」；
-                # 跳过校验才能打开。
-                app.FileValidation = 1
-            except Exception:
-                pass
-            doc = app.Documents.Open(str(src), ReadOnly=True,
-                                     ConfirmConversions=False, AddToRecentFiles=False)
-            try:
-                doc.SaveAs(str(dst_html), FileFormat=8)   # wdFormatHTML
-            finally:
-                doc.Close(False)
-            if not os.path.exists(str(dst_html)):
-                raise RuntimeError("Word 转换未生成 HTML 文件")
-            return str(dst_html), None
-        except Exception as e:
-            last_err = str(e)
+            import pythoncom
+            pythoncom.CoInitialize()
+        except Exception:
+            pass
+        app = None
+        last_err = ""
+        try:
+            for attempt in range(2):
+                if cancel.is_set():
+                    break
+                try:
+                    import win32com.client
+                    # DispatchEx：新开专用实例，不附着到用户正在编辑的 Word，
+                    # 兜底结束 Quit 时也不会把用户的文档一起关掉。
+                    app = win32com.client.DispatchEx("Word.Application")
+                    try:
+                        app.Visible = False
+                    except Exception:
+                        pass      # 残留实例可能拒绝设置该属性，忽略即可
+                    try:
+                        app.DisplayAlerts = 0
+                    except Exception:
+                        pass
+                    try:
+                        # 扩展名与内容不符的文件（.wps 改名成 .doc、老式 WPS 存盘等）会被
+                        # Word 的文件校验拦下，报「Office 检测到此文件存在一个问题」；
+                        # 跳过校验才能打开。
+                        app.FileValidation = 1
+                    except Exception:
+                        pass
+                    doc = app.Documents.Open(str(src), ReadOnly=True,
+                                             ConfirmConversions=False,
+                                             AddToRecentFiles=False)
+                    try:
+                        doc.SaveAs(str(dst_html), FileFormat=8)   # wdFormatHTML
+                    finally:
+                        doc.Close(False)
+                    if not os.path.exists(str(dst_html)):
+                        raise RuntimeError("Word 转换未生成 HTML 文件")
+                    result.append((str(dst_html), None))
+                    return
+                except Exception as e:
+                    last_err = str(e)
+                finally:
+                    if app is not None:
+                        try:
+                            app.Quit()
+                        except Exception:
+                            pass
+                        try:
+                            del app
+                        except Exception:
+                            pass
+                    app = None
+                if cancel.is_set():
+                    break
+                time.sleep(0.5)
+            result.append((None, "Word 转换失败: %s" % last_err))
         finally:
-            if app is not None:
-                try:
-                    app.Quit()
-                except Exception:
-                    pass
-                try:
-                    del app
-                except Exception:
-                    pass
-            app = None
-        time.sleep(0.5)
-    return None, f"Word 转换失败: {last_err}"
+            try:
+                import pythoncom
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
+
+    if not timeout or timeout <= 0:
+        _work()
+    else:
+        before = _word_pids()
+        th = threading.Thread(target=_work, daemon=True, name="WordFallback")
+        th.start()
+        th.join(timeout)
+        if th.is_alive():
+            cancel.set()
+            _kill_word_pids(_word_pids() - before)
+            # 被杀后工作线程可能刚进入下一轮尝试，稍等并补清一次。
+            th.join(3)
+            _kill_word_pids(_word_pids() - before)
+            return None, "Word 转换超时（%d 秒）" % int(timeout)
+    if result:
+        return result[0]
+    return None, "Word 转换失败"
 
 
 def detect_encoding(path, sample_size=262144):

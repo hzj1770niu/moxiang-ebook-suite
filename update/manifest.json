@@ -7,27 +7,39 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.64",
+        "version": "1.4.65",
         "date": "2026-12-21",
-        "file": "电子书阅读器_安装包_v1.4.64.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.64/ebook-reader-setup-v1.4.64-x64.exe",
-        "size": 713064905,
-        "sha256": "74df5fc1daf256e13e072bccc1353aabdc069b045ec31fe4074e40a8b7f864eb",
+        "file": "电子书阅读器_安装包_v1.4.65.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.65/ebook-reader-setup-v1.4.65-x64.exe",
+        "size": 713067780,
+        "sha256": "c6a3e0d7590df0291da90c3c5873a191620895257201a06041b24a3e1bb1ace0",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.64/ebook-reader-setup-v1.4.64-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.64/ebook-reader-setup-v1.4.64-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.65/ebook-reader-setup-v1.4.65-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.65/ebook-reader-setup-v1.4.65-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.64",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.65",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.64.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.64/ebook-reader-patch-1.4.64.zip",
-          "size": 804024,
-          "sha256": "d32ee959d59a96650720e4835b49f0681823b54f0088b4b116b6724d3e40fd50",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.65",
+          "date": "2026-12-21",
+          "notes": [
+            "修复网页端点开 EPUB、MOBI 等格式打不开或只有书名没有正文的问题：转换失败不再被当成读取完成，页面直接写明失败原因；读取会话异常与失败时同样把原因写进正文并聚焦，不再留空白页。",
+            "修复 MOBI 等格式误走 Word 兜底导致卡死：Word 兜底只用于 DOC、DOCX、RTF、MHT、ODT、WPS，改用专用实例并带超时与清理，不会再残留后台进程占满读取会话。",
+            "逐格式严格实测网页端与电脑端：EPUB、MOBI、AZW3、AZW、PRC、CHM、DOC、DOCX、WPS、RTF、TXT、PDB、FB2、ODT、XHTML、PDF 文字版与扫描版、JPG、PNG 都能正常打开且有文字；插图正常显示，MOBI 实测 400 张插图无破图；DJVU、纯图片或文件本身没有文字层时给出明确中文提示，不再显示空白。",
+            "修复公用临时文件造成的书库与书签数据损坏：写入改为唯一临时文件原子替换；读取会话满额时淘汰最早会话并通知页面释放，不再拒绝新书；转换中转目录用完即删。",
+            "阅读页去掉不存在的变暗按钮：书库按钮只在从书库进入时显示，停止按钮只在朗读中显示；进入全屏后点「隐藏控件」才真正只剩正文，工具条与面板全隐、正文铺满，点正文可唤回控件，Esc 按停止朗读、唤回控件、收起更多、退出全屏的顺序处理。",
+            "状态播报只留控件名称与结果，读屏焦点不被重复节点干扰；源码五副本一致，网页端、格式鲁棒性、真实浏览器全屏与隐藏控件回归测试全绿。"
+          ]
+        },
         {
           "version": "1.4.64",
           "date": "2026-12-21",
@@ -902,27 +914,39 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.87",
+        "version": "2.0.88",
         "date": "2026-12-21",
-        "file": "墨香电子书转换工坊_安装包_v2.0.87.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.87/moxiang-converter-setup-v2.0.87-x64.exe",
-        "size": 707292872,
-        "sha256": "da64db3666899b2fb3f3db644e6af9b435c85a0b8d71ddbe2a6e088732d63b12",
+        "file": "墨香电子书转换工坊_安装包_v2.0.88.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.88/moxiang-converter-setup-v2.0.88-x64.exe",
+        "size": 707295777,
+        "sha256": "cf5ccb5edb0be037c0a54494c3c63a71934eaeee5883224038d47988eae10906",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.87/moxiang-converter-setup-v2.0.87-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.87/moxiang-converter-setup-v2.0.87-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.88/moxiang-converter-setup-v2.0.88-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.88/moxiang-converter-setup-v2.0.88-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.87",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.88",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.87.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.87/ebook-converter-patch-2.0.87.zip",
-          "size": 804024,
-          "sha256": "9a5d2e423b9707ae791ed0254ed7e70c1ab87b29506986183a601572cac34e16",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.88",
+          "date": "2026-12-21",
+          "notes": [
+            "修复网页端点开 EPUB、MOBI 等格式打不开或只有书名没有正文的问题：转换失败不再被当成读取完成，页面直接写明失败原因；读取会话异常与失败时同样把原因写进正文并聚焦，不再留空白页。",
+            "修复 MOBI 等格式误走 Word 兜底导致卡死：Word 兜底只用于 DOC、DOCX、RTF、MHT、ODT、WPS，改用专用实例并带超时与清理，不会再残留后台进程占满读取会话。",
+            "逐格式严格实测网页端与电脑端：EPUB、MOBI、AZW3、AZW、PRC、CHM、DOC、DOCX、WPS、RTF、TXT、PDB、FB2、ODT、XHTML、PDF 文字版与扫描版、JPG、PNG 都能正常打开且有文字；插图正常显示，MOBI 实测 400 张插图无破图；DJVU、纯图片或文件本身没有文字层时给出明确中文提示，不再显示空白。",
+            "修复公用临时文件造成的书库与书签数据损坏：写入改为唯一临时文件原子替换；读取会话满额时淘汰最早会话并通知页面释放，不再拒绝新书；转换中转目录用完即删。",
+            "阅读页去掉不存在的变暗按钮：书库按钮只在从书库进入时显示，停止按钮只在朗读中显示；进入全屏后点「隐藏控件」才真正只剩正文，工具条与面板全隐、正文铺满，点正文可唤回控件，Esc 按停止朗读、唤回控件、收起更多、退出全屏的顺序处理。",
+            "状态播报只留控件名称与结果，读屏焦点不被重复节点干扰；源码五副本一致，网页端、格式鲁棒性、真实浏览器全屏与隐藏控件回归测试全绿。"
+          ]
+        },
         {
           "version": "2.0.87",
           "date": "2026-12-21",
