@@ -25,6 +25,46 @@ from pathlib import Path
 import moxiang_reader_core as rcore
 import moxiang_toc as tocm
 
+def _desktop_ocr_opts():
+    """网页阅读与电脑端阅读器对齐的识别参数：读同一份阅读器设置。
+
+    同一本书在网页端与桌面端必须用同一组 repair_garbled / ocr_page_limit /
+    性能档线程数：一是识别口径（含乱码页是否改用 OCR、单次页数上限）与结果
+    一致，二是 OCR 缓存索引里的 repair 标志一致——两边若不同，会互判
+    「缓存不匹配」并删掉对方刚识别好的缓存。没有设置文件时退回与电脑端
+    相同的默认值：修复乱码开、页数不限、自动线程。GPU 始终由调用方强制开启。
+    """
+    s = {}
+    try:
+        import moxiang_reader_data as rd
+        s = rd.load_settings() or {}
+    except Exception:
+        s = {}
+    repair = bool(s.get("repair_garbled", True))
+    try:
+        limit = max(0, int(s.get("ocr_page_limit", 0) or 0))
+    except Exception:
+        limit = 0
+    threads = None
+    try:
+        import moxiang_core as _core
+        idx = int(s.get("perf", 0) or 0)
+        maxth = max(2, _core.HW["threads"])
+        labels = ["自动（推荐）"] + [
+            "%d 线程" % k for k in sorted({4, 8, maxth}) if 2 <= k <= maxth]
+        if _core.HW["max_workers"] > 1:
+            labels.append("多进程（内存足）")
+        lab = labels[idx] if 0 <= idx < len(labels) else labels[0]
+        if lab.startswith("多进程"):
+            threads = 8
+        else:
+            m = re.search(r"(\d+)\s*线程", lab)
+            threads = int(m.group(1)) if m else None
+    except Exception:
+        threads = None
+    return repair, limit, threads
+
+
 def _desktop_toc_rule():
     """读桌面端阅读器当前使用的章节规则文本，网页端不另写规则。
 
@@ -50,10 +90,13 @@ TOC_REFRESH = 1.5         # 目录重算节流（秒），避免大书每次轮�
 class WebReadSession:
     """一次「打开电脑里的书」的流式阅读会话。"""
 
-    def __init__(self, path, use_dml=True):  # 强制 GPU
+    def __init__(self, path, use_dml=True, src=""):  # 强制 GPU
         self.path = str(path)
         self.name = os.path.basename(self.path)
         self.use_dml = bool(use_dml)
+        # 打开来源：lib=书库入口、bm=书签入口、空=浏览电脑磁盘。
+        # 只有书库 / 书签入口的书与电脑端共用一份阅读进度。
+        self.src = str(src or "")
         self.id = uuid.uuid4().hex[:12]
         self.lock = threading.RLock()
         self.stop_ev = threading.Event()
@@ -159,9 +202,14 @@ class WebReadSession:
         except Exception:
             self.toc_raw, self.toc_source = [], "none"
         try:
+            # 识别参数与电脑端阅读器同一来源（同一份设置），结果与缓存索引一致；
+            # 扫描页 OCR 缓存落在两程序共用的 APPDATA\电子书阅读器\ocr_cache。
+            repair, limit, threads = _desktop_ocr_opts()
             _rtf, meta = rcore.load_document(
                 self.path, progress=self._progress,
                 should_stop=self.stop_ev.is_set,
+                repair_garbled=repair, ocr_page_limit=limit,
+                threads=threads,
                 use_dml=self.use_dml, on_block=self._on_block)
             err = ""
             if isinstance(meta, dict):
@@ -277,7 +325,7 @@ class SessionHub:
         self.lock = threading.RLock()
         self.sessions = {}
 
-    def start(self, path, use_dml=True):  # 强制 GPU
+    def start(self, path, use_dml=True, src=""):  # 强制 GPU
         with self.lock:
             if len(self.sessions) >= MAX_SESSIONS:
                 olds = sorted(self.sessions.values(), key=lambda s: s.ts)
@@ -289,7 +337,7 @@ class SessionHub:
                         self.sessions.pop(s.id, None)
             if len(self.sessions) >= MAX_SESSIONS:
                 return None, "同时阅读的书太多，请先关闭其它阅读页或点停止。"
-            s = WebReadSession(path, use_dml=use_dml)
+            s = WebReadSession(path, use_dml=use_dml, src=src)
             self.sessions[s.id] = s
         s.start()
         return s.id, ""

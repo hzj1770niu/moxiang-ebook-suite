@@ -237,19 +237,140 @@ HELP_LINK_HTML = """<style>
 """
 
 
+# ---------------- 添加到主屏幕（iOS Safari / 安卓 Chrome / 其它 PWA 浏览器） ----------------
+# 图标名结合两款电脑端程序的功能特性：手机随身访问电脑上的书房（电子书阅读器的
+# 书库 / 阅读 / 书签），又能把电脑文件转换后带走（转换工坊的转换 / 下载）。
+# 取一个两款程序都涵盖、iOS 主屏幕不会被截断的短名，不出现品牌字样。
+PWA_SHORT_NAME = "随身书房"
+PWA_FULL_NAME = "随身书房（电脑书库与转换）"
+PWA_DESC = "在手机上浏览电脑磁盘、阅读书库、把文件转换成电子书并下载成品。"
+PWA_THEME = "#0a7a3f"
+PWA_ICON_FILES = {
+    "/apple-touch-icon.png": "mx_pwa_180.png",
+    "/icon-192.png": "mx_pwa_192.png",
+    "/icon-512.png": "mx_pwa_512.png",
+    "/icon-maskable-512.png": "mx_pwa_maskable_512.png",
+}
+
+# 所有网页统一注入的 head 标签：manifest / 图标 / iOS 全屏与状态栏 / 主题色。
+# 这些标签必须在反向代理的路径改写之后再注入，否则 href 会被补上能力前缀。
+PWA_HEAD_HTML = """<!-- mx-pwa-head -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="随身书房">
+<meta name="application-name" content="随身书房">
+<meta name="theme-color" content="#0a7a3f">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
+<style id="mxPwaStyle">
+.mx-appbar{display:none}
+html.mx-standalone,html.mx-standalone body{overscroll-behavior-y:contain}
+html.mx-standalone body{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}
+html.mx-standalone .mx-appbar{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:10000;
+ padding:calc(env(safe-area-inset-top,0px) + 9px) calc(env(safe-area-inset-right,0px) + 12px) 9px calc(env(safe-area-inset-left,0px) + 12px);
+ background:#0a7a3f;color:#fff;font:600 16px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+ box-shadow:0 1px 5px rgba(0,0,0,.2);-webkit-user-select:none;user-select:none}
+html.mx-standalone .mx-appbar #mxAppTitle{flex:1;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+html.mx-standalone .mx-appbar button,html.mx-standalone .mx-appbar a{
+ border:1px solid rgba(255,255,255,.7);border-radius:9px;background:transparent;color:#fff;
+ padding:7px 10px;font-size:14px;text-decoration:none;cursor:pointer}
+html.mx-standalone .mx-appbar button:focus-visible,html.mx-standalone .mx-appbar a:focus-visible{outline:3px solid #fff;outline-offset:2px}
+</style>
+"""
+
+# standalone（从主屏幕打开，没有浏览器地址栏）时给每个页面补一条与应用一致的
+# 顶部应用栏：返回、当前页标题、回首页。全部可 Tab 聚焦、有中文朗读标签。
+PWA_APPBAR_HTML = """<div class="mx-appbar" id="mxAppBar" role="banner" aria-label="随身书房应用栏">
+<button id="mxAppBack" type="button" aria-label="返回上一页">← 返回</button>
+<span id="mxAppTitle">随身书房</span>
+<a id="mxAppHome" href="/" aria-label="回到手机入口首页">首页</a>
+</div>
+<script>(function(){
+ var sa=(window.navigator&&navigator.standalone===true)||
+   (window.matchMedia&&(matchMedia('(display-mode: standalone)').matches||
+                        matchMedia('(display-mode: minimal-ui)').matches));
+ if(!sa)return;
+ document.documentElement.classList.add('mx-standalone');
+ var back=document.getElementById('mxAppBack');
+ if(back){
+   if(location.pathname==='/'||location.pathname===''||location.pathname==='/index.html')back.style.display='none';
+   back.addEventListener('click',function(){
+     if(history.length>1)history.back();else location.href='/';
+   });
+ }
+ var t=document.getElementById('mxAppTitle');
+ if(t){var d=(document.title||'').trim();
+   if(!d||d==='手机入口'||d.length>14)t.textContent='随身书房';else t.textContent=d;}
+})();</script>
+"""
+
+
+def pwa_manifest():
+    """静态 web app manifest：start_url 用不带配对码的首页，避免码变化后失效。"""
+    return json.dumps({
+        "id": "/",
+        "name": PWA_FULL_NAME,
+        "short_name": PWA_SHORT_NAME,
+        "description": PWA_DESC,
+        "lang": "zh-CN",
+        "dir": "ltr",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "any",
+        "background_color": "#f5f6f8",
+        "theme_color": PWA_THEME,
+        "categories": ["books", "productivity", "utilities"],
+        "icons": [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png",
+             "purpose": "any"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png",
+             "purpose": "any"},
+            {"src": "/icon-maskable-512.png", "sizes": "512x512",
+             "type": "image/png", "purpose": "maskable"},
+        ],
+    }, ensure_ascii=False).encode("utf-8")
+
+
+def pwa_icon(name):
+    """读取随程序分发的 PNG 图标；文件缺失返回 None。"""
+    try:
+        return (_HERE / "data" / name).read_bytes()
+    except Exception:
+        return None
+
+
 def _inject_page_extras(txt, pref="", code=""):
-    """给所有经过网关的页面与首页统一补上进度小窗与唯一帮助入口。"""
-    if "</body>" not in txt.lower():
+    """给所有经过网关的页面与首页统一补上进度小窗、帮助入口与主屏幕应用化标签。"""
+    low = txt.lower()
+    if "</body>" not in low:
         return txt
+    # 应用栏放在 body 最前面：读屏树与 Tab/Shift+Tab 顺序都按真实应用那样
+    # 从「应用名 → 返回 → 首页」开始，视觉上再由 sticky 固定在顶部。
+    if "mxAppBar" not in txt:
+        m = re.search(r"<body\b[^>]*>", low)
+        if m:
+            txt = txt[:m.end()] + PWA_APPBAR_HTML + txt[m.end():]
     add = ""
     if "mxTaskWin" not in txt:
         add += _task_window_html(pref, code)
     if "mxHelpLink" not in txt:
         add += HELP_LINK_HTML
-    if not add:
-        return txt
-    i = txt.lower().rfind("</body>")
-    return txt[:i] + add + txt[i:]
+    low = txt.lower()
+    i = low.rfind("</body>")
+    txt = txt[:i] + add + txt[i:]
+    # head 标签在路径改写之后注入，保持绝对根路径不被补上能力前缀。
+    if "mx-pwa-head" not in txt:
+        low = txt.lower()
+        if "</head>" in low:
+            j = low.rfind("</head>")
+            txt = txt[:j] + PWA_HEAD_HTML + txt[j:]
+    return txt
 
 
 _HERE = Path(__file__).resolve().parent
@@ -745,6 +866,14 @@ class GatewayService:
             cards.append(
                 '<div class="card"><h2>浏览电脑磁盘选书（只读）</h2>'
                 '<a class="btn" href="%s">打开电脑文件浏览与阅读</a></div>' % _esc(disk_href))
+            # 书库入口：与电脑端阅读器「书库」同一份数据，书签与阅读进度共用。
+            # 由转换服务按前缀提供页面，工坊未启动时不显示（与磁盘浏览一致）。
+            lib_href = "%s/library?k=%s" % (disk_cap.get("prefix"),
+                                           quote(str(disk_cap.get("code") or self.code)))
+            cards.append(
+                '<div class="card"><h2>书库</h2>'
+                '<a class="btn" href="%s" aria-label="打开电脑上的书库与书签，共用阅读进度">打开电脑上的书库与书签</a></div>'
+                % _esc(lib_href))
         if live_caps:
             c = live_caps[0]
             href = "%s/?k=%s" % (c.get("prefix"), quote(str(c.get("code", ""))))
@@ -891,6 +1020,31 @@ if(filesEl)filesEl.addEventListener('change',function(){
         u = urlparse(handler.path)
         q = parse_qs(u.query)
         k = (q.get("k") or [""])[0]
+        # 添加到主屏幕所需的静态资源：不校验配对码，iOS Safari 在「共享 →
+        # 添加到主屏幕」时会直接抓取 manifest 与 apple-touch-icon。
+        if u.path in ("/manifest.webmanifest", "/manifest.json"):
+            body = pwa_manifest()
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            if method != "HEAD":
+                handler.wfile.write(body)
+            return
+        if u.path in PWA_ICON_FILES:
+            body = pwa_icon(PWA_ICON_FILES[u.path])
+            if body is None:
+                handler._json({"error": "图标文件不存在"}, 404)
+                return
+            handler.send_response(200)
+            handler.send_header("Content-Type", "image/png")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "public, max-age=86400")
+            handler.end_headers()
+            if method != "HEAD":
+                handler.wfile.write(body)
+            return
         # 根证书下载：iOS 可在点一次「访问该网站」后从这里安装描述文件。
         # 纯 HTTP 引导页（8772）也提供同样内容，避免首次就被证书弹窗挡住。
         if u.path in ("/trust", "/trust.mobileconfig", "/moxiang-root.mobileconfig"):
@@ -930,12 +1084,18 @@ if(filesEl)filesEl.addEventListener('change',function(){
             # 也不影响电脑端原有的 F1 帮助文档入口。
             try:
                 import moxiang_help_page
-                body = moxiang_help_page.render_help_html().encode("utf-8")
+                html = moxiang_help_page.render_help_html()
             except Exception as e:
-                body = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+                html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                         '<title>功能说明</title></head><body><h1>功能说明</h1>'
                         '<p>说明内容暂不可用：%s</p><a href="/">返回首页</a></body></html>'
-                        % str(e)[:100]).encode("utf-8")
+                        % str(e)[:100])
+            # 帮助页同样要能像从主屏幕打开的真实应用一样显示与排版。
+            conv_cap = next((c for c in collect_caps()
+                             if c.get("kind") == "convert" and c.get("prefix")), None)
+            tw_pref = str((conv_cap or {}).get("prefix") or "/c/convert")
+            tw_code = str((conv_cap or {}).get("code") or self.code)
+            body = _inject_page_extras(html, tw_pref, tw_code).encode("utf-8")
             handler.send_response(200)
             handler.send_header("Content-Type", "text/html; charset=utf-8")
             handler.send_header("Content-Length", str(len(body)))

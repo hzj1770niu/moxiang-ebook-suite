@@ -2847,6 +2847,19 @@ class ReaderApp:
             pos = stream_pos
         if pos is None and self.settings.get("restore_position", True):
             pos = data.get_position(self.current_path)
+        # 书库里的书与网页端从书库 / 书签入口打开共用一个进度：网页端刚读过
+        # （共享进度比本机上次位置新）时按同一比例换算到电脑端正文，接着读。
+        # 书签跳转与增量预览位置优先，不被共享进度覆盖。
+        if getattr(self, "_jump_to", None) is None and stream_pos is None:
+            try:
+                ratio, ts, psrc = data.get_shared_progress(self.current_path)
+                if ratio is not None and psrc == "web" and \
+                        data.shared_progress_newer_than_positions(self.current_path, ts):
+                    n = self._text_len()
+                    if n > 0:
+                        pos = max(0, min(int(round(ratio * n)), n))
+            except Exception:
+                pass
         if pos:
             n = self._text_len()
             pos = max(0, min(int(pos), n))
@@ -4116,6 +4129,15 @@ class ReaderApp:
             if total > 0:
                 pct = int(round(pos * 100.0 / total))
                 data.set_book_percent(self.current_path, pct)
+                # 书库里的书与网页端（书库 / 书签入口）共用一个进度：
+                # 统一按正文比例写一份，网页端按块数换算后接着读。
+                # 不在书库的书（含网页浏览磁盘打开的书）不参与共享。
+                if pos > 0:
+                    try:
+                        data.set_shared_progress(self.current_path,
+                                                 pos * 1.0 / total, "pc")
+                    except Exception:
+                        pass
         except Exception:
             pass
 

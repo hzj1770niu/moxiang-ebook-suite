@@ -29,7 +29,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs, unquote, quote
 
 import moxiang_core as core
 import moxiang_web_read as webread
@@ -1088,6 +1088,8 @@ body.full #title{display:none}
 body.full #tools{position:sticky;top:0;z-index:5;margin:0;padding:8px;background:#f7f7f5;border-bottom:1px solid #d8dde6}
 body.full #stat,body.full #count,body.full #panels,body.full #body{margin-left:12px;margin-right:12px}
 body.full #body{border-radius:0;box-shadow:none;min-height:calc(100vh - 200px)}
+/* 加入书库 / 从书库中移除只在非全屏阅读下提供；全屏阅读按钮组里不出现。 */
+body.full #libBtn{display:none}
 </style>
 </head>
 <body>
@@ -1098,6 +1100,7 @@ body.full #body{border-radius:0;box-shadow:none;min-height:calc(100vh - 200px)}
   <button id="bmBtn" type="button" aria-label="跳到书签，展开书签列表">跳到书签</button>
   <button id="bmAdd" type="button" aria-label="添加书签，记录当前阅读位置">添加书签</button>
   <button id="fullBtn" type="button" aria-label="进入全屏阅读">进入全屏阅读</button>
+  <button id="libBtn" type="button" disabled aria-label="正在读取书库状态">加入到书库</button>
   <button id="moreBtn" type="button" aria-expanded="false" aria-label="展开更多操作">更多</button>
 </div>
 <div id="more" class="more hide">
@@ -1122,15 +1125,18 @@ body.full #body{border-radius:0;box-shadow:none;min-height:calc(100vh - 200px)}
 </div>
 <div id="body" aria-label="正文"></div>
 <script>
-var CODE="__CODE__", JID="", NEXT=0, TIMER=null, LAST="", CURP=null, IMGS=0, PARAS=0,
+var CODE="__CODE__", JID="", NEXT=0, TOTAL=0, TIMER=null, LAST="", CURP=null, IMGS=0, PARAS=0,
     BASE=location.pathname.replace(/\/[^\/]*$/,'/'), TOC=[], TOCSIG='', BOOKMARKS=[], CURBI=0,
     FULL=false, COLLAPSED=false, SAVED=null, IDLE=null,
+    RET=(function(){var v=qs('src');return (v==='lib'||v==='bm')?v:'';})(),
+    SRC=RET,   // 有效进度来源：浏览磁盘命中书库时由 /read_start 提升为 lib
     STARTBI=(function(){var v=parseInt(qs('bi'),10);return isNaN(v)||v<0?-1:v;})(),
-    READYBI=-1, HASBLOCKS=false, FOCUSED=false,
+    READYBI=-1, HASBLOCKS=false, FOCUSED=false, WAITSHARED=false,
     READING=false, RTIMER=null, LASTSTATE='running', POSTM=0,
     INTERACTED=false, REFOCUS=null, PARA_MIN=60, PARA_MAX=140;
 var STS='/read_status?j=', IMG='/read_img?j=', START='/read_start', STOP='/read_stop',
-    BMLIST='/bookmark_list?j=', BMADD='/bookmark_add', BMDEL='/bookmark_del', POS='/read_pos';
+    BMLIST='/bookmark_list?j=', BMADD='/bookmark_add', BMDEL='/bookmark_del', POS='/read_pos',
+    LIBJOIN='/library_join';
 function api(path,opt){return fetch(path+(path.indexOf('?')<0?'?':'&')+'k='+encodeURIComponent(CODE),opt);}
 function qs(n){var m=new RegExp('[?&]'+n+'=([^&]*)').exec(location.search);return m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';}
 function say(s){if(s===LAST)return;LAST=s;document.getElementById('stat').textContent=s;}
@@ -1146,16 +1152,20 @@ function savePos(bi,force){
   if(!force&&now-POSTM<3000)return;
   POSTM=now;
   api(POS,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({j:JID,bi:bi})}).catch(function(){});
+    body:JSON.stringify({j:JID,bi:bi,src:SRC,t:Date.now()/1000})}).catch(function(){});
 }
 function blocks(){return document.querySelectorAll('#body [data-bi]');}
 function elBi(el){return parseInt(el.getAttribute('data-bi'),10)||0;}
 // 打开即把焦点直接放到正文，并从书签/章节/上次位置定位开始读（无障碍阅读标准做法）。
 function focusAt(bi){
-  var els=blocks(), el=null;
-  for(var i=0;i<els.length;i++){if(elBi(els[i])<=bi)el=els[i];else break;}
+  var els=blocks(), el=null, passed=false;
+  for(var i=0;i<els.length;i++){if(elBi(els[i])<=bi)el=els[i];else{passed=true;break;}}
   if(!el)el=els[0];
   if(!el)return;
+  // 目标段在后面还没取到（缓存命中后按批取回、或大书首次加载）：等下一批再定位，
+  // 不要先停在前面的旧位置，否则上次进度或书签在后面的书打开会跳不到位。
+  // 仍在识别、或缓存命中后还有后续批次未取完时，都等下一批再定位。
+  if(!passed&&(LASTSTATE==='running'||NEXT<TOTAL)&&elBi(el)<bi)return;
   FOCUSED=true;CURBI=elBi(el);count();
   try{el.scrollIntoView({block:'start'});}catch(e){}
   try{el.focus({preventScroll:true});}catch(e){}
@@ -1277,10 +1287,8 @@ function curBi(){
   var ae=document.activeElement;
   if(ae&&ae.getAttribute&&ae.getAttribute('data-bi')!==null&&ae.getAttribute('data-bi')!==undefined)
     return parseInt(ae.getAttribute('data-bi'));
-  var els=document.querySelectorAll('#body [data-bi]');
-  for(var i=0;i<els.length;i++){
-    if(els[i].getBoundingClientRect().top>=0){return parseInt(els[i].getAttribute('data-bi'));}
-  }
+  // 页面隐藏/离开时布局已不可靠，不再按可见位置猜，直接用权威的当前位置，
+  // 否则会把错误的靠后块序号写回共用进度与网页书签。
   return CURBI;
 }
 function renderToc(items){
@@ -1329,30 +1337,50 @@ function renderBookmarks(items){
     box.appendChild(d);
   });
 }
-function loadBookmarks(){
+// 书库归属按钮：只在非全屏阅读下出现（CSS 控制），未读出状态前不可操作。
+function setLib(v){
+  var b=document.getElementById('libBtn');if(!b)return;
+  b.disabled=false;b.dataset.inlib=v?'1':'';
+  b.textContent=v?'从书库中移除':'加入到书库';
+  b.setAttribute('aria-label',v?'从书库中移除这本书，之后进度独立保存':
+                               '加入到书库，之后与电脑端共用阅读进度');
+}
+function loadBookmarks(retry){
   api(BMLIST+encodeURIComponent(JID)).then(function(r){return r.json();}).then(function(j){
-    if(j.ok){renderBookmarks(j.items);
+    if(j.ok){renderBookmarks(j.items);setLib(!!j.in_library);
+      // 共用进度还换算不出块序号时先不定位，等会话完成后由 render 再取，
+      // 免得先落在开头再把共用进度写成 0。
+      if(j.shared_pending&&!retry){WAITSHARED=true;return;}
+      WAITSHARED=false;
       READYBI=(STARTBI>=0?0:Math.max(0,parseInt(j.last_bi,10)||0));maybeFocus();}
-    else{READYBI=0;maybeFocus();}
-  }).catch(function(){READYBI=0;maybeFocus();});
+    else{setLib(false);WAITSHARED=false;READYBI=0;maybeFocus();}
+  }).catch(function(){setLib(false);WAITSHARED=false;READYBI=0;maybeFocus();});
 }
 function render(j){
   var bi=NEXT;
   (j.blocks||[]).forEach(function(b){if(b.t==='img')addImg(b,bi);else addText(b.s||'',bi);bi++;});
-  NEXT=j.next||NEXT;count();
+  NEXT=j.next||NEXT;if(typeof j.total==='number')TOTAL=j.total;count();
   if(j.toc)renderToc(j.toc);
   LASTSTATE=j.state||'running';
-  HASBLOCKS=blocks().length>0;maybeFocus();
+  HASBLOCKS=blocks().length>0;
+  if(WAITSHARED&&TOTAL>0)loadBookmarks(true);
+  maybeFocus();
   var s=j.msg||'';
-  if(j.state==='running'){
+  // 服务端每次最多返回一批段落。缓存命中的书可能一次就识别完（state=done），
+  // 但总数超过一批时仍要继续取完，否则只显示前面一批，后面的正文与书签跳不到。
+  var more=(typeof j.next==='number'&&typeof j.total==='number'&&j.next<j.total);
+  if(j.state==='running'||more){
     // 识别进度只做视觉提示，不进 aria-live，避免读屏被反复打断、正文读不出来。
-    prog(j.pages?('第 '+j.page+'/'+j.pages+' 页'):'正在阅读…');
-    TIMER=setTimeout(poll,900);
+    prog(j.state==='running'?(j.pages?('第 '+j.page+'/'+j.pages+' 页'):'正在阅读…'):'');
+    TIMER=setTimeout(poll,more?60:900);
   }else{
     prog('');
     say(j.state==='done'?'阅读完成。':j.state==='stopped'?'已停止。':
         j.state==='error'?('读取失败：'+String(s||'请返回重试').slice(0,40)):(s||'正在准备…'));
     document.getElementById('stop').disabled=true;
+    // 书库 / 书签入口：会话读完后坐标稳定，及时把共用进度写回，
+    // 不等离开页面的 pagehide（迟到请求也不会覆盖新页面的进度）。
+    if(SRC&&FOCUSED)savePos(curBi(),true);
   }
 }
 function poll(){
@@ -1365,17 +1393,25 @@ function begin(){
   if(!p){say('没有指定要打开的文件，请返回浏览页重新选择。');return;}
   var name=p.split(/[\\\/]/).pop();
   document.getElementById('title').textContent=name;document.title=name;
+  // 从主屏幕打开时，应用栏标题跟随当前书名（过长仍显示应用名，避免截断）。
+  var ab=document.getElementById('mxAppTitle');
+  if(ab&&name&&name.length<=14)ab.textContent=name;
   if(STARTBI>=0)READYBI=0;
-  api(START,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p:p})})
+  if(RET){var bk=document.getElementById('back');bk.textContent='← 返回书库';bk.setAttribute('aria-label','返回书库');}
+  api(START,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p:p,src:RET})})
     .then(function(r){return r.json();}).then(function(j){
       if(!j.ok){say('启动失败：'+(j.error||'未知错误'));return;}
+      // 浏览电脑磁盘打开的书若命中书库，服务端把有效来源提升为 lib，
+      // 从书库最后退出时的共用进度接着读，后续进度也写回共用进度。
+      if(j.shared)SRC=j.src||'lib';
       JID=j.id;loadBookmarks();poll();
     }).catch(function(e){say('启动失败：'+e);});
 }
 // 返回手势/按钮都回到打开这本书的那一层文件夹，像文件管理器一样。
+// 用原始来源 RET 判定返回目标：命中书库的磁盘书仍回磁盘浏览页。
 function goBack(){
   if(history.length>1)history.back();
-  else location.href=BASE+'files?k='+encodeURIComponent(CODE);
+  else location.href=BASE+(RET?'library':'files')+'?k='+encodeURIComponent(CODE);
 }
 document.getElementById('back').addEventListener('click',function(e){e.preventDefault();goBack();});
 var moreBox=document.getElementById('more'), moreBtn=document.getElementById('moreBtn');
@@ -1429,6 +1465,22 @@ document.getElementById('collapseBtn').addEventListener('click',function(){
   setCollapsed(!COLLAPSED);
   say(COLLAPSED?'控件已收起为紧凑条，点「展开控件」可唤出，焦点保持在当前位置。':'控件已恢复常显。');
 });
+// 非全屏阅读：书库里没有这本书可「加入到书库」，已在书库则可「从书库中移除」。
+// 加入后本次会话立即与电脑端共用进度，移除后回到独立进度。
+document.getElementById('libBtn').addEventListener('click',function(){
+  if(!JID){say('还在打开这本书，请稍候再操作书库。');return;}
+  var b=this, act=(b.dataset.inlib==='1')?'remove':'add', was=(b.dataset.inlib==='1');
+  b.disabled=true;
+  api(LIBJOIN,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({j:JID,action:act})}).then(function(r){return r.json();}).then(function(j){
+      b.disabled=false;setLib(!!j.in_library);
+      if(j.ok){
+        if(act==='add'){SRC='lib';savePos(curBi(),true);
+          say('已加入到书库，之后与电脑端共用阅读进度。');}
+        else{SRC='';say('已从书库中移除，之后进度独立保存。');}
+      }else say('书库操作未完成：'+(j.error||'请稍后重试'));
+    }).catch(function(){b.disabled=false;setLib(was);say('书库操作未完成，请稍后重试');});
+});
 function idleReset(){if(IDLE)clearTimeout(IDLE);IDLE=null;}
 function armIdle(){
   idleReset();
@@ -1443,6 +1495,10 @@ function armIdle(){
 document.getElementById('fullBtn').addEventListener('click',function(){
   var b=document.getElementById('fullBtn');
   if(!FULL){
+    // 书库按钮只在非全屏可用；焦点恰好在它上面时先移到全屏按钮，避免
+    // 控件隐藏后读屏失去焦点、Tab 顺序从空白处开始。
+    var libb=document.getElementById('libBtn');
+    if(document.activeElement===libb){try{b.focus({preventScroll:true});}catch(e){}}
     SAVED={y:window.scrollY,bi:curBi(),focus:document.activeElement?document.activeElement.id:''};
     FULL=true;document.body.classList.add('full');
     b.textContent='退出全屏阅读';b.setAttribute('aria-label','退出全屏阅读');
@@ -1494,6 +1550,37 @@ document.addEventListener('visibilitychange',function(){
 });
 begin();
 </script>
+</body>
+</html>
+"""
+
+
+LIBRARY_PAGE = r"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>书库</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;padding:16px 14px 48px;font:17px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
+h1{font-size:21px;margin:0 0 10px}
+h2{font-size:17px;margin:0 0 6px;word-break:break-all}
+.card{background:#fff;border-radius:14px;padding:14px;margin:0 0 12px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.tip{font-size:14px;color:#5c6270;margin:4px 0}
+.btn{display:block;width:100%;padding:13px;margin:8px 0;border:0;border-radius:10px;background:#0a7a3f;color:#fff;font-size:16px;font-weight:600;text-align:center;text-decoration:none}
+.lnk{display:block;padding:11px 12px;margin:6px 0;border:1px solid #c9ced8;border-radius:9px;background:#f4f8ff;color:#0b63c5;font-size:15px;text-decoration:none}
+.btn:focus,.lnk:focus,a:focus{outline:3px solid #0b63c5;outline-offset:2px}
+.top{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.top a{flex:1;min-width:120px;padding:11px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#0b63c5;font-size:15px;text-align:center;text-decoration:none}
+</style>
+</head>
+<body>
+<h1>书库</h1>
+<div class="top"><a href="/" aria-label="返回手机入口首页">← 返回首页</a></div>
+<div class="card"><p class="tip">与电脑端「书库」共用书单、书签和阅读进度；从「浏览电脑磁盘」打开的书若已在书库里，也从书库上次退出的进度接着读，未加入书库的书进度独立，可在非全屏阅读时加入书库或从书库中移除。</p></div>
+__CARDS__
 </body>
 </html>
 """
@@ -1598,6 +1685,14 @@ class _Handler(BaseHTTPRequestHandler):
                         .replace("__FMTS__", fmts)
                         .replace("__ENHANCE__", enhance_checkboxes("br")))
             self._html(page)
+            return
+        if u.path in ("/library", "/library.html"):
+            # 网页「书库」入口：与电脑端阅读器「书库」共用同一份数据，
+            # 书签与阅读进度也共用；书库页由服务端渲染，无脚本、读屏可达。
+            if not self._ok(q):
+                self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
+                return
+            self._html(self.server.svc.library_html(self.server.lan_code))
             return
         if u.path == "/read":
             if not self._ok(q):
@@ -1766,11 +1861,19 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 req = json.loads(raw.decode("utf-8"))
                 p = str(req.get("p") or "")
+                rsrc = str(req.get("src") or "")
             except Exception:
                 self._json({"error": "请求格式错误"}, 400)
                 return
-            jid, err = svc.start_read(p)
-            self._json({"ok": bool(jid), "id": jid, "error": err or None},
+            jid, err = svc.start_read(p, src=rsrc)
+            # 浏览磁盘打开的这本书若命中电脑端书库，也按共用进度读：把会话
+            # 的有效来源回给页面，让完成帧补上报与离开页面时的进度写回生效。
+            eff = ""
+            if jid:
+                s = svc.read_hub.get(jid)
+                eff = getattr(s, "src", "") if s is not None else ""
+            self._json({"ok": bool(jid), "id": jid, "error": err or None,
+                        "src": eff, "shared": eff in ("lib", "bm")},
                        200 if jid else 400)
             return
         if u.path == "/read_stop":
@@ -1789,7 +1892,21 @@ class _Handler(BaseHTTPRequestHandler):
                 req = {}
             if not isinstance(req, dict):
                 req = {}
-            self._json(svc.read_pos(str(req.get("j") or ""), req.get("bi", 0)))
+            self._json(svc.read_pos(str(req.get("j") or ""), req.get("bi", 0),
+                                    str(req.get("src") or ""), req.get("t", 0)))
+            return
+        if u.path == "/library_join":
+            # 非全屏阅读页加入书库 / 从书库移除；只按当前阅读会话取路径，
+            # 不接受任意磁盘路径，避免网页端改动不相关的书。
+            raw, _n = self._body(64 * 1024)
+            try:
+                req = json.loads((raw or b"{}").decode("utf-8"))
+            except Exception:
+                req = {}
+            if not isinstance(req, dict):
+                req = {}
+            self._json(svc.library_join(str(req.get("j") or ""),
+                                        str(req.get("action") or "")))
             return
         if u.path in ("/bookmark_add", "/bookmark_del"):
             raw, _n = self._body(1024 * 1024)
@@ -2628,9 +2745,89 @@ class LanConvertService:
                 break
         return {"ok": True, "active": active, "recent": recent}
 
+    # ---- 网页书库（与电脑端书库、书签共用同一份数据和进度） ----
+    def library_html(self, code):
+        """渲染网页书库页：数据直接来自电脑端 library.json 与网页书签。
+
+        书库与书签共用一份数据：这里列出的书签就是阅读页「跳到书签」里的
+        那些；「继续阅读」从共用进度接着读（src=lib），点书签直达（src=bm）。
+        电脑端书签是另一种坐标（字符位置），只列出名称，不冒充网页块序号。
+        """
+        try:
+            import moxiang_reader_data as rd
+            d = rd.load_library()
+            pc_bm = rd.load_bookmarks()
+        except Exception:
+            d, pc_bm = {"library": []}, {}
+        cards = []
+        for it in d.get("library", []):
+            p = str(it.get("path", ""))
+            if not p:
+                continue
+            title = str(it.get("title") or "") or Path(p).name
+            try:
+                pct = max(0, min(100, int(it.get("percent", 0) or 0)))
+            except Exception:
+                pct = 0
+            st = "已读" if str(it.get("status", "")) == "read" or pct >= 95 else "未读"
+            u = quote(p, safe="")
+            k = quote(str(code or ""), safe="")
+            parts = ['<div class="card"><h2>%s</h2><p class="tip">%s ｜ 已阅读 %d%%</p>'
+                     % (esc_html(title), st, pct),
+                     '<a class="btn" href="/read?p=%s&k=%s&src=lib" aria-label="继续阅读 %s，从共用进度接着读">继续阅读</a>'
+                     % (u, k, esc_html(title))]
+            try:
+                wb = self.bookmarks.list(self.bookmarks.key(p))
+            except Exception:
+                wb = []
+            for b in wb[:30]:
+                nm = str(b.get("name") or "书签")
+                try:
+                    bi = max(0, int(b.get("bi", 0) or 0))
+                except Exception:
+                    bi = 0
+                parts.append('<a class="lnk" href="/read?p=%s&k=%s&src=bm&bi=%d" '
+                             'aria-label="跳到书签 %s，第 %d 段">跳到书签：%s（第 %d 段）</a>'
+                             % (u, k, bi, esc_html(nm), bi + 1, esc_html(nm), bi + 1))
+            pc = pc_bm.get(p) or []
+            for b in pc[:20]:
+                parts.append('<p class="tip">电脑端书签：%s</p>'
+                             % esc_html(str(b.get("label") or "书签")[:80]))
+            if not wb and not pc:
+                parts.append('<p class="tip">这本书还没有书签，可在阅读页点「添加书签」。</p>')
+            parts.append('</div>')
+            cards.append("".join(parts))
+        if not cards:
+            cards.append('<div class="card"><p class="tip">书库还是空的。在电脑端阅读器「书库」里加入书后，这里就能看到同一份书库和书签。</p></div>')
+        return (LIBRARY_PAGE.replace("__CODE__", str(code or ""))
+                .replace("__CARDS__", "".join(cards)))
+
     # ---- 手机网页直接打开电脑里的书（只读、边识别边显示、含插图） ----
-    def start_read(self, path):
-        """只读打开：只读取源文件，绝不写/删/改用户磁盘。"""
+    def effective_src(self, path, src=""):
+        """返回这个阅读会话实际使用的进度来源。
+
+        书库 / 书签入口本来就是共用进度；从「浏览电脑磁盘」直接打开的书，
+        若这本书同时在电脑端书库里，也视为书库入口，从书库最后退出时的
+        进度接着读、并把进度写回共用进度。不在书库里的磁盘书仍独立保存。
+        """
+        s = str(src or "")
+        if s in ("lib", "bm"):
+            return s
+        try:
+            import moxiang_reader_data as rd
+            if rd.in_library(str(path)):
+                return "lib"
+        except Exception:
+            pass
+        return s
+
+    def start_read(self, path, src=""):
+        """只读打开：只读取源文件，绝不写/删/改用户磁盘。
+
+        src 只标记打开来源（书库 / 书签 / 浏览磁盘），供共用进度判定，
+        不改变任何读取或识别行为。返回 (会话 id, 错误)：保持两元组，
+        有效来源落在会话的 src 上，由 /read_start 读回给页面。
+        """
         try:
             p = Path(str(path or ""))
             if not p.is_file():
@@ -2640,7 +2837,37 @@ class LanConvertService:
             use_dml = bool(self.gpu_getter())
         except Exception as e:
             return None, "无法打开文件：%s" % str(e)[:100]
-        return self.read_hub.start(str(p), use_dml=use_dml)
+        eff = self.effective_src(str(p), src)
+        return self.read_hub.start(str(p), use_dml=use_dml, src=eff)
+
+    def library_join(self, jid, action):
+        """非全屏阅读页「加入到书库 / 从书库中移除」。
+
+        只动 library.json 的书库归属，不碰源文件、不删网页书签与阅读位置；
+        加入成功时把当前会话提升为共用进度会话，立刻写回一次进度。
+        """
+        s, _key, err = self._bm_session(jid)
+        if err:
+            return {"ok": False, "error": err, "in_library": False}
+        try:
+            import moxiang_reader_data as rd
+            if action == "remove":
+                ok = rd.remove_library_path(s.path)
+                if ok:
+                    s.src = ""       # 移除后本次会话按独立进度继续读
+                return {"ok": ok, "in_library": rd.in_library(s.path),
+                        "error": None if ok else "这本书不在书库里"}
+            if action == "add":
+                ok = rd.add_library_path(s.path)
+                if ok:
+                    s.src = "lib"    # 本次会话立即与书库共用进度
+                return {"ok": ok, "in_library": rd.in_library(s.path),
+                        "error": None if ok else "这本书已经在书库里"}
+            return {"ok": False, "error": "操作无效",
+                    "in_library": rd.in_library(s.path)}
+        except Exception as e:
+            return {"ok": False, "error": "书库操作失败：" + str(e)[:100],
+                    "in_library": False}
 
     def read_status(self, jid, from_idx):
         s = self.read_hub.get(jid)
@@ -2669,18 +2896,91 @@ class LanConvertService:
         return s, self.bookmarks.key(s.path), ""
 
     def bookmark_list(self, jid):
-        _s, key, err = self._bm_session(jid)
+        s, key, err = self._bm_session(jid)
         if err:
-            return {"ok": False, "error": err, "items": [], "last_bi": 0}
+            return {"ok": False, "error": err, "items": [], "last_bi": 0,
+                    "shared_pending": False, "in_library": False}
+        last = self.bookmarks.get_pos(key)
+        pending = False
+        in_lib = False
+        rd = None
+        try:
+            import moxiang_reader_data as rd
+            in_lib = rd.in_library(s.path)
+        except Exception:
+            in_lib = False
+        # 书库 / 书签入口：与电脑端共用一份进度。优先用上次网页端记下的
+        # 全文块序号 web_bi（会话刚启动、块还没产出时也能直达）；没有则等
+        # 会话完成后按共用比例换算，期间不先落到开头，避免把进度写成 0。
+        # 浏览磁盘打开但命中书库的书，start_read 已把会话来源提升为 lib。
+        if getattr(s, "src", "") in ("lib", "bm") and rd is not None:
+            try:
+                meta = rd.library_meta(s.path) or {}
+                ratio, _ts, _psrc = rd.get_shared_progress(s.path)
+                with s.lock:
+                    total = len(s.blocks)
+                    state = s.state
+                wb, wt = meta.get("web_bi"), meta.get("web_total")
+                if ratio is not None:
+                    if wb is not None and wt:
+                        last = max(0, int(wb))
+                        if total > 0 and state == "done" and int(wt) > 0 and total != int(wt):
+                            last = max(0, min(total - 1,
+                                             int(round(float(wb) / int(wt) * total))))
+                    elif total > 0 and state == "done":
+                        last = max(0, min(total - 1, int(round(ratio * total))))
+                    else:
+                        pending = True
+            except Exception:
+                pass
         return {"ok": True, "items": self.bookmarks.list(key),
-                "last_bi": self.bookmarks.get_pos(key)}
+                "last_bi": last, "shared_pending": pending,
+                "in_library": in_lib}
 
-    def read_pos(self, jid, bi):
-        """上报网页阅读位置，按书持久化，下次打开直接从这里开始读。"""
-        _s, key, err = self._bm_session(jid)
+    def read_pos(self, jid, bi, src="", t=0):
+        """上报网页阅读位置，按书持久化，下次打开直接从这里开始读。
+
+        书库 / 书签入口打开的书：同时把同一位置按比例写回电脑端书库数据，
+        电脑端与网页端共用一个进度；浏览磁盘打开但命中书库的书（start_read
+        已把会话来源提升为 lib）也写共享进度，未加入书库的书不写。
+        t 是页面发出请求的时间（Unix 秒）：离开旧阅读页时 pagehide 的迟到
+        请求若晚于新页面已写入的共享进度，就不能再把它改回去。
+        """
+        s, key, err = self._bm_session(jid)
         if err:
             return {"ok": False, "error": err}
-        return {"ok": True, "bi": self.bookmarks.set_pos(key, bi)}
+        v = self.bookmarks.set_pos(key, bi)
+        if str(src or "") in ("lib", "bm") or getattr(s, "src", "") in ("lib", "bm"):
+            try:
+                with s.lock:
+                    total = len(s.blocks)
+                    state = s.state
+                # 只在会话读完后写共用进度：边识别边读时 blocks 只是全文的
+                # 一部分，拿它当分母会把比例算大、把电脑端进度带偏。前端在
+                # 阅读完成那一帧会补一次上报，不必依赖离开页面的 pagehide。
+                if total > 0 and state == "done":
+                    import moxiang_reader_data as rd
+                    meta = rd.library_meta(s.path) or {}
+                    _r, cur_ts, _psrc = rd.get_shared_progress(s.path)
+                    try:
+                        prev_sts = float(meta.get("progress_session_ts") or 0)
+                    except Exception:
+                        prev_sts = 0.0
+                    try:
+                        req_ts = float(t or 0)
+                    except Exception:
+                        req_ts = 0.0
+                    # 旧阅读页离开时的迟到请求（会话启动早于当前写入者），
+                    # 或明显早于当前共用进度的请求，一律不再改写共用进度。
+                    stale = (prev_sts and s.ts < prev_sts - 0.3) or \
+                            (req_ts and cur_ts and req_ts < cur_ts - 0.3)
+                    if not stale:
+                        rd.set_shared_progress(s.path, v * 1.0 / total, "web",
+                                               web_bi=v, web_total=total,
+                                               session_ts=s.ts)
+            except Exception:
+                pass
+        return {"ok": True, "bi": v}
 
     def bookmark_add(self, jid, name, bi):
         s, key, err = self._bm_session(jid)

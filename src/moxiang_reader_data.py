@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """电子书阅读器 - 本地数据与 Windows 文件关联。
 
 所有用户数据放在 %APPDATA%\\电子书阅读器\\ 下，纯 JSON，无数据库、无网络。
@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.60"
+APP_VER = "1.4.61"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -381,6 +381,33 @@ def touch_recent(path, title=None, max_items=12, in_library=None):
     return d
 
 
+def _lib_key(path):
+    """书库路径的统一比较键：兼容正/反斜杠、相对写法与大小写差异。
+
+    电脑端书库存的是 Path 字符串（反斜杠），网页浏览磁盘传来的路径可能用
+    正斜杠；同一本书若因写法不同匹配不上，就会出现「网页点开的书明明在
+    书库里，却没从书库进度接着读、也写不回共用进度」。
+    """
+    try:
+        return os.path.normcase(os.path.normpath(os.path.abspath(str(path))))
+    except Exception:
+        return os.path.normcase(str(path)).replace("/", "\\")
+
+
+def _lib_find(d, path):
+    """在已加载的库数据里按路径找书库条目；精确匹配优先，其次规范化匹配。"""
+    p = str(path)
+    lib = d.setdefault("library", [])
+    for it in lib:
+        if str(it.get("path", "")) == p:
+            return it
+    k = _lib_key(p)
+    for it in lib:
+        if _lib_key(it.get("path", "")) == k:
+            return it
+    return None
+
+
 def add_to_library(d, path, entry=None):
     """把书加入书库（entry 可传已有条目，否则按 path 构造）。
 
@@ -393,12 +420,7 @@ def add_to_library(d, path, entry=None):
                  "time": time.strftime("%Y-%m-%d %H:%M"),
                  "status": "unread", "percent": 0, "collections": []}
     lib = d.setdefault("library", [])
-    old = None
-    for it in lib:
-        if str(it.get("path", "")) == p:
-            old = it
-            break
-    if old is not None:
+    if _lib_find(d, p) is not None:
         return False
     # 用 entry 里已带的状态/进度/收藏夹
     lib.insert(0, dict(entry))
@@ -407,28 +429,56 @@ def add_to_library(d, path, entry=None):
 
 def remove_from_library(d, path):
     """把书从书库移除（只移书库，最近打开里仍在）。返回 True 表示真移除了。"""
-    p = str(path)
     lib = d.setdefault("library", [])
     n = len(lib)
-    d["library"] = [it for it in lib if str(it.get("path", "")) != p]
+    k = _lib_key(path)
+    p = str(path)
+    d["library"] = [it for it in lib
+                    if str(it.get("path", "")) != p
+                    and _lib_key(it.get("path", "")) != k]
     return len(d["library"]) != n
 
 
 def in_library(path):
-    """这本书当前是否在书库里。"""
-    d = load_library()
-    p = str(path)
-    return any(str(it.get("path", "")) == p for it in d.get("library", []))
+    """这本书当前是否在书库里（兼容正/反斜杠路径写法）。"""
+    return library_meta(path) is not None
 
 
 def library_meta(path):
     """返回书库中某本书的元数据条目；不在书库返回 None。"""
+    return _lib_find(load_library(), path)
+
+
+def add_library_path(path, title=None):
+    """网页端「加入到书库」：按路径把一本书加入书库并返回是否真的加入。
+
+    保留最近打开里已有的状态/进度；只写 library.json，不动源文件。
+    """
     d = load_library()
     p = str(path)
-    for it in d.get("library", []):
-        if str(it.get("path", "")) == p:
-            return it
-    return None
+    hit = None
+    for it in d.get("recent", []):
+        if _lib_key(it.get("path", "")) == _lib_key(p):
+            hit = it
+            break
+    entry = {"path": p, "title": title or (hit or {}).get("title") or Path(p).name,
+             "time": time.strftime("%Y-%m-%d %H:%M"),
+             "status": (hit or {}).get("status", "unread"),
+             "percent": (hit or {}).get("percent", 0),
+             "collections": list((hit or {}).get("collections", []))}
+    ok = add_to_library(d, p, entry)
+    if ok:
+        save_library(d)
+    return ok
+
+
+def remove_library_path(path):
+    """网页端「从书库中移除」：只移书库归属，保留最近打开与网页书签。"""
+    d = load_library()
+    ok = remove_from_library(d, path)
+    if ok:
+        save_library(d)
+    return ok
 
 
 def set_book_status(path, status):
@@ -658,6 +708,81 @@ def recent_items():
     return out
 
 
+# ---------------- 书库 / 网页共用阅读进度 ----------------
+# 电脑端书库里的书，与网页端从「书库 / 书签」入口打开的同一本书，共用一个
+# 阅读进度。两端坐标系不同（电脑端是正文字符位置、网页端是块序号 bi），
+# 因此统一存 0~1 的比例 progress，两端各按自己的正文总长度 / 总块数换算。
+# 放在 library.json 的书库条目里：progress / progress_ts / progress_src，
+# percent 同步更新（书库列表与读屏读到的「已阅读百分之多少」）。
+# 只有书库里的书共享：网页端「浏览电脑磁盘」直接打开的书不写这些字段，
+# 它的进度仍按原来方式单独保存在网页书签里，两端互不影响。
+def get_shared_progress(path):
+    """返回 (ratio, ts, src)；书库里没有这本书或没记过共享进度返回 (None, 0, '')。"""
+    it = _lib_find(load_library(), path)
+    if it is not None:
+        ts = float(it.get("progress_ts") or 0)
+        if ts <= 0:
+            return None, 0, ""
+        try:
+            r = max(0.0, min(1.0, float(it.get("progress", 0) or 0)))
+        except Exception:
+            r = 0.0
+        return r, ts, str(it.get("progress_src") or "")
+    return None, 0, ""
+
+
+def set_shared_progress(path, ratio, src="web", web_bi=None, web_total=None,
+                        session_ts=0):
+    """写入共用阅读进度；只作用于书库里的书，不在书库返回 False。
+
+    比例 progress 是两端的共享坐标；另外记一份网页端块序号 web_bi / 当时
+    总块数 web_total，让网页端在会话刚启动、总块数还没产出时也能立刻直达。
+    电脑端写入时若已有 web_total，则按新比例同步 web_bi，保证两端一致。
+    progress_session_ts 记最后写入者的会话启动时间：离开旧阅读页时迟到的
+    位置上报不能把新页面（或电脑端）已写好的共用进度改回去。
+    """
+    d = load_library()
+    p = str(path)
+    try:
+        r = max(0.0, min(1.0, float(ratio)))
+    except Exception:
+        return False
+    it = _lib_find(d, path)
+    if it is not None:
+        wt = it.get("web_total")
+        if web_bi is not None and web_total:
+            it["web_bi"] = max(0, int(web_bi))
+            it["web_total"] = max(1, int(web_total))
+        elif src == "pc" and wt:
+            try:
+                it["web_bi"] = max(0, int(round(r * int(wt))))
+            except Exception:
+                pass
+        it["progress"] = round(r, 6)
+        it["progress_ts"] = time.time()
+        it["progress_session_ts"] = float(session_ts or time.time())
+        it["progress_src"] = str(src or "")
+        it["percent"] = max(0, min(100, int(round(r * 100))))
+        if it["percent"] >= 100:
+            it["status"] = "read"
+        save_library(d)
+        return True
+    return False
+
+
+def shared_progress_newer_than_positions(path, ts):
+    """网页端刚写过的共享进度是否比本机 positions.json 更新。
+
+    电脑端自己读过并保存过位置后，仍以本机位置为准；只有网页端从书库 /
+    书签入口读过的进度更新时，电脑端才按共享比例接着读。
+    """
+    try:
+        mt = (DATA_DIR / "positions.json").stat().st_mtime
+    except Exception:
+        mt = 0
+    return float(ts or 0) > float(mt)
+
+
 # ---------------- 阅读位置 ----------------
 def save_position(path, pos):
     d = load_json(DATA_DIR / "positions.json", {})
@@ -715,13 +840,54 @@ def clear_speech_pos(path):
 #   ocr_cache/<key>/page_N.json  第 N 页的内容记录
 # 页记录格式：[["t", 文本], ["i", base64图片, 宽, 高], ...]
 def _ocr_cache_key(path):
+    """缓存键：把路径规范化后再算哈希，网页端与电脑端共用同一份缓存。
+
+    网页端从浏览页拿到的路径是正斜杠（G:/…），电脑端是反斜杠（G:\\…）。
+    以前按传入字符串原样拼键，同一本书会长出两个目录、两端互不复用；
+    现统一成规范路径（反斜杠、小写、绝对路径）再算，电脑端历史键不变，
+    网页端也能直接命中电脑端已有的缓存。
+    """
     st = os.stat(path)
-    raw = "%s|%d|%d" % (str(path).lower(), int(st.st_size), int(st.st_mtime))
+    norm = os.path.normcase(os.path.normpath(os.path.abspath(str(path))))
+    raw = "%s|%d|%d" % (norm, int(st.st_size), int(st.st_mtime))
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
 
 
+def _ocr_cache_legacy_keys(path):
+    """旧算法（按原始路径字符串）可能产生的键，仅用于迁移历史缓存目录。"""
+    st = os.stat(path)
+    s = str(path)
+    forms = {s.lower(), s.replace("\\", "/").lower(),
+             s.replace("/", "\\").lower()}
+    out = []
+    for v in forms:
+        raw = "%s|%d|%d" % (v, int(st.st_size), int(st.st_mtime))
+        k = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
+        if k not in out:
+            out.append(k)
+    return out
+
+
 def ocr_cache_dir(path):
-    return OCR_CACHE_DIR / _ocr_cache_key(path)
+    """同一本书在网页端与电脑端共用一个缓存目录。
+
+    目录名用规范化路径的哈希。若只有按旧算法保存的历史目录（例如网页端
+    以前用正斜杠路径建的），顺手把整个目录改名到统一键——同一磁盘内的
+    rename，页文件与编辑覆盖全部保留；改名失败（另一进程正占用）就继续
+    用旧目录，不影响读取与续读。
+    """
+    d = OCR_CACHE_DIR / _ocr_cache_key(path)
+    if d.exists():
+        return d
+    for old in _ocr_cache_legacy_keys(path):
+        od = OCR_CACHE_DIR / old
+        if od != d and od.is_dir():
+            try:
+                od.rename(d)
+                return d
+            except Exception:
+                return od if od.exists() else d
+    return d
 
 
 def ocr_cache_load_index(path, pages, repair):
@@ -830,6 +996,21 @@ def ocr_edit_clear(path):
 
 def ocr_cache_save_index(d, path, pages, repair, done, mode, chars, images):
     """每识别完一页就调用：中途退出（关窗口 / Ctrl+Q）也能保留进度。"""
+    # 网页阅读（转换工坊进程）与电脑端阅读器共用同一份识别缓存。两边同时打开
+    # 同一本书时，后写盘的进度可能比先写盘的少；同一本书（pages/repair 一致）
+    # 只前进不后退：旧索引的边界更大且对应页文件都在，就沿用它，避免把进度写退。
+    try:
+        old = json.loads((d / "index.json").read_text(encoding="utf-8"))
+        if (int(old.get("pages", -1)) == int(pages)
+                and bool(old.get("repair")) == bool(repair)):
+            old_done = int(old.get("done", 0) or 0)
+            if old_done > int(done or 0):
+                have = all((d / ("page_%d.json" % j)).exists()
+                           for j in range(int(done or 0), old_done))
+                if have:
+                    done = old_done
+    except Exception:
+        pass
     return _write_json_atomic(d / "index.json", {
         "path": str(path), "pages": int(pages), "repair": bool(repair),
         "done": int(done), "complete": int(done) >= int(pages),
