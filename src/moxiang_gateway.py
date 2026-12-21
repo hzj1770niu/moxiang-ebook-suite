@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香统一手机入口网关。
 
 设计原则（与需求一一对应）：
@@ -233,7 +233,7 @@ HELP_LINK_HTML = """<style>
  text-align:center;text-decoration:none;font-size:15px}
 #mxHelpLink:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
 </style>
-<a id="mxHelpLink" href="/help" aria-label="功能说明，查看转换工坊与电子书阅读器全部功能模块的说明">功能说明</a>
+<a id="mxHelpLink" href="/help">功能说明</a>
 """
 
 
@@ -285,10 +285,10 @@ html.mx-standalone .mx-appbar button:focus-visible,html.mx-standalone .mx-appbar
 
 # standalone（从主屏幕打开，没有浏览器地址栏）时给每个页面补一条与应用一致的
 # 顶部应用栏：返回、当前页标题、回首页。全部可 Tab 聚焦、有中文朗读标签。
-PWA_APPBAR_HTML = """<div class="mx-appbar" id="mxAppBar" role="banner" aria-label="随身书房应用栏">
-<button id="mxAppBack" type="button" aria-label="返回上一页">← 返回</button>
+PWA_APPBAR_HTML = """<div class="mx-appbar" id="mxAppBar" role="banner" aria-label="随身书房">
+<button id="mxAppBack" type="button" aria-label="返回">← 返回</button>
 <span id="mxAppTitle">随身书房</span>
-<a id="mxAppHome" href="/" aria-label="回到手机入口首页">首页</a>
+<a id="mxAppHome" href="/" aria-label="首页">首页</a>
 </div>
 <script>(function(){
  var sa=(window.navigator&&navigator.standalone===true)||
@@ -346,7 +346,11 @@ def pwa_icon(name):
 
 
 def _inject_page_extras(txt, pref="", code=""):
-    """给所有经过网关的页面与首页统一补上进度小窗、帮助入口与主屏幕应用化标签。"""
+    """给经过网关的功能页补上进度小窗与主屏幕应用化标签。
+
+    功能说明入口只在首页由 home_html 自己带出；进入文件夹、书库与书签、
+    阅读页等任何更深层级都不再注入帮助链接，页面只保留功能按钮入口。
+    """
     low = txt.lower()
     if "</body>" not in low:
         return txt
@@ -359,8 +363,6 @@ def _inject_page_extras(txt, pref="", code=""):
     add = ""
     if "mxTaskWin" not in txt:
         add += _task_window_html(pref, code)
-    if "mxHelpLink" not in txt:
-        add += HELP_LINK_HTML
     low = txt.lower()
     i = low.rfind("</body>")
     txt = txt[:i] + add + txt[i:]
@@ -831,16 +833,17 @@ class GatewayService:
         cards = []
         if convert_caps:
             # 选文件 / 相册：由程序侧声明的 kind=form 能力提供，合并为一个入口区。
+            # 各入口只保留按钮/输入控件本身，不再加大标题与说明文字。
             form_caps = [c for c in caps if c.get("kind") == "form"]
             if form_caps:
                 multi_attr = "multiple" if multi_cap is not None else ""
                 cards.append(
-                    ('<div class="card"><h2>选文件 / 相册上传</h2>'
-                     '<input type="file" id="files" %s accept="*/*">'
+                    ('<div class="card"><input type="file" id="files" %s accept="*/*"'
+                     ' aria-label="选择文件或相册">'
                      '<div id="pick" class="tip" aria-live="polite"></div>'
                      '<div id="gwSet" class="hide">'
                      '<label class="lb">输出格式</label>'
-                     '<select id="fmt">'
+                     '<select id="fmt" aria-label="输出格式">'
                      '<option value="txt">TXT</option>'
                      '<option value="epub">EPUB</option>'
                      '<option value="pdf">PDF</option>'
@@ -854,36 +857,32 @@ class GatewayService:
                       '<div id="prog" class="tip" aria-live="polite"></div>'
                       '<div id="dl"></div></div>')
         # 只读磁盘浏览入口：完整页面在后台转换服务里（磁盘列表 / 目录浏览 /
-        # 勾选导入），统一首页此前只拼了上传卡片，没有链接指向它，用户就看不到
-        # 这个已有功能。按当前运行的能力自动生成入口，未启动转换服务则不显示。
+        # 勾选导入），按当前运行的能力自动生成入口，未启动转换服务则不显示。
         disk_caps = [c for c in caps
                      if c.get("kind") in ("convert", "form") and c.get("prefix")]
         disk_cap = (multi_cap
                     or next((c for c in disk_caps if c.get("_app") == "converter"), None)
                     or (disk_caps[0] if disk_caps else None))
         if disk_cap is not None:
-            # 直接进独立文件浏览页：打开即显示所有磁盘与常用文件夹，
-            # 不再经过转换页的展开按钮、根目录按钮等多余确认。
+            # 直接进独立文件浏览页：打开即显示所有磁盘与常用文件夹。
             disk_href = "%s/files?k=%s" % (disk_cap.get("prefix"),
                                           quote(str(disk_cap.get("code") or self.code)))
             cards.append(
-                '<div class="card"><h2>浏览电脑磁盘选书（只读）</h2>'
-                '<a class="btn" href="%s">打开电脑文件浏览与阅读</a></div>' % _esc(disk_href))
-            # 书库入口：与电脑端阅读器「书库」同一份数据，书签与阅读进度共用。
-            # 由转换服务按前缀提供页面，工坊未启动时不显示（与磁盘浏览一致）。
+                '<div class="card"><a class="btn" href="%s" '
+                '>浏览电脑磁盘</a></div>' % _esc(disk_href))
+            # 书库与书签总入口：点进去再分「书库」与「书签」两页，
+            # 数据与电脑端书库、书签、阅读进度共用。
             lib_href = "%s/library?k=%s" % (disk_cap.get("prefix"),
                                            quote(str(disk_cap.get("code") or self.code)))
             cards.append(
-                '<div class="card"><h2>书库</h2>'
-                '<a class="btn" href="%s" aria-label="打开电脑上的书库与书签，共用阅读进度">打开电脑上的书库与书签</a></div>'
-                % _esc(lib_href))
+                '<div class="card"><a class="btn" href="%s" '
+                'aria-label="书库与书签">书库与书签</a></div>' % _esc(lib_href))
         if live_caps:
             c = live_caps[0]
             href = "%s/?k=%s" % (c.get("prefix"), quote(str(c.get("code", ""))))
             cards.append(
-                '<div class="card"><h2>%s</h2>'
-                '<a class="btn" href="%s">%s</a></div>'
-                % (_esc(c.get("label", "实时识别")), _esc(href), _esc(c.get("label", "打开实时识别"))))
+                '<div class="card"><a class="btn" href="%s">%s</a></div>'
+                % (_esc(href), _esc(c.get("label", "实时识别"))))
 
         if not cards:
             cards.append('<div class="card"><p class="tip">%s</p></div>' % _esc(notice))
@@ -892,18 +891,15 @@ class GatewayService:
 
         # 功能说明与证书安装说明统一收进 F1 帮助文档「手机连接与网页功能
         # 说明」章；8772 首次连接引导页保留可展开的一处一次性配置说明。
-        # 日常首页与各功能页不再出现长描述或安装引导文案。
+        # 日常首页只留按钮入口，长描述全部放进帮助文档；帮助入口只在首页出现。
+        help_card = ('<div class="card"><a class="mx-help" id="mxHelpLink" href="/help"'
+                     ' >功能说明</a></div>')
 
         if not code_ok:
-            body = ('<div class="card"><h2>配对码不正确</h2>'
-                    '<p class="tip">请在电脑上的引导页重新扫码，或核对网关地址与配对码。</p>'
-                    '<a class="mx-help" id="mxHelpLink" href="/help"'
-                    ' aria-label="功能说明，查看转换工坊与电子书阅读器全部功能模块的说明">功能说明</a></div>')
+            body = ('<div class="card"><p class="tip">配对码不正确。请在电脑上的引导页重新扫码，'
+                    '或核对网关地址与配对码。</p></div>')
         else:
-            body = ('<div class="card"><h1>手机入口</h1>'
-                    '<a class="mx-help" id="mxHelpLink" href="/help"'
-                    ' aria-label="功能说明，查看转换工坊与电子书阅读器全部功能模块的说明">功能说明</a></div>'
-                    + banner + "".join(cards))
+            body = banner + "".join(cards) + help_card
 
         return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -921,7 +917,7 @@ select,input[type=file]{width:100%;padding:10px;margin-top:8px;border:1px solid 
 .dl{display:block;padding:13px;border-radius:10px;background:#0a7a3f;color:#fff;text-decoration:none;font-weight:600;margin:8px 0;text-align:center}
 .dl.zip{background:#5b3fa8}
 #prog{margin-top:10px;min-height:20px}
-.mx-help{display:inline-block;margin-top:8px;padding:8px 14px;border-radius:9px;border:1px solid #cbd7e6;background:#fff;color:#0a63c9;text-decoration:none;font-size:15px}
+.mx-help{display:block;width:100%;padding:13px;border-radius:10px;border:1px solid #c9ced8;background:#fff;color:#0b63c5;text-decoration:none;font-size:16px;font-weight:600;text-align:center;box-sizing:border-box}
 .mx-help:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
 </style></head><body>""" + body + """<script>
 var CODE="__CODE__", SINGLE=__SINGLE__;

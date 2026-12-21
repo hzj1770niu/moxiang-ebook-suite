@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """手机相机实时引导识别（电子书阅读器专用）。
 
 电脑与手机在同一局域网时使用：
@@ -342,7 +342,6 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 </style>
 </head>
 <body>
-<h1>手机相机实时识别</h1>
 <div class="card">
   <video id="v" autoplay playsinline muted></video>
   <div id="hint" aria-live="assertive">正在准备相机…</div>
@@ -356,13 +355,11 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
   <div id="text" aria-live="polite"></div>
 </div>
 <div class="card hide" id="pendingCard">
-  <h2 style="font-size:17px;margin:0 0 4px">待发送照片</h2>
-  <div id="pending" role="list" aria-label="待发送照片列表，可调整顺序"></div>
+  <div id="pending" role="list" aria-label="待发送照片"></div>
   <button class="btn" id="sendPending">按顺序发送到电脑</button>
   <button class="btn ghost" id="cancelPending">取消</button>
 </div>
 <div class="card" id="exportCard">
-  <h2 style="font-size:17px;margin:0 0 4px">导出识别的文字</h2>
   <label class="lb" for="expFmt">输出格式</label>
   <select id="expFmt">__FMTS__</select>
   <div class="radio" style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:15px">
@@ -373,14 +370,13 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
   <div id="expStat" aria-live="polite" style="font-size:14px;white-space:pre-wrap;margin-top:8px"></div>
   <div id="expResults"></div>
 </div>
-<div id="viewer" class="hide" role="dialog" aria-label="照片放大查看">
+<div id="viewer" class="hide" role="dialog" aria-label="照片">
   <img id="viewerImg" alt="放大的照片">
   <div id="viewerBar">
     <button class="btn mini" id="viewerClose">返回列表</button>
   </div>
 </div>
 <div class="card" id="shutCard">
-  <h2 style="font-size:17px;margin:0 0 4px">关闭电脑</h2>
   <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
   <button class="btn ghost hide" id="shutCancel">取消关机</button>
   <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
@@ -606,21 +602,21 @@ function renderPending(){
     (function(f,idx){
       var row=document.createElement('div');
       row.className='pitem'; row.setAttribute('role','listitem'); row.tabIndex=0;
-      row.setAttribute('aria-label','第 '+(idx+1)+' 张，共 '+pending.length+' 张，'+f.name);
+      row.setAttribute('aria-label','第 '+(idx+1)+' 张，'+f.name);
       var url=URL.createObjectURL(f); purls.push(url);
       var img=document.createElement('img');
-      img.className='pthumb'; img.src=url; img.alt='第 '+(idx+1)+' 张缩略图，'+f.name;
-      img.setAttribute('aria-label','放大查看第 '+(idx+1)+' 张，'+f.name);
+      img.className='pthumb'; img.src=url; img.alt='第 '+(idx+1)+' 张，'+f.name;
+      img.setAttribute('aria-label','第 '+(idx+1)+' 张，'+f.name);
       img.addEventListener('click',function(){ openViewer(idx); });
       var meta=document.createElement('div'); meta.className='pmeta';
       meta.innerHTML='<div class="pname">'+esc(f.name)+'</div><div class="pno">第 '+(idx+1)+' / '+pending.length+' 张 · 约 '+Math.max(1,Math.round(f.size/1024))+' KB</div>';
       var ops=document.createElement('div'); ops.className='pops';
       var up=document.createElement('button'); up.className='btn mini';
-      up.textContent='↑ 上移'; up.setAttribute('aria-label','把第 '+(idx+1)+' 张上移');
+      up.textContent='↑ 上移'; up.setAttribute('aria-label','第 '+(idx+1)+' 张上移');
       up.disabled=(idx===0);
       up.addEventListener('click',function(){ movePending(idx,-1); });
       var dn=document.createElement('button'); dn.className='btn mini';
-      dn.textContent='↓ 下移'; dn.setAttribute('aria-label','把第 '+(idx+1)+' 张下移');
+      dn.textContent='↓ 下移'; dn.setAttribute('aria-label','第 '+(idx+1)+' 张下移');
       dn.disabled=(idx===pending.length-1);
       dn.addEventListener('click',function(){ movePending(idx,1); });
       ops.appendChild(up); ops.appendChild(dn);

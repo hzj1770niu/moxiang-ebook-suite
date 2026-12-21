@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香 · 手机传文件局域网转换服务。
 
 手机（安卓 Chrome / iPhone Safari）用浏览器打开电脑的局域网地址，从「文件」
@@ -288,7 +288,6 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
 </style>
 </head>
 <body>
-<h1>手机传文件转换</h1>
 <div class="card">
   <label class="btn" for="pick">📂 __PICK_LABEL__</label>
   <input id="pick" type="file" accept="__ACCEPT__" __MULTIPLE__>
@@ -296,15 +295,15 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
   <button class="btn sec" id="brToggle">🖥️ 浏览电脑磁盘选书（只读）</button>
   <div class="browser single hide" id="browser">
     <div class="brbar">
-      <button id="brUp" class="primary" aria-label="返回上一层文件夹">⬅ 上一层</button>
-      <button id="brHome" aria-label="回到根目录">🖥 根目录</button>
-      <button id="brRefresh" aria-label="刷新当前文件夹">🔄 刷新</button>
-      <button id="brMode" aria-pressed="false" aria-label="切换单选或多选模式">☑ 多选</button>
+      <button id="brUp" class="primary" aria-label="上一层">⬅ 上一层</button>
+      <button id="brHome" aria-label="根目录">🖥 根目录</button>
+      <button id="brRefresh" aria-label="刷新">🔄 刷新</button>
+      <button id="brMode" aria-pressed="false" aria-label="多选">☑ 多选</button>
     </div>
     <div class="brsearch">
-      <input id="brSearch" type="search" autocomplete="off" aria-label="搜索文件或文件夹名称" placeholder="搜索文件或文件夹">
-      <button id="brSearchClear" type="button" aria-label="清空搜索内容">✕ 清空</button>
-      <label><input id="brDeep" type="checkbox" aria-label="同时搜索子目录"> 含子目录</label>
+      <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索文件或文件夹">
+      <button id="brSearchClear" type="button" aria-label="清空">✕ 清空</button>
+      <label><input id="brDeep" type="checkbox" aria-label="含子目录"> 含子目录</label>
     </div>
     <div class="brpath" id="brPath">正在加载…</div>
     <div class="brnav" id="brRoots"></div>
@@ -334,7 +333,6 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
   <div id="results"></div>
 </div>
 <div class="card" id="shutCard" __SHUT_HIDE__>
-  <h2 style="font-size:17px;margin:0 0 4px">关闭电脑</h2>
   <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
   <button class="btn ghost hide" id="shutCancel">取消关机</button>
   <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
@@ -580,7 +578,7 @@ document.getElementById('brMode').addEventListener('click',function(){
   var b=document.getElementById('brMode');
   b.textContent=brMulti?'退出选择':'☑ 选择';
   b.setAttribute('aria-pressed',brMulti?'true':'false');
-  b.setAttribute('aria-label',brMulti?'退出选择模式，返回浏览':'进入选择模式，可勾选多个文件');
+  b.setAttribute('aria-label',brMulti?'退出选择':'选择');
   brApply();
   say(brMulti?'已切换到多选模式，点文件名即可选中，再点一次取消选中；选中后下方出现操作按钮。':'已退出选择模式，点文件名直接阅读，点文件夹进入下一层。');
 });
@@ -669,7 +667,7 @@ stop.addEventListener('click',function(){
 function onlyImageButton(paths){
   var b=document.createElement('button');b.className='btn';b.type='button';
   b.textContent='仅下载原图（不转换）';
-  b.setAttribute('aria-label','仅下载原图，不转换，保存源文件副本');
+  b.setAttribute('aria-label','仅下载原图');
   b.addEventListener('click',function(){
     say('正在准备原图副本，请稍候…');
     api('/download_only',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -769,15 +767,15 @@ body{margin:0;padding:0 0 110px;font:16px/1.6 -apple-system,BlinkMacSystemFont,"
 </head>
 <body>
 <div id="bar" class="bar">
-  <button id="brUp" type="button" aria-label="返回上一层">⬅ 上一层</button>
-  <button id="brHome" type="button" aria-label="回到根目录">🖥 根目录</button>
-  <button id="brRefresh" type="button" aria-label="刷新当前文件夹">🔄 刷新</button>
-  <button id="brMode" type="button" aria-pressed="false" aria-label="进入选择模式，可勾选多个文件">☑ 选择</button>
+  <button id="brUp" type="button" aria-label="上一层">⬅ 上一层</button>
+  <button id="brHome" type="button" aria-label="根目录">🖥 根目录</button>
+  <button id="brRefresh" type="button" aria-label="刷新">🔄 刷新</button>
+  <button id="brMode" type="button" aria-pressed="false" aria-label="选择">☑ 选择</button>
 </div>
 <div class="sbar">
-  <input id="brSearch" type="search" autocomplete="off" aria-label="搜索文件或文件夹名称" placeholder="搜索文件或文件夹">
-  <button id="brSearchClear" type="button" aria-label="清空搜索内容">✕ 清空</button>
-  <label><input id="brDeep" type="checkbox" aria-label="同时搜索子目录"> 含子目录</label>
+  <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索文件或文件夹">
+  <button id="brSearchClear" type="button" aria-label="清空">✕ 清空</button>
+  <label><input id="brDeep" type="checkbox" aria-label="含子目录"> 含子目录</label>
 </div>
 <div id="brList" class="list browse"></div>
 <div id="brActs" class="acts hide">
@@ -945,7 +943,7 @@ brMode.addEventListener('click',function(){
   brMode.classList.toggle('on',brMulti);
   brMode.textContent=brMulti?'退出选择':'☑ 选择';
   brMode.setAttribute('aria-pressed',brMulti?'true':'false');
-  brMode.setAttribute('aria-label',brMulti?'退出选择模式，返回浏览':'进入选择模式，可勾选多个文件');
+  brMode.setAttribute('aria-label',brMulti?'退出选择':'选择');
   clearSel();applyFilter();
   say(brMulti?'已进入选择模式，点文件名即可选中，再点一次取消选中；选中后底部出现操作按钮。':'已退出选择模式，点文件名直接阅读，点文件夹进入下一层。');
 });
@@ -998,7 +996,7 @@ document.getElementById('brOnly').addEventListener('click',function(){doDownload
 document.getElementById('brZip').addEventListener('click',function(){doDownload(true);});
 function showOnly(paths){
   var b=document.createElement('button');b.type='button';b.className='dl dlbtn';
-  b.textContent='仅下载原图（不转换）';b.setAttribute('aria-label','仅下载原图，不转换，保存源文件副本');
+  b.textContent='仅下载原图（不转换）';b.setAttribute('aria-label','仅下载原图');
   b.addEventListener('click',function(){doDownload(false,paths);});
   brRes.appendChild(b);
 }
@@ -1107,18 +1105,18 @@ body.full #libBtn{display:none}
 <body>
 <h1 id="title"></h1>
 <div class="bar" id="tools">
-  <a id="back" aria-label="返回上一层文件夹">← 返回</a>
+  <a id="back" aria-label="返回">← 返回</a>
   <button id="tocBtn" type="button" aria-label="章节目录">章节目录</button>
-  <button id="bmBtn" type="button" aria-label="跳到书签，展开书签列表">跳到书签</button>
-  <button id="bmAdd" type="button" aria-label="添加书签，记录当前阅读位置">添加书签</button>
+  <button id="bmBtn" type="button" aria-label="跳到书签">跳到书签</button>
+  <button id="bmAdd" type="button" aria-label="添加书签">添加书签</button>
   <button id="fullBtn" type="button" aria-label="进入全屏阅读">进入全屏阅读</button>
-  <button id="libBtn" type="button" disabled aria-label="正在读取书库状态">加入到书库</button>
-  <button id="moreBtn" type="button" aria-expanded="false" aria-label="展开更多操作">更多</button>
+  <button id="libBtn" type="button" disabled aria-label="加入到书库">加入到书库</button>
+  <button id="moreBtn" type="button" aria-expanded="false" aria-label="更多">更多</button>
 </div>
 <div id="more" class="more hide">
-  <button id="stop" type="button" aria-label="停止阅读">停止阅读</button>
-  <button id="reload" type="button" aria-label="重新载入">重新载入</button>
-  <button id="collapseBtn" type="button" aria-label="收起控件为紧凑条">收起控件</button>
+  <button id="stop" type="button">停止阅读</button>
+  <button id="reload" type="button">重新载入</button>
+  <button id="collapseBtn" type="button">收起控件</button>
 </div>
 <div id="stat" aria-live="polite"></div>
 <div id="prog" class="tip" aria-hidden="true"></div>
@@ -1128,10 +1126,10 @@ body.full #libBtn{display:none}
     <h2>章节目录</h2>
     <div id="tocList"></div>
   </div>
-  <div id="bmBox" class="panel hide" aria-label="书签与跳到书签">
+  <div id="bmBox" class="panel hide" aria-label="书签">
     <h2>跳到书签</h2>
-    <label class="tip" for="bmName">书签名称（可留空自动命名）</label>
-    <input id="bmName" type="text" aria-label="书签名称，可留空自动命名">
+    <label class="tip" for="bmName">书签名称</label>
+    <input id="bmName" type="text" aria-label="书签名称">
     <div id="bmList"></div>
   </div>
 </div>
@@ -1319,26 +1317,23 @@ function renderToc(items){
   var ae=document.activeElement, idx=-1;
   if(list.contains(ae))idx=Array.prototype.indexOf.call(list.children,ae);
   list.innerHTML='';
-  TOC.forEach(function(it,i){
+  for(var i=0;i<TOC.length;i++){(function(it,i){
     var b=document.createElement('button');b.type='button';
-    b.textContent='第 '+(i+1)+' 章：'+it.title+'（第 '+(it.bi+1)+' 段）';
-    b.setAttribute('aria-label','跳到章节 '+it.title+'，第 '+(it.bi+1)+' 段，层级 '+it.level);
+    b.textContent=it.title;
     b.addEventListener('click',function(){goTo(it.bi,it.title);});
     list.appendChild(b);
-  });
+  })(TOC[i],i);}
   if(idx>=0&&list.children.length>idx){try{list.children[idx].focus({preventScroll:true});}catch(e){}}
 }
 function renderBookmarks(items){
   BOOKMARKS=items||[];var box=document.getElementById('bmList');box.innerHTML='';
-  if(!BOOKMARKS.length){var t=document.createElement('p');t.className='tip';t.textContent='这本书还没有书签，可点「添加书签」记录当前位置。';box.appendChild(t);return;}
+  if(!BOOKMARKS.length){var t=document.createElement('p');t.className='tip';t.textContent='暂无书签';box.appendChild(t);return;}
   BOOKMARKS.forEach(function(it){
     var b=document.createElement('button');b.type='button';
-    b.textContent='跳到书签：'+it.name+'（第 '+(it.bi+1)+' 段）';
-    b.setAttribute('aria-label','跳到书签 '+it.name+'，第 '+(it.bi+1)+' 段');
+    b.textContent=it.name;
     b.addEventListener('click',function(){goTo(it.bi,it.name);});
     box.appendChild(b);
     var d=document.createElement('button');d.type='button';d.textContent='删除书签 '+it.name;
-    d.setAttribute('aria-label','删除书签 '+it.name);
     d.addEventListener('click',function(){
       api(BMDEL,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({j:JID,id:it.id})}).then(function(r){return r.json();}).then(function(j){
@@ -1354,8 +1349,7 @@ function setLib(v){
   var b=document.getElementById('libBtn');if(!b)return;
   b.disabled=false;b.dataset.inlib=v?'1':'';
   b.textContent=v?'从书库中移除':'加入到书库';
-  b.setAttribute('aria-label',v?'从书库中移除这本书，之后进度独立保存':
-                               '加入到书库，之后与电脑端共用阅读进度');
+  b.setAttribute('aria-label',v?'从书库中移除':'加入到书库');
 }
 function loadBookmarks(retry){
   api(BMLIST+encodeURIComponent(JID)).then(function(r){return r.json();}).then(function(j){
@@ -1409,7 +1403,7 @@ function begin(){
   var ab=document.getElementById('mxAppTitle');
   if(ab&&name&&name.length<=14)ab.textContent=name;
   if(STARTBI>=0)READYBI=0;
-  if(RET){var bk=document.getElementById('back');bk.textContent='← 返回书库';bk.setAttribute('aria-label','返回书库');}
+  if(RET){var bk=document.getElementById('back');bk.textContent='← 返回';bk.setAttribute('aria-label','返回');}
   api(START,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p:p,src:RET})})
     .then(function(r){return r.json();}).then(function(j){
       if(!j.ok){say('启动失败：'+(j.error||'未知错误'));return;}
@@ -1430,7 +1424,7 @@ var moreBox=document.getElementById('more'), moreBtn=document.getElementById('mo
 function setMore(on){
   moreBox.classList.toggle('hide',!on);
   moreBtn.setAttribute('aria-expanded',on?'true':'false');
-  moreBtn.setAttribute('aria-label',on?'收起更多操作':'展开更多操作');
+  moreBtn.setAttribute('aria-label',on?'收起更多':'更多');
   moreBtn.textContent=on?'收起更多':'更多';
   if(on){var b=moreBox.querySelector('button');if(b){try{b.focus({preventScroll:true});}catch(e){}}}
   else{try{moreBtn.focus({preventScroll:true});}catch(e){}}
@@ -1463,7 +1457,7 @@ document.getElementById('bmAdd').addEventListener('click',function(){
     body:JSON.stringify({j:JID,name:name,bi:bi})}).then(function(r){return r.json();}).then(function(j){
       if(j.ok){renderBookmarks(j.items);document.getElementById('bmName').value='';
         document.getElementById('bmBox').classList.remove('hide');
-        say('已添加书签「'+j.item.name+'」，位置第 '+(bi+1)+' 段，跳到书签即可回到这里。');}
+        say('已添加书签「'+j.item.name+'」。');}
       else say('添加书签未完成：'+(j.error||'请稍后重试'));
     }).catch(function(){say('添加书签未完成，请稍后重试');});
 });
@@ -1471,7 +1465,7 @@ function setCollapsed(on){
   COLLAPSED=on;var tools=document.getElementById('tools'), b=document.getElementById('collapseBtn');
   tools.classList.toggle('collapsed',on);
   b.textContent=on?'展开控件':'收起控件';
-  b.setAttribute('aria-label',on?'展开控件为常显':'收起控件为紧凑条');
+  b.setAttribute('aria-label',on?'展开控件':'收起控件');
 }
 document.getElementById('collapseBtn').addEventListener('click',function(){
   setCollapsed(!COLLAPSED);
@@ -1480,7 +1474,7 @@ document.getElementById('collapseBtn').addEventListener('click',function(){
 // 非全屏阅读：书库里没有这本书可「加入到书库」，已在书库则可「从书库中移除」。
 // 加入后本次会话立即与电脑端共用进度，移除后回到独立进度。
 document.getElementById('libBtn').addEventListener('click',function(){
-  if(!JID){say('还在打开这本书，请稍候再操作书库。');return;}
+  if(!JID){say('正在打开这本书，请稍候。');return;}
   var b=this, act=(b.dataset.inlib==='1')?'remove':'add', was=(b.dataset.inlib==='1');
   b.disabled=true;
   api(LIBJOIN,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -1488,8 +1482,8 @@ document.getElementById('libBtn').addEventListener('click',function(){
       b.disabled=false;setLib(!!j.in_library);
       if(j.ok){
         if(act==='add'){SRC='lib';savePos(curBi(),true);
-          say('已加入到书库，之后与电脑端共用阅读进度。');}
-        else{SRC='';say('已从书库中移除，之后进度独立保存。');}
+          say('已加入到书库。');}
+        else{SRC='';say('已从书库中移除。');}
       }else say('书库操作未完成：'+(j.error||'请稍后重试'));
     }).catch(function(){b.disabled=false;setLib(was);say('书库操作未完成，请稍后重试');});
 });
@@ -1572,29 +1566,53 @@ LIBRARY_PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>书库</title>
+<title>书库与书签</title>
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;padding:16px 14px 48px;font:17px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
-h1{font-size:21px;margin:0 0 10px}
-h2{font-size:17px;margin:0 0 6px;word-break:break-all}
+.card{background:#fff;border-radius:14px;padding:14px;margin:0 0 12px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.btn{display:block;width:100%;padding:15px;margin:8px 0;border:0;border-radius:10px;background:#0a7a3f;color:#fff;font-size:17px;font-weight:600;text-align:center;text-decoration:none}
+.btn.sec{background:#0b63c5}
+.btn:focus,a:focus{outline:3px solid #0b63c5;outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="card">
+  <a class="btn" href="/library/books?k=__K__" aria-label="书库">书库</a>
+  <a class="btn sec" href="/library/bookmarks?k=__K__" aria-label="书签">书签</a>
+</div>
+</body>
+</html>
+"""
+
+
+LIBRARY_SUB_HEAD = r"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>__TITLE__</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;padding:16px 14px 48px;font:17px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
+h2{font-size:17px;margin:0 0 4px;word-break:break-all}
 .card{background:#fff;border-radius:14px;padding:14px;margin:0 0 12px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
 .tip{font-size:14px;color:#5c6270;margin:4px 0}
-.btn{display:block;width:100%;padding:13px;margin:8px 0;border:0;border-radius:10px;background:#0a7a3f;color:#fff;font-size:16px;font-weight:600;text-align:center;text-decoration:none}
-.lnk{display:block;padding:11px 12px;margin:6px 0;border:1px solid #c9ced8;border-radius:9px;background:#f4f8ff;color:#0b63c5;font-size:15px;text-decoration:none}
-.btn:focus,.lnk:focus,a:focus{outline:3px solid #0b63c5;outline-offset:2px}
+.btn{display:block;width:100%;padding:13px;margin:8px 0 0;border:0;border-radius:10px;background:#0a7a3f;color:#fff;font-size:16px;font-weight:600;text-align:center;text-decoration:none}
+.lnk{display:block;padding:11px 12px;margin:6px 0;border:1px solid #c9ced8;border-radius:9px;background:#f4f8ff;color:#0b63c5;font-size:15px;text-decoration:none;word-break:break-all}
+.bmpc{display:block;margin:6px 0;padding:11px 12px;border:1px solid #e1e5ec;border-radius:9px;background:#f7f8fa;font-size:15px;color:#3b4150;word-break:break-all}
+.book{display:block;background:#fff;border-radius:14px;padding:14px;margin:0 0 12px;box-shadow:0 2px 10px rgba(0,0,0,.06);text-decoration:none;color:#1b1b1f}
+.book .bt{display:block;font-size:17px;font-weight:600;word-break:break-all}
+.book .bp{display:block;font-size:14px;color:#5c6270;margin-top:2px}
+.btn:focus,.lnk:focus,.book:focus,a:focus{outline:3px solid #0b63c5;outline-offset:2px}
 .top{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .top a{flex:1;min-width:120px;padding:11px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#0b63c5;font-size:15px;text-align:center;text-decoration:none}
 </style>
 </head>
 <body>
-<h1>书库</h1>
-<div class="top"><a href="/" aria-label="返回手机入口首页">← 返回首页</a></div>
-<div class="card"><p class="tip">与电脑端「书库」共用书单、书签和阅读进度；从「浏览电脑磁盘」打开的书若已在书库里，也从书库上次退出的进度接着读，未加入书库的书进度独立，可在非全屏阅读时加入书库或从书库中移除。</p></div>
-__CARDS__
-</body>
-</html>
+<div class="top"><a href="/library?k=__K__" aria-label="返回">← 返回</a></div>
 """
 
 
@@ -1699,12 +1717,24 @@ class _Handler(BaseHTTPRequestHandler):
             self._html(page)
             return
         if u.path in ("/library", "/library.html"):
-            # 网页「书库」入口：与电脑端阅读器「书库」共用同一份数据，
-            # 书签与阅读进度也共用；书库页由服务端渲染，无脚本、读屏可达。
+            # 网页「书库与书签」总入口：点进去再分「书库」与「书签」两页，
+            # 都与电脑端共用同一份数据；页面只留按钮入口，无长标题与说明。
             if not self._ok(q):
                 self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
                 return
             self._html(self.server.svc.library_html(self.server.lan_code))
+            return
+        if u.path in ("/library/books", "/library/books/"):
+            if not self._ok(q):
+                self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
+                return
+            self._html(self.server.svc.library_books_html(self.server.lan_code))
+            return
+        if u.path in ("/library/bookmarks", "/library/bookmarks/"):
+            if not self._ok(q):
+                self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
+                return
+            self._html(self.server.svc.library_bookmarks_html(self.server.lan_code))
             return
         if u.path == "/read":
             if not self._ok(q):
@@ -2757,22 +2787,24 @@ class LanConvertService:
                 break
         return {"ok": True, "active": active, "recent": recent}
 
-    # ---- 网页书库（与电脑端书库、书签共用同一份数据和进度） ----
+    # ---- 网页书库与书签（与电脑端书库、书签共用同一份数据和进度） ----
     def library_html(self, code):
-        """渲染网页书库页：数据直接来自电脑端 library.json 与网页书签。
+        """网页「书库与书签」总入口：只提供「书库」「书签」两个按钮。"""
+        k = quote(str(code or ""), safe="")
+        return LIBRARY_PAGE.replace("__K__", k)
 
-        书库与书签共用一份数据：这里列出的书签就是阅读页「跳到书签」里的
-        那些；「继续阅读」从共用进度接着读（src=lib），点书签直达（src=bm）。
-        电脑端书签是另一种坐标（字符位置），只列出名称，不冒充网页块序号。
-        """
+    def _library_items(self):
         try:
             import moxiang_reader_data as rd
-            d = rd.load_library()
-            pc_bm = rd.load_bookmarks()
+            return list(rd.load_library().get("library", []))
         except Exception:
-            d, pc_bm = {"library": []}, {}
+            return []
+
+    def library_books_html(self, code):
+        """书库页：每本书一个链接，读屏滑一下只读「书名，已阅读 N%」。"""
+        k = quote(str(code or ""), safe="")
         cards = []
-        for it in d.get("library", []):
+        for it in self._library_items():
             p = str(it.get("path", ""))
             if not p:
                 continue
@@ -2781,38 +2813,67 @@ class LanConvertService:
                 pct = max(0, min(100, int(it.get("percent", 0) or 0)))
             except Exception:
                 pct = 0
-            st = "已读" if str(it.get("status", "")) == "read" or pct >= 95 else "未读"
+            # 整张卡片就是一个链接：读屏滑一下只读「书名，已阅读 N%」，
+            # 不再分成标题、状态、按钮三次朗读，也不加多余提示。
             u = quote(p, safe="")
-            k = quote(str(code or ""), safe="")
-            parts = ['<div class="card"><h2>%s</h2><p class="tip">%s ｜ 已阅读 %d%%</p>'
-                     % (esc_html(title), st, pct),
-                     '<a class="btn" href="/read?p=%s&k=%s&src=lib" aria-label="继续阅读 %s，从共用进度接着读">继续阅读</a>'
-                     % (u, k, esc_html(title))]
+            cards.append(
+                '<a class="book" href="/read?p=%s&k=%s&src=lib" aria-label="%s，已阅读 %d%%">'
+                '<span class="bt" aria-hidden="true">%s</span>'
+                '<span class="bp" aria-hidden="true">已阅读 %d%%</span></a>'
+                % (u, k, esc_html(title), pct, esc_html(title), pct))
+        if not cards:
+            cards.append('<div class="card"><p class="tip">暂无书籍</p></div>')
+        page = (LIBRARY_SUB_HEAD.replace("__TITLE__", "书库")
+                .replace("__K__", k))
+        return page + "".join(cards) + "</body>\n</html>\n"
+
+    def library_bookmarks_html(self, code):
+        """书签页：按书列出网页书签（可直达）与电脑端书签名称。"""
+        k = quote(str(code or ""), safe="")
+        try:
+            import moxiang_reader_data as rd
+            pc_bm = rd.load_bookmarks()
+        except Exception:
+            pc_bm = {}
+        cards = []
+        for it in self._library_items():
+            p = str(it.get("path", ""))
+            if not p:
+                continue
+            title = str(it.get("title") or "") or Path(p).name
             try:
                 wb = self.bookmarks.list(self.bookmarks.key(p))
             except Exception:
                 wb = []
+            pc = pc_bm.get(p) or []
+            if not wb and not pc:
+                continue
+            u = quote(p, safe="")
+            parts = ['<div class="card"><h2>%s</h2>' % esc_html(title)]
+            web_names = set()
             for b in wb[:30]:
                 nm = str(b.get("name") or "书签")
+                web_names.add(nm)
                 try:
                     bi = max(0, int(b.get("bi", 0) or 0))
                 except Exception:
                     bi = 0
-                parts.append('<a class="lnk" href="/read?p=%s&k=%s&src=bm&bi=%d" '
-                             'aria-label="跳到书签 %s，第 %d 段">跳到书签：%s（第 %d 段）</a>'
-                             % (u, k, bi, esc_html(nm), bi + 1, esc_html(nm), bi + 1))
-            pc = pc_bm.get(p) or []
+                # 链接名称就是书签名，滑一下读一个书签，不加动作说明与段号冗余提示。
+                parts.append('<a class="lnk" href="/read?p=%s&k=%s&src=bm&bi=%d">%s</a>'
+                             % (u, k, bi, esc_html(nm)))
             for b in pc[:20]:
-                parts.append('<p class="tip">电脑端书签：%s</p>'
-                             % esc_html(str(b.get("label") or "书签")[:80]))
-            if not wb and not pc:
-                parts.append('<p class="tip">这本书还没有书签，可在阅读页点「添加书签」。</p>')
+                nm = str(b.get("label") or "书签")[:80]
+                if nm in web_names:
+                    continue
+                # 电脑端书签只列名称本身，不加来源说明前缀。
+                parts.append('<span class="bmpc">%s</span>' % esc_html(nm))
             parts.append('</div>')
             cards.append("".join(parts))
         if not cards:
-            cards.append('<div class="card"><p class="tip">书库还是空的。在电脑端阅读器「书库」里加入书后，这里就能看到同一份书库和书签。</p></div>')
-        return (LIBRARY_PAGE.replace("__CODE__", str(code or ""))
-                .replace("__CARDS__", "".join(cards)))
+            cards.append('<div class="card"><p class="tip">暂无书签</p></div>')
+        page = (LIBRARY_SUB_HEAD.replace("__TITLE__", "书签")
+                .replace("__K__", k))
+        return page + "".join(cards) + "</body>\n</html>\n"
 
     # ---- 手机网页直接打开电脑里的书（只读、边识别边显示、含插图） ----
     def effective_src(self, path, src=""):

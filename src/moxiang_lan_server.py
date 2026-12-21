@@ -396,7 +396,6 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
 </style>
 </head>
 <body>
-<h1>手机照片上传</h1>
 <div class="card">
   <label class="btn" for="cam">📷 拍照（打开相机）</label>
   <input id="cam" type="file" accept="image/*" capture="environment">
@@ -408,7 +407,6 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
   <div id="list"></div>
 </div>
 <div class="card hide" id="exportCard">
-  <h2 style="font-size:17px;margin:0 0 4px">导出已上传的照片</h2>
   <label class="lb" for="expFmt">输出格式</label>
   <select id="expFmt">__FMTS__</select>
   <label class="exrow"><input type="checkbox" id="expOnly"> 只导出本次上传的照片</label>
@@ -417,7 +415,6 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
   <div id="expResults"></div>
 </div>
 <div class="card" id="shutCard">
-  <h2 style="font-size:17px;margin:0 0 4px">关闭电脑</h2>
   <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
   <button class="btn ghost hide" id="shutCancel">取消关机</button>
   <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
