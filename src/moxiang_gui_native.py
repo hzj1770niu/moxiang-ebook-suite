@@ -1313,6 +1313,35 @@ class NativeApp:
         except Exception:
             return h
 
+    def _tab_anchor(self, focus):
+        """把「组内非停靠项」折算成该单选组的 Tab 停靠点（组首）。
+
+        _fix_radio_group 只给组首留 WS_TABSTOP | WS_GROUP；组内选中项没有
+        停靠位，GetNextDlgTabItem 以它为起点在不同系统上可能返回 0 或组首，
+        导航基准因此不稳定。统一折算到组首后，正反切都按同一条 Tab 链算。
+        """
+        try:
+            if not focus:
+                return focus
+            st = win32gui.GetWindowLong(focus, -16) & 0xFFFFFFFF
+            if ((st & 0xF) != win32con.BS_AUTORADIOBUTTON
+                    or (st & win32con.WS_TABSTOP)):
+                return focus
+            cur = focus
+            for _ in range(64):
+                prev = win32gui.GetWindow(cur, win32con.GW_HWNDPREV)
+                if not prev:
+                    break
+                pst = win32gui.GetWindowLong(prev, -16) & 0xFFFFFFFF
+                if (pst & 0xF) != win32con.BS_AUTORADIOBUTTON:
+                    break
+                if pst & win32con.WS_GROUP:
+                    return prev
+                cur = prev
+        except Exception:
+            pass
+        return focus
+
     def tab_move(self, delta):
         """Tab（delta=1）/ Shift+Tab（delta=-1）移动焦点。
 
@@ -1320,6 +1349,12 @@ class NativeApp:
         三处控件（实测 Tab 与方向键都进不去，只能靠读屏对象浏览），所以
         用系统的 GetNextDlgTabItem 自己算下一个可停留控件，并对单选组落到
         组内选中项——与标准对话框的语义一致。
+
+        单选组只有组首是停靠点，_radio_pick 会把落点映到组内选中项；若
+        焦点本来就在该选中项上（例如「输出方式」选了合并），映射结果等于
+        自身，旧实现 SetFocus 到原地，就成了「Shift+Tab 反切没任何反应」，
+        而且每改一次 Tab 导航都可能复发。这里沿 Tab 链继续找下一个「可停留
+        且与当前焦点不同」的落点，一次性把这类自锁堵死。
         """
         try:
             focus = win32gui.GetFocus() or 0
@@ -1346,32 +1381,28 @@ class NativeApp:
             except Exception:
                 pass
 
-            target = u32.GetNextDlgTabItem(self.hwnd, focus, 1 if delta < 0 else 0)
-            if not target:
-                return True
-            target = self._radio_pick(target)
-            # 兜底：目标被置灰/隐藏时 SetFocus 会报「参数错误」，焦点就永远
-            # 卡在前一个控件上。沿 Tab 链继续找下一个可停留的可用控件。
-            if not self._radio_stops(target):
-                nxt = target
-                while nxt:
-                    nxt = u32.GetNextDlgTabItem(self.hwnd, nxt,
-                                                1 if delta < 0 else 0)
-                    if not nxt:
-                        break
-                    nxt = self._radio_pick(nxt)
-                    if self._radio_stops(nxt):
-                        target = nxt
-                        break
-                else:
-                    return True
-            win32gui.SetFocus(target)
-            self._focus_cid = win32gui.GetDlgCtrlID(target)
-            # 自绘主窗口不走 IsDialogMessageW 的焦点导航，SetFocus 之后必须
-            # 显式发一次焦点事件，读屏（NVDA/争渡/讲述人）才会播报新控件；
-            # 否则用户按 Tab / Shift+Tab 焦点其实变了却「听不到任何反应」。
-            notify_a11y(target, EVENT_OBJECT_FOCUS)
-            self._ensure_focus_visible()
+            # 沿 Tab 链逐步找落点：跳过置灰/隐藏项，也跳过映射回自身的项。
+            # seen 记录停靠点防止绕圈，步数上限防极端情况下的空转。
+            cur = self._tab_anchor(focus)
+            seen = set()
+            prev_flag = 1 if delta < 0 else 0
+            for _ in range(128):
+                nxt = u32.GetNextDlgTabItem(self.hwnd, cur, prev_flag)
+                if not nxt or nxt in seen:
+                    break
+                seen.add(nxt)
+                cur = nxt
+                target = self._radio_pick(nxt)
+                if not self._radio_stops(target) or target == focus:
+                    continue
+                win32gui.SetFocus(target)
+                self._focus_cid = win32gui.GetDlgCtrlID(target)
+                # 自绘主窗口不走 IsDialogMessageW 的焦点导航，SetFocus 之后必须
+                # 显式发一次焦点事件，读屏（NVDA/争渡/讲述人）才会播报新控件；
+                # 否则用户按 Tab / Shift+Tab 焦点其实变了却「听不到任何反应」。
+                notify_a11y(target, EVENT_OBJECT_FOCUS)
+                self._ensure_focus_visible()
+                break
         except Exception:
             self._crash_log("[tab] 焦点移动失败：" + traceback.format_exc())
         return True
