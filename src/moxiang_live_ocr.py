@@ -468,8 +468,8 @@ function handle(j){
   if(pageMode){
     // 逐页拍照：整页识别完成后给明确回执；重复页不重复送入电脑。
     if(j.added){ words+=j.added.length; textEl.textContent+=j.added+'\n'; textEl.scrollTop=textEl.scrollHeight; }
-    sayNow(j.added ? ('整页已发送到电脑，新增 '+j.added.length+' 字，请拍下一页')
-                   : '这一页没有识别到新文字，请重拍');
+    sayNow(j.added ? ('整页已发送到电脑，新增 '+j.added.length+' 字')
+                   : '这一页没有新文字');
   } else {
     if(j && j.hint) setHint(j.hint,false);
     // 手机端：只要识别到文字就朗读（含重复、含倒回扫描），与去重/送电脑无关。
@@ -537,7 +537,7 @@ function grab(){
 function startLive(s){
   stream=s; mode='live'; v.srcObject=s; v.style.display='block';
   v.play().catch(function(){});
-  setHint('相机已打开，请把镜头对准书页',true); render();
+  setHint('相机已打开',true); render();
   timer=setInterval(grab,700); grab();
 }
 function enterPageMode(){
@@ -552,8 +552,8 @@ function enterPageMode(){
 function fallback(reason){
   enterPageMode();
   v.style.display='none';
-  setHint('已进入逐页拍照模式。点「拍一张发送到电脑」，拍完整页会自动识别并追加到正文',true);
-  stat.textContent=(reason||'')+' 每拍一张识别整页并追加。';
+  setHint('已进入逐页拍照模式。',true);
+  stat.textContent=(reason||'');
 }
 function init(){
   render();
@@ -569,7 +569,7 @@ document.getElementById('albumLabel').addEventListener('click',resetDedup);
 cam.addEventListener('change',function(e){
   var fs=e.target.files||[];
   if(fs.length){
-    setHint('照片已拍好，正在识别整页文字，请稍候…',true);
+    setHint('正在识别…',true);
     enqueueFiles([fs[0]]);
   }
   e.target.value='';
@@ -641,7 +641,7 @@ function openViewer(i){
   viewerImg.alt='放大的第 '+(i+1)+' 张，'+f.name;
   viewer.classList.remove('hide');
   document.getElementById('viewerClose').focus();
-  sayNow('第 '+(i+1)+' 张已放大，'+f.name+'，点返回列表继续排序');
+  sayNow('第 '+(i+1)+' 张，'+f.name);
 }
 function closeViewer(){
   viewer.classList.add('hide');
@@ -649,7 +649,7 @@ function closeViewer(){
   viewerImg.src='';
   var rows=pendingEl.querySelectorAll('.pitem');
   if(viewerIdx>=0 && rows[viewerIdx]) try{ rows[viewerIdx].focus(); }catch(e){}
-  if(viewerIdx>=0) sayNow('已返回待发送列表，第 '+(viewerIdx+1)+' 张，可继续排序或发送');
+  if(viewerIdx>=0) sayNow('第 '+(viewerIdx+1)+' 张');
 }
 document.getElementById('album').addEventListener('change',function(e){
   var fs=Array.prototype.slice.call(e.target.files||[]);
@@ -661,7 +661,7 @@ document.getElementById('album').addEventListener('change',function(e){
   pageMode=true; mode='shot'; paused=false; render();
   clearPurls(); pending=fs; sortPending(); renderPending();
   pendingCard.classList.remove('hide');
-  sayNow('已选择 '+pending.length+' 张照片，按数字顺序排好。可点缩略图放大、用上移下移调整顺序，然后点按顺序发送到电脑');
+  sayNow('已选择 '+pending.length+' 张照片');
 });
 document.getElementById('sendPending').addEventListener('click',function(){
   if(!pending.length){ sayNow('没有待发送的照片'); return; }
@@ -669,7 +669,7 @@ document.getElementById('sendPending').addEventListener('click',function(){
   var files=pending.slice();
   clearPurls(); pending=[]; pendingEl.innerHTML='';
   pendingCard.classList.add('hide');
-  sayNow('开始按顺序发送 '+files.length+' 张照片到电脑');
+  sayNow('正在发送 '+files.length+' 张照片');
   enqueueFiles(files);
 });
 document.getElementById('cancelPending').addEventListener('click',function(){
@@ -692,7 +692,7 @@ document.getElementById('expGo').addEventListener('click',function(){
       var j=x.j;
       if(j&&j.no_text){expSay(j.msg||'还没有可识别文字，未生成空文档。');return;}
       if(!x.r.ok||!j.ok){expSay((j&&j.error)?('导出未完成：'+j.error):('HTTP '+x.r.status));return;}
-      expSay('导出完成，共 '+j.chars+' 字，点下面链接下载存回手机。');
+      expSay('导出完成，共 '+j.chars+' 字。');
       (j.results||[]).forEach(function(it){
         var a=document.createElement('a');a.className='dl';
         a.href='/download/'+encodeURIComponent(it.name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
@@ -700,13 +700,13 @@ document.getElementById('expGo').addEventListener('click',function(){
         a.textContent='⬇ 下载 '+it.name+'（'+(it.size/1048576).toFixed(2)+'MB）';
         expRes.appendChild(a);
       });
-      if(j.suggestReset) expSay(expStat.textContent+'\n提示：本次识别的去重记录已保留；如需重拍同一页，可先刷新本页再拍。');
+      if(j.suggestReset) expSay(expStat.textContent+'\n如需重拍同一页，请先刷新本页。');
     }).catch(function(e){expGo.disabled=false;expSay('导出失败：'+e);});
 });
 document.getElementById('viewerClose').addEventListener('click',closeViewer);
 document.getElementById('speak').addEventListener('click',function(){setHint(lastHint||'正在准备相机',true);});
 document.getElementById('stop').addEventListener('click',function(){
-  paused=!paused; setHint(paused?'已暂停，点「暂停 / 继续」恢复':'已继续',true); render();
+  paused=!paused; setHint(paused?'已暂停。':'已继续',true); render();
   if(!paused && mode==='live') grab();
 });
 init();

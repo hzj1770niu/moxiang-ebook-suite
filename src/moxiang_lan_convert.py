@@ -101,11 +101,11 @@ def download_mime(name):
 # GPU 加速已强制开启，不作为勾选项。网关首页使用同一份清单的镜像常量，
 # 由回归脚本断言两处一致。
 ENHANCE_OPTIONS = (
-    ("lex_fix", "词库纠错：自动修正形近错字（推荐）", True),
-    ("deep_fix", "深度校对：神经模型逐段复核（语义级复核，较慢）", False),
-    ("keep_layout", "保留原排版：另存一份原页画面保真副本", False),
-    ("ad_filter", "广告与水印过滤：滤除每页重复的引流广告", False),
-    ("abbyy", "ABBYY 文档结构分析：滤除递增页码/页眉/装饰线", False),
+    ("lex_fix", "词库纠错（推荐）", True),
+    ("deep_fix", "深度校对", False),
+    ("keep_layout", "保留原排版", False),
+    ("ad_filter", "广告与水印过滤", False),
+    ("abbyy", "ABBYY 文档结构分析", False),
 )
 ENHANCE_DEFAULTS = {k: bool(d) for k, _t, d in ENHANCE_OPTIONS}
 
@@ -172,7 +172,7 @@ def enhance_checkboxes(id_prefix):
                        " checked" if d else "", esc_html(t)))
     fid = id_prefix + "_opts"
     return (_ENHANCE_CSS + '<fieldset class="mxopts" id="%s" autocomplete="off">'
-            '<legend>增强型识别与导出选项（可多选，只影响本次转换）</legend>%s'
+            '<legend>增强型识别与导出选项</legend>%s'
             '</fieldset>' % (fid, "".join(rows)) + _enhance_reset_js(fid))
 
 
@@ -292,7 +292,7 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
   <label class="btn" for="pick">📂 __PICK_LABEL__</label>
   <input id="pick" type="file" accept="__ACCEPT__" __MULTIPLE__>
   <button class="btn ghost hide" id="clear">清空已上传</button>
-  <button class="btn sec" id="brToggle">🖥️ 浏览电脑磁盘选书（只读）</button>
+  <button class="btn sec" id="brToggle">🖥️ 浏览电脑磁盘</button>
   <div class="browser single hide" id="browser">
     <div class="brbar">
       <button id="brUp" class="primary" aria-label="上一层">⬅ 上一层</button>
@@ -301,7 +301,7 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
       <button id="brMode" aria-pressed="false" aria-label="多选">☑ 多选</button>
     </div>
     <div class="brsearch">
-      <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索文件或文件夹">
+      <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索">
       <button id="brSearchClear" type="button" aria-label="清空">✕ 清空</button>
       <label><input id="brDeep" type="checkbox" aria-label="含子目录"> 含子目录</label>
     </div>
@@ -310,7 +310,7 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
     <div class="brlist" id="brList"></div>
     <div id="brActs" class="bracts hide">
       <button class="btn sec" id="brPick">加入转换列表</button>
-      <button class="btn ghost" id="brOnly">仅下载（不转换）</button>
+      <button class="btn ghost" id="brOnly">仅下载</button>
       <button class="btn ghost" id="brZip">打包下载</button>
     </div>
     <div id="brDown" aria-live="polite"></div>
@@ -322,9 +322,9 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
 <div class="card hide" id="cfgCard">
   <label class="lb" for="fmt">输出格式</label>
   <select id="fmt">__FMTS__</select>
-  <div class="radio" __MERGE_HIDE__><input type="radio" name="mode" id="m_single" value="single" checked><label for="m_single">逐文件分别导出（每个文件各出一份）</label></div>
-  <div class="radio __MERGE_HIDE__"><input type="radio" name="mode" id="m_merge" value="merge"><label for="m_merge">合并成一本导出（多文件按顺序合订）</label></div>
-  <div class="radio" id="zipRow" __ZIP_ROW_HIDE__><input type="checkbox" id="zipAll" checked><label for="zipAll">打包成 ZIP 一次下载全部成品（多选逐文件时）</label></div>
+  <div class="radio" __MERGE_HIDE__><input type="radio" name="mode" id="m_single" value="single" checked><label for="m_single">逐文件分别导出</label></div>
+  <div class="radio __MERGE_HIDE__"><input type="radio" name="mode" id="m_merge" value="merge"><label for="m_merge">合并成一本导出</label></div>
+  <div class="radio" id="zipRow" __ZIP_ROW_HIDE__><input type="checkbox" id="zipAll" checked><label for="zipAll">打包成 ZIP 下载</label></div>
   __ENHANCE__
   <button class="btn" id="go">开始转换</button>
   <button class="btn warn hide" id="stop">停止转换</button>
@@ -381,7 +381,7 @@ function render(){
   var has=files.length>0;
   if(cfgCard)cfgCard.classList.toggle('hide',!has);
   if(clearBtn)clearBtn.classList.toggle('hide',!has);
-  if(!has){say('准备就绪，请先选择文件。');return;}
+  if(!has){say('请先选择文件。');return;}
   files.forEach(function(f,i){
     var row=document.createElement('div');row.className='frow';
     var cb=document.createElement('input');cb.type='checkbox';cb.checked=true;cb.dataset.i=i;
@@ -409,7 +409,7 @@ document.getElementById('pick').addEventListener('change',function(e){
   var arr=Array.prototype.slice.call(e.target.files||[]);e.target.value='';
   if(!arr.length)return;
   if(uploading){say('正在上传，请稍候。');return;}
-  if(SINGLE&&arr.length>1){say('一次只处理一个文件，已取第一个：'+arr[0].name);arr=arr.slice(0,1);}
+  if(SINGLE&&arr.length>1){say('一次只处理一个，已取第一个：'+arr[0].name);arr=arr.slice(0,1);}
   uploading=true;files=[];results.innerHTML='';job=null;render();
   var done=0,failed=0;
   arr.forEach(function(f){
@@ -420,7 +420,7 @@ document.getElementById('pick').addEventListener('change',function(e){
         uploading=false;
         files.sort(function(a,b){return a.name.localeCompare(b.name,'zh');});
         render();
-        say('上传完成：成功 '+files.length+' 个，失败 '+failed+' 个。'+(failed?'可重新选择失败文件。':'选好格式点开始转换。'));
+        say('上传完成：成功 '+files.length+' 个，失败 '+failed+' 个。');
       }
     });
   });
@@ -477,7 +477,7 @@ function brNm(item,isDir){
   nm.addEventListener('click',function(){
     if(isDir){browse(item.path);return;}
     if(brMulti){brToggle(item.path,!brChecked[item.path],item.name);return;}
-    say('正在打开 '+item.name+'，识别出的文字会逐步显示…');
+    say('正在打开 '+item.name+'。');
     location.href='/read?p='+encodeURIComponent(item.path)+'&k='+encodeURIComponent(CODE);
   });
   return nm;
@@ -528,7 +528,7 @@ function loadRoots(){
   if(brSearch.value||brDeep.checked){brSearch.value='';brDeep.checked=false;}
   brCur='';brParent='';brClearSel();brDown.innerHTML='';brHead(true);
   brRemote=null;brRaw=[];brLabel='根目录';
-  brPath.textContent='根目录 · 选择磁盘或常用文件夹';
+  brPath.textContent='根目录';
   brList.innerHTML='';
   say('正在读取磁盘列表，请稍候…');
   api('/browse_roots').then(function(r){return r.json();}).then(function(j){
@@ -580,7 +580,7 @@ document.getElementById('brMode').addEventListener('click',function(){
   b.setAttribute('aria-pressed',brMulti?'true':'false');
   b.setAttribute('aria-label',brMulti?'退出选择':'选择');
   brApply();
-  say(brMulti?'已切换到多选模式，点文件名即可选中，再点一次取消选中；选中后下方出现操作按钮。':'已退出选择模式，点文件名直接阅读，点文件夹进入下一层。');
+  say(brMulti?'已进入多选模式。':'已退出多选模式。');
 });
 function brOnSearch(){
   var q=brSearch.value.trim(), seq=brNavSeq;
@@ -594,7 +594,7 @@ function brOnSearch(){
           if(seq!==brNavSeq)return;
           if(!j.ok){say('搜索失败：'+(j.error||'未知错误'));return;}
           brRemote=brSort(j.items||[]);brApply();
-          if(j.truncated)say('结果较多，只显示前 '+brRemote.length+' 项，请把关键词写得更具体。');
+          if(j.truncated)say('仅显示前 '+brRemote.length+' 项。');
         }).catch(function(){say('搜索失败：网络错误');});
     },300);
   }else{brRemote=null;brApply();}
@@ -607,7 +607,7 @@ document.getElementById('brSearchClear').addEventListener('click',function(){
 function showDownloads(items,zip){
   brDown.innerHTML='';job=null;results.innerHTML='';
   var h=document.createElement('div');h.className='brpath';
-  h.textContent=(zip?'打包下载':'仅下载')+'（源文件副本，未转换）：共 '+items.length+' 项，退出软件后自动丢弃，原文件不动。';
+  h.textContent=(zip?'打包下载':'仅下载')+'：共 '+items.length+' 项';
   brDown.appendChild(h);
   items.forEach(function(r){
     var a=document.createElement('a');a.className='dl'+(r.zip?' zip':'');
@@ -616,12 +616,12 @@ function showDownloads(items,zip){
     a.textContent=(r.zip?'📦 打包下载 ':'⬇ 下载 ')+r.name+'（'+(r.size/1048576).toFixed(1)+'MB）';
     brDown.appendChild(a);
   });
-  say((zip?'打包下载':'仅下载')+'已准备好 '+items.length+' 个源文件，没有做转换，点链接即可存回手机。');
+  say((zip?'打包下载':'仅下载')+'已准备好 '+items.length+' 个源文件。');
 }
 function doDownload(zip){
   var paths=selectedPaths();
-  if(!paths.length){say('请先选择文件，再点'+(zip?'打包下载':'仅下载（不转换）')+'。');return;}
-  if(zip&&paths.length<2){say('打包下载需要至少两个文件，请切到选择模式勾选多个，或改用仅下载。');return;}
+  if(!paths.length){say('请先选择文件。');return;}
+  if(zip&&paths.length<2){say('打包下载至少需要两个文件。');return;}
   say('正在准备'+(zip?'打包下载':'仅下载')+'：'+paths.length+' 个文件，请稍候…');
   api('/download_only',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({paths:paths,zip:zip})}).then(function(r){return r.json();}).then(function(j){
@@ -640,7 +640,7 @@ document.getElementById('brPick').addEventListener('click',function(){
     if(!j.ok||!(j.items||[]).length){say('导入失败：'+(j.error||'没有可用文件'));return;}
     if(job&&!job.done){say('转换进行中，请等完成再加文件。');return;}
     files=j.items.slice();results.innerHTML='';brDown.innerHTML='';job=null;render();
-    say('已从电脑复制 '+files.length+' 本书到转换区（原文件未改动），选好格式点开始转换。');
+    say('已加入 '+files.length+' 个文件。');
     brBox.classList.add('hide');
   }).catch(function(e){say('导入失败：'+e);});
 });
@@ -650,7 +650,7 @@ function opts(){var o={};document.querySelectorAll('#pg_opts input[data-opt]').f
 go.addEventListener('click',function(){
   var sel=selected();
   if(!sel.length){say('请先勾选要转换的文件。');return;}
-  if(sel.length<2&&mode()==='merge'){say('合并至少需要 2 个文件，请改选「逐文件分别导出」或再加文件。');return;}
+  if(sel.length<2&&mode()==='merge'){say('合并至少需要两个文件。');return;}
   go.disabled=true;stop.classList.remove('hide');results.innerHTML='';
   var body=JSON.stringify({fmt:fmt.value,mode:mode(),files:sel,zip:document.getElementById('zipAll').checked,opts:opts()});
   if(window.mxResetOpts)mxResetOpts();  // 勾选一次性：请求体已带走当时的选择
@@ -666,7 +666,7 @@ stop.addEventListener('click',function(){
 });
 function onlyImageButton(paths){
   var b=document.createElement('button');b.className='btn';b.type='button';
-  b.textContent='仅下载原图（不转换）';
+  b.textContent='仅下载原图';
   b.setAttribute('aria-label','仅下载原图');
   b.addEventListener('click',function(){
     say('正在准备原图副本，请稍候…');
@@ -709,7 +709,7 @@ function showResults(rs){
   });
 }
 fetch('/picked?k='+encodeURIComponent(CODE)).then(function(r){return r.json();}).then(function(j){
-  if(j.ok&&(j.items||[]).length){files=j.items.slice();render();say('已恢复 '+files.length+' 个待转换文件，选好格式点开始转换。');}
+  if(j.ok&&(j.items||[]).length){files=j.items.slice();render();say('已恢复 '+files.length+' 个文件。');}
 }).catch(function(){});
 fetch('/ping?k='+encodeURIComponent(CODE)).then(function(r){return r.json();}).then(function(j){
   if(!j.ok)say('配对码不正确，请重新从电脑复制地址或扫码。');
@@ -773,7 +773,7 @@ body{margin:0;padding:0 0 110px;font:16px/1.6 -apple-system,BlinkMacSystemFont,"
   <button id="brMode" type="button" aria-pressed="false" aria-label="选择">☑ 选择</button>
 </div>
 <div class="sbar">
-  <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索文件或文件夹">
+  <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索">
   <button id="brSearchClear" type="button" aria-label="清空">✕ 清空</button>
   <label><input id="brDeep" type="checkbox" aria-label="含子目录"> 含子目录</label>
 </div>
@@ -783,7 +783,7 @@ body{margin:0;padding:0 0 110px;font:16px/1.6 -apple-system,BlinkMacSystemFont,"
   __ENHANCE__
   <button id="brConvert" type="button">转换所选文件</button>
   <button id="brPick" type="button">加入转换列表</button>
-  <button id="brOnly" type="button">仅下载（不转换）</button>
+  <button id="brOnly" type="button">仅下载</button>
   <button id="brZip" type="button">打包下载</button>
 </div>
 <div id="brDown" aria-live="polite"></div>
@@ -945,7 +945,7 @@ brMode.addEventListener('click',function(){
   brMode.setAttribute('aria-pressed',brMulti?'true':'false');
   brMode.setAttribute('aria-label',brMulti?'退出选择':'选择');
   clearSel();applyFilter();
-  say(brMulti?'已进入选择模式，点文件名即可选中，再点一次取消选中；选中后底部出现操作按钮。':'已退出选择模式，点文件名直接阅读，点文件夹进入下一层。');
+  say(brMulti?'已进入多选模式。':'已退出多选模式。');
 });
 function onSearch(){
   var q=brSearch.value.trim(), seq=sNavSeq;
@@ -959,7 +959,7 @@ function onSearch(){
           if(seq!==sNavSeq)return;
           if(!j.ok){say('搜索失败：'+(j.error||'未知错误'));return;}
           brRemote=sortItems(j.items||[]);applyFilter();
-          if(j.truncated)say('结果较多，只显示前 '+brRemote.length+' 项，请把关键词写得更具体。');
+          if(j.truncated)say('仅显示前 '+brRemote.length+' 项。');
         }).catch(function(){say('搜索失败：网络错误');});
     },300);
   }else{brRemote=null;applyFilter();}
@@ -996,7 +996,7 @@ document.getElementById('brOnly').addEventListener('click',function(){doDownload
 document.getElementById('brZip').addEventListener('click',function(){doDownload(true);});
 function showOnly(paths){
   var b=document.createElement('button');b.type='button';b.className='dl dlbtn';
-  b.textContent='仅下载原图（不转换）';b.setAttribute('aria-label','仅下载原图');
+  b.textContent='仅下载原图';b.setAttribute('aria-label','仅下载原图');
   b.addEventListener('click',function(){doDownload(false,paths);});
   brRes.appendChild(b);
 }
@@ -1009,7 +1009,7 @@ function renderResults(rs,noText){
     a.textContent=(r.zip?'📦 打包下载 ':'⬇ 下载 ')+r.name;
     brRes.appendChild(a);
   });
-  say(rs.length?('转换完成，共 '+rs.length+' 个成品，点下方链接存回手机。'):'转换结束，但没有生成文件。');
+  say(rs.length?('转换完成，共 '+rs.length+' 个成品。'):'转换结束，但没有生成文件。');
   if(noText&&noText.length)showOnly(noText);
 }
 function pollJob(id){
@@ -1120,15 +1120,12 @@ body.full #libBtn{display:none}
 </div>
 <div id="stat" aria-live="polite"></div>
 <div id="prog" class="tip" aria-hidden="true"></div>
-<div id="count">已显示 0 段文字、0 张插图。当前第 1 段。</div>
+<div id="count"></div>
 <div id="panels">
   <div id="tocBox" class="panel hide" aria-label="章节目录">
-    <h2>章节目录</h2>
     <div id="tocList"></div>
   </div>
   <div id="bmBox" class="panel hide" aria-label="书签">
-    <h2>跳到书签</h2>
-    <label class="tip" for="bmName">书签名称</label>
     <input id="bmName" type="text" aria-label="书签名称">
     <div id="bmList"></div>
   </div>
@@ -1306,11 +1303,11 @@ function renderToc(items){
   var btn=document.getElementById('tocBtn'), box=document.getElementById('tocBox'),
       list=document.getElementById('tocList');
   if(!TOC.length){
-    btn.setAttribute('aria-label','章节目录，本书没有可识别的目录');
+    btn.setAttribute('aria-label','章节目录');
     if(!box.contains(document.activeElement))box.classList.add('hide');
     TOCSIG=sig;list.innerHTML='';return;
   }
-  btn.setAttribute('aria-label','章节目录，共 '+TOC.length+' 章');
+  btn.setAttribute('aria-label','章节目录');
   // 边识别边读时目录会逐章变长；内容未变就不重建，避免把焦点从目录按钮上抢走。
   if(sig===TOCSIG)return;
   TOCSIG=sig;
@@ -1333,11 +1330,12 @@ function renderBookmarks(items){
     b.textContent=it.name;
     b.addEventListener('click',function(){goTo(it.bi,it.name);});
     box.appendChild(b);
-    var d=document.createElement('button');d.type='button';d.textContent='删除书签 '+it.name;
+    var d=document.createElement('button');d.type='button';d.textContent='删除';
+    d.setAttribute('aria-label','删除');
     d.addEventListener('click',function(){
       api(BMDEL,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({j:JID,id:it.id})}).then(function(r){return r.json();}).then(function(j){
-          if(j.ok){renderBookmarks(j.items);say('已删除书签 '+it.name+'。');}
+          if(j.ok){renderBookmarks(j.items);say('已删除书签。');}
           else say('删除书签未完成：'+(j.error||'请稍后重试'));
         }).catch(function(){say('删除书签未完成，请稍后重试');});
     });
@@ -1396,7 +1394,7 @@ function poll(){
 }
 function begin(){
   var p=qs('p');
-  if(!p){say('没有指定要打开的文件，请返回浏览页重新选择。');return;}
+  if(!p){say('未指定要打开的文件。');return;}
   var name=p.split(/[\\\/]/).pop();
   document.getElementById('title').textContent=name;document.title=name;
   // 从主屏幕打开时，应用栏标题跟随当前书名（过长仍显示应用名，避免截断）。
@@ -1431,7 +1429,7 @@ function setMore(on){
 }
 moreBtn.addEventListener('click',function(){
   var on=moreBox.classList.contains('hide');
-  setMore(on);say(on?'更多操作已展开。':'更多操作已收起。');
+  setMore(on);say(on?'更多已展开。':'更多已收起。');
 });
 document.getElementById('stop').addEventListener('click',function(){
   if(!JID)return;
@@ -1440,15 +1438,15 @@ document.getElementById('stop').addEventListener('click',function(){
 document.getElementById('reload').addEventListener('click',function(){location.reload();});
 document.getElementById('tocBtn').addEventListener('click',function(){
   var box=document.getElementById('tocBox');
-  if(!TOC.length){say('本书没有可识别的目录，未显示目录区域。');return;}
+  if(!TOC.length){say('本书没有目录。');return;}
   var show=box.classList.contains('hide');box.classList.toggle('hide',!show);
-  say(show?('已展开章节目录，共 '+TOC.length+' 章，点章节可跳转。'):'已收起章节目录。');
+  say(show?'章节目录已展开。':'章节目录已收起。');
 });
 document.getElementById('bmBtn').addEventListener('click',function(){
   var box=document.getElementById('bmBox');
   var show=box.classList.contains('hide');box.classList.toggle('hide',!show);
   if(show)loadBookmarks();
-  say(show?('已展开书签，共 '+BOOKMARKS.length+' 个，点书签可跳转。'):'已收起书签。');
+  say(show?'书签已展开。':'书签已收起。');
 });
 document.getElementById('bmAdd').addEventListener('click',function(){
   if(!JID){say('还在打开这本书，请稍候再添加书签。');return;}
@@ -1457,7 +1455,7 @@ document.getElementById('bmAdd').addEventListener('click',function(){
     body:JSON.stringify({j:JID,name:name,bi:bi})}).then(function(r){return r.json();}).then(function(j){
       if(j.ok){renderBookmarks(j.items);document.getElementById('bmName').value='';
         document.getElementById('bmBox').classList.remove('hide');
-        say('已添加书签「'+j.item.name+'」。');}
+        say('已添加书签。');}
       else say('添加书签未完成：'+(j.error||'请稍后重试'));
     }).catch(function(){say('添加书签未完成，请稍后重试');});
 });
@@ -1469,7 +1467,7 @@ function setCollapsed(on){
 }
 document.getElementById('collapseBtn').addEventListener('click',function(){
   setCollapsed(!COLLAPSED);
-  say(COLLAPSED?'控件已收起为紧凑条，点「展开控件」可唤出，焦点保持在当前位置。':'控件已恢复常显。');
+  say(COLLAPSED?'控件已收起。':'控件已展开。');
 });
 // 非全屏阅读：书库里没有这本书可「加入到书库」，已在书库则可「从书库中移除」。
 // 加入后本次会话立即与电脑端共用进度，移除后回到独立进度。
@@ -1495,7 +1493,7 @@ function armIdle(){
     var ae=document.activeElement;
     if(ae&&(document.getElementById('tools').contains(ae)||moreBox.contains(ae)))return;
     setCollapsed(true);
-    say('控件已收起为紧凑条，点「展开控件」或按 Esc 可唤出；焦点保持在当前位置。');
+    say('控件已收起。');
   },8000);
 }
 document.getElementById('fullBtn').addEventListener('click',function(){
@@ -1508,7 +1506,7 @@ document.getElementById('fullBtn').addEventListener('click',function(){
     SAVED={y:window.scrollY,bi:curBi(),focus:document.activeElement?document.activeElement.id:''};
     FULL=true;document.body.classList.add('full');
     b.textContent='退出全屏阅读';b.setAttribute('aria-label','退出全屏阅读');
-    say('已进入全屏阅读，正文占满页面；工具条保持可操作，点「退出全屏阅读」可返回。');
+    say('已进入全屏阅读。');
     if(SAVED.focus===b.id){try{b.focus({preventScroll:true});}catch(e){}}
     window.scrollTo(0,SAVED.y);armIdle();
   }else{
@@ -1518,7 +1516,7 @@ document.getElementById('fullBtn').addEventListener('click',function(){
     if(SAVED){window.scrollTo(0,SAVED.y);CURBI=SAVED.bi;count();
       var f=SAVED.focus?document.getElementById(SAVED.focus):null;
       if(f){try{f.focus({preventScroll:true});}catch(e){}}}
-    say('已退出全屏阅读，回到进入前的阅读位置，控件恢复常显。');
+    say('已退出全屏阅读。');
     SAVED=null;
   }
 });
@@ -1531,9 +1529,9 @@ document.addEventListener('keydown',function(e){
   }
   if(e.key==='Escape'){
     if(READING){stopReading();return;}
-    if(!moreBox.classList.contains('hide')){setMore(false);say('更多操作已收起。');return;}
+    if(!moreBox.classList.contains('hide')){setMore(false);say('更多已收起。');return;}
     if(FULL){document.getElementById('fullBtn').click();return;}
-    if(COLLAPSED){setCollapsed(false);say('控件已唤出，恢复常显。');return;}
+    if(COLLAPSED){setCollapsed(false);say('控件已展开。');return;}
   }
   if(e.key===' '&&READING&&ae&&ae.getAttribute&&ae.getAttribute('data-bi')!==null){
     e.preventDefault();stopReading();return;
@@ -1579,8 +1577,8 @@ body{margin:0;padding:16px 14px 48px;font:17px/1.7 -apple-system,BlinkMacSystemF
 </head>
 <body>
 <div class="card">
-  <a class="btn" href="/library/books?k=__K__" aria-label="书库">书库</a>
-  <a class="btn sec" href="/library/bookmarks?k=__K__" aria-label="书签">书签</a>
+  <a class="btn" href="/library/books?k=__K__" aria-label="书库"><span aria-hidden="true">书库</span></a>
+  <a class="btn sec" href="/library/bookmarks?k=__K__" aria-label="书签"><span aria-hidden="true">书签</span></a>
 </div>
 </body>
 </html>
@@ -1612,7 +1610,7 @@ h2{font-size:17px;margin:0 0 4px;word-break:break-all}
 </style>
 </head>
 <body>
-<div class="top"><a href="/library?k=__K__" aria-label="返回">← 返回</a></div>
+<div class="top"><a href="/library?k=__K__" aria-label="返回"><span aria-hidden="true">← 返回</span></a></div>
 """
 
 
@@ -1691,8 +1689,7 @@ class _Handler(BaseHTTPRequestHandler):
                         .replace("__FMTS__", fmts)
                         .replace("__ACCEPT__", _ACCEPT)
                         .replace("__PICK_LABEL__",
-                                 "📂 从文件 APP 选择一个文件" if single
-                                 else "📂 从文件 APP 选择（可多选）")
+                                 "📂 从文件 APP 选择")
                         .replace("__MULTIPLE__", "" if single else "multiple")
                         .replace("__MERGE_HIDE__", "hide" if single else "")
                         .replace("__ZIP_ROW_HIDE__", "hide" if single else "")
@@ -2849,7 +2846,7 @@ class LanConvertService:
             if not wb and not pc:
                 continue
             u = quote(p, safe="")
-            parts = ['<div class="card"><h2>%s</h2>' % esc_html(title)]
+            parts = ['<div class="card">']
             web_names = set()
             for b in wb[:30]:
                 nm = str(b.get("name") or "书签")
@@ -2859,8 +2856,9 @@ class LanConvertService:
                 except Exception:
                     bi = 0
                 # 链接名称就是书签名，滑一下读一个书签，不加动作说明与段号冗余提示。
-                parts.append('<a class="lnk" href="/read?p=%s&k=%s&src=bm&bi=%d">%s</a>'
-                             % (u, k, bi, esc_html(nm)))
+                parts.append('<a class="lnk" href="/read?p=%s&k=%s&src=bm&bi=%d" aria-label="%s">'
+                             '<span aria-hidden="true">%s</span></a>'
+                             % (u, k, bi, esc_html(nm), esc_html(nm)))
             for b in pc[:20]:
                 nm = str(b.get("label") or "书签")[:80]
                 if nm in web_names:

@@ -7,27 +7,39 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.63",
+        "version": "1.4.64",
         "date": "2026-12-21",
-        "file": "电子书阅读器_安装包_v1.4.63.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.63/ebook-reader-setup-v1.4.63-x64.exe",
-        "size": 713065700,
-        "sha256": "361734f8eda909e5aa939cdf042a1d28be0099c522f19cc812c981fbff3cb2a2",
+        "file": "电子书阅读器_安装包_v1.4.64.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.64/ebook-reader-setup-v1.4.64-x64.exe",
+        "size": 713064905,
+        "sha256": "74df5fc1daf256e13e072bccc1353aabdc069b045ec31fe4074e40a8b7f864eb",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.63/ebook-reader-setup-v1.4.63-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.63/ebook-reader-setup-v1.4.63-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.64/ebook-reader-setup-v1.4.64-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.64/ebook-reader-setup-v1.4.64-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.63",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.64",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.63.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.63/ebook-reader-patch-1.4.63.zip",
-          "size": 805049,
-          "sha256": "3bc9d1a7bd981ed5ba8d35f4a9955e4c659e3d2aad0bc6d2d82dbb46bbf8a93f",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.64",
+          "date": "2026-12-21",
+          "notes": [
+            "全面核查网页端所有页面：去掉按钮、选项、输入框与状态播报里多余的说明性括注与解释，只留控件本身名称与结果——选文件只写「从文件 APP 选择」，浏览按钮只写「浏览电脑磁盘」，照片页只写「拍照」「从相册批量选择」，操作按钮只写「仅下载」「仅下载原图」，搜索框占位只写「搜索」。",
+            "增强型识别与导出选项只保留名称（词库纠错、深度校对、保留原排版、广告与水印过滤、ABBYY 文档结构分析），分组标题不再附括注；各项含义与用法仍在帮助文档里。",
+            "转换、浏览、阅读、相册与实时识别的状态播报精简为结果本身，例如「已进入多选模式。」「已加入 N 个文件。」「已进入全屏阅读。」「已添加书签。」「已选择 N 张照片」；转换进度、已读进度与段数统计照常保留。",
+            "首页选好文件后只显示「已选 N 个文件」，转换进度小窗完成后只播报成品数量；书库页每本只读「书名，已阅读 N%」、书签页每张只读书签名称。",
+            "书签页去掉按书分组的书名长标题，每个书签就是一个链接，读屏滑一下只读书签名称；阅读页的目录、书签面板去掉「章节目录」「跳到书签」长标题与「书签名称」可见标签；全站网页加禁缓存标记，避免主屏幕应用读到旧页面。",
+            "帮助文档两份补齐按钮与选项只留名称的说明，10 份副本与网页通用说明快照同步。"
+          ]
+        },
         {
           "version": "1.4.63",
           "date": "2026-12-21",
@@ -890,27 +902,39 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.86",
+        "version": "2.0.87",
         "date": "2026-12-21",
-        "file": "墨香电子书转换工坊_安装包_v2.0.86.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.86/moxiang-converter-setup-v2.0.86-x64.exe",
-        "size": 707293735,
-        "sha256": "c017963e967183df0c2db45050cc06e03bdc88279f303e224126d68b93837747",
+        "file": "墨香电子书转换工坊_安装包_v2.0.87.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.87/moxiang-converter-setup-v2.0.87-x64.exe",
+        "size": 707292872,
+        "sha256": "da64db3666899b2fb3f3db644e6af9b435c85a0b8d71ddbe2a6e088732d63b12",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.86/moxiang-converter-setup-v2.0.86-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.86/moxiang-converter-setup-v2.0.86-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.87/moxiang-converter-setup-v2.0.87-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.87/moxiang-converter-setup-v2.0.87-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.86",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.87",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.86.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.86/ebook-converter-patch-2.0.86.zip",
-          "size": 805050,
-          "sha256": "2da039b50c551ff111476a3ff82cc68ed6e0e473c674365f840fbc66586f0c5b",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.87",
+          "date": "2026-12-21",
+          "notes": [
+            "全面核查网页端所有页面：去掉按钮、选项、输入框与状态播报里多余的说明性括注与解释，只留控件本身名称与结果——选文件只写「从文件 APP 选择」，浏览按钮只写「浏览电脑磁盘」，照片页只写「拍照」「从相册批量选择」，操作按钮只写「仅下载」「仅下载原图」，搜索框占位只写「搜索」。",
+            "增强型识别与导出选项只保留名称（词库纠错、深度校对、保留原排版、广告与水印过滤、ABBYY 文档结构分析），分组标题不再附括注；各项含义与用法仍在帮助文档里。",
+            "转换、浏览、阅读、相册与实时识别的状态播报精简为结果本身，例如「已进入多选模式。」「已加入 N 个文件。」「已进入全屏阅读。」「已添加书签。」「已选择 N 张照片」；转换进度、已读进度与段数统计照常保留。",
+            "首页选好文件后只显示「已选 N 个文件」，转换进度小窗完成后只播报成品数量；书库页每本只读「书名，已阅读 N%」、书签页每张只读书签名称。",
+            "书签页去掉按书分组的书名长标题，每个书签就是一个链接，读屏滑一下只读书签名称；阅读页的目录、书签面板去掉「章节目录」「跳到书签」长标题与「书签名称」可见标签；全站网页加禁缓存标记，避免主屏幕应用读到旧页面。",
+            "帮助文档两份补齐按钮与选项只留名称的说明，10 份副本与网页通用说明快照同步。"
+          ]
+        },
         {
           "version": "2.0.86",
           "date": "2026-12-21",

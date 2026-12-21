@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香 · 手机照片局域网接收服务。
 
 手机（安卓 Chrome / iPhone Safari）用浏览器访问电脑的局域网地址，网页上
@@ -397,9 +397,9 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
 </head>
 <body>
 <div class="card">
-  <label class="btn" for="cam">📷 拍照（打开相机）</label>
+  <label class="btn" for="cam">📷 拍照</label>
   <input id="cam" type="file" accept="image/*" capture="environment">
-  <label class="btn sec" for="lib">🖼 从相册批量选择（可多选）</label>
+  <label class="btn sec" for="lib">🖼 从相册批量选择</label>
   <input id="lib" type="file" accept="image/*" multiple>
   <button class="btn ghost hide" id="stop">停止上传</button>
   <button class="btn ghost hide" id="retry">重试失败的照片</button>
@@ -409,7 +409,7 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
 <div class="card hide" id="exportCard">
   <label class="lb" for="expFmt">输出格式</label>
   <select id="expFmt">__FMTS__</select>
-  <label class="exrow"><input type="checkbox" id="expOnly"> 只导出本次上传的照片</label>
+  <label class="exrow"><input type="checkbox" id="expOnly"> 只导出本次照片</label>
   <button class="btn" id="expGo">识别并导出成书</button>
   <div id="expStat" aria-live="polite">准备就绪。</div>
   <div id="expResults"></div>
@@ -468,11 +468,11 @@ function push(f){ if(stop) return; idx=done+failed.length; busy=true; render();
    .catch(function(e){ done++; busy=false; failed.push(f); log('✗ '+(f.name||'照片')+'：网络错误 '+e,'bad'); render(); next(); });
 }
 function next(){ if(stop||busy) return; if(idx < files.length && done+failed.length < files.length){ push(files[done+failed.length]); }
-  else if(!busy && done+failed.length >= files.length && files.length){ say('上传完成：共 '+files.length+' 张，成功 '+ok+' 张，失败 '+failed.length+' 张。'+(failed.length?'可点「重试失败的照片」。':'')); } }
+  else if(!busy && done+failed.length >= files.length && files.length){ say('上传完成：共 '+files.length+' 张，成功 '+ok+' 张，失败 '+failed.length+' 张。'); } }
 function start(fs){ if(!fs.length) return; reset(fs); next(); }
 document.getElementById('cam').addEventListener('change',function(e){ start(Array.prototype.slice.call(e.target.files||[])); e.target.value=''; });
 document.getElementById('lib').addEventListener('change',function(e){ start(Array.prototype.slice.call(e.target.files||[])); e.target.value=''; });
-document.getElementById('stop').addEventListener('click',function(){ stop=true; if(stopBtn)stopBtn.classList.add('hide'); say('已停止。'+(failed.length?'可点「重试失败的照片」。':'')); });
+document.getElementById('stop').addEventListener('click',function(){ stop=true; if(stopBtn)stopBtn.classList.add('hide'); say('已停止。'); });
 document.getElementById('retry').addEventListener('click',function(){ if(!failed.length){ say('没有失败的照片。'); return; } start(failed.slice(0)); });
 // ---------- 导出已上传照片：识别成文字→成书→下载 ----------
 var expStat=document.getElementById('expStat'), expRes=document.getElementById('expResults'),
@@ -489,7 +489,7 @@ function pollExport(){
        expSay(j.msg||'这些照片里没有可识别文字，未生成空文档。');
        expRes.innerHTML='';
        var h=document.createElement('div');h.className='tip';
-       h.textContent='仅导出图片 / 直接下载原图（未转换）：';expRes.appendChild(h);
+       h.textContent='直接下载原图：';expRes.appendChild(h);
        (j.results||[]).forEach(function(it){
          var a=document.createElement('a');a.className='dl';
          a.href='/download/'+encodeURIComponent(it.name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);

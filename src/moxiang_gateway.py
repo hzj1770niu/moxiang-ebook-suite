@@ -48,11 +48,11 @@ BEAT_TIMEOUT = 15
 # moxiang_lan_convert.ENHANCE_OPTIONS 逐项一致（回归脚本会断言两处一致）；
 # 网关是独立进程，不 import 转换服务模块，避免拉进 OCR 依赖。
 ENHANCE_OPTIONS = (
-    ("lex_fix", "词库纠错：自动修正形近错字（推荐）", True),
-    ("deep_fix", "深度校对：神经模型逐段复核（语义级复核，较慢）", False),
-    ("keep_layout", "保留原排版：另存一份原页画面保真副本", False),
-    ("ad_filter", "广告与水印过滤：滤除每页重复的引流广告", False),
-    ("abbyy", "ABBYY 文档结构分析：滤除递增页码/页眉/装饰线", False),
+    ("lex_fix", "词库纠错（推荐）", True),
+    ("deep_fix", "深度校对", False),
+    ("keep_layout", "保留原排版", False),
+    ("ad_filter", "广告与水印过滤", False),
+    ("abbyy", "ABBYY 文档结构分析", False),
 )
 # 与转换服务里的 _enhance_reset_js 保持一致：网页勾选是一次性的，浏览器在
 # 刷新/后退/bfcache 时恢复 checkbox 表单状态会让上次勾选连带生效到下一次，
@@ -78,7 +78,7 @@ ENHANCE_HTML = ("<style>"
                 ".acts .mxopts{flex:1 1 100%;margin:0 0 6px}"
                 "</style>"
                 '<fieldset class="mxopts" id="gw_opts" autocomplete="off">'
-                '<legend>增强型识别与导出选项（可多选，只影响本次转换）</legend>'
+                '<legend>增强型识别与导出选项</legend>'
                 # 标签为下面常量里自有的中文文案，不含需转义的 HTML 字符；
                 # _esc 定义在文件后半部分，模块级常量不能依赖它。
                 + "".join('<label class="mxopt"><input type="checkbox" data-opt="%s" '
@@ -110,9 +110,9 @@ TASK_WINDOW_HTML = """<style>
 #mxTaskWin a.mx-dl{display:block;padding:8px 10px;margin:5px 0;border-radius:9px;
  background:#0a7a3f;color:#fff;text-decoration:none;font-size:14px}
 </style>
-<div id="mxTaskWin" role="region" aria-label="转换任务进度" hidden>
+<div id="mxTaskWin" role="region" aria-label="转换进度" hidden>
  <div class="mx-hd"><span class="mx-st" id="mxTaskState"></span>
- <button type="button" class="mx-x" id="mxTaskClose" aria-label="关闭转换进度小窗">×</button></div>
+ <button type="button" class="mx-x" id="mxTaskClose" aria-label="关闭">×</button></div>
  <div class="mx-bar" id="mxTaskBarBox" role="progressbar" aria-label="转换进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="mxTaskBar"></i></div>
  <div class="mx-msg" id="mxTaskMsg"></div>
  <div class="mx-links" id="mxTaskLinks"></div>
@@ -169,7 +169,7 @@ TASK_WINDOW_HTML = """<style>
     }else{
       setText(st,'转换完成，可下载');
       showLinks(cur.results||[]);
-      say('转换完成，共 '+((cur.results||[]).length)+' 个成品可下载，进度小窗里可找到下载链接',true);
+      say('转换完成，共 '+((cur.results||[]).length)+' 个成品可下载',true);
     }
   }
   function tick(){
@@ -262,6 +262,9 @@ PWA_HEAD_HTML = """<!-- mx-pwa-head -->
 <meta name="application-name" content="随身书房">
 <meta name="theme-color" content="#0a7a3f">
 <meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -849,7 +852,7 @@ class GatewayService:
                      '<option value="pdf">PDF</option>'
                      '<option value="docx">DOCX</option>'
                      '</select>'
-                     '<label class="chk"><input type="checkbox" id="zipAll"> 打包成 ZIP 一次下载全部成品</label>'
+                     '<label class="chk"><input type="checkbox" id="zipAll"> 打包成 ZIP 下载</label>'
                      % (multi_attr,))
                     + ENHANCE_HTML
                     + '<button class="btn" id="go">开始转换</button>'
@@ -1012,7 +1015,7 @@ if(filesEl)filesEl.addEventListener('change',function(){
   var n=selectedTokens().length;var t=routeFor(n);
   var gs=$('gwSet');if(gs)gs.classList.toggle('hide',!n);
   if(!n){pick.textContent='';return;}
-  pick.textContent='已选 '+n+' 个文件；将交由 '+((t&&t.code)||'可用程序')+' 处理'+(n>1&&!t?'（不支持，需工坊）':'');
+  pick.textContent='已选 '+n+' 个文件';
 });
 </script></body></html>""".replace("__CODE__", _esc(self.code)).replace(
             "__SINGLE__", "false").replace(
