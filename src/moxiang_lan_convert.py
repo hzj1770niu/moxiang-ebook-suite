@@ -292,7 +292,7 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
 <div class="card">
   <label class="btn" for="pick">📂 __PICK_LABEL__</label>
   <input id="pick" type="file" accept="__ACCEPT__" __MULTIPLE__>
-  <button class="btn ghost" id="clear">清空已上传</button>
+  <button class="btn ghost hide" id="clear">清空已上传</button>
   <button class="btn sec" id="brToggle">🖥️ 浏览电脑磁盘选书（只读）</button>
   <div class="browser single hide" id="browser">
     <div class="brbar">
@@ -320,7 +320,7 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
   <div id="stat" aria-live="polite">准备就绪，请先选择文件。</div>
   <div id="list"></div>
 </div>
-<div class="card">
+<div class="card hide" id="cfgCard">
   <label class="lb" for="fmt">输出格式</label>
   <select id="fmt">__FMTS__</select>
   <div class="radio" __MERGE_HIDE__><input type="radio" name="mode" id="m_single" value="single" checked><label for="m_single">逐文件分别导出（每个文件各出一份）</label></div>
@@ -330,7 +330,7 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
   <button class="btn" id="go">开始转换</button>
   <button class="btn warn hide" id="stop">停止转换</button>
 </div>
-<div class="card">
+<div class="card hide" id="resCard">
   <div id="results"></div>
 </div>
 <div class="card" id="shutCard" __SHUT_HIDE__>
@@ -367,11 +367,23 @@ if(shutBtn){
 var stat=document.getElementById('stat'), list=document.getElementById('list'),
     results=document.getElementById('results'), go=document.getElementById('go'),
     stop=document.getElementById('stop'), fmt=document.getElementById('fmt');
+// 没选文件时不占地方：转换设置卡片、清空按钮、空的结果卡片都先收起，
+// 选好文件后才出现，界面更干净；隐藏的控件也不会进入 Tab 与读屏顺序。
+var cfgCard=document.getElementById('cfgCard'), resCard=document.getElementById('resCard'),
+    clearBtn=document.getElementById('clear');
+if(resCard&&window.MutationObserver){
+  new MutationObserver(function(){
+    resCard.classList.toggle('hide',!results.childNodes.length);
+  }).observe(results,{childList:true});
+}
 function say(s){stat.textContent=s;}
 function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
 function render(){
   list.innerHTML='';
-  if(!files.length){say('准备就绪，请先选择文件。');return;}
+  var has=files.length>0;
+  if(cfgCard)cfgCard.classList.toggle('hide',!has);
+  if(clearBtn)clearBtn.classList.toggle('hide',!has);
+  if(!has){say('准备就绪，请先选择文件。');return;}
   files.forEach(function(f,i){
     var row=document.createElement('div');row.className='frow';
     var cb=document.createElement('input');cb.type='checkbox';cb.checked=true;cb.dataset.i=i;
@@ -418,7 +430,7 @@ document.getElementById('pick').addEventListener('change',function(e){
 document.getElementById('clear').addEventListener('click',function(){
   if(job&&!job.done){say('转换进行中，不能清空。');return;}
   api('/clear',{method:'POST'}).then(function(r){return r.json();}).then(function(){
-    files=[];job=null;list.innerHTML='';results.innerHTML='';say('已清空。');
+    files=[];job=null;results.innerHTML='';render();say('已清空。');
   });
 });
 // ---- 只读磁盘浏览（浏览态 / 选择态 + 搜索；正常文件管理器式）----

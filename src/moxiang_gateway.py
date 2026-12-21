@@ -836,7 +836,9 @@ class GatewayService:
                 multi_attr = "multiple" if multi_cap is not None else ""
                 cards.append(
                     ('<div class="card"><h2>选文件 / 相册上传</h2>'
-                     '<input type="file" id="files" %s accept="*/*"><div id="pick" class="tip"></div>'
+                     '<input type="file" id="files" %s accept="*/*">'
+                     '<div id="pick" class="tip" aria-live="polite"></div>'
+                     '<div id="gwSet" class="hide">'
                      '<label class="lb">输出格式</label>'
                      '<select id="fmt">'
                      '<option value="txt">TXT</option>'
@@ -848,6 +850,7 @@ class GatewayService:
                      % (multi_attr,))
                     + ENHANCE_HTML
                     + '<button class="btn" id="go">开始转换</button>'
+                      '</div>'
                       '<div id="prog" class="tip" aria-live="polite"></div>'
                       '<div id="dl"></div></div>')
         # 只读磁盘浏览入口：完整页面在后台转换服务里（磁盘列表 / 目录浏览 /
@@ -910,6 +913,7 @@ body{margin:0;padding:16px 14px 40px;font:16px/1.6 -apple-system,BlinkMacSystemF
 .card{background:#fff;border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
 h1{font-size:20px;margin:0 0 6px}h2{font-size:17px;margin:0 0 8px}
 .tip{color:#666;font-size:13px;margin:6px 0}
+.hide{display:none!important}
 .lb{display:block;margin-top:10px;font-size:14px;color:#444}
 select,input[type=file]{width:100%;padding:10px;margin-top:8px;border:1px solid #d5d8df;border-radius:10px;background:#fff;font-size:15px}
 .chk{display:block;margin-top:10px;font-size:14px}
@@ -1010,6 +1014,8 @@ function doConvert(){
 if($('go'))$('go').addEventListener('click',doConvert);
 if(filesEl)filesEl.addEventListener('change',function(){
   var n=selectedTokens().length;var t=routeFor(n);
+  var gs=$('gwSet');if(gs)gs.classList.toggle('hide',!n);
+  if(!n){pick.textContent='';return;}
   pick.textContent='已选 '+n+' 个文件；将交由 '+((t&&t.code)||'可用程序')+' 处理'+(n>1&&!t?'（不支持，需工坊）':'');
 });
 </script></body></html>""".replace("__CODE__", _esc(self.code)).replace(

@@ -7,27 +7,39 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.61",
+        "version": "1.4.62",
         "date": "2026-12-21",
-        "file": "电子书阅读器_安装包_v1.4.61.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.61/ebook-reader-setup-v1.4.61-x64.exe",
-        "size": 713058912,
-        "sha256": "b35fc23a050a1e68c74ecc15a147d227eda413f67335b9e3aebde5d474c13cab",
+        "file": "电子书阅读器_安装包_v1.4.62.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.62/ebook-reader-setup-v1.4.62-x64.exe",
+        "size": 713065276,
+        "sha256": "8f7d8464be721934b424cf1d586e4950c06ab15ba7d5a4b624eede5c7803a5d2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.61/ebook-reader-setup-v1.4.61-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.61/ebook-reader-setup-v1.4.61-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.62/ebook-reader-setup-v1.4.62-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.62/ebook-reader-setup-v1.4.62-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.61",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.62",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.61.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.61/ebook-reader-patch-1.4.61.zip",
-          "size": 804548,
-          "sha256": "bc1e9f209842d9117d6db354e4ec5bff7b817ab97a8c14dc92f6ea4352e3565f",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.62",
+          "date": "2026-12-21",
+          "notes": [
+            "网页端没有选择任何文件时，不再显示选文件之后才会用到的操作控件，界面更干净：网关首页在未选文件时隐藏输出格式、打包成 ZIP、增强型识别与导出选项和「开始转换」按钮，选中一个或多个文件后出现并播报「已选几个文件」，清空后重新隐藏。",
+            "网页转换页在还没有上传文件时，隐藏输出格式设置区、「清空已上传」按钮和空的结果区；从网页或电脑磁盘加入文件后出现，转换完成后显示结果区，点「清空已上传」后全部收起。",
+            "网页磁盘浏览页的底部操作栏只在多选状态且真正勾选了文件时显示；普通浏览、刚进入多选还没勾选、取消全部勾选和退出多选都会隐藏。",
+            "手机照片上传页在还没有上传照片时，隐藏「导出已上传的照片」区以及「停止上传」「重试失败的照片」按钮，开始上传后再出现。",
+            "隐藏的控件采用不占位方式，不会进入 Tab 焦点顺序，也不会被读屏软件朗读；文件选择、上传、转换与下载功能不受影响。",
+            "帮助文档两份补齐「没选文件时界面保持简洁」的说明，10 份副本与网页通用说明快照同步。"
+          ]
+        },
         {
           "version": "1.4.61",
           "date": "2026-12-21",
@@ -865,27 +877,39 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.84",
+        "version": "2.0.85",
         "date": "2026-12-21",
-        "file": "墨香电子书转换工坊_安装包_v2.0.84.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.84/moxiang-converter-setup-v2.0.84-x64.exe",
-        "size": 707286922,
-        "sha256": "914f61ad5742f249d0c6879dab158db0149a49c10ecf1a5869cf06824ece1c69",
+        "file": "墨香电子书转换工坊_安装包_v2.0.85.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.85/moxiang-converter-setup-v2.0.85-x64.exe",
+        "size": 707293317,
+        "sha256": "4677825d1f48426434a4c423131497d08068bbc963deb2b5ee697c36c23fde1f",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.84/moxiang-converter-setup-v2.0.84-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.84/moxiang-converter-setup-v2.0.84-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.85/moxiang-converter-setup-v2.0.85-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.85/moxiang-converter-setup-v2.0.85-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.84",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.85",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.84.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.84/ebook-converter-patch-2.0.84.zip",
-          "size": 804548,
-          "sha256": "210576f1624d88986bc8b0b859906e5bac31321302ea0c12752e9ef9a3ef8094",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.85",
+          "date": "2026-12-21",
+          "notes": [
+            "网页端没有选择任何文件时，不再显示选文件之后才会用到的操作控件，界面更干净：网关首页在未选文件时隐藏输出格式、打包成 ZIP、增强型识别与导出选项和「开始转换」按钮，选中一个或多个文件后出现并播报「已选几个文件」，清空后重新隐藏。",
+            "网页转换页在还没有上传文件时，隐藏输出格式设置区、「清空已上传」按钮和空的结果区；从网页或电脑磁盘加入文件后出现，转换完成后显示结果区，点「清空已上传」后全部收起。",
+            "网页磁盘浏览页的底部操作栏只在多选状态且真正勾选了文件时显示；普通浏览、刚进入多选还没勾选、取消全部勾选和退出多选都会隐藏。",
+            "手机照片上传页在还没有上传照片时，隐藏「导出已上传的照片」区以及「停止上传」「重试失败的照片」按钮，开始上传后再出现。",
+            "隐藏的控件采用不占位方式，不会进入 Tab 焦点顺序，也不会被读屏软件朗读；文件选择、上传、转换与下载功能不受影响。",
+            "帮助文档两份补齐「没选文件时界面保持简洁」的说明，10 份副本与网页通用说明快照同步。"
+          ]
+        },
         {
           "version": "2.0.84",
           "date": "2026-12-21",

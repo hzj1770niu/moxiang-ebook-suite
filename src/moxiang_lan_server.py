@@ -402,12 +402,12 @@ select{width:100%;padding:11px;border-radius:10px;border:1px solid #cfd4dc;backg
   <input id="cam" type="file" accept="image/*" capture="environment">
   <label class="btn sec" for="lib">🖼 从相册批量选择（可多选）</label>
   <input id="lib" type="file" accept="image/*" multiple>
-  <button class="btn ghost" id="stop">停止上传</button>
-  <button class="btn ghost" id="retry">重试失败的照片</button>
+  <button class="btn ghost hide" id="stop">停止上传</button>
+  <button class="btn ghost hide" id="retry">重试失败的照片</button>
   <div id="stat" aria-live="polite">准备就绪。</div>
   <div id="list"></div>
 </div>
-<div class="card" id="exportCard">
+<div class="card hide" id="exportCard">
   <h2 style="font-size:17px;margin:0 0 4px">导出已上传的照片</h2>
   <label class="lb" for="expFmt">输出格式</label>
   <select id="expFmt">__FMTS__</select>
@@ -446,10 +446,19 @@ shutCancel.addEventListener('click',function(){
   });
 });
 var files = [], failed = [], idx = 0, done = 0, ok = 0, stop = false, busy = false;
-var stat = document.getElementById('stat'), list = document.getElementById('list');
+var stat = document.getElementById('stat'), list = document.getElementById('list'),
+    stopBtn = document.getElementById('stop'), retryBtn = document.getElementById('retry'),
+    exportCard = document.getElementById('exportCard');
 function say(s){ stat.textContent = s; }
 function log(s, cls){ var d=document.createElement('div'); if(cls) d.className=cls; d.textContent=s; list.appendChild(d); list.scrollTop=list.scrollHeight; }
-function render(){ say('共 '+files.length+' 张，已完成 '+done+' 张，成功 '+ok+' 张，失败 '+failed.length+' 张。'+(busy?' 正在上传第 '+(idx+1)+' 张…':'')); }
+function render(){
+  say('共 '+files.length+' 张，已完成 '+done+' 张，成功 '+ok+' 张，失败 '+failed.length+' 张。'+(busy?' 正在上传第 '+(idx+1)+' 张…':''));
+  // 还没选照片时不显示上传后的操作工具与导出卡片，界面更干净；隐藏时也不进 Tab/读屏顺序。
+  var uploading=files.length>0&&!stop&&(busy||done+failed.length<files.length);
+  if(stopBtn)stopBtn.classList.toggle('hide',!uploading);
+  if(retryBtn)retryBtn.classList.toggle('hide',!failed.length);
+  if(exportCard)exportCard.classList.toggle('hide',!(ok>0));
+}
 function reset(filesIn){ files=filesIn.slice(0); failed=[]; idx=0; done=0; ok=0; stop=false; render(); }
 function push(f){ if(stop) return; idx=done+failed.length; busy=true; render();
   var url='/upload?k='+encodeURIComponent(CODE)+'&name='+encodeURIComponent(f.name||'photo.jpg');
@@ -466,7 +475,7 @@ function next(){ if(stop||busy) return; if(idx < files.length && done+failed.len
 function start(fs){ if(!fs.length) return; reset(fs); next(); }
 document.getElementById('cam').addEventListener('change',function(e){ start(Array.prototype.slice.call(e.target.files||[])); e.target.value=''; });
 document.getElementById('lib').addEventListener('change',function(e){ start(Array.prototype.slice.call(e.target.files||[])); e.target.value=''; });
-document.getElementById('stop').addEventListener('click',function(){ stop=true; say('已停止。'+(failed.length?'可点「重试失败的照片」。':'')); });
+document.getElementById('stop').addEventListener('click',function(){ stop=true; if(stopBtn)stopBtn.classList.add('hide'); say('已停止。'+(failed.length?'可点「重试失败的照片」。':'')); });
 document.getElementById('retry').addEventListener('click',function(){ if(!failed.length){ say('没有失败的照片。'); return; } start(failed.slice(0)); });
 // ---------- 导出已上传照片：识别成文字→成书→下载 ----------
 var expStat=document.getElementById('expStat'), expRes=document.getElementById('expResults'),
