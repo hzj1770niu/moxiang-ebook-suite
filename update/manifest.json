@@ -20,11 +20,11 @@
         ],
         "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.69",
         "patch": {
-          "file": "",
-          "url": "",
-          "size": 0,
-          "sha256": "",
-          "pending": true
+          "file": "电子书阅读器_补丁包_v1.4.69.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.69/ebook-reader-patch-1.4.69.zip",
+          "size": 827926,
+          "sha256": "f18e12a4810c6c47dbd619f0cf8ca92457dfe0a5bcb812e1a53d6290a5de5efb",
+          "pending": false
         }
       },
       "releases": [
@@ -975,11 +975,11 @@
         ],
         "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.92",
         "patch": {
-          "file": "",
-          "url": "",
-          "size": 0,
-          "sha256": "",
-          "pending": true
+          "file": "墨香电子书转换工坊_补丁包_v2.0.92.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.92/ebook-converter-patch-2.0.92.zip",
+          "size": 827926,
+          "sha256": "754163d29c570840c558a4356cda2f6207df05e366df1407712bc855e97b0ea5",
+          "pending": false
         }
       },
       "releases": [
