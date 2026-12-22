@@ -1,33 +1,45 @@
 {
   "schema": 1,
-  "updated": "2026-12-21",
+  "updated": "2026-12-22",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.66",
-        "date": "2026-12-21",
-        "file": "电子书阅读器_安装包_v1.4.66.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.66/ebook-reader-setup-v1.4.66-x64.exe",
-        "size": 713072670,
-        "sha256": "6eb22970ec2fa93517e172679ca51b377922cabcd4dd0fa5d27737f6ba4d81d0",
+        "version": "1.4.67",
+        "date": "2026-12-22",
+        "file": "电子书阅读器_安装包_v1.4.67.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.67/ebook-reader-setup-v1.4.67-x64.exe",
+        "size": 713073693,
+        "sha256": "986e00086011c1f7220c59ae12d3884babdd533cdc8930b9f5dc9c00d89c3887",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.66/ebook-reader-setup-v1.4.66-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.66/ebook-reader-setup-v1.4.66-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.67/ebook-reader-setup-v1.4.67-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.67/ebook-reader-setup-v1.4.67-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.66",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.67",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.66.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.66/ebook-reader-patch-1.4.66.zip",
-          "size": 815260,
-          "sha256": "6ccec5586c7ee33db26712ceb1346f66e2f660e83b12aaf63555977e1fb187da",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.67",
+          "date": "2026-12-22",
+          "notes": [
+            "修复工坊「输出方式」单选组按 Shift+Tab 反切卡死、切不动的问题：新增组内锚点折算，Tab 导航沿系统焦点链循环寻找不同落点并防绕圈，焦点不再被映回组内选中项原地打转；正向 Tab 与勾选状态不受影响。",
+            "新增发版前一键回归，把网页端、格式鲁棒性、历史焦点与输出方式反切共 19 个测试文件合成一条必跑流程，并在专项测试中用真实按键遍历焦点，防止此类缺陷在后续改动中被重新引入。",
+            "两份帮助文档从 2.0.83 / 1.4.60 补齐至 2.0.88 / 1.4.65；「更新日志」章补齐 2.0.84 至 2.0.88、1.4.61 至 1.4.65 共五个版本的条目，内容与仓库 CHANGELOG 一致。",
+            "「手机连接与网页功能说明」章补写书库与书签总入口、状态播报只留控件名与结果、真正全屏与隐藏控件、不存在的按钮不出现、各格式打不开或空白的修复与中文提示；根目录帮助文档同步到最新版。",
+            "工坊「键盘操作速查」补写输出方式单选组的 Tab 与 Shift+Tab 行为：反切先离开单选组、不会停在原地。十份帮助文档副本与五份网页说明快照保持一致。",
+            "网页「功能说明」页与两款软件 F1 帮助入口均按最新内容重建并真实核验；读屏播报只发关键结论，不再朗读安装与重启过程的无关提示。"
+          ]
+        },
         {
           "version": "1.4.66",
           "date": "2026-12-21",
@@ -926,27 +938,39 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.89",
-        "date": "2026-12-21",
-        "file": "墨香电子书转换工坊_安装包_v2.0.89.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.89/moxiang-converter-setup-v2.0.89-x64.exe",
-        "size": 707300794,
-        "sha256": "16bba8a371d8dd2cd5cf35e717265aeb11a42fa02165007ce794d5acc71228d9",
+        "version": "2.0.90",
+        "date": "2026-12-22",
+        "file": "墨香电子书转换工坊_安装包_v2.0.90.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.90/moxiang-converter-setup-v2.0.90-x64.exe",
+        "size": 707301813,
+        "sha256": "26d42c1926d3ef16201ef107600ca421b2114934e4727bd9ad3f00373ee34b3d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.89/moxiang-converter-setup-v2.0.89-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.89/moxiang-converter-setup-v2.0.89-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.90/moxiang-converter-setup-v2.0.90-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.90/moxiang-converter-setup-v2.0.90-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.89",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.90",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.89.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.89/ebook-converter-patch-2.0.89.zip",
-          "size": 815260,
-          "sha256": "23f29806cacd744ceafa1b09f1c0510748541c60ce1b67500d8acb15355bd323",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.90",
+          "date": "2026-12-22",
+          "notes": [
+            "修复工坊「输出方式」单选组按 Shift+Tab 反切卡死、切不动的问题：新增组内锚点折算，Tab 导航沿系统焦点链循环寻找不同落点并防绕圈，焦点不再被映回组内选中项原地打转；正向 Tab 与勾选状态不受影响。",
+            "新增发版前一键回归，把网页端、格式鲁棒性、历史焦点与输出方式反切共 19 个测试文件合成一条必跑流程，并在专项测试中用真实按键遍历焦点，防止此类缺陷在后续改动中被重新引入。",
+            "两份帮助文档从 2.0.83 / 1.4.60 补齐至 2.0.88 / 1.4.65；「更新日志」章补齐 2.0.84 至 2.0.88、1.4.61 至 1.4.65 共五个版本的条目，内容与仓库 CHANGELOG 一致。",
+            "「手机连接与网页功能说明」章补写书库与书签总入口、状态播报只留控件名与结果、真正全屏与隐藏控件、不存在的按钮不出现、各格式打不开或空白的修复与中文提示；根目录帮助文档同步到最新版。",
+            "工坊「键盘操作速查」补写输出方式单选组的 Tab 与 Shift+Tab 行为：反切先离开单选组、不会停在原地。十份帮助文档副本与五份网页说明快照保持一致。",
+            "网页「功能说明」页与两款软件 F1 帮助入口均按最新内容重建并真实核验；读屏播报只发关键结论，不再朗读安装与重启过程的无关提示。"
+          ]
+        },
         {
           "version": "2.0.89",
           "date": "2026-12-21",

@@ -1075,16 +1075,12 @@ h1:empty{display:none}
 h2{font-size:17px;margin:0 0 8px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .bar button,.bar a{flex:1;min-width:110px;padding:12px;border-radius:10px;border:1px solid #c9ced8;background:#fff;color:#0b63c5;font-size:16px;text-align:center;text-decoration:none;cursor:pointer}
-.bar button:focus,.bar a:focus,#count:focus,.panel button:focus,.panel input:focus{outline:3px solid #0a7a3f;outline-offset:2px}
+.bar button:focus,.bar a:focus,.panel button:focus,.panel input:focus{outline:3px solid #0a7a3f;outline-offset:2px}
 [hidden]{display:none!important}
-.more{flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap;margin:0}
-.more button{flex:1;min-width:110px;padding:10px;border-radius:10px;border:1px solid #c9ced8;background:#fff;color:#0b63c5;font-size:15px;cursor:pointer}
-.more button:focus{outline:3px solid #0a7a3f;outline-offset:2px}
 #stat{font-size:14px;color:#0b63c5;white-space:pre-wrap;margin:6px 0;padding:8px;border-radius:10px;background:#eaf2fd}
 #stat:empty{display:none}
 #prog{font-size:13px;color:#8a90a0;margin:0 0 6px;padding:0 4px}
 #prog:empty{display:none}
-#count{font-size:13px;color:#8a90a0;margin:0 0 8px;padding:4px 6px;border-radius:8px}
 .panel{background:#fff;border:1px solid #d8dde6;border-radius:12px;padding:12px;margin:0 0 12px}
 .panel button{display:block;width:100%;padding:10px;margin:6px 0;border:1px solid #c9ced8;border-radius:9px;background:#f4f8ff;color:#0b63c5;font-size:16px;text-align:left;cursor:pointer}
 .panel input{width:100%;padding:10px;border:1px solid #c9ced8;border-radius:9px;font-size:16px}
@@ -1096,37 +1092,29 @@ h2{font-size:17px;margin:0 0 8px}
 body.full{padding:0}
 body.full #title,body.full #mxAppBar,body.full #mxTaskWin{display:none!important}
 body.full #tools{position:sticky;top:0;z-index:5;margin:0;padding:8px;background:#f7f7f5;border-bottom:1px solid #d8dde6}
-/* 全屏阅读时状态行/进度/段数只保留给读屏播报，不再作为可见控件占位。 */
-body.full #stat,body.full #prog,body.full #count{position:absolute!important;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* 状态行与识别进度只留给读屏播报，不占可见版面。 */
+body.full #stat,body.full #prog{position:absolute!important;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 body.full #panels,body.full #body{margin-left:12px;margin-right:12px}
 body.full #body{border-radius:0;box-shadow:none;min-height:calc(100vh - 120px)}
-/* 隐藏控件后全屏只剩正文文字；点正文或按 Esc 唤回控件。 */
+/* 进入阅读即全屏纯正文：工具条收起，点屏幕任意处或按 Esc 唤出。 */
 body.full.hideui #tools,body.full.hideui #panels{display:none!important}
 body.full.hideui #body{margin:0;padding:16px 14px 60px;min-height:100vh}
-body:not(.full) #collapseBtn{display:none}
-/* 加入书库 / 从书库中移除只在非全屏阅读下提供；全屏阅读按钮组里不出现。 */
+/* 书库按钮不放进全屏按钮组。 */
 body.full #libBtn{display:none}
 </style>
 </head>
-<body>
+<body class="full hideui">
 <h1 id="title"></h1>
 <div class="bar" id="tools">
   <a id="back" aria-label="返回">← 返回</a>
+  <button id="fullBtn" type="button" aria-label="全屏阅读">全屏阅读</button>
   <button id="tocBtn" type="button" aria-label="章节目录">章节目录</button>
   <button id="bmBtn" type="button" aria-label="跳到书签">跳到书签</button>
   <button id="bmAdd" type="button" aria-label="添加书签">添加书签</button>
-  <button id="fullBtn" type="button" aria-label="进入全屏阅读">进入全屏阅读</button>
   <button id="libBtn" type="button" hidden aria-label="加入到书库">加入到书库</button>
-  <button id="moreBtn" type="button" aria-expanded="false" aria-label="更多">更多</button>
-  <div id="more" class="more hide">
-    <button id="stop" type="button" hidden>停止阅读</button>
-    <button id="reload" type="button">重新载入</button>
-    <button id="collapseBtn" type="button" aria-label="隐藏控件">隐藏控件</button>
-  </div>
 </div>
 <div id="stat" aria-live="polite"></div>
 <div id="prog" class="tip" aria-hidden="true"></div>
-<div id="count"></div>
 <div id="panels">
   <div id="tocBox" class="panel hide" aria-label="章节目录">
     <div id="tocList"></div>
@@ -1138,9 +1126,9 @@ body.full #libBtn{display:none}
 </div>
 <div id="body" aria-label="正文"></div>
 <script>
-var CODE="__CODE__", JID="", NEXT=0, TOTAL=0, TIMER=null, LAST="", CURP=null, IMGS=0, PARAS=0,
+var CODE="__CODE__", JID="", NEXT=0, TOTAL=0, TIMER=null, LAST="", CURP=null,
     BASE=location.pathname.replace(/\/[^\/]*$/,'/'), TOC=[], TOCSIG='', BOOKMARKS=[], CURBI=0,
-    FULL=false, COLLAPSED=false, SAVED=null, IDLE=null,
+    FULL=true, COLLAPSED=true, IDLE=null,
     RET=(function(){var v=qs('src');return (v==='lib'||v==='bm')?v:'';})(),
     SRC=RET,   // 有效进度来源：浏览磁盘命中书库时由 /read_start 提升为 lib
     STARTBI=(function(){var v=parseInt(qs('bi'),10);return isNaN(v)||v<0?-1:v;})(),
@@ -1154,10 +1142,6 @@ function api(path,opt){return fetch(path+(path.indexOf('?')<0?'?':'&')+'k='+enco
 function qs(n){var m=new RegExp('[?&]'+n+'=([^&]*)').exec(location.search);return m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';}
 function say(s){if(s===LAST)return;LAST=s;document.getElementById('stat').textContent=s;}
 function prog(s){document.getElementById('prog').textContent=s||'';}
-function count(){
-  var el=document.getElementById('count');
-  el.textContent='已显示 '+PARAS+' 段文字、'+IMGS+' 张插图。当前第 '+(CURBI+1)+' 段，共 '+blocks().length+' 段。';
-}
 // 阅读位置按书保存在电脑端，下次打开或刷新时自动回到这里（块序号 bi）。
 function savePos(bi,force){
   if(!JID)return;
@@ -1179,7 +1163,7 @@ function focusAt(bi){
   // 不要先停在前面的旧位置，否则上次进度或书签在后面的书打开会跳不到位。
   // 仍在识别、或缓存命中后还有后续批次未取完时，都等下一批再定位。
   if(!passed&&(LASTSTATE==='running'||NEXT<TOTAL)&&elBi(el)<bi)return;
-  FOCUSED=true;CURBI=elBi(el);count();
+  FOCUSED=true;CURBI=elBi(el);
   try{el.scrollIntoView({block:'start'});}catch(e){}
   try{el.focus({preventScroll:true});}catch(e){}
   savePos(CURBI,true);
@@ -1204,7 +1188,7 @@ function maybeFocus(){
 }
 // 视图跟随：只由读屏「从当前焦点开始朗读」手势或 Ctrl+Alt+R 快捷键触发；页面无按钮、无功能标题、无长提示。
 function readFrom(el){
-  var bi=elBi(el);CURBI=bi;count();
+  var bi=elBi(el);CURBI=bi;
   try{el.scrollIntoView({block:'center'});}catch(e){}
   try{el.focus({preventScroll:true});}catch(e){}
   savePos(bi);
@@ -1261,7 +1245,7 @@ function addText(s,bi){
     if(!line)continue;
     if(!CURP){
       CURP=document.createElement('p');CURP.setAttribute('data-bi',bi);
-      CURP.setAttribute('tabindex','-1');body.appendChild(CURP);PARAS++;
+      CURP.setAttribute('tabindex','-1');body.appendChild(CURP);
     }
     var prev=CURP.textContent||'';
     var sep=(/[A-Za-z0-9]$/.test(prev)&&/^[A-Za-z0-9]/.test(line))?' ':'';
@@ -1276,12 +1260,12 @@ function addImg(b,bi){
   im.src=IMG+JID+'&n='+b.n+'&k='+encodeURIComponent(CODE);
   im.alt=b.alt||'插图';im.loading='lazy';im.setAttribute('data-bi',bi);
   im.setAttribute('tabindex','-1');
-  document.getElementById('body').appendChild(im);IMGS++;CURP=null;
+  document.getElementById('body').appendChild(im);CURP=null;
 }
 function goTo(bi,label){
   var el=document.querySelector('#body [data-bi="'+bi+'"]');
   if(!el){
-    // 相邻文字块可能合并在同一段落里，退到最近的已显示块，坐标仍是同一套 bi。
+    // 相邻文字块可能合并在同一段落里，退到最近的文字块，坐标仍是同一套 bi。
     var els=document.querySelectorAll('#body [data-bi]');
     for(var i=0;i<els.length;i++){
       var v=parseInt(els[i].getAttribute('data-bi'));
@@ -1289,7 +1273,7 @@ function goTo(bi,label){
     }
   }
   if(!el){say('该位置还在识别中，请稍候再跳。');return;}
-  CURBI=bi;count();
+  CURBI=bi;
   el.scrollIntoView({block:'start'});
   try{el.focus({preventScroll:true});}catch(e){}
   savePos(bi,true);
@@ -1369,7 +1353,7 @@ function loadBookmarks(retry){
 function render(j){
   var bi=NEXT;
   (j.blocks||[]).forEach(function(b){if(b.t==='img')addImg(b,bi);else addText(b.s||'',bi);bi++;});
-  NEXT=j.next||NEXT;if(typeof j.total==='number')TOTAL=j.total;count();
+  NEXT=j.next||NEXT;if(typeof j.total==='number')TOTAL=j.total;
   if(j.toc)renderToc(j.toc);
   LASTSTATE=j.state||'running';
   HASBLOCKS=blocks().length>0;
@@ -1380,15 +1364,14 @@ function render(j){
   // 但总数超过一批时仍要继续取完，否则只显示前面一批，后面的正文与书签跳不到。
   var more=(typeof j.next==='number'&&typeof j.total==='number'&&j.next<j.total);
   if(j.state==='running'||more){
-    if(JID)document.getElementById('stop').hidden=false;
     // 识别进度只做视觉提示，不进 aria-live，避免读屏被反复打断、正文读不出来。
     prog(j.state==='running'?(j.pages?('第 '+j.page+'/'+j.pages+' 页'):'正在阅读…'):'');
     TIMER=setTimeout(poll,more?60:900);
   }else{
     prog('');
-    say(j.state==='done'?'阅读完成。':j.state==='stopped'?'已停止。':
+    if(j.state==='done'){LAST='';document.getElementById('stat').textContent='';}
+    else say(j.state==='stopped'?'已停止。':
         j.state==='error'?('读取失败：'+String(s||'请返回重试').slice(0,40)):(s||'正在准备…'));
-    document.getElementById('stop').hidden=true;
     // 书库 / 书签入口：会话读完后坐标稳定，及时把共用进度写回，
     // 不等离开页面的 pagehide（迟到请求也不会覆盖新页面的进度）。
     if(SRC&&FOCUSED)savePos(curBi(),true);
@@ -1430,24 +1413,6 @@ function goBack(){
   else location.href=BASE+(RET?'library':'files')+'?k='+encodeURIComponent(CODE);
 }
 document.getElementById('back').addEventListener('click',function(e){e.preventDefault();goBack();});
-var moreBox=document.getElementById('more'), moreBtn=document.getElementById('moreBtn');
-function setMore(on){
-  moreBox.classList.toggle('hide',!on);
-  moreBtn.setAttribute('aria-expanded',on?'true':'false');
-  moreBtn.setAttribute('aria-label',on?'收起更多':'更多');
-  moreBtn.textContent=on?'收起更多':'更多';
-  if(on){var b=moreBox.querySelector('button:not([hidden])');if(b){try{b.focus({preventScroll:true});}catch(e){}}}
-  else{try{moreBtn.focus({preventScroll:true});}catch(e){}}
-}
-moreBtn.addEventListener('click',function(){
-  var on=moreBox.classList.contains('hide');
-  setMore(on);say(on?'更多已展开。':'更多已收起。');
-});
-document.getElementById('stop').addEventListener('click',function(){
-  if(!JID)return;
-  api(STOP,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({j:JID})}).then(function(){say('正在停止…');});
-});
-document.getElementById('reload').addEventListener('click',function(){location.reload();});
 document.getElementById('tocBtn').addEventListener('click',function(){
   var box=document.getElementById('tocBox');
   if(!TOC.length){say('本书没有目录。');return;}
@@ -1478,26 +1443,11 @@ function focusReadingBlock(){
   if(el){try{el.focus({preventScroll:true});}catch(e){}}
 }
 function setCollapsed(on){
+  var ae=document.activeElement, t=document.getElementById('tools');
   COLLAPSED=!!on;
   document.body.classList.toggle('hideui',!!(FULL&&COLLAPSED));
-  var b=document.getElementById('collapseBtn');
-  if(b){b.textContent='隐藏控件';b.setAttribute('aria-label','隐藏控件');}
-  if(COLLAPSED){
-    moreBox.classList.add('hide');moreBtn.setAttribute('aria-expanded','false');
-    moreBtn.setAttribute('aria-label','更多');moreBtn.textContent='更多';
-    var ae=document.activeElement, t=document.getElementById('tools');
-    if(ae&&t&&t.contains(ae))focusReadingBlock();
-  }
+  if(COLLAPSED&&ae&&t&&t.contains(ae))focusReadingBlock();
 }
-document.getElementById('collapseBtn').addEventListener('click',function(){
-  if(!FULL)return;
-  setCollapsed(true);
-  say('控件已隐藏。');
-});
-// 隐藏控件后点正文任意处唤回控件（同时保留 Esc 唤回）。
-document.getElementById('body').addEventListener('click',function(){
-  if(FULL&&COLLAPSED){setCollapsed(false);say('控件已显示。');armIdle();}
-});
 // 非全屏阅读：书库里没有这本书可「加入到书库」，已在书库则可「从书库中移除」。
 // 加入后本次会话立即与电脑端共用进度，移除后回到独立进度。
 document.getElementById('libBtn').addEventListener('click',function(){
@@ -1520,34 +1470,17 @@ function armIdle(){
   if(!FULL||COLLAPSED)return;
   IDLE=setTimeout(function(){
     var ae=document.activeElement;
-    if(ae&&(document.getElementById('tools').contains(ae)||moreBox.contains(ae)))return;
+    if(ae&&document.getElementById('tools').contains(ae))return;
     setCollapsed(true);
-    say('控件已隐藏。');
+    say('工具条已隐藏。');
   },8000);
 }
+// 全屏按钮：点它立即收起工具条，回到只有正文的全屏状态。
 document.getElementById('fullBtn').addEventListener('click',function(){
-  var b=document.getElementById('fullBtn');
-  if(!FULL){
-    // 书库按钮只在非全屏可用；焦点恰好在它上面时先移到全屏按钮，避免
-    // 控件隐藏后读屏失去焦点、Tab 顺序从空白处开始。
-    var libb=document.getElementById('libBtn');
-    if(document.activeElement===libb){try{b.focus({preventScroll:true});}catch(e){}}
-    SAVED={y:window.scrollY,bi:curBi(),focus:document.activeElement?document.activeElement.id:''};
-    FULL=true;document.body.classList.add('full');setCollapsed(false);
-    b.textContent='退出全屏阅读';b.setAttribute('aria-label','退出全屏阅读');
-    say('已进入全屏阅读。');
-    if(SAVED.focus===b.id){try{b.focus({preventScroll:true});}catch(e){}}
-    window.scrollTo(0,SAVED.y);armIdle();
-  }else{
-    FULL=false;document.body.classList.remove('full');document.body.classList.remove('hideui');idleReset();
-    setCollapsed(false);
-    b.textContent='进入全屏阅读';b.setAttribute('aria-label','进入全屏阅读');
-    if(SAVED){window.scrollTo(0,SAVED.y);CURBI=SAVED.bi;count();
-      var f=SAVED.focus?document.getElementById(SAVED.focus):null;
-      if(f){try{f.focus({preventScroll:true});}catch(e){}}}
-    say('已退出全屏阅读。');
-    SAVED=null;
-  }
+  if(!FULL)return;
+  setCollapsed(true);
+  idleReset();
+  say('工具条已隐藏。');
 });
 document.addEventListener('keydown',function(e){
   INTERACTED=true;if(REFOCUS){clearTimeout(REFOCUS);REFOCUS=null;}
@@ -1558,9 +1491,8 @@ document.addEventListener('keydown',function(e){
   }
   if(e.key==='Escape'){
     if(READING){stopReading();return;}
-    if(FULL&&COLLAPSED){setCollapsed(false);say('控件已显示。');armIdle();return;}
-    if(!moreBox.classList.contains('hide')){setMore(false);say('更多已收起。');return;}
-    if(FULL){document.getElementById('fullBtn').click();return;}
+    if(FULL&&COLLAPSED){setCollapsed(false);say('工具条已显示。');armIdle();return;}
+    if(FULL){setCollapsed(true);idleReset();say('工具条已隐藏。');return;}
   }
   if(e.key===' '&&READING&&ae&&ae.getAttribute&&ae.getAttribute('data-bi')!==null){
     e.preventDefault();stopReading();return;
@@ -1572,8 +1504,10 @@ document.addEventListener('keydown',function(e){
   }
   if(FULL)armIdle();
 });
+// 全屏纯正文下点屏幕任意位置立即唤出工具条；工具条出现后单击只重置自动收起计时。
 document.addEventListener('click',function(){
   INTERACTED=true;if(REFOCUS){clearTimeout(REFOCUS);REFOCUS=null;}
+  if(FULL&&COLLAPSED){setCollapsed(false);say('工具条已显示。');armIdle();return;}
   if(FULL)armIdle();
 },true);
 // 离开/刷新前把最后阅读位置写回，下次打开直接定位。
