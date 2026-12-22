@@ -924,6 +924,30 @@ def _annotate(hwnd, name, help_text=""):
         pass
 
 
+def _say(text):
+    """关键节点主动朗读一句话，优先 NVDA 官方控制器接口。
+
+    以前只给状态静态文本发 EVENT_OBJECT_NAMECHANGE：部分读屏环境会静默
+    丢弃这条事件，用户看到下载跑到 100% 之后一句提示也听不到、按回车也
+    没反应，就以为「更新死在 100%」。这里显式请求朗读，读屏不在时退回
+    标准 WinEvent，界面文字仍照常更新，两条通道互不冲突。
+    """
+    if not text:
+        return
+    try:
+        import moxiang_speech
+        if moxiang_speech.nvda_say(text):
+            return
+    except Exception:
+        pass
+    try:
+        d = _active_dialog()
+        if d and d.hwnds.get(CID_STATE):
+            _notify_win(d.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
+    except Exception:
+        pass
+
+
 def _wndproc(hwnd, msg, wparam, lparam):
     d = _DLGS.get(hwnd)
     if d is not None:
@@ -991,6 +1015,8 @@ class UpdateDialog:
         self._bar_name = "下载进度"
         self._ready_install = False    # 安装包已下载完，等待用户主动确认启动向导
         self._install_launched = False
+        self._finished = False        # 补丁已替换完成，主按钮改为「关闭」
+        self._patching = False        # 100% 之后正在校验并替换程序文件
         # 进度/错误文本必须在这里就存在：下载线程可能在 start_update 里
         # 设置它们之前就 Post 了进度消息，窗口过程早到时会 AttributeError
         # 把整个更新窗口打崩（实测下载完成→打开安装器那一步触发）。
@@ -1115,7 +1141,11 @@ class UpdateDialog:
         if msg == win32con.WM_COMMAND:
             cid = wparam & 0xFFFF
             if cid == CID_UPDATE:
-                if getattr(self, "_ready_install", False):
+                if getattr(self, "_finished", False):
+                    # 补丁已替换完成：按钮已改名「关闭」，按回车只关窗口，
+                    # 绝不再触发一次下载（旧版 100% 后按回车会重下补丁）。
+                    self.close()
+                elif getattr(self, "_ready_install", False):
                     self._launch_install_async()
                 else:
                     self.start_update()
@@ -1286,6 +1316,9 @@ class UpdateDialog:
         self.manifest = None
         self.release = None
         self.notes = []
+        self._finished = False
+        self._ready_install = False
+        self._patching = False
         # 上次检查若是「已是最新版本」已把下载按钮隐藏，重新检查先恢复显示；
         # 检查结果出来后若仍是最新版本，check() 会再次隐藏它。
         self._set_visible(CID_UPDATE, True)
@@ -1473,6 +1506,10 @@ class UpdateDialog:
         self._downloading = True
         self.cancel.clear()
         self._set_enabled(CID_UPDATE, False)
+        # 禁用按钮会让焦点掉到窗口本身（读屏只剩窗口标题，按 Tab/回车
+        # 都没反应）。下载全程把焦点交给「取消更新」并主动说一句。
+        self._focus_control(CID_CANCEL)
+        _say("开始下载更新，进度到 100% 后会自动继续校验和安装，请稍候。")
         pat = patch_of(self.release)
         self._use_patch = bool(pat)
         target = pat or self.release
@@ -1554,15 +1591,32 @@ class UpdateDialog:
                     self, "_last_progress_at", time.monotonic())
                 if idle > 8:
                     pct = max(0, min(100, getattr(self, "_last_dl_pct", 0)))
-                    self._post_status(
-                        "仍在连接下载源（已等待 %d 秒）：已下载 %d%%，"
-                        "正在自动续传或换备用源，已下载的部分不会丢失。"
-                        % (int(idle), pct))
+                    if getattr(self, "_patching", False):
+                        # 100% 之后正在替换程序文件，不能误报「仍在连接下载源」，
+                        # 否则用户听到「已下载 100% 仍在连接」更以为卡死。
+                        self._post_status(
+                            "下载已完成（100%%），正在校验并替换程序文件"
+                            "（已等待 %d 秒），请稍候，不要关闭窗口。" % int(idle))
+                        _say("正在替换程序文件，请稍候。")
+                    else:
+                        self._post_status(
+                            "仍在连接下载源（已等待 %d 秒）：已下载 %d%%，"
+                            "正在自动续传或换备用源，已下载的部分不会丢失。"
+                            % (int(idle), pct))
         threading.Thread(target=watch, daemon=True).start()
 
     def _apply_patch_now(self):
-        """下载完成后立刻把补丁替换进程序目录；失败给出完整包入口。"""
-        self._post_status("补丁包下载完成，正在校验并替换程序文件…")
+        """下载完成后立刻把补丁替换进程序目录；失败给出完整包入口。
+
+        100% 之后这段是「静默期」：以前只有一行状态文字，读屏不播报、
+        焦点也不在按钮上，用户就报告「下载到 100% 以后没任何反应」。
+        现在进入阶段就主动播报，并让 watchdog 说对阶段。
+        """
+        self._patching = True
+        self._last_progress_at = time.monotonic()
+        msg = "下载完成（100%），正在校验并替换程序文件，请稍候。"
+        self._post_status(msg)
+        _say(msg)
         try:
             n = apply_patch(self.dest, os.path.dirname(os.path.abspath(__file__)))
             win32gui.PostMessage(self.hwnd, WM_APP_PATCH_DONE, 1, n)
@@ -1572,13 +1626,17 @@ class UpdateDialog:
 
     def _on_patch_done(self, ok, count=0):
         self._downloading = False
+        self._patching = False
         self._set_enabled(CID_UPDATE, True)
         self._set_enabled(CID_RELEASE, True)
         if not ok:
             err = getattr(self, "_err", "未知错误")
-            self._set(CID_STATE,
-                      "补丁更新失败：%s。请点「下载完整包」到发布页手动下载。" % err,
-                      True)
+            tip = "补丁更新失败：%s。请点「下载完整包」到发布页手动下载。" % err
+            self._set(CID_STATE, tip, True)
+            _say(tip)
+            self._focus_control(CID_RELEASE)
+            _annotate(self.hwnds[CID_RELEASE], "下载完整包",
+                      "补丁更新没有完成，按回车打开发布页手动下载完整安装包。")
             self._set(CID_NOTES,
                       "补丁更新没有完成，程序文件已保持原样（替换前都做了备份，"
                       "失败会自动还原）。\r\n\r\n"
@@ -1587,17 +1645,24 @@ class UpdateDialog:
                       "失败原因：%s" % err)
             return
         self._bar(100, "下载进度", force=True)
+        self._finished = True
+        self._ready_install = False
+        # 完成后主按钮改名「关闭」，焦点也交给它：读屏会念出「关闭，
+        # 更新已完成」，按回车直接关窗口，不会再触发一次补丁下载。
         try:
-            win32gui.SetWindowText(
-                self.hwnds[CID_UPDATE],
-                ("下载补丁更新(&D)" if patch_of(self.release)
-                 else "下载安装包(&D)"))
+            win32gui.SetWindowText(self.hwnds[CID_UPDATE], "关闭(&X)")
         except Exception:
             pass
+        tip = ("更新完成：已替换 %d 个程序文件。请按回车关闭本窗口，"
+               "再重新打开软件即完成更新。" % count)
         self._set(CID_STATE,
                   "补丁已替换 %d 个文件，下载的补丁包已自动清理。"
                   "请关闭本窗口，再重新打开软件即完成更新。"
                   % count, True)
+        _say(tip)
+        _annotate(self.hwnds[CID_UPDATE], "关闭，更新已完成",
+                  tip)
+        self._focus_control(CID_UPDATE)
         self._set(CID_NOTES,
                   "更新完成：已替换 %d 个程序文件。旧文件、备份、下载的补丁包与"
                   "断点缓存都已自动清理，电脑上不留残留，无需你手动删除。\r\n\r\n"
@@ -1639,6 +1704,7 @@ class UpdateDialog:
             self._set(CID_STATE,
                       "下载中断：%s。已收到 %d%%，点「继续下载」可从断点接着下。"
                       % (err, pct), True)
+            _say("下载中断，已收到 %d%%，可点「继续下载」从断点接着下。" % pct)
             self._set(CID_NOTES,
                       "下载中断：%s\r\n\r\n"
                       "已经下载的部分保留着，点「继续下载」会从 %d%% 处接着下，"
@@ -1660,6 +1726,7 @@ class UpdateDialog:
         # 用户完全不知道发生了什么。改成下载完先把焦点交到「立即安装」，
         # 由用户主动按回车，且提前把即将发生的事说清楚。
         self._ready_install = True
+        _say("下载完成（100%）。已把焦点放在「立即安装」按钮，按回车打开安装向导。")
         self._set(CID_STATE,
                   "下载完成（100%）。已把焦点放在「立即安装」按钮，"
                   "按回车打开安装向导；届时会弹出管理员确认、屏幕变暗、"
