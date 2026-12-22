@@ -1593,6 +1593,9 @@ h2{font-size:17px;margin:0 0 4px;word-break:break-all}
 .btn:focus,.lnk:focus,.book:focus,a:focus{outline:3px solid #0b63c5;outline-offset:2px}
 .top{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .top a{flex:1;min-width:120px;padding:11px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#0b63c5;font-size:15px;text-align:center;text-decoration:none}
+.catbar{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.catbar label{font-size:15px;color:#3b4150;white-space:nowrap}
+.catbar select{flex:1;min-width:0;padding:11px 10px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#1b1b1f;font-size:16px}
 .cats{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .cats a{flex:1 1 88px;padding:10px 8px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#0b63c5;font-size:15px;text-align:center;text-decoration:none}
 .cats a.cur{background:#0a7a3f;border-color:#0a7a3f;color:#fff;font-weight:600}
@@ -2951,13 +2954,16 @@ class LanConvertService:
             items = [x for x in items if x.get("status") != "read"]
         elif cat != LIB_CAT_ALL:
             items = [x for x in items if cat in x.get("collections", [])]
-        nav = ['<nav class="cats" aria-label="书库分类">']
+        # 与桌面阅读器书库对话框一致的「分类：」下拉框：label 关联 + 读屏
+        # 逐项朗读 option，当前项 selected；选择后跳到对应 cat 的 URL。
+        nav = ['<div class="catbar"><label for="catSel">分类：</label>',
+               '<select id="catSel" aria-label="书库分类" '
+               'onchange="location.href=this.value">']
         for nm in names:
-            cur = ' class="cur" aria-current="page"' if nm == cat else ""
-            nav.append('<a href="/library/books?k=%s&cat=%s"%s>'
-                       '<span aria-hidden="true">%s</span></a>'
-                       % (k, quote(nm, safe=""), cur, esc_html(nm)))
-        nav.append("</nav>")
+            sel = ' selected' if nm == cat else ""
+            nav.append('<option value="/library/books?k=%s&cat=%s"%s>%s</option>'
+                       % (k, quote(nm, safe=""), sel, esc_html(nm)))
+        nav.append("</select></div>")
         cards, paths_all = [], []
         for it in items:
             p = str(it.get("path", ""))

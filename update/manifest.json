@@ -7,27 +7,39 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.71",
+        "version": "1.4.72",
         "date": "2026-12-22",
-        "file": "电子书阅读器_安装包_v1.4.71.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.71/ebook-reader-setup-v1.4.71-x64.exe",
-        "size": 713090831,
-        "sha256": "6d58e0b99bef70034da88bfe503bef32b786228c79bf279b8784bbfc37a00ba2",
+        "file": "电子书阅读器_安装包_v1.4.72.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.72/ebook-reader-setup-v1.4.72-x64.exe",
+        "size": 713091558,
+        "sha256": "b0538af4ee34f1ae93d26cbd6166212eaf44ea839e51044de6454027e3cc7de9",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.71/ebook-reader-setup-v1.4.71-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.71/ebook-reader-setup-v1.4.71-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.72/ebook-reader-setup-v1.4.72-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.72/ebook-reader-setup-v1.4.72-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.71",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.72",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.71.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.71/ebook-reader-patch-1.4.71.zip",
-          "size": 837494,
-          "sha256": "cc5a02ade266280d3429e3fabd57c6d9cca97768704d63fec1c211e27853129c",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.72",
+          "date": "2026-12-22",
+          "notes": [
+            "网页书库页的分类筛选改为与桌面电子书阅读器书库对话框一致的「分类：」下拉框：全部、已读、未读与电脑端各收藏夹按同一顺序列在一个下拉里，桌面用户一眼就能认出，不再用三个无标题的并排按钮。",
+            "分类下拉带「分类：」文字标签并与选择框正确关联，读屏可逐项朗读全部/已读/未读/收藏夹；当前分类用选中态标注，切换后跳转到对应分类页，窄屏下不再出现分类名被截断。",
+            "分类口径继续与电脑端书库对话框完全同源：分类名取自同一份书库数据的收藏夹列表，已读/未读与收藏夹筛选口径一致；电脑端新建或删除收藏夹后网页刷新即同步，特殊字符收藏夹名安全转义、URL 正确编码。",
+            "真实 HTTPS 网关完整透传分类参数：手机经网关访问书库页，下拉切换分类与电脑本机结果一致；非法分类回退到全部，配对码校验保持不变。",
+            "专项回归 test_web_library_categories.py 共 31 项，覆盖分类下拉的选项数量、当前项选中态、特殊字符转义、同源同步与真实网关，并入发版前一键回归全部通过。",
+            "两份帮助文档补写分类下拉说明并升版本头，网页「功能说明」快照与两款软件 F1 帮助入口同步重建；源码五副本一致。"
+          ]
+        },
         {
           "version": "1.4.71",
           "date": "2026-12-22",
@@ -974,27 +986,39 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.94",
+        "version": "2.0.95",
         "date": "2026-12-22",
-        "file": "墨香电子书转换工坊_安装包_v2.0.94.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.94/moxiang-converter-setup-v2.0.94-x64.exe",
-        "size": 707318966,
-        "sha256": "717c75ed3c6cdcd00974013195ef4828a42311a88febc2d080e3d72ab9bd3239",
+        "file": "墨香电子书转换工坊_安装包_v2.0.95.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.95/moxiang-converter-setup-v2.0.95-x64.exe",
+        "size": 707319669,
+        "sha256": "0202a0f86e3cd79a61f29f3e129adab7b7a114eabad2ee62586311e317986eb2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.94/moxiang-converter-setup-v2.0.94-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.94/moxiang-converter-setup-v2.0.94-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.95/moxiang-converter-setup-v2.0.95-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.95/moxiang-converter-setup-v2.0.95-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.94",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.95",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.94.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.94/ebook-converter-patch-2.0.94.zip",
-          "size": 837494,
-          "sha256": "276c83e0285258513429f603847acff31dd571c2fab73e23796368a2ed9b65a3",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.95",
+          "date": "2026-12-22",
+          "notes": [
+            "网页书库页的分类筛选改为与桌面电子书阅读器书库对话框一致的「分类：」下拉框：全部、已读、未读与电脑端各收藏夹按同一顺序列在一个下拉里，桌面用户一眼就能认出，不再用三个无标题的并排按钮。",
+            "分类下拉带「分类：」文字标签并与选择框正确关联，读屏可逐项朗读全部/已读/未读/收藏夹；当前分类用选中态标注，切换后跳转到对应分类页，窄屏下不再出现分类名被截断。",
+            "分类口径继续与电脑端书库对话框完全同源：分类名取自同一份书库数据的收藏夹列表，已读/未读与收藏夹筛选口径一致；电脑端新建或删除收藏夹后网页刷新即同步，特殊字符收藏夹名安全转义、URL 正确编码。",
+            "真实 HTTPS 网关完整透传分类参数：手机经网关访问书库页，下拉切换分类与电脑本机结果一致；非法分类回退到全部，配对码校验保持不变。",
+            "专项回归 test_web_library_categories.py 共 31 项，覆盖分类下拉的选项数量、当前项选中态、特殊字符转义、同源同步与真实网关，并入发版前一键回归全部通过。",
+            "两份帮助文档补写分类下拉说明并升版本头，网页「功能说明」快照与两款软件 F1 帮助入口同步重建；源码五副本一致。"
+          ]
+        },
         {
           "version": "2.0.94",
           "date": "2026-12-22",
