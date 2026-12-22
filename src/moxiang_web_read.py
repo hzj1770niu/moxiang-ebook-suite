@@ -302,6 +302,35 @@ class WebReadSession:
             self.toc_at = now
             return list(self.toc_cache)
 
+    def search(self, term, limit=200):
+        """在当前会话已识别的正文里搜关键词，返回命中块与上下文。
+
+        只搜文字块，块序号 bi 与目录/书签/阅读位置共用同一套坐标，前端据此跳转。
+        边识别边搜时也能用：只覆盖已识别到的块，返回 scanned 让前端提示。
+        """
+        term = str(term or "").strip()
+        if not term:
+            return {"ok": True, "term": "", "hits": [], "scanned": len(self.blocks)}
+        low = term.lower()
+        hits = []
+        with self.lock:
+            total = len(self.blocks)
+            for bi, b in enumerate(self.blocks):
+                if b.get("t") == "img":
+                    continue
+                s = str(b.get("s") or "")
+                pos = s.lower().find(low)
+                if pos < 0:
+                    continue
+                # 上下文各取一小段，读屏只读结果与位置，不整段复述。
+                a = max(0, pos - 18)
+                z = min(len(s), pos + len(term) + 24)
+                ctx = s[a:z]
+                hits.append({"bi": bi, "pos": pos, "text": ctx})
+                if len(hits) >= limit:
+                    break
+        return {"ok": True, "term": term, "hits": hits, "scanned": total}
+
     def status(self, from_idx=0):
         with self.lock:
             i = max(0, int(from_idx or 0))

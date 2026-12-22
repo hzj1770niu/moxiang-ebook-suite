@@ -1110,6 +1110,7 @@ body.full #libBtn{display:none}
   <button id="fullBtn" type="button" aria-label="全屏阅读">全屏阅读</button>
   <button id="tocBtn" type="button" aria-label="章节目录">章节目录</button>
   <button id="bmBtn" type="button" aria-label="跳到书签">跳到书签</button>
+  <button id="findBtn" type="button" aria-label="查找">查找</button>
   <button id="bmAdd" type="button" aria-label="添加书签">添加书签</button>
   <button id="libBtn" type="button" hidden aria-label="加入到书库">加入到书库</button>
 </div>
@@ -1122,6 +1123,10 @@ body.full #libBtn{display:none}
   <div id="bmBox" class="panel hide" aria-label="书签">
     <input id="bmName" type="text" aria-label="书签名称">
     <div id="bmList"></div>
+  </div>
+  <div id="findBox" class="panel hide" aria-label="查找">
+    <input id="findTerm" type="text" aria-label="查找关键词" placeholder="查找关键词">
+    <div id="findList"></div>
   </div>
 </div>
 <div id="body" aria-label="正文"></div>
@@ -1137,7 +1142,7 @@ var CODE="__CODE__", JID="", NEXT=0, TOTAL=0, TIMER=null, LAST="", CURP=null,
     INTERACTED=false, REFOCUS=null, PARA_MIN=60, PARA_MAX=140;
 var STS='/read_status?j=', IMG='/read_img?j=', START='/read_start', STOP='/read_stop',
     BMLIST='/bookmark_list?j=', BMADD='/bookmark_add', BMDEL='/bookmark_del', POS='/read_pos',
-    LIBJOIN='/library_join';
+    LIBJOIN='/library_join', FIND='/read_search?j=';
 function api(path,opt){return fetch(path+(path.indexOf('?')<0?'?':'&')+'k='+encodeURIComponent(CODE),opt);}
 function qs(n){var m=new RegExp('[?&]'+n+'=([^&]*)').exec(location.search);return m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';}
 function say(s){if(s===LAST)return;LAST=s;document.getElementById('stat').textContent=s;}
@@ -1333,6 +1338,36 @@ function renderBookmarks(items){
   });
 }
 // 书库归属按钮：只在非全屏阅读下出现（CSS 控制），未读出状态前不可操作。
+// 书内查找：与桌面端 Ctrl+F 同口径——在当前打开的这本书正文里搜，
+// 列出命中与上下文，点命中即跳到该处并把光标放到正文；边识别边搜只覆盖已识别部分。
+function doFind(){
+  if(!JID){say('还在打开这本书，请稍候再查找。');return;}
+  var term=document.getElementById('findTerm').value||'';
+  if(!term.trim()){say('请输入要查找的文字。');return;}
+  say('正在查找…');
+  api(FIND+encodeURIComponent(JID)+'&q='+encodeURIComponent(term))
+    .then(function(r){return r.json();}).then(function(j){
+      if(!j.ok){say('查找失败：'+(j.error||'请稍后重试'));return;}
+      renderFind(j.hits||[],j.scanned||0);
+      if(!j.hits||!j.hits.length){say('没有找到「'+term+'」。');return;}
+      var more=(j.state==='running')?'（已识别部分）':'';
+      say('找到 '+j.hits.length+' 处'+more+'。');
+    }).catch(function(){say('查找失败，请稍后重试');});
+}
+function renderFind(hits,scanned){
+  var list=document.getElementById('findList');list.innerHTML='';
+  hits.forEach(function(h,i){
+    var b=document.createElement('button');b.type='button';
+    var ctx=String(h.text||'').replace(/\s+/g,' ').trim();
+    b.textContent='第 '+(i+1)+' 处：'+ctx;
+    b.setAttribute('aria-label',ctx||('第 '+(i+1)+' 处'));
+    b.addEventListener('click',function(){
+      goTo(h.bi);
+      say('已定位到第 '+(i+1)+' 处，共 '+hits.length+' 处。');
+    });
+    list.appendChild(b);
+  });
+}
 function setLib(v){
   var b=document.getElementById('libBtn');if(!b)return;
   b.hidden=false;b.disabled=false;b.dataset.inlib=v?'1':'';
@@ -1425,6 +1460,15 @@ document.getElementById('bmBtn').addEventListener('click',function(){
   if(show)loadBookmarks();
   say(show?'书签已展开。':'书签已收起。');
 });
+document.getElementById('findBtn').addEventListener('click',function(){
+  var box=document.getElementById('findBox');
+  var show=box.classList.contains('hide');box.classList.toggle('hide',!show);
+  if(show){try{document.getElementById('findTerm').focus();}catch(e){}}
+  say(show?'查找已展开。':'查找已收起。');
+});
+document.getElementById('findTerm').addEventListener('keydown',function(e){
+  if(e.key==='Enter'){e.preventDefault();doFind();}
+});
 document.getElementById('bmAdd').addEventListener('click',function(){
   if(!JID){say('还在打开这本书，请稍候再添加书签。');return;}
   var bi=curBi(), name=document.getElementById('bmName').value||'';
@@ -1500,6 +1544,16 @@ document.addEventListener('keydown',function(e){
   if((e.key==='r'||e.key==='R')&&e.ctrlKey&&e.altKey&&!e.shiftKey){
     e.preventDefault();
     if(READING)stopReading();else startReading();
+    return;
+  }
+  // Ctrl+F：把焦点移到查找框（与桌面端一致），在输入框内不拦截以便正常输入。
+  if((e.key==='f'||e.key==='F')&&e.ctrlKey&&!e.altKey&&tg!=='INPUT'){
+    e.preventDefault();
+    var box=document.getElementById('findBox');
+    box.classList.remove('hide');
+    if(FULL&&COLLAPSED)setCollapsed(false);
+    try{document.getElementById('findTerm').focus();}catch(err){}
+    say('查找已展开。');
     return;
   }
   if(FULL)armIdle();
@@ -1607,6 +1661,8 @@ h2{font-size:17px;margin:0 0 4px;word-break:break-all}
 .item input.pick,.bmrow input.pick{position:absolute;left:12px;top:17px;width:22px;height:22px;z-index:2}
 body:not(.selmode) input.pick{display:none}
 .item.sel .book,.bmrow.sel .lnk,.bmrow.sel .bmpc{outline:3px solid #0b63c5;outline-offset:2px}
+/* 选择态下整条书名/书签就是勾选控件：读屏摸到书名即可勾选，不必再滑到小框。 */
+body.selmode .book,body.selmode .lnk,body.selmode .bmpc{cursor:pointer}
 .acts{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;gap:8px;flex-wrap:wrap;padding:10px;background:#fff;border-top:1px solid #dfe3ea;max-height:58vh;overflow:auto}
 .acts button{flex:1;min-width:130px;padding:12px 6px;border-radius:10px;border:1px solid #c9ced8;background:#f0f5fc;color:#0b63c5;font-size:15px;cursor:pointer}
 .acts input,.acts select{flex:1;min-width:130px;padding:12px 8px;border-radius:10px;border:1px solid #c9ced8;background:#fff;color:#1b1b1f;font-size:15px}
@@ -1635,9 +1691,32 @@ function update(){
     var on=!!CHK[cb.dataset.n];
     cb.checked=on;
     var row=cb.parentNode;if(row)row.classList.toggle('sel',on);
+    // 书名/书签条目在选择态即勾选控件，读屏按 aria-checked 播报勾选状态。
+    var hit=row?row.querySelector('.book,.lnk,.bmpc'):null;
+    if(hit)hit.setAttribute('aria-checked',on?'true':'false');
   });
   document.querySelectorAll('.oneonly').forEach(function(e){
     e.classList.toggle('hide',sel().length!==1);
+  });
+}
+// 选择态开关：把每条书名/书签变成读屏可勾选的控件（role=checkbox），
+// 同时让小勾选框退出读屏焦点（aria-hidden），焦点落在书名即可勾选。
+function applySelA11y(){
+  document.querySelectorAll('.item,.bmrow').forEach(function(row){
+    var cb=row.querySelector('input.pick');
+    var hit=row.querySelector('.book,.lnk,.bmpc');
+    if(!cb||!hit)return;
+    if(MODE){
+      hit.setAttribute('role','checkbox');
+      hit.setAttribute('aria-checked',cb.checked?'true':'false');
+      cb.setAttribute('aria-hidden','true');
+      cb.setAttribute('tabindex','-1');
+    }else{
+      hit.removeAttribute('role');
+      hit.removeAttribute('aria-checked');
+      cb.removeAttribute('aria-hidden');
+      cb.removeAttribute('tabindex');
+    }
   });
 }
 function items(){return sel().map(function(n){return ITEMS[+n];});}
@@ -1661,7 +1740,7 @@ document.getElementById('libMode').addEventListener('click',function(){
   b.textContent=MODE?'退出选择':'☑ 选择';
   b.setAttribute('aria-pressed',MODE?'true':'false');
   b.setAttribute('aria-label',MODE?'退出选择':'选择');
-  CHK={};update();
+  CHK={};applySelA11y();update();
   say(MODE?'已进入选择模式。':'已退出选择模式。');
 });
 document.querySelectorAll('input.pick').forEach(function(cb){
@@ -1669,6 +1748,21 @@ document.querySelectorAll('input.pick').forEach(function(cb){
     if(cb.checked)CHK[cb.dataset.n]=1;else delete CHK[cb.dataset.n];
     update();
     say((cb.checked?'已选中 ':'已取消选中 ')+(cb.dataset.label||''));
+  });
+});
+// 选择态下点书名/书签条目即切换勾选，不必先滑到左上角的小勾选框；
+// 未进入选择态时是普通链接（打开阅读），不拦截。
+document.querySelectorAll('.item,.bmrow').forEach(function(row){
+  var cb=row.querySelector('input.pick');
+  var hit=row.querySelector('.book,.lnk,.bmpc');
+  if(!cb||!hit)return;
+  hit.addEventListener('click',function(e){
+    if(!MODE)return;                 // 非选择态：正常打开阅读
+    e.preventDefault();
+    var n=cb.dataset.n, on=!cb.checked;
+    if(on)CHK[n]=1;else delete CHK[n];
+    update();
+    say((on?'已选中 ':'已取消选中 ')+(cb.dataset.label||''));
   });
 });
 function on(id,fn){var e=document.getElementById(id);if(e)e.addEventListener('click',fn);}
@@ -1863,6 +1957,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(self.server.svc.read_status(q.get("j", [""])[0],
                                                    q.get("from", ["0"])[0]))
+            return
+        if u.path == "/read_search":
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(self.server.svc.read_search(q.get("j", [""])[0],
+                                                   q.get("q", [""])[0]))
             return
         if u.path == "/read_img":
             if not self._ok(q):
@@ -3323,6 +3424,13 @@ class LanConvertService:
         except Exception:
             frm = 0
         return s.status(frm)
+
+    def read_search(self, jid, term):
+        """在当前打开的这本书正文里搜关键词，命中块序号与目录/书签同源。"""
+        s = self.read_hub.get(jid)
+        if s is None:
+            return {"ok": False, "error": "阅读会话不存在或已结束，请返回浏览页重新打开"}
+        return s.search(term)
 
     def read_image(self, jid, n):
         s = self.read_hub.get(jid)

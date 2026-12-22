@@ -7,27 +7,39 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.72",
+        "version": "1.4.73",
         "date": "2026-12-22",
-        "file": "电子书阅读器_安装包_v1.4.72.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.72/ebook-reader-setup-v1.4.72-x64.exe",
-        "size": 713091558,
-        "sha256": "b0538af4ee34f1ae93d26cbd6166212eaf44ea839e51044de6454027e3cc7de9",
+        "file": "电子书阅读器_安装包_v1.4.73.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.73/ebook-reader-setup-v1.4.73-x64.exe",
+        "size": 713094086,
+        "sha256": "b7514b6b154885023d4e147147c49ceab9f2711104b594b40577aa1939f1973c",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.72/ebook-reader-setup-v1.4.72-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.72/ebook-reader-setup-v1.4.72-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.73/ebook-reader-setup-v1.4.73-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.73/ebook-reader-setup-v1.4.73-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.72",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.73",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.72.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.72/ebook-reader-patch-1.4.72.zip",
-          "size": 839020,
-          "sha256": "e4433b0c1bf34c9ae44246baad595b72426c12ee08277f8e74f9f916f5a86e80",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.73",
+          "date": "2026-12-22",
+          "notes": [
+            "网页阅读页新增书内查找，与桌面电子书阅读器 Ctrl+F 同口径：在当前打开的这本书正文里搜关键词，列出命中处与上下文，选中即跳到该处并把光标放到正文，读屏播报命中数量。",
+            "查找支持工具栏「查找」按钮与 Ctrl+F 快捷键聚焦查找框、回车执行；边识别边读时也能搜，只覆盖已识别部分并提示；无匹配给出明确提示，配对码校验与阅读位置共用同一套块序号。",
+            "书库与书签页的选择态交互改进读屏无障碍：进入选择态后整条书名/书签就是勾选控件（role=checkbox、aria-checked 播报勾选状态），读屏摸到书名即可勾选，不再需要先滑到左上角的小勾选框。",
+            "选择态下小勾选框退出读屏焦点避免重复朗读，退出选择态后书名恢复为打开阅读的链接；鼠标、键盘与读屏三种操作方式均可用，勾选后的移动、新建、删除等操作与电脑端写同一份数据。",
+            "专项回归 test_reader_find_selmode.py 共 23 项，覆盖查找命中/大小写/无匹配/真实网关与读屏勾选语义，并入发版前一键回归全部通过；真实打开 7.7 万字书籍端到端命中正确。",
+            "两份帮助文档补写查找与勾选说明并升版本头，网页「功能说明」快照与两款软件 F1 帮助入口同步重建；源码五副本一致。"
+          ]
+        },
         {
           "version": "1.4.72",
           "date": "2026-12-22",
@@ -986,27 +998,39 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.95",
+        "version": "2.0.96",
         "date": "2026-12-22",
-        "file": "墨香电子书转换工坊_安装包_v2.0.95.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.95/moxiang-converter-setup-v2.0.95-x64.exe",
-        "size": 707319669,
-        "sha256": "0202a0f86e3cd79a61f29f3e129adab7b7a114eabad2ee62586311e317986eb2",
+        "file": "墨香电子书转换工坊_安装包_v2.0.96.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.96/moxiang-converter-setup-v2.0.96-x64.exe",
+        "size": 707322151,
+        "sha256": "57463b98049c8550edcbf283b19ab10ffd178e62735cb7fe6f9c059a43fb2ead",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.95/moxiang-converter-setup-v2.0.95-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.95/moxiang-converter-setup-v2.0.95-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.96/moxiang-converter-setup-v2.0.96-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.96/moxiang-converter-setup-v2.0.96-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.95",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.96",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.95.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.95/ebook-converter-patch-2.0.95.zip",
-          "size": 839020,
-          "sha256": "0c41a405d2735377e9b1548e7318025106e2962df5b180b502f5083ea10f85af",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.96",
+          "date": "2026-12-22",
+          "notes": [
+            "网页阅读页新增书内查找，与桌面电子书阅读器 Ctrl+F 同口径：在当前打开的这本书正文里搜关键词，列出命中处与上下文，选中即跳到该处并把光标放到正文，读屏播报命中数量。",
+            "查找支持工具栏「查找」按钮与 Ctrl+F 快捷键聚焦查找框、回车执行；边识别边读时也能搜，只覆盖已识别部分并提示；无匹配给出明确提示，配对码校验与阅读位置共用同一套块序号。",
+            "书库与书签页的选择态交互改进读屏无障碍：进入选择态后整条书名/书签就是勾选控件（role=checkbox、aria-checked 播报勾选状态），读屏摸到书名即可勾选，不再需要先滑到左上角的小勾选框。",
+            "选择态下小勾选框退出读屏焦点避免重复朗读，退出选择态后书名恢复为打开阅读的链接；鼠标、键盘与读屏三种操作方式均可用，勾选后的移动、新建、删除等操作与电脑端写同一份数据。",
+            "专项回归 test_reader_find_selmode.py 共 23 项，覆盖查找命中/大小写/无匹配/真实网关与读屏勾选语义，并入发版前一键回归全部通过；真实打开 7.7 万字书籍端到端命中正确。",
+            "两份帮助文档补写查找与勾选说明并升版本头，网页「功能说明」快照与两款软件 F1 帮助入口同步重建；源码五副本一致。"
+          ]
+        },
         {
           "version": "2.0.95",
           "date": "2026-12-22",
