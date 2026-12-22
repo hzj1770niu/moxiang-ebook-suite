@@ -980,6 +980,16 @@ class LiveOcrService:
             im = im.resize((int(im.width * k), int(im.height * k)), Image.LANCZOS)
         arr = np.asarray(im)
         h, w = arr.shape[:2]
+        # 手机实时取景拍摊开的书页也会卷曲：同一套曲面展平按帧处理，
+        # 只在多行同向明显弯曲时生效，平整画面 0.1 秒内原样跳过；
+        # 展平不改变画面尺寸，取景方向提示与增量文字逻辑完全不变。
+        try:
+            import moxiang_page_dewarp as DEW
+            flat = DEW.dewarp_page(arr)
+            if flat is not None:
+                arr = flat
+        except Exception:
+            pass
         try:
             res = core.run_ocr(eng, arr)
         except Exception as e:

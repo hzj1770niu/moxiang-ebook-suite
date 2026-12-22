@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.90"
+APP_VERSION = "2.0.91"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2472,6 +2472,93 @@ def _ocr_result_to_lines(result, score_threshold=0.5):
     return lines
 
 
+def _ocr_result_score(result):
+    """OCR 结果综合质量分：有效行数 × 平均置信度，低置信行罚分。
+    用于比较「原图」与「卷曲展平图」哪一次识别更可信；只做相对比较。"""
+    good, low = _ocr_line_quality(result)
+    scores = []
+    for item in result or []:
+        try:
+            if str(item[1]).strip():
+                scores.append(float(item[2]))
+        except Exception:
+            continue
+    avg = (sum(scores) / float(len(scores))) if scores else 0.0
+    return good * (0.5 + avg) - 2.0 * low
+
+
+def _baseline_detrend(lines):
+    """卷曲页残余弯曲：减去「同一视觉行内框中心随 x 变化的共同二次趋势」。
+
+    书页卷曲或斜拍时，一行文字的左右两端 y 不同，行中心是一条弧线；
+    按中心 y 排序就会把上行右端和下行左端混在一起，出现错行 / 串行。
+    这里先在粗分的视觉行内取「框中心 y 相对该行中位 y 的残差」，
+    对所有残差拟合一条共同的二次曲线 f(x)，再把每个框的 y 减去 f(x)。
+    正常页 f(x) 幅度极小，低于阈值直接原样返回，不会改变既有行序。
+    """
+    if len(lines) < 8:
+        return lines
+    try:
+        import numpy as np
+    except Exception:
+        return lines
+    try:
+        ls = sorted(lines, key=lambda L: ((L[1] + L[3]) / 2.0, L[0]))
+        cy = np.asarray([(L[1] + L[3]) / 2.0 for L in ls], dtype=np.float64)
+        cx = np.asarray([(L[0] + L[2]) / 2.0 for L in ls], dtype=np.float64)
+        heights = [L[3] - L[1] for L in ls if L[3] > L[1]]
+        med_h = float(np.median(heights)) if heights else 20.0
+        # 弯曲行的左右端 y 可差到一个字高以上，分行容差须按行高而非
+        # 「相邻框中心差中位数」取值，否则同一行会被拆成多组、趋势估不出来。
+        tol = max(4.0, med_h * 1.2)
+        groups, cur = [], [0]
+        for i in range(1, len(ls)):
+            if cy[i] - cy[cur[-1]] <= tol:
+                cur.append(i)
+            else:
+                groups.append(cur)
+                cur = [i]
+        groups.append(cur)
+        meds = [float(np.median(cy[g])) for g in groups]
+        d = np.diff(meds)
+        d = d[d > 2.0]
+        step = float(np.median(d)) if d.size else max(2.0 * med_h, 20.0)
+        span = max(1.0, float(cx.max() - cx.min()))
+        px, py = [], []
+        for g in groups:
+            if len(g) < 3:
+                continue
+            gi = np.asarray(g)
+            if float(cx[gi].max() - cx[gi].min()) < 0.30 * span:
+                continue
+            med = float(np.median(cy[gi]))
+            for i in g:
+                px.append(cx[i])
+                py.append(cy[i] - med)
+        if len(px) < 10:
+            return lines
+        x, y = np.asarray(px), np.asarray(py)
+        c0 = float((x.min() + x.max()) / 2.0)
+        half = max(1.0, float((x.max() - x.min()) / 2.0))
+        t = (x - c0) / half
+        c = np.polyfit(t, y, 2)
+        r = y - np.polyval(c, t)
+        mad = float(np.median(np.abs(r - np.median(r))))
+        keep = np.abs(r) <= max(1.5, 2.5 * mad)
+        if keep.sum() >= 10:
+            c = np.polyfit(t[keep], y[keep], 2)
+        f = np.polyval(c, (cx - c0) / half)
+        if float(np.max(np.abs(f))) < max(1.5, step * 0.10):
+            return lines
+        # 取到 0.01 像素：消除浮点残差，否则同一行碎片的中心 y 会差
+        # 1e-14 而抢在 x 之前参与排序，反而把碎片顺序打乱。
+        return [(L[0], round(float(L[1] - f[i]), 2), L[2],
+                 round(float(L[3] - f[i]), 2), L[4])
+                for i, L in enumerate(ls)]
+    except Exception:
+        return lines
+
+
 def _order_image_ocr_lines(lines, width):
     """照片类输入的 OCR 行排序（与 PDF 扫描页口径不同，专治「相邻行串行」）。
 
@@ -2488,14 +2575,20 @@ def _order_image_ocr_lines(lines, width):
     """
     if not lines:
         return []
-    ls = sorted(lines, key=lambda L: ((L[1] + L[3]) / 2.0, L[0]))
+    # 卷曲 / 斜拍页：先把同一视觉行的弯曲基线拉直，再按中心 y 排序，
+    # 否则上行右端与下行左端会交叉，造成串行与错行（详见 _baseline_detrend）。
+    lines = _baseline_detrend(lines)
+    ls = sorted(lines, key=lambda L: (round((L[1] + L[3]) / 2.0, 2), L[0]))
     centers = [(L[1] + L[3]) / 2.0 for L in ls]
-    steps = sorted(centers[i + 1] - centers[i]
-                   for i in range(len(centers) - 1)
-                   if centers[i + 1] - centers[i] > 1.0)
-    med_step = steps[len(steps) // 2] if steps else 0.0
     heights = sorted(L[3] - L[1] for L in ls if L[3] > L[1])
     med_h = heights[len(heights) // 2] if heights else 20.0
+    # 同行碎片被拆成多个框时，相邻中心差里混着大量「碎片间距」，
+    # 直接取中位数会把容差压到几像素、同行碎片反而合不起来。
+    # 只保留大于半个字高的差，才是真实的「行距」。
+    steps = sorted(centers[i + 1] - centers[i]
+                   for i in range(len(centers) - 1)
+                   if centers[i + 1] - centers[i] > max(2.0, med_h * 0.6))
+    med_step = steps[len(steps) // 2] if steps else 0.0
     # 容差同时受「真实行距」与「行高」约束，取较小者，杜绝容差大于行距
     tol = (min(max(4.0, med_step * 0.45), max(4.0, med_h * 0.60))
            if med_step else max(4.0, med_h * 0.45))
@@ -2638,7 +2731,22 @@ def read_image(src, ocr_engine=None):
     if ocr_engine is None:
         return "", "本地 OCR 引擎不可用，请检查 rapidocr 安装"
 
+    # 书页拍摄卷曲（曲面畸变）：先检测并展平，只在「明显卷曲且展平有效」
+    # 时启用；展平图与原图各识别一次，按有效行数与置信度取更优的结果。
+    flat_img = None
+    try:
+        import moxiang_page_dewarp as DEW
+        flat_img = DEW.dewarp_page(img)
+    except Exception:
+        flat_img = None
     result = run_ocr_enhanced(ocr_engine, img)
+    if flat_img is not None:
+        try:
+            alt = run_ocr_enhanced(ocr_engine, flat_img)
+            if _ocr_result_score(alt) > _ocr_result_score(result) + 0.05:
+                result, img = alt, flat_img
+        except Exception:
+            pass
     lines = _ocr_result_to_lines(result)
     h, w = img.shape[:2]
     # 拍摊开的书页时，画面边缘的相邻页碎片会被版面排序当成一栏，
