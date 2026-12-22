@@ -1049,6 +1049,8 @@ class ListDialog(ModalDialog):
     # Shift+F10 / 右键菜单命令
     CID_MENU_OPEN, CID_MENU_DEL, CID_MENU_ALL = 3001, 3002, 3003
     CID_MENU_COPY, CID_MENU_CLOSE = 3004, 3005
+    # 书签列表的编辑菜单（与网页端书签选择态同一套动作）
+    CID_MENU_RENAME, CID_MENU_BMCOLL = 3006, 3007
 
     def __init__(self, app, title, items, kind):
         super().__init__(app, title)
@@ -1217,6 +1219,44 @@ class ListDialog(ModalDialog):
         except Exception:
             self.app._status("复制路径失败。")
 
+    def rename_bookmark_selected(self):
+        """书签列表：改一条书签的名称，与网页端书签重命名读同一份数据。"""
+        idxs = self._selected_indices()
+        chosen = [i for i in idxs if 0 <= i < len(self.items)]
+        if len(chosen) != 1:
+            self.app._status("请先选择一条书签。")
+            return
+        p, pos, label, tm = self.items[chosen[0]]
+        dlg = CollectNameDialog(self, "重命名书签",
+                               label="书签名称：", preset=label)
+        name = dlg.result()
+        if not name:
+            return
+        name = name[:80]
+        if data.rename_bookmark(p, pos, name):
+            self.items[chosen[0]] = (p, pos, name, tm)
+            self._fill()
+            notify_a11y(self.hwnds[self.CID_LIST])
+            self.app._status("已重命名为：%s" % name)
+        else:
+            self.app._status("重命名书签未完成。")
+
+    def move_bookmark_book_to_collection(self):
+        """书签列表：把书签所在的书移动到收藏夹，名称不存在即新建。"""
+        idxs = self._selected_indices()
+        chosen = [i for i in idxs if 0 <= i < len(self.items)]
+        if not chosen:
+            return
+        dlg = CollectNameDialog(self, "把书移动到收藏夹")
+        name = dlg.result()
+        if not name:
+            return
+        paths = list(dict.fromkeys(str(self.items[i][0]) for i in chosen))
+        data.add_collection(name)
+        for p in paths:
+            data.add_book_collection(p, name)
+        self.app._status("已移动 %d 本到收藏夹「%s」。" % (len(paths), name))
+
     def show_context_menu(self, from_keyboard=False):
         """Shift+F10 / 右键菜单：对选中的书签、书库或收藏条目操作。
 
@@ -1228,6 +1268,12 @@ class ListDialog(ModalDialog):
         flags = MF_STRING | (0 if has else MF_GRAYED)
         menu = win32gui.CreatePopupMenu()
         win32gui.AppendMenu(menu, flags, self.CID_MENU_OPEN, "打开选中项(&O)\t回车")
+        # 书签模式：改书签名称、把书签所在的书移动到收藏夹（名称不存在即新建）
+        if getattr(self, "kind", "") == "bookmark":
+            win32gui.AppendMenu(menu, flags, self.CID_MENU_RENAME,
+                                "重命名书签(&N)…")
+            win32gui.AppendMenu(menu, flags, self.CID_MENU_BMCOLL,
+                                "把书移动到收藏夹(&C)…")
         # 书库模式：标为已读 / 未读、加入收藏夹、移出当前收藏夹
         if getattr(self, "kind", "") == "library":
             win32gui.AppendMenu(menu, flags, self.CID_MENU_READ,
@@ -1400,6 +1446,10 @@ class ListDialog(ModalDialog):
             self.open_selected()
         elif cid == self.CID_MENU_DEL:
             self.delete_selected()
+        elif cid == self.CID_MENU_RENAME:
+            self.rename_bookmark_selected()
+        elif cid == self.CID_MENU_BMCOLL:
+            self.move_bookmark_book_to_collection()
         elif cid == self.CID_MENU_ALL:
             self.select_all()
         elif cid == self.CID_MENU_COPY:
@@ -2413,20 +2463,29 @@ class CollectNameDialog(ModalDialog):
     CID_OK = 1
     CID_CANCEL = 2
 
-    def __init__(self, parent, title):
+    def __init__(self, parent, title, label="收藏夹名称：", preset=""):
         super().__init__(parent.app, title)
         self.parent = parent
         self.name = ""
+        self.label_text = label
+        self.preset = preset
         self._build()
 
+    def _label_name(self):
+        return self.label_text.rstrip("：:")
+
     def _build(self):
-        self.label("收藏夹名称：", 16, 20, 380, 22)
+        self.label(self.label_text, 16, 20, 380, 22)
         e = self.ctl("Edit", "", 16, 46, 380, 28, self.CID_NAME,
                      win32con.ES_AUTOHSCROLL, win32con.WS_EX_CLIENTEDGE)
+        if self.preset:
+            self.set_text(self.CID_NAME, self.preset)
+            win32gui.SendMessage(e, 0x00B1, 0, -1)   # EM_SETSEL 全选，便于直接改名
         try:
             import moxiang_a11y as a11y
-            a11y.annotate(e, name="收藏夹名称",
-                          help_text="输入收藏夹名称；按回车确认，Esc 取消。")
+            a11y.annotate(e, name=self._label_name(),
+                          help_text="输入%s；按回车确认，Esc 取消。"
+                                    % self._label_name())
         except Exception:
             pass
         self.button("确定(&O)", 200, 92, 100, self.CID_OK, default=True)
@@ -2443,7 +2502,7 @@ class CollectNameDialog(ModalDialog):
     def _confirm(self):
         self.name = self.edit_text(self.CID_NAME).strip()
         if not self.name:
-            self.app._status("收藏夹名称不能为空。")
+            self.app._status("%s不能为空。" % self._label_name())
             return
         self.close(True)
 

@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.69"
+APP_VER = "1.4.71"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -320,6 +320,21 @@ def remove_bookmark(path, pos):
         b.pop(str(path), None)
     save_bookmarks(b)
     return True
+
+
+def rename_bookmark(path, pos, label):
+    """电脑端书签改名；书签不存在或名称为空返回 False。"""
+    b = load_bookmarks()
+    label = str(label or "").strip()[:80]
+    if not label:
+        return False
+    items = b.get(str(path), [])
+    for it in items:
+        if int(it.get("pos", -1)) == int(pos):
+            it["label"] = label
+            save_bookmarks(b)
+            return True
+    return False
 
 
 def all_bookmarks():

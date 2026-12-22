@@ -1527,6 +1527,24 @@ begin();
 """
 
 
+# 网页书库分类与电脑端「书库」对话框的分类下拉完全同一口径：
+# 全部 / 已读 / 未读 + 各收藏夹；收藏夹名直接读同一份 library.json，
+# 电脑端新建、删除收藏夹或把书移进移出后，网页端刷新即同步，无额外步骤。
+LIB_CAT_ALL = "全部"
+LIB_CAT_READ = "已读"
+LIB_CAT_UNREAD = "未读"
+
+
+def _library_categories():
+    """返回网页书库分类列表，口径与电脑端书库对话框的分类下拉一致。"""
+    try:
+        import moxiang_reader_data as rd
+        cols = list(rd.list_collections())
+    except Exception:
+        cols = []
+    return [LIB_CAT_ALL, LIB_CAT_READ, LIB_CAT_UNREAD] + cols
+
+
 LIBRARY_PAGE = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1562,7 +1580,7 @@ LIBRARY_SUB_HEAD = r"""<!doctype html>
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box}
-body{margin:0;padding:16px 14px 48px;font:17px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
+body{margin:0;padding:16px 14px 170px;font:17px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
 h2{font-size:17px;margin:0 0 4px;word-break:break-all}
 .card{background:#fff;border-radius:14px;padding:14px;margin:0 0 12px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
 .tip{font-size:14px;color:#5c6270;margin:4px 0}
@@ -1575,11 +1593,139 @@ h2{font-size:17px;margin:0 0 4px;word-break:break-all}
 .btn:focus,.lnk:focus,.book:focus,a:focus{outline:3px solid #0b63c5;outline-offset:2px}
 .top{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .top a{flex:1;min-width:120px;padding:11px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#0b63c5;font-size:15px;text-align:center;text-decoration:none}
+.cats{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.cats a{flex:1 1 88px;padding:10px 8px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#0b63c5;font-size:15px;text-align:center;text-decoration:none}
+.cats a.cur{background:#0a7a3f;border-color:#0a7a3f;color:#fff;font-weight:600}
+.top button{flex:1;min-width:120px;padding:11px;border:1px solid #c9ced8;border-radius:10px;background:#fff;color:#0b63c5;font-size:15px;cursor:pointer}
+.top button.on{background:#0a7a3f;border-color:#0a7a3f;color:#fff;font-weight:600}
+.top button:focus-visible,.book:focus-visible,.lnk:focus-visible,.pick:focus-visible,.acts button:focus-visible,.acts input:focus-visible,.acts select:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
+.item,.bmrow{position:relative;margin:0 0 12px}
+.item .book,.bmrow .lnk,.bmrow .bmpc{margin:0}
+.item input.pick,.bmrow input.pick{position:absolute;left:12px;top:17px;width:22px;height:22px;z-index:2}
+body:not(.selmode) input.pick{display:none}
+.item.sel .book,.bmrow.sel .lnk,.bmrow.sel .bmpc{outline:3px solid #0b63c5;outline-offset:2px}
+.acts{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;gap:8px;flex-wrap:wrap;padding:10px;background:#fff;border-top:1px solid #dfe3ea;max-height:58vh;overflow:auto}
+.acts button{flex:1;min-width:130px;padding:12px 6px;border-radius:10px;border:1px solid #c9ced8;background:#f0f5fc;color:#0b63c5;font-size:15px;cursor:pointer}
+.acts input,.acts select{flex:1;min-width:130px;padding:12px 8px;border-radius:10px;border:1px solid #c9ced8;background:#fff;color:#1b1b1f;font-size:15px}
+#stat{padding:4px 12px;font-size:14px;color:#5c6270}
+.hide{display:none!important}
 </style>
 </head>
 <body>
-<div class="top"><a href="/library?k=__K__" aria-label="返回"><span aria-hidden="true">← 返回</span></a></div>
+<div class="top"><a href="/library?k=__K__" aria-label="返回"><span aria-hidden="true">← 返回</span></a><button id="libMode" type="button" aria-pressed="false" aria-label="选择">☑ 选择</button></div>
 """
+
+
+# 书库 / 书签页的选择态交互：与「浏览电脑文件」同一套做法——
+# 未进入选择态时没有勾选框、没有底部操作栏；进入选择态并选中条目后，
+# 底部才出现与选中项相关的操作按钮；所有操作都落到同一份 library.json /
+# 书签数据上，电脑端刷新列表即同步。没有说明性长文案，控件名即动作本身。
+LIB_EDIT_COMMON_JS = r"""<script>
+var CODE="__CODE__", CAT=__CAT__, ITEMS=__ITEMS__, APIURL="__API__",
+    CHK={}, MODE=false;
+function say(s){document.getElementById('stat').textContent=s;}
+function sel(){return Object.keys(CHK);}
+function update(){
+  var acts=document.getElementById('acts');
+  if(acts)acts.classList.toggle('hide',!MODE||!sel().length);
+  document.querySelectorAll('input.pick').forEach(function(cb){
+    var on=!!CHK[cb.dataset.n];
+    cb.checked=on;
+    var row=cb.parentNode;if(row)row.classList.toggle('sel',on);
+  });
+  document.querySelectorAll('.oneonly').forEach(function(e){
+    e.classList.toggle('hide',sel().length!==1);
+  });
+}
+function items(){return sel().map(function(n){return ITEMS[+n];});}
+function post(action,extra){
+  var body={action:action,items:items(),cat:CAT};
+  if(extra)for(var k in extra)body[k]=extra[k];
+  fetch(APIURL+'?k='+encodeURIComponent(CODE),{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(!j.ok){say(j.error||'操作未完成，请稍后重试');return;}
+      say(j.msg||'已完成。');
+      setTimeout(function(){location.reload();},600);
+    }).catch(function(){say('操作未完成，请稍后重试');});
+}
+document.getElementById('libMode').addEventListener('click',function(){
+  MODE=!MODE;
+  document.body.classList.toggle('selmode',MODE);
+  var b=document.getElementById('libMode');
+  b.classList.toggle('on',MODE);
+  b.textContent=MODE?'退出选择':'☑ 选择';
+  b.setAttribute('aria-pressed',MODE?'true':'false');
+  b.setAttribute('aria-label',MODE?'退出选择':'选择');
+  CHK={};update();
+  say(MODE?'已进入选择模式。':'已退出选择模式。');
+});
+document.querySelectorAll('input.pick').forEach(function(cb){
+  cb.addEventListener('change',function(){
+    if(cb.checked)CHK[cb.dataset.n]=1;else delete CHK[cb.dataset.n];
+    update();
+    say((cb.checked?'已选中 ':'已取消选中 ')+(cb.dataset.label||''));
+  });
+});
+function on(id,fn){var e=document.getElementById(id);if(e)e.addEventListener('click',fn);}
+function val(id){var e=document.getElementById(id);return e?String(e.value||'').trim():'';}
+update();
+</script>
+"""
+
+LIB_BOOKS_JS = r"""<script>
+on('bMove',function(){
+  var name=val('colSel');
+  if(!name){say('请选择收藏夹。');return;}
+  post('move',{name:name});
+});
+on('bNew',function(){
+  var name=val('colNew');
+  if(!name){say('请输入收藏夹名称。');return;}
+  post('new',{name:name});
+});
+on('bOut',function(){post('out');});
+on('bDelCol',function(){post('delcol');});
+on('bRead',function(){post('read');});
+on('bUnread',function(){post('unread');});
+on('bDel',function(){post('del');});
+</script>
+"""
+
+LIB_BOOKMARKS_JS = r"""<script>
+on('bDel',function(){post('del');});
+on('bRename',function(){
+  var name=val('bmName');
+  if(!name){say('请输入书签名称。');return;}
+  post('rename',{name:name});
+});
+on('bMove',function(){
+  var name=val('bmCol');
+  if(!name){say('请选择收藏夹。');return;}
+  post('move',{name:name});
+});
+on('bNew',function(){
+  var name=val('bmNewCol');
+  if(!name){say('请输入收藏夹名称。');return;}
+  post('new',{name:name});
+});
+</script>
+"""
+
+
+def _lib_script(common, specific, code, cat, items, api):
+    """拼出选择态脚本：配对码、当前分类、条目数据与接口都按同源数据注入。"""
+    data = json.dumps(items, ensure_ascii=False).replace("</", "<\\/")
+    return (common.replace("__CODE__", quote(str(code), safe=""))
+            .replace("__CAT__", json.dumps(str(cat), ensure_ascii=False))
+            .replace("__ITEMS__", data)
+            .replace("__API__", api)) + specific
+
+
+def _lib_pick(n, label):
+    return ('<input class="pick" type="checkbox" data-n="%d" data-label="%s" '
+            'aria-label="选择 %s">' % (n, esc_html(label), esc_html(label)))
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -1693,7 +1839,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok(q):
                 self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
                 return
-            self._html(self.server.svc.library_books_html(self.server.lan_code))
+            self._html(self.server.svc.library_books_html(
+                self.server.lan_code, q.get("cat", [""])[0]))
             return
         if u.path in ("/library/bookmarks", "/library/bookmarks/"):
             if not self._ok(q):
@@ -1914,6 +2061,21 @@ class _Handler(BaseHTTPRequestHandler):
                 req = {}
             self._json(svc.library_join(str(req.get("j") or ""),
                                         str(req.get("action") or "")))
+            return
+        if u.path in ("/library_edit", "/bookmark_edit"):
+            # 书库 / 书签选择态编辑：同一份 library.json 与书签数据，
+            # 服务端只放行当前数据里真实存在的书与书签。
+            raw, _n = self._body(1024 * 1024)
+            try:
+                req = json.loads((raw or b"{}").decode("utf-8"))
+            except Exception:
+                req = {}
+            if not isinstance(req, dict):
+                req = {}
+            if u.path == "/library_edit":
+                self._json(svc.library_edit(req))
+            else:
+                self._json(svc.bookmark_edit(req))
             return
         if u.path in ("/bookmark_add", "/bookmark_del"):
             raw, _n = self._body(1024 * 1024)
@@ -2765,11 +2927,39 @@ class LanConvertService:
         except Exception:
             return []
 
-    def library_books_html(self, code):
-        """书库页：每本书一个链接，读屏滑一下只读「书名，已阅读 N%」。"""
+    def library_books_html(self, code, cat=""):
+        """书库页：分类与电脑端书库对话框同源同口径，按分类列出书籍。
+
+        分类名、每本书的收藏夹归属、已读未读全部取自同一份 library.json，
+        电脑端改动后网页刷新即同步；分类用 GET 参数切换，读屏可用 Tab
+        逐项到达，当前分类带 aria-current="page"。
+        """
         k = quote(str(code or ""), safe="")
-        cards = []
-        for it in self._library_items():
+        names = _library_categories()
+        cat = str(cat or "")
+        if cat not in names:
+            cat = LIB_CAT_ALL
+        try:
+            import moxiang_reader_data as rd
+            items = list(rd.library_items())
+        except Exception:
+            items = []
+        # 与电脑端书库对话框 _filtered_items 一致的分类口径
+        if cat == LIB_CAT_READ:
+            items = [x for x in items if x.get("status") == "read"]
+        elif cat == LIB_CAT_UNREAD:
+            items = [x for x in items if x.get("status") != "read"]
+        elif cat != LIB_CAT_ALL:
+            items = [x for x in items if cat in x.get("collections", [])]
+        nav = ['<nav class="cats" aria-label="书库分类">']
+        for nm in names:
+            cur = ' class="cur" aria-current="page"' if nm == cat else ""
+            nav.append('<a href="/library/books?k=%s&cat=%s"%s>'
+                       '<span aria-hidden="true">%s</span></a>'
+                       % (k, quote(nm, safe=""), cur, esc_html(nm)))
+        nav.append("</nav>")
+        cards, paths_all = [], []
+        for it in items:
             p = str(it.get("path", ""))
             if not p:
                 continue
@@ -2780,17 +2970,44 @@ class LanConvertService:
                 pct = 0
             # 整张卡片就是一个链接：读屏滑一下只读「书名，已阅读 N%」，
             # 不再分成标题、状态、按钮三次朗读，也不加多余提示。
+            # 选择态才出现勾选框，勾选后底部才有对应操作按钮。
             u = quote(p, safe="")
+            n = len(paths_all)
+            paths_all.append(p)
             cards.append(
+                '<div class="item">%s'
                 '<a class="book" href="/read?p=%s&k=%s&src=lib" aria-label="%s，已阅读 %d%%">'
                 '<span class="bt" aria-hidden="true">%s</span>'
-                '<span class="bp" aria-hidden="true">已阅读 %d%%</span></a>'
-                % (u, k, esc_html(title), pct, esc_html(title), pct))
+                '<span class="bp" aria-hidden="true">已阅读 %d%%</span></a></div>'
+                % (_lib_pick(n, title), u, k, esc_html(title), pct,
+                   esc_html(title), pct))
         if not cards:
             cards.append('<div class="card"><p class="tip">暂无书籍</p></div>')
-        page = (LIBRARY_SUB_HEAD.replace("__TITLE__", "书库")
+        cols = [c for c in names if c not in (LIB_CAT_ALL, LIB_CAT_READ,
+                                              LIB_CAT_UNREAD)]
+        acts = ['<div id="acts" class="acts hide" role="group" aria-label="选中项操作">']
+        if cols:
+            opts = "".join('<option value="%s">%s</option>'
+                           % (esc_html(c), esc_html(c)) for c in cols)
+            acts.append('<select id="colSel" aria-label="收藏夹">%s</select>' % opts)
+            acts.append('<button id="bMove" type="button">移动到收藏夹</button>')
+        acts.append('<input id="colNew" type="text" aria-label="新收藏夹名称" placeholder="新收藏夹名称">')
+        acts.append('<button id="bNew" type="button">新建收藏夹</button>')
+        if cat in cols:
+            acts.append('<button id="bOut" type="button">移出本收藏夹</button>')
+            acts.append('<button id="bDelCol" type="button">删除本收藏夹</button>')
+        acts.append('<button id="bRead" type="button">标为已读</button>')
+        acts.append('<button id="bUnread" type="button">标为未读</button>')
+        acts.append('<button id="bDel" type="button">从书库移除</button>')
+        acts.append("</div>")
+        page = (LIBRARY_SUB_HEAD.replace("__TITLE__",
+                    "书库" if cat == LIB_CAT_ALL else "书库 - " + cat)
                 .replace("__K__", k))
-        return page + "".join(cards) + "</body>\n</html>\n"
+        script = _lib_script(LIB_EDIT_COMMON_JS, LIB_BOOKS_JS,
+                             code, cat, paths_all, "/library_edit")
+        return (page + "".join(nav) + "".join(cards) + "".join(acts)
+                + '<div id="stat" aria-live="polite"></div>' + script
+                + "</body>\n</html>\n")
 
     def library_bookmarks_html(self, code):
         """书签页：按书列出网页书签（可直达）与电脑端书签名称。"""
@@ -2800,7 +3017,7 @@ class LanConvertService:
             pc_bm = rd.load_bookmarks()
         except Exception:
             pc_bm = {}
-        cards = []
+        cards, bm_items = [], []
         for it in self._library_items():
             p = str(it.get("path", ""))
             if not p:
@@ -2824,22 +3041,205 @@ class LanConvertService:
                 except Exception:
                     bi = 0
                 # 链接名称就是书签名，滑一下读一个书签，不加动作说明与段号冗余提示。
-                parts.append('<a class="lnk" href="/read?p=%s&k=%s&src=bm&bi=%d" aria-label="%s">'
-                             '<span aria-hidden="true">%s</span></a>'
-                             % (u, k, bi, esc_html(nm), esc_html(nm)))
+                parts.append('<div class="bmrow">%s'
+                             '<a class="lnk" href="/read?p=%s&k=%s&src=bm&bi=%d" aria-label="%s">'
+                             '<span aria-hidden="true">%s</span></a></div>'
+                             % (_lib_pick(len(bm_items), nm), u, k, bi,
+                                esc_html(nm), esc_html(nm)))
+                bm_items.append({"kind": "web", "path": p,
+                                 "id": str(b.get("id") or ""), "name": nm})
             for b in pc[:20]:
                 nm = str(b.get("label") or "书签")[:80]
                 if nm in web_names:
                     continue
                 # 电脑端书签只列名称本身，不加来源说明前缀。
-                parts.append('<span class="bmpc">%s</span>' % esc_html(nm))
+                parts.append('<div class="bmrow">%s<span class="bmpc">%s</span></div>'
+                             % (_lib_pick(len(bm_items), nm), esc_html(nm)))
+                try:
+                    pos = int(b.get("pos", 0) or 0)
+                except Exception:
+                    pos = 0
+                bm_items.append({"kind": "pc", "path": p,
+                                 "pos": pos, "name": nm})
             parts.append('</div>')
             cards.append("".join(parts))
         if not cards:
             cards.append('<div class="card"><p class="tip">暂无书签</p></div>')
+        cols = [c for c in _library_categories()
+                if c not in (LIB_CAT_ALL, LIB_CAT_READ, LIB_CAT_UNREAD)]
+        acts = ['<div id="acts" class="acts hide" role="group" aria-label="选中项操作">']
+        acts.append('<button id="bDel" type="button">删除书签</button>')
+        acts.append('<input id="bmName" class="oneonly" type="text" aria-label="新书签名称" placeholder="新书签名称">')
+        acts.append('<button id="bRename" class="oneonly" type="button">重命名书签</button>')
+        if cols:
+            opts = "".join('<option value="%s">%s</option>'
+                           % (esc_html(c), esc_html(c)) for c in cols)
+            acts.append('<select id="bmCol" aria-label="收藏夹">%s</select>' % opts)
+            acts.append('<button id="bMove" type="button">把书移动到收藏夹</button>')
+        acts.append('<input id="bmNewCol" type="text" aria-label="新收藏夹名称" placeholder="新收藏夹名称">')
+        acts.append('<button id="bNew" type="button">新建收藏夹</button>')
+        acts.append("</div>")
         page = (LIBRARY_SUB_HEAD.replace("__TITLE__", "书签")
                 .replace("__K__", k))
-        return page + "".join(cards) + "</body>\n</html>\n"
+        script = _lib_script(LIB_EDIT_COMMON_JS, LIB_BOOKMARKS_JS,
+                             code, "", bm_items, "/bookmark_edit")
+        return (page + "".join(cards) + "".join(acts)
+                + '<div id="stat" aria-live="polite"></div>' + script
+                + "</body>\n</html>\n")
+
+    # ---- 网页端书库 / 书签编辑：与电脑端写同一份数据 ----
+    @staticmethod
+    def _edit_collections():
+        return [c for c in _library_categories()
+                if c not in (LIB_CAT_ALL, LIB_CAT_READ, LIB_CAT_UNREAD)]
+
+    @staticmethod
+    def _edit_paths(items):
+        """只放行书库里真实存在的书，并换成库里的原始路径写法。"""
+        try:
+            import moxiang_reader_data as rd
+        except Exception:
+            return []
+        out = []
+        for x in list(items or [])[:200]:
+            meta = rd.library_meta(str(x or ""))
+            if meta is not None:
+                out.append(str(meta.get("path") or ""))
+        return [p for p in dict.fromkeys(out) if p]
+
+    def _edit_move(self, paths, name, cat=""):
+        """把书放进收藏夹；从当前收藏夹分类移动时先移出原分类。"""
+        import moxiang_reader_data as rd
+        colls = self._edit_collections()
+        for p in paths:
+            if cat and cat in colls and cat != name:
+                rd.remove_book_collection(p, cat)
+            rd.add_book_collection(p, name)
+        return len(paths)
+
+    def library_edit(self, req):
+        """书库选择态操作：移动 / 新建 / 移出 / 删除收藏夹 / 已读未读 / 移除书籍。"""
+        try:
+            import moxiang_reader_data as rd
+        except Exception:
+            return {"ok": False, "error": "书库数据不可用"}
+        action = str(req.get("action") or "")
+        cat = str(req.get("cat") or "")
+        name = str(req.get("name") or "").strip()[:60]
+        colls = self._edit_collections()
+        paths = self._edit_paths(req.get("items") or [])
+        if action == "delcol":
+            if cat not in colls:
+                return {"ok": False, "error": "当前分类不是收藏夹"}
+            return ({"ok": True, "msg": "已删除收藏夹「%s」" % cat}
+                    if rd.remove_collection(cat)
+                    else {"ok": False, "error": "删除收藏夹未完成"})
+        if not paths:
+            return {"ok": False, "error": "请先选择书籍"}
+        n = len(paths)
+        if action == "move":
+            if name not in colls:
+                return {"ok": False, "error": "请选择收藏夹"}
+            self._edit_move(paths, name, cat)
+            return {"ok": True, "msg": "已移动 %d 本到收藏夹「%s」" % (n, name)}
+        if action == "new":
+            if not name:
+                return {"ok": False, "error": "请输入收藏夹名称"}
+            created = rd.add_collection(name)
+            self._edit_move(paths, name)
+            return {"ok": True, "msg": ("已新建收藏夹「%s」并加入 %d 本" % (name, n))
+                    if created else ("已加入收藏夹「%s」：%d 本" % (name, n))}
+        if action == "out":
+            if cat not in colls:
+                return {"ok": False, "error": "当前分类不是收藏夹"}
+            for p in paths:
+                rd.remove_book_collection(p, cat)
+            return {"ok": True, "msg": "已从收藏夹「%s」移出 %d 本" % (cat, n)}
+        if action in ("read", "unread"):
+            for p in paths:
+                rd.set_book_status(p, action)
+            return {"ok": True, "msg": "已标为%s：%d 本"
+                    % ("已读" if action == "read" else "未读", n)}
+        if action == "del":
+            m = sum(1 for p in paths if rd.remove_library_path(p))
+            return {"ok": True, "msg": "已从书库移除 %d 本" % m}
+        return {"ok": False, "error": "不支持的操作"}
+
+    def _edit_bookmarks(self, req):
+        """校验网页传来的书签确实存在于当前数据里，返回可操作的条目。"""
+        try:
+            import moxiang_reader_data as rd
+        except Exception:
+            return []
+        out = []
+        for x in list(req.get("items") or [])[:200]:
+            if not isinstance(x, dict):
+                continue
+            p = str(x.get("path") or "")
+            if rd.library_meta(p) is None:
+                continue
+            kind = str(x.get("kind") or "")
+            if kind == "web":
+                bid = str(x.get("id") or "")
+                key = self.bookmarks.key(p)
+                if any(str(b.get("id") or "") == bid
+                       for b in self.bookmarks.list(key)):
+                    out.append((kind, p, bid, key))
+            elif kind == "pc":
+                try:
+                    pos = int(x.get("pos", 0) or 0)
+                except Exception:
+                    continue
+                if any(int(b.get("pos", -1)) == pos
+                       for b in (rd.load_bookmarks().get(p) or [])):
+                    out.append((kind, p, pos, ""))
+        return out
+
+    def bookmark_edit(self, req):
+        """书签选择态操作：删除 / 重命名 / 把书移动到收藏夹 / 新建收藏夹。"""
+        try:
+            import moxiang_reader_data as rd
+        except Exception:
+            return {"ok": False, "error": "书签数据不可用"}
+        action = str(req.get("action") or "")
+        name = str(req.get("name") or "").strip()[:60]
+        valid = self._edit_bookmarks(req)
+        if not valid:
+            return {"ok": False, "error": "请先选择书签"}
+        if action == "del":
+            n = 0
+            for kind, p, v, key in valid:
+                if kind == "web":
+                    n += 1 if self.bookmarks.delete(key, v) else 0
+                else:
+                    n += 1 if rd.remove_bookmark(p, v) else 0
+            return {"ok": True, "msg": "已删除 %d 个书签" % n}
+        if action == "rename":
+            if len(valid) != 1:
+                return {"ok": False, "error": "请只选择一个书签"}
+            if not name:
+                return {"ok": False, "error": "请输入书签名称"}
+            kind, p, v, key = valid[0]
+            ok = (self.bookmarks.rename(key, v, name) is not None
+                  if kind == "web" else rd.rename_bookmark(p, v, name))
+            return ({"ok": True, "msg": "已重命名为「%s」" % name} if ok
+                    else {"ok": False, "error": "重命名未完成"})
+        # 去重书名，保持原顺序
+        paths = list(dict.fromkeys([p for _k, p, _v, _key in valid]))
+        if action == "move":
+            if name not in self._edit_collections():
+                return {"ok": False, "error": "请选择收藏夹"}
+            self._edit_move(paths, name)
+            return {"ok": True, "msg": "已把 %d 本书移动到收藏夹「%s」"
+                    % (len(paths), name)}
+        if action == "new":
+            if not name:
+                return {"ok": False, "error": "请输入收藏夹名称"}
+            created = rd.add_collection(name)
+            self._edit_move(paths, name)
+            return {"ok": True, "msg": ("已新建收藏夹「%s」并加入 %d 本书" % (name, len(paths)))
+                    if created else ("已加入收藏夹「%s」：%d 本书" % (name, len(paths)))}
+        return {"ok": False, "error": "不支持的操作"}
 
     # ---- 手机网页直接打开电脑里的书（只读、边识别边显示、含插图） ----
     def effective_src(self, path, src=""):

@@ -438,6 +438,29 @@ class BookmarkStore:
             os.replace(str(tmp), str(f))
             return True
 
+    def rename(self, key, bid, name):
+        """网页书签改名；返回改名后的条目，找不到返回 None。"""
+        name = str(name or "").strip()[:60]
+        if not name:
+            return None
+        with self.lock:
+            d = self._load(key)
+            hit = None
+            for x in d["items"]:
+                if x.get("id") == bid:
+                    x["name"] = name
+                    hit = x
+                    break
+            if hit is None:
+                return None
+            self.dir.mkdir(parents=True, exist_ok=True)
+            f = self._file(key)
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                           encoding="utf-8")
+            os.replace(str(tmp), str(f))
+            return hit
+
     def get_pos(self, key):
         """上次阅读位置（块序号 bi）；没有记录时返回 0。"""
         with self.lock:
