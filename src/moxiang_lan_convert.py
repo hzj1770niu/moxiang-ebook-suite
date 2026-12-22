@@ -3383,6 +3383,18 @@ class LanConvertService:
             use_dml = bool(self.gpu_getter())
         except Exception as e:
             return None, "无法打开文件：%s" % str(e)[:100]
+        # 浏览电脑磁盘打开的书（src 为空）按电脑端「从资源管理器打开时加入
+        # 书库」开关决定归属：开启则写进书库并与书库共用进度，关闭则不写。
+        # 书库 / 书签入口本来就在书库，不重复写；只动 library.json，源文件
+        # 仍保持只读。开关读电脑端同一份设置，网页端不另设开关。
+        if not str(src or ""):
+            try:
+                import moxiang_reader_data as rd
+                st = rd.load_settings() or {}
+                if bool(st.get("ask_add_to_library", True)):
+                    rd.add_library_path(str(p))
+            except Exception:
+                pass
         eff = self.effective_src(str(p), src)
         return self.read_hub.start(str(p), use_dml=use_dml, src=eff)
 

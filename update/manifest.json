@@ -7,27 +7,37 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.73",
+        "version": "1.4.74",
         "date": "2026-12-22",
-        "file": "电子书阅读器_安装包_v1.4.73.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.73/ebook-reader-setup-v1.4.73-x64.exe",
-        "size": 713094086,
-        "sha256": "b7514b6b154885023d4e147147c49ceab9f2711104b594b40577aa1939f1973c",
+        "file": "电子书阅读器_安装包_v1.4.74.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.74/ebook-reader-setup-v1.4.74-x64.exe",
+        "size": 713094548,
+        "sha256": "d8ac6b3c383defad2df0c81d43a1d9e7ee32fcbb2d7130ff661eacb74fc74947",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.73/ebook-reader-setup-v1.4.73-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.73/ebook-reader-setup-v1.4.73-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.74/ebook-reader-setup-v1.4.74-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.74/ebook-reader-setup-v1.4.74-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.73",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.74",
         "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.73.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.73/ebook-reader-patch-1.4.73.zip",
-          "size": 842285,
-          "sha256": "6f906fabc56afbaa0e49aeec62a7ecf932f05770aec7acb3562bdff4dfa84018",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "1.4.74",
+          "date": "2026-12-22",
+          "notes": [
+            "网页「浏览电脑磁盘」打开图书时，与电脑端阅读器「从资源管理器打开文件时自动加入书库」开关保持一致：开关开启，网页点开磁盘图书即自动写入书库，并与书库共用阅读进度；开关关闭，则只做只读打开、不写入书库。",
+            "网页端不另设开关，完全以电脑端阅读器的设置为准；从书库、书签入口打开的图书不受影响，已在书库的图书重复打开保持幂等，开关关闭也不会把已在书库的图书移除。",
+            "专项回归 test_web_disk_autojoin.py 共 8 项，覆盖开关开/关、缺省设置、幂等、书库入口不改写等场景；真实网关端到端 7 项通过，开关开自动进书库并共用进度、关则独立进度。",
+            "两份帮助文档补写网页磁盘打开与书库开关一致说明并升版本头，网页「功能说明」快照与两款软件 F1 帮助入口同步重建；源码五副本一致，发版前一键回归全部通过。"
+          ]
+        },
         {
           "version": "1.4.73",
           "date": "2026-12-22",
@@ -998,27 +1008,37 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.96",
+        "version": "2.0.97",
         "date": "2026-12-22",
-        "file": "墨香电子书转换工坊_安装包_v2.0.96.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.96/moxiang-converter-setup-v2.0.96-x64.exe",
-        "size": 707322151,
-        "sha256": "57463b98049c8550edcbf283b19ab10ffd178e62735cb7fe6f9c059a43fb2ead",
+        "file": "墨香电子书转换工坊_安装包_v2.0.97.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.97/moxiang-converter-setup-v2.0.97-x64.exe",
+        "size": 707322646,
+        "sha256": "688e448313fa52db18335d45cb186d967bdf075223324e83597c85c100e2c78c",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.96/moxiang-converter-setup-v2.0.96-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.96/moxiang-converter-setup-v2.0.96-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.97/moxiang-converter-setup-v2.0.97-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.97/moxiang-converter-setup-v2.0.97-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.96",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.97",
         "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.96.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.96/ebook-converter-patch-2.0.96.zip",
-          "size": 842285,
-          "sha256": "f167a0b711c14a686009ae5e27b88ee93d5d011b422fbba9534d7a7674b01b16",
-          "pending": false
+          "file": "",
+          "url": "",
+          "size": 0,
+          "sha256": "",
+          "pending": true
         }
       },
       "releases": [
+        {
+          "version": "2.0.97",
+          "date": "2026-12-22",
+          "notes": [
+            "网页「浏览电脑磁盘」打开图书时，与电脑端阅读器「从资源管理器打开文件时自动加入书库」开关保持一致：开关开启，网页点开磁盘图书即自动写入书库，并与书库共用阅读进度；开关关闭，则只做只读打开、不写入书库。",
+            "网页端不另设开关，完全以电脑端阅读器的设置为准；从书库、书签入口打开的图书不受影响，已在书库的图书重复打开保持幂等，开关关闭也不会把已在书库的图书移除。",
+            "专项回归 test_web_disk_autojoin.py 共 8 项，覆盖开关开/关、缺省设置、幂等、书库入口不改写等场景；真实网关端到端 7 项通过，开关开自动进书库并共用进度、关则独立进度。",
+            "两份帮助文档补写网页磁盘打开与书库开关一致说明并升版本头，网页「功能说明」快照与两款软件 F1 帮助入口同步重建；源码五副本一致，发版前一键回归全部通过。"
+          ]
+        },
         {
           "version": "2.0.96",
           "date": "2026-12-22",
