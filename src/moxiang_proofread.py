@@ -210,6 +210,9 @@ def read_ocr_pages(path, gpu=False, progress=None, should_stop=None):
 
 
 def _cache_dir():
+    _pd = os.environ.get("MOXIANG_PORTABLE_DATA")
+    if _pd:
+        return Path(_pd) / "缓存" / "proofread_cache"
     base = os.environ.get("LOCALAPPDATA", "")
     return Path(base) / "墨香电子书转换工坊" / "proofread_cache"
 

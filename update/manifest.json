@@ -1902,8 +1902,8 @@
         "date": "2026-12-23",
         "file": "电子书阅读器_安装包_v3.2.exe",
         "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.2/moxiang-suite-setup-v3.2-x64.exe",
-        "size": 692114325,
-        "sha256": "b9f7255cd9d70a2650f6c2ddf8dc6c63f8fb39dfdc23687d95eda32cbf8f0bc2",
+        "size": 692116170,
+        "sha256": "770a7acdfe3b17dce744b68d3993a1f375553f4bb79f453e6853cec1e7732a56",
         "pending": false,
         "mirrors": [
           "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.2/moxiang-suite-setup-v3.2-x64.exe",
@@ -1913,8 +1913,8 @@
         "patch": {
           "file": "suite-patch-3.2.zip",
           "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.2/moxiang-suite-patch-v3.2.zip",
-          "size": 948803,
-          "sha256": "59847f2c2d60be02ec56ece28729bcc516477cfdfbf18cfcfd12ad6c16abfb09",
+          "size": 950494,
+          "sha256": "fa8c4281bbc3920ad1289edb1e095e7d32c1d9dcc4ab7b5aaabaa0b33faaabda",
           "pending": false
         }
       },

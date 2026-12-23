@@ -119,7 +119,8 @@ class GatewayBinding:
         settings = getattr(getattr(app, "manager", None), "settings", None)
         if settings is None:
             settings = getattr(app, "settings", None)  # 阅读器：app.settings
-        home = str(Path(os.environ.get("USERPROFILE", ".")))
+        home = str(Path(os.environ.get("MOXIANG_PORTABLE_DATA")
+                        or os.environ.get("USERPROFILE", ".")))
         self._notify_photo = notify_photo
         self._notify_live = notify_live
         self._on_connect = on_connect

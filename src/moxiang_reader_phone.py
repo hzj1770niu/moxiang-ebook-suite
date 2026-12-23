@@ -37,9 +37,10 @@ class ReaderPhoneConvertDialog(ModalDialog):
         super().__init__(app, "手机传文件转换")
         self.conv = conv
         self._hidden = False
-        folder = app.settings.get("lan_convert_dir") or str(
-            Path(os.environ.get("APPDATA") or Path.home()) /
-            "电子书阅读器" / "手机传文件转换")
+        _pd = os.environ.get("MOXIANG_PORTABLE_DATA")
+        _base = (Path(_pd) if _pd else
+                 Path(os.environ.get("APPDATA") or Path.home()) / "电子书阅读器")
+        folder = app.settings.get("lan_convert_dir") or str(_base / "手机传文件转换")
         self.folder = Path(folder)
         binding = getattr(app, "_gw_binding", None)
         self._external_svc = svc is not None

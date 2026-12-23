@@ -3022,7 +3022,9 @@ def _patch_mp_no_console():
         _MP_PATCH_ERROR = traceback.format_exc()
         try:
             import time as _time
-            _d = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
+            _pd = os.environ.get("MOXIANG_PORTABLE_DATA")
+            _d = (Path(_pd) / "缓存" if _pd else
+                  Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME)
             _d.mkdir(parents=True, exist_ok=True)
             with open(_d / "mp_patch_error.log", "a", encoding="utf-8") as _f:
                 _f.write("[%s] %s\n" % (

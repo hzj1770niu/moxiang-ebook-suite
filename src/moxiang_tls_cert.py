@@ -250,9 +250,15 @@ def build_cert(ip, n, e, d, key_pem=None, days=LEAF_DAYS):
 
 # ---------- 缓存与对外接口 ----------
 def _cache_dir(cache_dir=None):
-    d = (Path(cache_dir) if cache_dir else
-         Path(os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming"))
-         / "墨香" / "tls")
+    if cache_dir:
+        d = Path(cache_dir)
+    else:
+        _pd = os.environ.get("MOXIANG_PORTABLE_DATA")
+        if _pd:
+            d = Path(_pd) / "墨香" / "tls"
+        else:
+            d = (Path(os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming"))
+                 / "墨香" / "tls")
     d.mkdir(parents=True, exist_ok=True)
     return d
 

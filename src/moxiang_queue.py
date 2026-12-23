@@ -27,7 +27,12 @@ import moxiang_merge as merge
 # 路径：所有输出与状态文件一律写入 D 盘既有工作区
 # ---------------------------------------------------------------------------
 WORKSPACE = Path(r"D:\墨香电子书转换工坊工作区")
-if not WORKSPACE.is_dir():
+_PD = os.environ.get("MOXIANG_PORTABLE_DATA")
+if _PD:
+    # 绿色便携版：队列、设置、输出默认值全部锁在「便携数据」里，
+    # 即使本机恰好存在开发工作区 D:\... 也不借用，做到换机即走。
+    WORKSPACE = Path(_PD) / "转换工坊"
+elif not WORKSPACE.is_dir():
     WORKSPACE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "墨香电子书转换工坊"
 DATA_DIR = WORKSPACE / "output" / "应用数据"
 QUEUE_FILE = DATA_DIR / "queue_state.json"
@@ -43,6 +48,8 @@ def _stable_settings_dirs():
     上次保存的文件夹。
     """
     dirs = []
+    if _PD:
+        return dirs
     try:
         ad = os.environ.get("APPDATA")
         if ad:
@@ -60,7 +67,7 @@ def _settings_candidates():
     # 旧版本在「没有 D 盘工作区」的机器上把设置写进了安装目录
     try:
         lap = os.environ.get("LOCALAPPDATA")
-        if lap:
+        if lap and not _PD:
             paths.append(Path(lap) / "墨香电子书转换工坊" / "output" / "应用数据" / "settings.json")
     except Exception:
         pass
@@ -250,11 +257,12 @@ def _phone_artifact_roots(settings):
     s = settings or {}
     home = Path(os.environ.get("USERPROFILE", str(Path.home())))
     appdata = Path(os.environ.get("APPDATA") or str(Path.home()))
+    home_conv = Path(_PD) if _PD else home
+    live_base = Path(_PD) if _PD else (appdata / "电子书阅读器")
     return [
         Path(s.get("lan_photo_dir") or (WORKSPACE / "手机照片")),
-        Path(s.get("lan_convert_dir") or (home / "手机传文件转换")),
-        Path(s.get("live_ocr_dir") or
-             (appdata / "电子书阅读器" / "实时识别文字")),
+        Path(s.get("lan_convert_dir") or (home_conv / "手机传文件转换")),
+        Path(s.get("live_ocr_dir") or (live_base / "实时识别文字")),
     ]
 
 

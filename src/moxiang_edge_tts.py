@@ -66,6 +66,9 @@ _voice_cache = None        # [(short, label), ...]，进程内只算一次
 
 
 def _cache_path():
+    base = os.environ.get("MOXIANG_PORTABLE_DATA")
+    if base:
+        return os.path.join(base, "缓存", "edge_voices.json")
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.path.join(base, "电子书阅读器", "edge_voices.json")
 

@@ -270,8 +270,9 @@ def cleanup_phone_artifacts(settings=None):
     """
     s = settings if settings is not None else load_settings()
     home = Path(os.environ.get("USERPROFILE") or str(Path.home()))
+    _home_conv = Path(os.environ.get("MOXIANG_PORTABLE_DATA") or home)
     roots = [
-        Path(s.get("lan_convert_dir") or (home / "手机传文件转换")),
+        Path(s.get("lan_convert_dir") or (_home_conv / "手机传文件转换")),
         Path(s.get("live_ocr_dir") or (DATA_DIR / "实时识别文字")),
         Path(s.get("lan_photo_dir") or (DATA_DIR / "手机照片")),
     ]

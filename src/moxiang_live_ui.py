@@ -38,10 +38,11 @@ class LiveOcrDialog(ModalDialog):
             dedup=bool(app.settings.get("live_dedup", True)))
         self._last_stat = ""
         self._hidden = False
+        _pd = os.environ.get("MOXIANG_PORTABLE_DATA")
+        _base = (Path(_pd) if _pd else
+                 Path(os.environ.get("APPDATA") or Path.home()) / "电子书阅读器")
         self._folder = Path(app.settings.get(
-            "live_ocr_dir",
-            str(Path(os.environ.get("APPDATA") or Path.home()) /
-                "电子书阅读器" / "实时识别文字")))
+            "live_ocr_dir", str(_base / "实时识别文字")))
         # 手机端「导出识别文字」的结果目录：与「保存为 TXT」同一文件夹。
         self.svc.set_export_folder(self._folder)
         self._build()
