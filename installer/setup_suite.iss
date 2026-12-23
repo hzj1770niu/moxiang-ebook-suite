@@ -505,6 +505,21 @@ begin
       end;
       RegDeleteValue(HKCU, Roots[J] + Ext + '\OpenWithProgids', 'EbookReader.Document');
     end;
+    { 默认打开方式（Win11 24H2 UserChoiceLatest 为嵌套子键 ProgId；旧版 UserChoice
+      为值 ProgId）指向已删除的旧 ProgID 时清掉，避免资源管理器显示失效旧项 }
+    for J := 0 to 1 do
+    begin
+      if J = 0 then
+        Sub := Roots[1] + Ext + '\UserChoiceLatest'
+      else
+        Sub := Roots[1] + Ext + '\UserChoice';
+      Dat := '';
+      if not RegQueryStringValue(HKCU, Sub, 'ProgId', Dat) then
+        RegQueryStringValue(HKCU, Sub + '\ProgId', 'ProgId', Dat);
+      if (Dat <> '') and ((CompareText(Dat, 'EbookReader.Document') = 0) or
+         (Pos('EbookReader', Dat) = 1)) then
+        RegDeleteKeyIncludingSubkeys(HKCU, Sub);
+    end;
   end;
   RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\EbookReader.Document');
 end;
