@@ -2572,7 +2572,7 @@ class LanConvertService:
         # 书签按书保存在应用数据目录（不在手机上传的三个中转目录内），
         # 启动清理只清中转副本，书签因此能重开同一本书时保留。
         self.bookmarks = webread.BookmarkStore(
-            Path(os.environ.get("APPDATA") or str(Path.home())) / "墨香网页阅读")
+            Path(os.environ.get("MOXIANG_PORTABLE_DATA") or os.environ.get("APPDATA") or str(Path.home())) / "墨香网页阅读")
         self._job_seq = 0
         self._cur = None            # 当前 job id
         self._stop = threading.Event()

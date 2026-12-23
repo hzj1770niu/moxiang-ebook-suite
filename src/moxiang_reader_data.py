@@ -13,15 +13,30 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "3.1"
+APP_VER = "3.2"
 EXE_NAME = "电子书阅读器.exe"
-PROGID = "EbookReader.Document"
+# 与安装脚本 setup_suite.iss 的 AssocProgID 保持一致，只写一套注册项；
+# 旧版用过的 EbookReader.Document 已废弃，注册时自动清理。
+PROGID = "MoxiangReader.Assoc"
 
 _HERE = Path(__file__).resolve().parent
 ICON_PATH = _HERE / "ebook_reader.ico"
 SCRIPT_PATH = _HERE / "moxiang_reader.py"
 
-DATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
+# 绿色便携版：程序目录里存在「便携版.flag」时，全部用户数据放进同目录的
+# 「便携数据」文件夹，整个目录可直接拷贝 / 压缩发给别人，不在本机留痕。
+PORTABLE_FLAG = _HERE.parent / "便携版.flag"
+PORTABLE = PORTABLE_FLAG.is_file()
+PORTABLE_DATA_NAME = "便携数据"
+if PORTABLE:
+    DATA_DIR = _HERE.parent / PORTABLE_DATA_NAME
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    os.environ.setdefault("MOXIANG_PORTABLE_DATA", str(DATA_DIR))
+else:
+    DATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
 SETTINGS_FILE = DATA_DIR / "settings.json"
 BOOKMARK_FILE = DATA_DIR / "bookmarks.json"
 LIBRARY_FILE = DATA_DIR / "library.json"
@@ -1170,6 +1185,143 @@ def _launcher_command():
     return '"%s" "%s" "%%1"' % (exe, SCRIPT_PATH)
 
 
+# 旧版注册留下的「英文」痕迹：
+#   · 旧 ProgID EbookReader.Document（右键动词/图标指向旧脚本或开发目录）；
+#   · 「打开方式」列表里的 pythonw.exe / wscript.exe（资源管理器记下的解释器名，
+#     显示成英文，用户根本认不出这是本程序）。
+LEGACY_PROGIDS = ("EbookReader.Document",)
+LEGACY_OPENWITH = ("pythonw.exe", "python.exe", "wscript.exe", "pythonw", "python")
+
+
+def _clean_openwith_list(ext):
+    """从某扩展名的「打开方式」历史列表里删掉英文解释器项，并修正 MRUList。
+
+    两处布局不同：
+      · HKCU\\Software\\Classes\\.ext\\OpenWithList：值名就是 exe 文件名；
+      · ...\\Explorer\\FileExts\\.ext\\OpenWithList：值名是字母（a/b/c），
+        数据才是 exe 文件名，MRUList 记录字母顺序。
+    """
+    import winreg
+    for base in (r"Software\Classes\%s\OpenWithList" % ext,
+                 r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\%s\OpenWithList" % ext):
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0,
+                               winreg.KEY_READ | winreg.KEY_SET_VALUE)
+        except OSError:
+            continue
+        try:
+            removed = False
+            for val in LEGACY_OPENWITH:          # 布局 1：值名即 exe 名
+                try:
+                    winreg.DeleteValue(k, val)
+                    removed = True
+                except OSError:
+                    pass
+            mru = None
+            dead = []                            # 布局 2：数据是 exe 名的字母项
+            i = 0
+            while True:
+                try:
+                    n, d, _t = winreg.EnumValue(k, i)
+                    i += 1
+                except OSError:
+                    break
+                if n == "MRUList":
+                    mru = str(d)
+                elif str(d).strip().lower() in LEGACY_OPENWITH:
+                    dead.append(n)
+            for n in dead:
+                try:
+                    winreg.DeleteValue(k, n)
+                    removed = True
+                except OSError:
+                    pass
+            if not removed:
+                continue
+            if mru is None:
+                try:
+                    mru = str(winreg.QueryValueEx(k, "MRUList")[0])
+                except OSError:
+                    mru = ""
+            keep = ""
+            for ch in mru:
+                try:
+                    winreg.QueryValueEx(k, ch)
+                    keep += ch
+                except OSError:
+                    pass
+            if keep:
+                winreg.SetValueEx(k, "MRUList", 0, winreg.REG_SZ, keep)
+            else:
+                try:
+                    winreg.DeleteValue(k, "MRUList")
+                except OSError:
+                    pass
+        finally:
+            winreg.CloseKey(k)
+
+
+def _clean_legacy_assoc():
+    """清理旧版留下的英文 / 失效关联项，保证「打开方式」里只有中文名称。"""
+    import winreg
+    for ext in ASSOC_EXTS:
+        _clean_openwith_list(ext)
+        for base in (r"Software\Classes\%s\OpenWithProgids" % ext,
+                     r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\%s\OpenWithProgids" % ext):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0,
+                                    winreg.KEY_SET_VALUE) as k:
+                    for prog in LEGACY_PROGIDS:
+                        if prog != PROGID:
+                            try:
+                                winreg.DeleteValue(k, prog)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+    for prog in LEGACY_PROGIDS:
+        if prog != PROGID:
+            _delete_key_tree(winreg.HKEY_CURRENT_USER, r"Software\Classes\%s" % prog)
+
+
+def _register_capabilities():
+    """按 Windows 标准登记「应用能力」：设置 → 默认应用、打开方式列表
+    都按 ApplicationName 显示中文应用名，而不是英文 ProgID。"""
+    import winreg
+    root = r"Software\%s\Capabilities" % APP_NAME
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root) as k:
+        winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, APP_NAME)
+        winreg.SetValueEx(k, "ApplicationDescription", 0, winreg.REG_SZ,
+                          "阅读与批量转换合并版：打开电子书与图片、扫描识别、格式转换")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root + r"\FileAssociations") as k:
+        for ext in ASSOC_EXTS:
+            winreg.SetValueEx(k, ext, 0, winreg.REG_SZ, PROGID)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as k:
+        winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ,
+                          r"Software\%s\Capabilities" % APP_NAME)
+
+
+def _unregister_capabilities():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications",
+                            0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, APP_NAME)
+    except OSError:
+        pass
+    _delete_key_tree(winreg.HKEY_CURRENT_USER, r"Software\%s" % APP_NAME)
+
+
+def _assoc_icon():
+    """关联图标：优先取已安装目录里的图标（开发目录运行时也不写开发路径）。"""
+    _py, sc = _install_launcher()
+    if sc is not None:
+        ic = Path(sc).parent / "ebook_reader.ico"
+        if ic.exists():
+            return str(ic)
+    return str(ICON_PATH) if ICON_PATH.exists() else ""
+
+
 def register_assoc():
     """HKCU 注册为本机「打开方式」候选 + ProgID（不修改默认程序）。
 
@@ -1178,7 +1330,9 @@ def register_assoc():
     try:
         import winreg
         cmd = _launcher_command()
-        icon = str(ICON_PATH) if ICON_PATH.exists() else ""
+        icon = _assoc_icon()
+        # 先清掉旧版的英文解释器项与旧 ProgID，再写中文登记
+        _clean_legacy_assoc()
 
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\Applications\%s\shell\open\command" % EXE_NAME) as k:
@@ -1188,6 +1342,7 @@ def register_assoc():
             # 中文友好名：资源管理器「打开方式」列表显示「电子书阅读器」，
             # 而不是英文/ProgID，方便不认识的用户辨认。
             winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, APP_NAME)
+            winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, APP_NAME)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\Applications\%s\SupportedTypes" % EXE_NAME) as k:
             for ext in ASSOC_EXTS:
@@ -1195,10 +1350,13 @@ def register_assoc():
 
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\%s" % PROGID) as k:
-            winreg.SetValue(k, "", winreg.REG_SZ, "电子书阅读器 文档")
+            winreg.SetValue(k, "", winreg.REG_SZ, "%s文档" % APP_NAME)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\%s\shell\open\command" % PROGID) as k:
             winreg.SetValue(k, "", winreg.REG_SZ, cmd)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\%s\shell\open" % PROGID) as k:
+            winreg.SetValue(k, "", winreg.REG_SZ, "通过%s打开" % APP_NAME)
         if icon:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                                   r"Software\Classes\%s\DefaultIcon" % PROGID) as k:
@@ -1208,13 +1366,15 @@ def register_assoc():
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                                   r"Software\Classes\%s\OpenWithProgids" % ext) as k:
                 winreg.SetValueEx(k, PROGID, 0, winreg.REG_SZ, "")
+        # Windows 标准应用能力登记（中文应用名）
+        _register_capabilities()
         # 通知 Shell 关联表已变化
         try:
             import ctypes
             ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
         except Exception:
             pass
-        return True, "已注册 %d 种格式到「打开方式」。右键电子书 → 打开方式 → 电子书阅读器。" % len(ASSOC_EXTS)
+        return True, "已注册 %d 种格式到「打开方式」。右键电子书 → 打开方式 → %s。" % (len(ASSOC_EXTS), APP_NAME)
     except Exception as e:
         return False, "注册失败：%s" % e
 
@@ -1288,6 +1448,8 @@ def unregister_assoc():
                     winreg.DeleteValue(k, PROGID)
             except OSError:
                 pass
+        _clean_legacy_assoc()
+        _unregister_capabilities()
         try:
             import ctypes
             ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)

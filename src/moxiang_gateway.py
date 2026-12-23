@@ -385,7 +385,7 @@ KEY_PEM = _HERE / "data" / "live_ocr_key.pem"
 
 def registry_path():
     """注册表路径：%APPDATA%\\墨香\\services.json。"""
-    base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    base = os.environ.get("MOXIANG_PORTABLE_DATA") or os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     d = Path(base) / "墨香"
     try:
         d.mkdir(parents=True, exist_ok=True)
@@ -439,7 +439,7 @@ def code_path():
     万一主文件被清理，这里自动从备份恢复，保证用户手机上的地址与二维码
     升级后原样可用，不需要重新配对。
     """
-    base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    base = os.environ.get("MOXIANG_PORTABLE_DATA") or os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     d = Path(base) / "墨香"
     try:
         d.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """电子书阅读器 - 原生对话框：选项卡设置、书签列表、书库。
 
 全部使用 Win32 原生控件（SysTabControl32 / ListBox / Button / Edit / Static），
@@ -2559,6 +2559,192 @@ class CoverListDialog(ListDialog):
 # ---------------------------------------------------------------------------
 # 收藏夹命名输入框
 # ---------------------------------------------------------------------------
+def _pick_folder_native(owner_hwnd, title):
+    """系统「选择文件夹」对话框；返回绝对路径，取消或失败返回 None。
+
+    注意（踩过的坑）：SHBrowseForFolderW 返回 64 位 PIDL 指针必须声明
+    restype=c_void_p；BROWSEINFOW 的指针字段用 c_void_p + cast 赋值。
+    """
+    try:
+        class BROWSEINFOW(ctypes.Structure):
+            _fields_ = [("hwndOwner", wintypes.HWND),
+                        ("pidlRoot", ctypes.c_void_p),
+                        ("pszDisplayName", ctypes.c_void_p),
+                        ("lpszTitle", ctypes.c_void_p),
+                        ("ulFlags", wintypes.UINT),
+                        ("lpfn", ctypes.c_void_p),
+                        ("lParam", wintypes.LPARAM),
+                        ("iImage", ctypes.c_int)]
+        sh = ctypes.windll.shell32
+        ole = ctypes.windll.ole32
+        sh.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
+        sh.SHBrowseForFolderW.restype = ctypes.c_void_p
+        sh.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        sh.SHGetPathFromIDListW.restype = wintypes.BOOL
+        ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole.OleInitialize.argtypes = [ctypes.c_void_p]
+        ole.OleInitialize.restype = ctypes.c_long
+        hr = ole.OleInitialize(None) & 0xFFFFFFFF
+        com_ok = hr in (0x00000000, 0x00000001)
+        try:
+            namebuf = ctypes.create_unicode_buffer(260)
+            titlebuf = ctypes.create_unicode_buffer(title)
+            bi = BROWSEINFOW()
+            bi.hwndOwner = owner_hwnd
+            bi.pszDisplayName = ctypes.cast(namebuf, ctypes.c_void_p)
+            bi.lpszTitle = ctypes.cast(titlebuf, ctypes.c_void_p)
+            bi.ulFlags = 0x0001 | 0x0010 | (0x0040 if com_ok else 0)
+            pidl = sh.SHBrowseForFolderW(ctypes.byref(bi))
+            if not pidl:
+                return None
+            try:
+                pathbuf = ctypes.create_unicode_buffer(4096)
+                if not sh.SHGetPathFromIDListW(ctypes.c_void_p(pidl),
+                                               ctypes.cast(pathbuf, ctypes.c_void_p)):
+                    return None
+                return pathbuf.value or None
+            finally:
+                ole.CoTaskMemFree(ctypes.c_void_p(pidl))
+        finally:
+            if com_ok:
+                ole.OleUninitialize()
+    except Exception:
+        return None
+
+
+class PortableDialog(ModalDialog):
+    """设置 → 创建绿色便携版：选版本、选保存位置、是否同时生成 ZIP。
+
+    全部为原生控件（Edit / Button / Checkbox），中文标签 + 助记符，
+    Tab 可达，读屏逐项朗读，回车确认、Esc 取消。
+    """
+    W, H = 660, 330
+    CID_VER = 2611
+    CID_DEST = 2612
+    CID_BROWSE = 2613
+    CID_ZIP = 2614
+    CID_OK = 1
+    CID_CANCEL = 2
+
+    def __init__(self, parent):
+        # parent 可直接传 ReaderApp（没有 .app 属性），也兼容带 .app 的包装对象
+        super().__init__(getattr(parent, "app", parent), "创建绿色便携版")
+        self.parent = parent
+        self.opts = None
+        self._build()
+
+    def _build(self):
+        import moxiang_portable as port
+        cur = data.APP_VER
+        self.label("从当前安装的版本创建绿色便携版：整个程序文件夹可直接拷走或压缩发给别人，免安装运行。",
+                   16, 14, 620, 22)
+        self.label("书库、设置、书签、手机配对码全部保存在程序目录的「便携数据」文件夹，不在本机留痕。",
+                   16, 38, 620, 22)
+        self.label("版本号（默认当前 v%s；填其他版本号需本机已装有该版本）：" % cur, 16, 78, 620, 20)
+        e1 = self.edit(cur, 16, 100, 120, self.CID_VER)
+        self.label("保存到文件夹：", 16, 142, 200, 20)
+        e2 = self.edit(str(port.default_dest_parent()), 16, 164, 470, self.CID_DEST)
+        self.button("浏览(&B)...", 494, 162, 140, self.CID_BROWSE)
+        self.checkbox("同时生成 ZIP 压缩包，方便直接发给别人（约 1.7 GB，压缩需要一两分钟）",
+                      16, 208, 620, self.CID_ZIP, checked=True)
+        self.label("说明：点击「开始创建」后本窗口关闭，主界面状态栏显示进度，完成后弹窗告知保存位置。",
+                   16, 240, 620, 22)
+        self.button("开始创建(&S)", 404, 282, 116, self.CID_OK, default=True)
+        self.button("取消(&C)", 530, 282, 100, self.CID_CANCEL)
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(e1, name="版本号", help_text="要创建便携版的版本号，默认当前版本 v%s。" % cur)
+            a11y.annotate(e2, name="保存到文件夹",
+                          help_text="便携版文件夹与压缩包保存到哪个文件夹；可直接输入路径。")
+        except Exception:
+            pass
+
+    def _first_focus(self):
+        return self.hwnds[self.CID_VER]
+
+    def result(self):
+        self.run()
+        return self.opts
+
+    def on_key(self, hwnd, vk):
+        if vk == win32con.VK_RETURN:
+            # 多行/普通 Edit 的回车在 IsDialogMessage 中默认触发默认按钮，
+            # 这里显式确认，保证在输入框里按回车也能开始。
+            self._confirm()
+            return True
+        return False
+
+    def on_command(self, cid, code, lparam):
+        if cid == self.CID_OK:
+            self._confirm()
+        elif cid == self.CID_BROWSE:
+            cur = (self.edit_text(self.CID_DEST) or "").strip().strip('"')
+            start = cur if os.path.isdir(cur) else str(Path.home())
+            p = _pick_folder_native(self.hwnd, "选择便携版保存到哪个文件夹（可直接输入路径）")
+            if p:
+                self.set_text(self.CID_DEST, p)
+                self.app._status("保存位置：" + p)
+        elif cid == self.CID_CANCEL:
+            self.close(False)
+
+    def _confirm(self):
+        import moxiang_portable as port
+        ver = (self.edit_text(self.CID_VER) or "").strip()
+        dest = (self.edit_text(self.CID_DEST) or "").strip().strip('"')
+        if not ver:
+            self.app._status("请输入版本号，例如 %s。" % data.APP_VER)
+            win32gui.SetFocus(self.hwnds[self.CID_VER])
+            return
+        if not re.match(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,20}$", ver):
+            self.app._status("版本号只能包含数字、字母、点、横线。")
+            win32gui.SetFocus(self.hwnds[self.CID_VER])
+            return
+        if not dest:
+            self.app._status("请选择或输入保存到哪个文件夹。")
+            win32gui.SetFocus(self.hwnds[self.CID_DEST])
+            return
+        # 定位该版本的源目录：默认当前目录；不是当前版本时在本机常见安装位置里找
+        root = str(port.app_root())
+        cur_ver = port._src_version(root) or data.APP_VER
+        if ver != cur_ver:
+            cands = [Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "电子书阅读器",
+                     Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "电子书阅读器测试版"]
+            hit = None
+            for c in cands:
+                if c.resolve() == Path(root).resolve():
+                    continue
+                if port._src_version(c) == ver and (c / "src" / "moxiang_app.py").is_file():
+                    hit = c
+                    break
+            if hit is None:
+                self.app._status("本机只找到版本 %s，没有找到版本 %s 的完整程序目录。" % (cur_ver, ver))
+                win32gui.MessageBox(
+                    self.hwnd,
+                    "没有找到版本 %s 的程序目录。\n\n当前安装的是版本 %s。\n"
+                    "如需从其他版本创建，请先安装该版本（或把它的程序文件夹装到本机），\n"
+                    "再在对应版本里用同一个菜单创建。" % (ver, cur_ver),
+                    "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONINFORMATION)
+                return
+            root = str(hit)
+        destp = Path(dest)
+        try:
+            destp.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self.app._status("保存文件夹无法创建：%s" % str(e)[:60])
+            return
+        out = destp / port.folder_name(ver, port._app_name(root))
+        if out.exists():
+            win32gui.MessageBox(
+                self.hwnd,
+                "目标文件夹已存在：\n\n%s\n\n请先改名或删除它，或换一个保存位置。" % out,
+                "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONWARNING)
+            win32gui.SetFocus(self.hwnds[self.CID_DEST])
+            return
+        self.opts = {"version": ver, "dest": str(destp),
+                     "zip": bool(self.is_checked(self.CID_ZIP)), "root": root}
+        self.close(True)
+
+
 class CollectNameDialog(ModalDialog):
     """输入收藏夹名（新建 / 加入时用）。回车确认，Esc 取消。
 

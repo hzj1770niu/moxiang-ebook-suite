@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香系列软件 —— 通用在线更新模块（转换工坊 / 阅读器共用）。
 
 设计要点：
@@ -38,7 +38,7 @@ import win32api
 # 两个界面的「检查更新」「启动时自动检查」都指向 APP_ID，只下载一份安装包/补丁。
 APP_ID = "suite"
 APP_NAME = "电子书阅读器"
-APP_VERSION = "3.1"
+APP_VERSION = "3.2"
 
 REPO = "hzj1770niu/moxiang-ebook-suite"
 REPO_URL = "https://github.com/" + REPO

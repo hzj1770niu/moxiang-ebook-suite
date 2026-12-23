@@ -1,11 +1,13 @@
-﻿; 电子书阅读器 3.1 - 合并版 Inno Setup 安装脚本
+﻿; 电子书阅读器 3.2 - 合并版 Inno Setup 安装脚本
 ; 阅读与批量转换合并为一个应用：单一 payload、单一托盘、单一更新入口
 ; 不播放任何安装引导音频；开始安装的文案为两款软件合并后的一份
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "3.1"
+#define MyAppVersion "3.2"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
+#define MyProgID "MoxiangReader.Assoc"
+#define MyAppRegName "电子书阅读器"
 
 [Setup]
 AppId={{C1E7A9D4-3B58-4F21-9A6E-5D80B2C7F413}
@@ -35,7 +37,7 @@ DirExistsWarning=no
 
 [Messages]
 ; 「开始安装」页文案：两款软件合并成一份，不再分别介绍阅读器与转换工坊
-ReadyLabel1=已准备好安装电子书阅读器 3.1
+ReadyLabel1=已准备好安装电子书阅读器 3.2
 ReadyLabel2a=阅读与批量转换已合并为一个应用：一个图标启动、一个任务栏与通知区域图标、一个安装包、一个更新入口。点「安装」即刻开始。
 ReadyLabel2b=安装时会自动卸载并清理原来的「墨香电子书转换工坊」与「电子书阅读器」，你的书库、设置与局域网配对码保持不变。
 ButtonInstall=开始安装(&I)
@@ -90,6 +92,46 @@ Source: "D:\墨香电子书转换工坊工作区\installer\更新日志_v{#MyApp
 ; 仅对双显卡笔记本有意义；单显卡机器无影响。卸载时只删本值，不动其他程序。
 Root: HKCU; Subkey: "SOFTWARE\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\Python313\pythonw.exe"; ValueData: "GpuPreference=2;"; Flags: uninsdeletevalue
 
+; 3.2 中文「打开方式」/ 默认应用登记：设置→默认应用与打开方式列表按这里的 ApplicationName 显示中文名
+Root: HKCU; Subkey: "Software\{#MyAppRegName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppRegName}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "阅读与批量转换合并版：打开电子书与图片、扫描识别、格式转换"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".*"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".epub"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mobi"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".azw"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".azw3"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".prc"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".fb2"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".djvu"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".chm"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txt"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rtf"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xhtml"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mht"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".odt"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".doc"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".docx"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpe"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jfif"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bmp"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gif"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tif"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tiff"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ico"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cur"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avif"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heic"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heif"; ValueData: "{#MyProgID}"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#MyAppRegName}"; ValueData: "Software\{#MyAppRegName}\Capabilities"; Flags: uninsdeletevalue
+
 [InstallDelete]
 ; 升级安装时先清掉旧版 CPU 版 onnxruntime（含 dist-info），否则
 ; Python313 的 onlyifdoesntexist 不会覆盖，新版的 DirectML 执行器不生效。
@@ -109,12 +151,13 @@ Type: dirifempty; Name: "{group}"
 [Run]
 ; 通过启动器运行：它先检查系统版本（低于 Windows 10 1809 给出中文提示并退出），
 ; 再拉起 pythonw；直接指向 pythonw 在老系统上只会弹系统的 DLL 缺失错误。
-Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_suite_launcher.vbs"""; Description: "立即运行 {#MyAppName} 3.1（阅读 + 转换）"; Flags: postinstall skipifsilent nowait
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_suite_launcher.vbs"""; Description: "立即运行 {#MyAppName} 3.2（阅读 + 转换）"; Flags: postinstall skipifsilent nowait
 ; 完成页复选框：勾选后点「完成」即显示本版本更新日志；默认不勾选，不打扰用户
 Filename: "{sys}\notepad.exe"; Parameters: """{app}\更新日志_v{#MyAppVersion}.txt"""; Description: "显示本次更新日志（v{#MyAppVersion}）"; Flags: postinstall skipifsilent nowait unchecked
 
 [Code]
 procedure CurStepChangedMerge(CurStep: TSetupStep); forward;
+procedure CleanLegacyAssoc; forward;
 procedure RegisterAssocs; forward;
 procedure UnregisterAssocs; forward;
 
@@ -305,7 +348,7 @@ begin
     UnregisterAssocs;
 end;
 
-{ ==================== 3.1 合并版安装流程 ====================
+{ ==================== 3.2 合并版安装流程 ====================
   1) 安装前卸载原来的两款软件并清理快捷方式（合并后只留一个应用）；
   2) 安装后把局域网固定连接码复制到本应用数据目录备份，手机书签继续有效；
   3) 「选择安装方式」页的文案把原来两款软件的介绍合并为一份。 }
@@ -318,7 +361,7 @@ procedure InitializeWizard;
 begin
   ModePage := CreateInputOptionPage(wpLicense,
     '选择安装方式',
-    '电子书阅读器 3.1 已把阅读与批量转换合并为一个应用：一键安装会把阅读、转换引擎、OCR 识别、通用词库、专业词库与神经纠错模型一次装好；' +
+    '电子书阅读器 3.2 已把阅读与批量转换合并为一个应用：一键安装会把阅读、转换引擎、OCR 识别、通用词库、专业词库与神经纠错模型一次装好；' +
     '自定义安装默认不勾任何附加组件，只装基础程序，适合配置较低或只需要阅读与基本转换的电脑。',
     '选好后点「下一步」继续。以后阅读与转换只保留一个更新入口，共用资源只打包一份。',
     True, False);
@@ -408,6 +451,60 @@ begin
   begin
     CleanupLegacyShortcuts;
     CopyPairCode;
+    CleanLegacyAssoc;
   end;
 end;
 
+{ ==================== 3.2 清理旧版英文/失效关联项 ====================
+  旧版在「打开方式」里留下过 pythonw.exe（英文解释器名）和旧 ProgID
+  EbookReader.Document（指向旧脚本或开发目录的图标）。安装时统一清掉，
+  只保留中文应用名。 }
+procedure CleanLegacyAssoc;
+var
+  I, J, K: Integer;
+  Ext, Sub, Mru, NewMru, Val, Dat: String;
+  Roots: array[0..1] of String;
+begin
+  InitAssocTables;
+  Roots[0] := 'Software\Classes\';
+  Roots[1] := 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\';
+  for I := 0 to High(AssocExts) do
+  begin
+    Ext := AssocExts[I];
+    for J := 0 to 1 do
+    begin
+      Sub := Roots[J] + Ext + '\OpenWithList';
+      RegDeleteValue(HKCU, Sub, 'pythonw.exe');
+      RegDeleteValue(HKCU, Sub, 'python.exe');
+      RegDeleteValue(HKCU, Sub, 'wscript.exe');
+      RegDeleteValue(HKCU, Sub, 'pythonw');
+      RegDeleteValue(HKCU, Sub, 'python');
+      if RegQueryStringValue(HKCU, Sub, 'MRUList', Mru) then
+      begin
+        NewMru := '';
+        for K := 1 to Length(Mru) do
+        begin
+          Val := Copy(Mru, K, 1);
+          if RegQueryStringValue(HKCU, Sub, Val, Dat) then
+          begin
+            if (CompareText(Dat, 'pythonw.exe') = 0) or (CompareText(Dat, 'python.exe') = 0) or
+               (CompareText(Dat, 'wscript.exe') = 0) or (CompareText(Dat, 'pythonw') = 0) or
+               (CompareText(Dat, 'python') = 0) then
+              RegDeleteValue(HKCU, Sub, Val)
+            else
+              NewMru := NewMru + Val;
+          end;
+        end;
+        if NewMru <> Mru then
+        begin
+          if NewMru <> '' then
+            RegWriteStringValue(HKCU, Sub, 'MRUList', NewMru)
+          else
+            RegDeleteValue(HKCU, Sub, 'MRUList');
+        end;
+      end;
+      RegDeleteValue(HKCU, Roots[J] + Ext + '\OpenWithProgids', 'EbookReader.Document');
+    end;
+  end;
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\EbookReader.Document');
+end;

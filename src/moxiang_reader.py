@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """电子书阅读器（独立应用）- Windows 原生控件 + 完全原生无障碍
 
 - 阅读区使用 RichEdit50W（msftedit.dll）只读富文本控件：
@@ -214,6 +214,8 @@ WM_APP_LIVE_TEXT = win32con.WM_APP + 40
 # 手机从统一首页进入实时识别页：服务线程只投递本消息，主线程建立会话归属。
 # 与 +40 分开，避免把「连接」当成「有文字」处理。
 WM_APP_LIVE_SESSION = win32con.WM_APP + 41
+# 绿色便携版：后台线程创建完成后投递主线程，弹窗告知结果。
+WM_APP_PORTABLE = win32con.WM_APP + 42
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -443,6 +445,7 @@ MID_SET_ASSOC      = 5041
 MID_SET_UNASSOC    = 5042
 MID_SET_RMENU      = 5043   # 右键菜单直接显示（经典样式）
 MID_SET_REOPEN     = 5044   # 启动时自动打开上次的书（勾选开关）
+MID_SET_PORTABLE   = 5045   # 设置 → 创建绿色便携版
 MID_HELP_KEYS      = 5050
 MID_HELP_ABOUT     = 5051
 MID_HELP_INTRO     = 5052   # 功能介绍与开源声明
@@ -1620,6 +1623,8 @@ class ReaderApp:
         sep(sm)
         item(sm, MID_SET_REOPEN, "启动时自动打开上次的书(&L)",
              checked=bool(self.settings.get("reopen_last_book", False)))
+        sep(sm)
+        item(sm, MID_SET_PORTABLE, "创建绿色便携版(&P)...")
         submenu(m, sm, "设置(&S)")
 
         # 帮助(&H)
@@ -1815,6 +1820,9 @@ class ReaderApp:
                 return 0
             if msg == WM_APP_UPDATE:
                 self._show_update_prompt()
+                return 0
+            if msg == WM_APP_PORTABLE:
+                self._portable_finish()
                 return 0
             if msg == WM_HOTKEY:
                 action = self._hotkey_ids.get(wparam)
@@ -3636,6 +3644,8 @@ class ReaderApp:
             self.toggle_classic_menu()
         elif cid == MID_SET_REOPEN:
             self.toggle_reopen_last_book()
+        elif cid == MID_SET_PORTABLE:
+            self.create_portable_dialog()
         elif cid == MID_HELP_KEYS:
             self.show_keys()
         elif cid == MID_HELP_INTRO:
@@ -4142,6 +4152,8 @@ class ReaderApp:
 
     def _auto_check_update(self):
         """启动时静默检查更新；有新版本才弹窗，失败不打扰用户。"""
+        if getattr(data, "PORTABLE", False):
+            return                       # 便携版不走内置更新，避免被装成安装版
         if not self.settings.get("auto_check_update", False):
             return
         if getattr(self, "_update_prompted", False):
@@ -4187,7 +4199,16 @@ class ReaderApp:
             self._status("无法打开更新窗口：%s" % str(e)[:80])
 
     def check_for_updates(self):
-        """帮助 → 检查更新：打开在线更新对话框。"""
+        """帮助 → 检查更新：打开在线更新对话框（便携版不更新，提示重新创建）。"""
+        if getattr(data, "PORTABLE", False):
+            win32gui.MessageBox(
+                self.hwnd,
+                "当前运行的是绿色便携版，不通过内置更新升级。\n\n"
+                "需要新版本时：在正式版或新版里用「设置 → 创建绿色便携版」重新生成，\n"
+                "再把它整个拷贝过来替换本文件夹即可，书库与设置都在「便携数据」里不会丢。",
+                "检查更新", win32con.MB_OK | win32con.MB_ICONINFORMATION)
+            self._status("便携版不自动更新。")
+            return
         try:
             import moxiang_updater as upd
             upd.show_update_dialog(
@@ -4199,6 +4220,93 @@ class ReaderApp:
                 "无法打开检查更新：%s\n\n可访问项目主页手动下载：\n%s"
                 % (e, "https://github.com/hzj1770niu/moxiang-ebook-suite"),
                 "检查更新", win32con.MB_OK | win32con.MB_ICONWARNING)
+
+    # ---------------- 设置 → 创建绿色便携版 ----------------
+    def create_portable_dialog(self):
+        """设置 → 创建绿色便携版：选版本与保存位置后后台复制生成。"""
+        try:
+            import moxiang_portable as port
+            if getattr(data, "PORTABLE", False) or port.is_portable():
+                win32gui.MessageBox(
+                    self.hwnd,
+                    "当前正在便携版中运行，无需再次创建。\n\n"
+                    "把整个程序文件夹复制或压缩后发给别人即可，"
+                    "书库与设置都在「便携数据」文件夹里。",
+                    "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONINFORMATION)
+                return
+            if getattr(self, "_portable_busy", False):
+                self._say("便携版正在创建中，完成后会弹窗提示，请稍候。")
+                return
+            import moxiang_reader_ui as rui
+            dlg = rui.PortableDialog(self)
+            opt = dlg.result()
+            if opt:
+                self._start_portable_build(opt)
+        except Exception as e:
+            _log_exception("create_portable_dialog")
+            self._status("无法打开创建便携版窗口：%s" % str(e)[:80])
+
+    def _start_portable_build(self, opt):
+        self._portable_busy = True
+        self._portable_result = None
+        self._portable_last_t = 0.0
+        self._say("开始创建绿色便携版 v%s，正在复制程序文件…" % opt.get("version", ""))
+
+        def work():
+            try:
+                import moxiang_portable as port
+                r = port.build_portable(opt["dest"], root=opt.get("root"),
+                                        version=opt.get("version"),
+                                        make_zip=bool(opt.get("zip")),
+                                        progress=self._portable_progress)
+                self._portable_result = ("ok", r)
+            except Exception as e:
+                self._portable_result = ("err", str(e))
+            try:
+                win32gui.PostMessage(self.hwnd, WM_APP_PORTABLE, 0, 0)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _portable_progress(self, done, total, name):
+        """后台线程进度：节流后写状态栏（跨线程 SetWindowText 安全）。"""
+        now = time.monotonic()
+        if now - getattr(self, "_portable_last_t", 0.0) < 0.4:
+            return
+        self._portable_last_t = now
+        try:
+            pct = int(done * 100 / max(1, total))
+            self._status("正在创建便携版：%d%%  %s" % (pct, str(name)[-40:]))
+        except Exception:
+            pass
+
+    def _portable_finish(self):
+        self._portable_busy = False
+        res = getattr(self, "_portable_result", None) or ("err", "未知错误")
+        kind, payload = res
+        if kind == "ok":
+            msg = "绿色便携版 v%s 已创建：\n\n%s" % (payload.get("version", ""), payload.get("dir", ""))
+            if payload.get("zip"):
+                msg += "\n\nZIP 压缩包：\n%s" % payload["zip"]
+            msg += ("\n\n共 %d 个文件，约 %.1f MB。\n把文件夹或压缩包拷给别人即可直接运行，"
+                    "数据保存在程序目录的「便携数据」文件夹。"
+                    % (payload.get("files", 0), payload.get("bytes", 0) / 1048576.0))
+            self._say("绿色便携版 v%s 已创建完成。" % payload.get("version", ""))
+            self._status("绿色便携版已创建：%s" % payload.get("dir", ""))
+            try:
+                win32gui.MessageBox(self.hwnd, msg, "创建绿色便携版 - 完成",
+                                    win32con.MB_OK | win32con.MB_ICONINFORMATION)
+            except Exception:
+                pass
+        else:
+            self._say("创建绿色便携版失败。")
+            self._status("创建绿色便携版失败：" + str(payload)[:120])
+            try:
+                win32gui.MessageBox(self.hwnd, "创建绿色便携版失败：\n\n%s" % payload,
+                                    "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONWARNING)
+            except Exception:
+                pass
 
     def show_donate(self):
         """帮助 → 打赏作者：打开微信赞赏码与支付宝收款码窗口。"""
