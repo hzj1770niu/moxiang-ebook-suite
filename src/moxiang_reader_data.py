@@ -1262,11 +1262,47 @@ def _clean_openwith_list(ext):
             winreg.CloseKey(k)
 
 
+def _clean_stale_userchoice(ext):
+    """清掉指向旧 ProgID 的默认打开方式记录（Win11 24H2 的 UserChoiceLatest
+    多为嵌套子键 \\ProgId；旧版 UserChoice 为值 ProgId）。
+
+    旧 ProgID 删除后这些记录仍会残留，资源管理器右键 / 打开方式可能显示失效
+    的旧项或英文 ProgID，所以一并清掉；指向其他程序的记录一律不动。
+    """
+    import winreg
+    base = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\%s" % ext
+    for sub in ("UserChoiceLatest", "UserChoice"):
+        kp = base + "\\" + sub
+        prog = ""
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, kp) as k:
+                try:
+                    prog = str(winreg.QueryValueEx(k, "ProgId")[0])
+                except OSError:
+                    prog = ""
+        except OSError:
+            continue
+        if not prog:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, kp + r"\ProgId") as k:
+                    for nm in ("ProgId", ""):
+                        try:
+                            prog = str(winreg.QueryValueEx(k, nm)[0])
+                            break
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        if prog and (prog in LEGACY_PROGIDS or prog.lower().startswith("ebookreader")):
+            _delete_key_tree(winreg.HKEY_CURRENT_USER, kp)
+
+
 def _clean_legacy_assoc():
     """清理旧版留下的英文 / 失效关联项，保证「打开方式」里只有中文名称。"""
     import winreg
     for ext in ASSOC_EXTS:
         _clean_openwith_list(ext)
+        _clean_stale_userchoice(ext)
         for base in (r"Software\Classes\%s\OpenWithProgids" % ext,
                      r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\%s\OpenWithProgids" % ext):
             try:
