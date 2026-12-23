@@ -1902,8 +1902,8 @@
         "date": "2026-12-23",
         "file": "电子书阅读器_安装包_v3.3.exe",
         "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe",
-        "size": 692206456,
-        "sha256": "f8eb6d01c227d1d0961edba913143357c73922955b2c5582106753f154ac66ef",
+        "size": 692206404,
+        "sha256": "988ca909415b594cec1a2a6336b2b9d6cdaaf1c4de531c7875dfcf1268600e8a",
         "pending": false,
         "mirrors": [
           "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe",

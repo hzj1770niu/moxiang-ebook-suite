@@ -167,7 +167,9 @@ var
   WshShell: Variant;
   lnk: Variant;
 begin
-  if FileExists(LnkPath) then Exit;
+  { 旧快捷方式要覆盖：启动器改为 电子书阅读器.exe 后，升级安装时若保留旧 lnk，
+    点图标仍会走旧启动器 }
+  if FileExists(LnkPath) then DeleteFile(LnkPath);
   ForceDirectories(ExtractFileDir(LnkPath));
   try
     WshShell := CreateOleObject('WScript.Shell');
