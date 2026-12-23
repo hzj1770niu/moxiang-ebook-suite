@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """绿色便携版：从当前已安装版本（或指定的程序目录）一键生成便携版。
 
 设计目标（用户 2026-12-23 要求）：
@@ -161,11 +161,11 @@ BAT_NAME = "启动.bat"
 
 
 def _write_launcher(out_dir):
-    """便携版双击入口：转交 src\\moxiang_suite_launcher.vbs（带系统版本检查）。"""
+    """便携版双击入口：交给中文启动器 电子书阅读器.exe（带系统版本检查）。"""
     bat = (
         "@echo off\r\n"
         "rem 绿色便携版启动入口：交给自带的启动器，无窗口启动\r\n"
-        "start \"\" wscript.exe \"%~dp0src\\moxiang_suite_launcher.vbs\" %*\r\n"
+        "start \"\" \"%~dp0Python313\\电子书阅读器.exe\" \"%~dp0src\\moxiang_boot.py\" %*\r\n"
     )
     try:
         (Path(out_dir) / BAT_NAME).write_bytes(bat.encode("gbk", errors="replace"))

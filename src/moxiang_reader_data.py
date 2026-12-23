@@ -1152,6 +1152,25 @@ def _wscript_path():
     return str(Path(root) / "System32" / "wscript.exe")
 
 
+def _assoc_launcher_exe():
+    """返回中文启动器 (电子书阅读器.exe, moxiang_boot.py)，找不到返回 (None, None)。
+
+    启动器是 Python313\\pythonw.exe 的改名副本（版本信息与图标为中文），由它
+    引导 moxiang_boot.py 再拉起真正的 pythonw.exe，运行环境与旧版一致。
+    """
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+    cands = [local / APP_NAME, local / "墨香电子书转换工坊"]
+    here = Path(__file__).resolve().parent.parent
+    if str(here).lower().startswith(str(local).lower()):
+        cands.insert(0, here)
+    for base in cands:
+        exe = base / "Python313" / EXE_NAME
+        boot = base / "src" / "moxiang_boot.py"
+        if exe.exists() and boot.exists():
+            return exe, boot
+    return None, None
+
+
 def _launcher_command():
     """构造「打开方式」实际执行的命令行（含 "%1" 占位符）。
 
@@ -1160,6 +1179,12 @@ def _launcher_command():
     系统错误；同时保证右键打开文件也能一次带起阅读与转换两个界面。
     兼容旧版单独安装时回退 moxiang_launcher.vbs。
     """
+    exe, boot = _assoc_launcher_exe()
+    if exe:
+        # 2026-12-23 用户反馈：经 wscript.exe 调用时资源管理器「打开方式」显示
+        # 「Microsoft ® Windows Based Script Host」。改为命令行可执行文件就是
+        # 中文名的 电子书阅读器.exe，显示名即中文。
+        return '"%s" "%s" "%%1"' % (exe, boot)
     py, sc = _install_launcher()
     if py:
         vbs = sc.parent / "moxiang_suite_launcher.vbs"

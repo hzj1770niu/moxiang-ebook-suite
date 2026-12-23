@@ -131,6 +131,7 @@ Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; Va
 Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heic"; ValueData: "{#MyProgID}"
 Root: HKCU; Subkey: "Software\{#MyAppRegName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heif"; ValueData: "{#MyProgID}"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#MyAppRegName}"; ValueData: "Software\{#MyAppRegName}\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\Python313\电子书阅读器.exe"; ValueData: "GpuPreference=2;"; Flags: uninsdeletevalue
 
 [InstallDelete]
 ; 升级安装时先清掉旧版 CPU 版 onnxruntime（含 dist-info），否则
@@ -151,7 +152,7 @@ Type: dirifempty; Name: "{group}"
 [Run]
 ; 通过启动器运行：它先检查系统版本（低于 Windows 10 1809 给出中文提示并退出），
 ; 再拉起 pythonw；直接指向 pythonw 在老系统上只会弹系统的 DLL 缺失错误。
-Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_suite_launcher.vbs"""; Description: "立即运行 {#MyAppName} 3.3（阅读 + 转换）"; Flags: postinstall skipifsilent nowait
+Filename: "{app}\Python313\电子书阅读器.exe"; Parameters: """{app}\src\moxiang_boot.py"""; Description: "立即运行 {#MyAppName} 3.3（阅读 + 转换）"; Flags: postinstall skipifsilent nowait
 ; 完成页复选框：勾选后点「完成」即显示本版本更新日志；默认不勾选，不打扰用户
 Filename: "{sys}\notepad.exe"; Parameters: """{app}\更新日志_v{#MyAppVersion}.txt"""; Description: "显示本次更新日志（v{#MyAppVersion}）"; Flags: postinstall skipifsilent nowait unchecked
 
@@ -187,8 +188,8 @@ var
 begin
   CurStepChangedMerge(CurStep);
   if CurStep <> ssPostInstall then Exit;
-  Target := ExpandConstant('{sys}\wscript.exe');
-  Params := '"' + ExpandConstant('{app}\src\moxiang_suite_launcher.vbs') + '"';
+  Target := ExpandConstant('{app}\Python313\电子书阅读器.exe');
+  Params := '"' + ExpandConstant('{app}\src\moxiang_boot.py') + '"';
   WorkDir := ExpandConstant('{app}\src');
   IconPath := ExpandConstant('{app}\src\ebook_reader.ico');
   CreateShortcutSafe(ExpandConstant('{group}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
@@ -241,16 +242,16 @@ function ReaderCommand: String;
 begin
   { 一律经启动器：它在老系统上给出中文「最低要求 Windows 10 1809」提示后退出，
     不会出现系统级的 DLL 缺失错误。 }
-  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
-            ExpandConstant('{app}\src\moxiang_suite_launcher.vbs') + '" "%1"';
+  Result := '"' + ExpandConstant('{app}\Python313\电子书阅读器.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_boot.py') + '" "%1"';
 end;
 
 function ConverterCommand: String;
 begin
   { 单本书的「转换」用「导出为」完成（选格式 → 保存）；批量转换在
     Alt → 转换(&C) 的转换界面里。--export 让主界面打开书后直接弹「导出为」。 }
-  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
-            ExpandConstant('{app}\src\moxiang_suite_launcher.vbs') + '" --export "%1"';
+  Result := '"' + ExpandConstant('{app}\Python313\电子书阅读器.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_boot.py') + '" --export "%1"';
 end;
 
 procedure RefreshAssocs;
