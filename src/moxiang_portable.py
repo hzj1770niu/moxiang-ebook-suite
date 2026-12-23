@@ -146,10 +146,15 @@ def usage_text(app_name, version):
         "   · 不继承本机安装版已有的书库、设置、配对码与缓存，首次启动是全新空白\n"
         "     状态；要带走数据请整体拷贝本文件夹（含「%s」）；\n"
         "   · 系统自身的最近打开记录、防火墙放行提示由 Windows 产生。\n"
-        "6. 更新：在任一正式版 / 新版里用「设置 → 创建绿色便携版」重新生成，再整体\n"
+        "6. 安装到本机：在便携版里点「设置 → 安装到本机」，程序会使用本文件夹里\n"
+        "   的官方安装包（没有就自动下载对应版本），弹出与平时一样的安装向导；\n"
+        "   装好后自动把「%s」里的书库、设置、配对码迁移到本机，之后与正常安装\n"
+        "   版完全一样（自动更新、文件关联、卸载程序、开始菜单快捷方式齐全）。\n"
+        "   不想用便携版了，装到本机后把本文件夹删掉即可。\n"
+        "7. 更新：在任一正式版 / 新版里用「设置 → 创建绿色便携版」重新生成，再整体\n"
         "   替换本文件夹即可。\n"
-        "7. 需要系统：Windows 10 1809 及以上，64 位。\n"
-    ) % (app_name, version, DATA_NAME, DATA_NAME)
+        "8. 需要系统：Windows 10 1809 及以上，64 位。\n"
+    ) % (app_name, version, DATA_NAME, DATA_NAME, DATA_NAME)
 
 
 BAT_NAME = "启动.bat"
@@ -248,3 +253,157 @@ def build_portable(dest_parent, root=None, version=None, make_zip=True,
         except OSError:
             pass
         raise
+
+
+# ---------------- 安装到本机（便携版 → 官方安装包 → 本机安装版） ----------------
+# 用户 2026-12-23 要求：便携版里也要能「安装到本机」，而且装完要和正常点
+# 安装包完全一样（Inno 卸载程序、开始菜单/桌面快捷方式、文件关联、自动更新）。
+# 做法不是脚本复制（那样卸载界面不一样），而是直接运行官方安装包：
+#   · 便携版目录里有官方安装包（电子书阅读器_安装包_v*.exe）就直接用它，离线也行；
+#   · 没有就走更新清单下载与线上最新版一致的安装包（沿用更新器的多镜像/续传）；
+#   · 安装向导正常走完后，把「便携数据」里的书库、设置、书签、配对码迁移到
+#     安装版的数据目录（%APPDATA%\电子书阅读器 与 %APPDATA%\墨香），已有文件不覆盖。
+
+INSTALLER_GLOBS = ("电子书阅读器_安装包_v*.exe", "moxiang-suite-setup-v*.exe")
+
+
+def _installer_matches(name, version):
+    if not version:
+        return True
+    v = str(version)
+    return ("_v%s." % v) in name or ("-v%s-" % v) in name
+
+
+def find_local_installer(version=None, root=None):
+    """在便携版目录及其上一级目录找官方安装包（离线安装用）。"""
+    base = Path(root or app_root())
+    for d in (base, base.parent):
+        cands = []
+        for pat in INSTALLER_GLOBS:
+            try:
+                cands.extend(sorted(d.glob(pat)))
+            except OSError:
+                pass
+        for p in sorted(set(cands)):
+            try:
+                if (p.is_file() and p.stat().st_size > 10 * 1048576
+                        and _installer_matches(p.name, version)):
+                    return p
+            except OSError:
+                continue
+    return None
+
+
+def plan_install(version=None, root=None, timeout=15):
+    """决定用哪个官方安装包安装到本机。
+
+    返回 {"kind": "local"/"remote", "path", "release", "version", "current",
+          "app_name"}。离线且目录里没有安装包时抛 RuntimeError（带中文原因）。
+    """
+    root = Path(root or app_root())
+    cur = str(version or _src_version(root) or "")
+    local = find_local_installer(cur, root)
+    if local:
+        return {"kind": "local", "path": str(local), "release": None,
+                "version": cur, "current": cur, "app_name": _app_name(root)}
+    import moxiang_updater as upd
+    m, _src = upd.fetch_manifest(timeout=timeout)
+    rel = upd.app_release(m, upd.APP_ID)
+    if not isinstance(rel, dict) or not str(rel.get("version") or "").strip():
+        raise RuntimeError("没有从更新清单里找到本软件的安装包记录。")
+    if rel.get("pending") or not ((rel.get("url") or "").strip() or rel.get("mirrors")):
+        raise RuntimeError("v%s 的安装包尚未上传完成，请稍后再试。" % rel.get("version", ""))
+    return {"kind": "remote", "path": None, "release": rel,
+            "version": str(rel.get("version")), "current": cur,
+            "app_name": _app_name(root)}
+
+
+def wait_process_exit(proc, timeout_ms=0xFFFFFFFF):
+    """等 ShellExecute 返回的进程句柄退出，返回退出码（拿不到返回 None）。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.WaitForSingleObject.restype = wintypes.DWORD
+        k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.GetExitCodeProcess.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = wintypes.HANDLE(int(proc))
+        try:
+            k32.WaitForSingleObject(h, int(timeout_ms))
+            code = wintypes.DWORD(0)
+            ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+            return int(code.value) if ok else None
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return None
+
+
+def migrate_portable_data(root=None, appdata=None, progress=None):
+    """把便携数据并入本机安装版的数据目录，已有同名文件不覆盖。
+
+    对应关系（安装版）：
+      便携数据\\settings.json 等      → %APPDATA%\\电子书阅读器\\
+      便携数据\\墨香\\...              → %APPDATA%\\墨香\\
+      便携数据\\墨香网页阅读\\...      → %APPDATA%\\墨香网页阅读\\
+      便携数据\\缓存\\edge_voices.json → %APPDATA%\\电子书阅读器\\edge_voices.json
+      便携数据\\转换工坊\\...          → 不迁移（转换队列/输出，按本机默认位置）
+    返回 {"copied": 已复制文件数, "skipped": 跳过数, "bytes": 字节数,
+          "skipped_items": [未迁移的顶层项]}
+    """
+    src = portable_data_dir(root)
+    ap = Path(appdata or os.environ.get("APPDATA")
+              or (Path.home() / "AppData" / "Roaming"))
+    res = {"copied": 0, "skipped": 0, "bytes": 0, "skipped_items": []}
+    if not src.is_dir():
+        return res
+
+    def _copy_one(sp, dp):
+        try:
+            if dp.exists():
+                res["skipped"] += 1
+                return
+            dp.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(sp, dp)
+            res["copied"] += 1
+            try:
+                res["bytes"] += dp.stat().st_size
+            except OSError:
+                pass
+            if progress:
+                progress(res["copied"], sp.name)
+        except OSError:
+            res["skipped"] += 1
+
+    def _copy_into(s, d):
+        if s.is_file():
+            _copy_one(s, d)
+            return
+        for dp, dn, fn in os.walk(s):
+            dn.sort()
+            rel = os.path.relpath(dp, s)
+            for f in sorted(fn):
+                sp = Path(dp) / f
+                target = (Path(d) if rel == "." else Path(d) / rel) / f
+                _copy_one(sp, target)
+
+    for name in sorted(os.listdir(src)):
+        s = src / name
+        try:
+            if name == "墨香":
+                _copy_into(s, ap / "墨香")
+            elif name == "墨香网页阅读":
+                _copy_into(s, ap / "墨香网页阅读")
+            elif name == "缓存":
+                ev = s / "edge_voices.json"
+                if ev.is_file():
+                    _copy_into(ev, ap / "电子书阅读器" / "edge_voices.json")
+            elif name == "转换工坊":
+                res["skipped_items"].append(name)
+            else:
+                _copy_into(s, ap / "电子书阅读器" / name)
+        except OSError:
+            res["skipped_items"].append(name)
+    return res

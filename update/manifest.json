@@ -1898,27 +1898,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.2",
+        "version": "3.3",
         "date": "2026-12-23",
-        "file": "电子书阅读器_安装包_v3.2.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.2/moxiang-suite-setup-v3.2-x64.exe",
-        "size": 692116614,
-        "sha256": "a4ca1fcebd635c5b68bb53fdb0056b02ec2a14dc9341d79ac498415156e776fe",
+        "file": "电子书阅读器_安装包_v3.3.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe",
+        "size": 692121262,
+        "sha256": "42034622ef724104beb441d144ac0eee2265b69153cc5825129e9889f06f2484",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.2/moxiang-suite-setup-v3.2-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.2/moxiang-suite-setup-v3.2-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.2",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.3",
         "patch": {
-          "file": "suite-patch-3.2.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.2/moxiang-suite-patch-v3.2.zip",
-          "size": 950816,
-          "sha256": "3b5e53de8f3b345e17440f5a42d8ce58a520960e13d4e242746d54b9fda387e0",
+          "file": "suite-patch-3.3.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-patch-v3.3.zip",
+          "size": 955641,
+          "sha256": "35373d5d79c9a513114c9ab7df10d5a7f80600ee75fdfd2fa200aa78a8bed904",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.3",
+          "date": "2026-12-23",
+          "notes": [
+            "绿色便携版新增「设置 → 安装到本机」：优先使用便携文件夹里现成的官方安装包，没有则联网下载最新版安装包，随后弹出与平时完全相同的安装向导；装好后自动把「便携数据」里的书库、设置、书签、配对码迁移到本机（不覆盖已有文件），之后自动更新、补丁、中文文件关联、开始菜单/桌面快捷方式、卸载程序与正常安装版完全一致。",
+            "便携版使用说明与帮助文档新增第 54 章，说明安装到本机的流程、迁移内容与取消/失败时的表现；便携版用不了的功能清单同步补充「可用安装到本机转为安装版」。",
+            "3.3 起不再构建与分发共存测试版，只保留正式版一条通道（安装包 + 补丁包）。",
+            "回归：便携版安装到本机（含数据迁移、退出码取消、离线安装包优先）、中文关联、便携版创建、网页帮助、版本一致性全部通过。"
+          ]
+        },
         {
           "version": "3.2",
           "date": "2026-12-23",

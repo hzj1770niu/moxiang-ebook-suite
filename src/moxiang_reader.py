@@ -216,6 +216,8 @@ WM_APP_LIVE_TEXT = win32con.WM_APP + 40
 WM_APP_LIVE_SESSION = win32con.WM_APP + 41
 # 绿色便携版：后台线程创建完成后投递主线程，弹窗告知结果。
 WM_APP_PORTABLE = win32con.WM_APP + 42
+# 便携版「安装到本机」：后台线程下载/运行安装包/迁移数据完成后通知主线程。
+WM_APP_INSTALL = win32con.WM_APP + 43
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -446,6 +448,7 @@ MID_SET_UNASSOC    = 5042
 MID_SET_RMENU      = 5043   # 右键菜单直接显示（经典样式）
 MID_SET_REOPEN     = 5044   # 启动时自动打开上次的书（勾选开关）
 MID_SET_PORTABLE   = 5045   # 设置 → 创建绿色便携版
+MID_SET_INSTALL    = 5046   # 设置 → 安装到本机（仅便携版显示）
 MID_HELP_KEYS      = 5050
 MID_HELP_ABOUT     = 5051
 MID_HELP_INTRO     = 5052   # 功能介绍与开源声明
@@ -1625,6 +1628,8 @@ class ReaderApp:
              checked=bool(self.settings.get("reopen_last_book", False)))
         sep(sm)
         item(sm, MID_SET_PORTABLE, "创建绿色便携版(&P)...")
+        if getattr(data, "PORTABLE", False):
+            item(sm, MID_SET_INSTALL, "安装到本机(&I)...")
         submenu(m, sm, "设置(&S)")
 
         # 帮助(&H)
@@ -1823,6 +1828,9 @@ class ReaderApp:
                 return 0
             if msg == WM_APP_PORTABLE:
                 self._portable_finish()
+                return 0
+            if msg == WM_APP_INSTALL:
+                self._install_local_finish()
                 return 0
             if msg == WM_HOTKEY:
                 action = self._hotkey_ids.get(wparam)
@@ -3646,6 +3654,8 @@ class ReaderApp:
             self.toggle_reopen_last_book()
         elif cid == MID_SET_PORTABLE:
             self.create_portable_dialog()
+        elif cid == MID_SET_INSTALL:
+            self.install_to_local_dialog()
         elif cid == MID_HELP_KEYS:
             self.show_keys()
         elif cid == MID_HELP_INTRO:
@@ -4307,6 +4317,147 @@ class ReaderApp:
                                     "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONWARNING)
             except Exception:
                 pass
+
+    # ---------------- 设置 → 安装到本机（便携版） ----------------
+    def install_to_local_dialog(self):
+        """便携版：调用官方安装包把程序装到本机，装完迁移便携数据。"""
+        try:
+            import moxiang_portable as port
+            if not (getattr(data, "PORTABLE", False) or port.is_portable()):
+                win32gui.MessageBox(
+                    self.hwnd,
+                    "当前运行的就是本机安装版，无需再安装。\n\n"
+                    "如需重装或修复，请运行安装包，或在「帮助 → 检查更新」里更新。",
+                    "安装到本机", win32con.MB_OK | win32con.MB_ICONINFORMATION)
+                return
+            if getattr(self, "_install_busy", False):
+                self._say("正在安装到本机，请稍候。")
+                return
+            r = win32gui.MessageBox(
+                self.hwnd,
+                "把当前绿色便携版安装到本机？\n\n"
+                "· 程序会使用本文件夹里的官方安装包，没有就自动联网下载；\n"
+                "· 随后弹出与平时一样的安装向导，按向导点「下一步」完成安装；\n"
+                "· 安装完成后，自动把「便携数据」里的书库、设置、书签、配对码\n"
+                "  迁移到本机（不覆盖本机已有的同名文件）；\n"
+                "· 装好后与正常安装的电子书阅读器完全一样：自动更新、文件关联、\n"
+                "  开始菜单和桌面快捷方式、卸载程序都齐全；\n"
+                "· 安装完成后可以删除本便携文件夹。\n\n"
+                "现在开始吗？",
+                "安装到本机",
+                win32con.MB_YESNO | win32con.MB_ICONQUESTION | win32con.MB_DEFBUTTON1)
+            if r != win32con.IDYES:
+                return
+            self._start_install_local()
+        except Exception as e:
+            _log_exception("install_to_local_dialog")
+            self._status("无法开始安装到本机：%s" % str(e)[:80])
+
+    def _start_install_local(self):
+        self._install_busy = True
+        self._install_result = None
+        self._install_dl_t = 0.0
+        self._say("准备安装到本机，正在查找官方安装包…")
+
+        def work():
+            import tempfile
+            import moxiang_portable as port
+            tmp = ""
+            try:
+                import moxiang_updater as upd
+                plan = port.plan_install(version=data.APP_VER)
+                path = plan.get("path")
+                if plan.get("kind") == "remote":
+                    rel = plan["release"]
+                    fname = rel.get("file") or (
+                        "电子书阅读器_安装包_v%s.exe" % plan.get("version", ""))
+                    tmp = os.path.join(tempfile.gettempdir(), fname)
+                    self._say("正在下载 v%s 官方安装包，下载完成后自动弹出安装向导。"
+                              % plan.get("version", ""))
+                    self._install_dl_t = 0.0
+
+                    def progress(done, total, pct):
+                        now = time.monotonic()
+                        if now - self._install_dl_t < 0.4:
+                            return
+                        self._install_dl_t = now
+                        try:
+                            self._status("正在下载官方安装包：%d%%（%.0f / %.0f MB）" % (
+                                pct, done / 1048576.0, (total or 0) / 1048576.0))
+                        except Exception:
+                            pass
+
+                    upd.download(rel, tmp, progress=progress,
+                                 status=lambda t: self._status("安装包下载：" + str(t)[:60]))
+                    path = tmp
+                self._status("正在打开安装向导，请按向导点「下一步」完成安装…")
+                self._say("安装向导弹出了，请按向导点下一步完成安装。")
+                proc = upd.launch_installer(path)
+                code = port.wait_process_exit(proc) if proc else None
+                if code != 0:
+                    self._install_result = ("cancel", code)
+                    return
+                self._status("安装完成，正在迁移便携数据…")
+                self._say("安装完成，正在把便携数据迁移到本机。")
+                mig = port.migrate_portable_data()
+                self._install_result = ("ok", {"version": plan.get("version", ""),
+                                               "mig": mig, "root": str(port.app_root())})
+            except Exception as e:
+                self._install_result = ("err", str(e))
+            finally:
+                if tmp:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                try:
+                    win32gui.PostMessage(self.hwnd, WM_APP_INSTALL, 0, 0)
+                except Exception:
+                    pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _install_local_finish(self):
+        self._install_busy = False
+        res = getattr(self, "_install_result", None) or ("err", "未知错误")
+        kind, payload = res
+        try:
+            if kind == "ok":
+                mig = payload.get("mig") or {}
+                msg = ("电子书阅读器 v%s 已安装到本机。\n\n"
+                       "便携数据迁移：已复制 %d 个文件，跳过 %d 个"
+                       "（本机已有同名文件不覆盖）。"
+                       % (payload.get("version", ""), mig.get("copied", 0),
+                          mig.get("skipped", 0)))
+                if mig.get("skipped_items"):
+                    msg += "\n未迁移：" + "、".join(mig["skipped_items"])
+                msg += ("\n\n现在可以删除便携版文件夹：\n%s\n\n"
+                        "本窗口仍是便携版，退出后从开始菜单或桌面打开新安装的"
+                        "电子书阅读器即可；它和正常安装版完全一样"
+                        "（自动更新、文件关联、卸载程序齐全）。" % payload.get("root", ""))
+                self._say("已经安装到本机，便携数据迁移了 %d 个文件。" % mig.get("copied", 0))
+                self._status("安装到本机完成。")
+                win32gui.MessageBox(self.hwnd, msg, "安装到本机 - 完成",
+                                    win32con.MB_OK | win32con.MB_ICONINFORMATION)
+            elif kind == "cancel":
+                self._say("安装向导没有完成，便携数据没有迁移。")
+                self._status("安装到本机未完成（退出码 %s）。" % payload)
+                win32gui.MessageBox(
+                    self.hwnd,
+                    "安装向导没有完成（退出码 %s），可能被取消或中途退出。\n\n"
+                    "便携版不受影响，便携数据没有迁移。可以再次点「安装到本机」重试。"
+                    % payload, "安装到本机", win32con.MB_OK | win32con.MB_ICONWARNING)
+            else:
+                self._say("安装到本机失败。")
+                self._status("安装到本机失败：" + str(payload)[:120])
+                win32gui.MessageBox(
+                    self.hwnd,
+                    "安装到本机失败：\n\n%s\n\n便携版不受影响。也可以前往项目主页"
+                    "手动下载安装包：\n"
+                    "https://github.com/hzj1770niu/moxiang-ebook-suite/releases"
+                    % payload, "安装到本机", win32con.MB_OK | win32con.MB_ICONWARNING)
+        except Exception:
+            pass
 
     def show_donate(self):
         """帮助 → 打赏作者：打开微信赞赏码与支付宝收款码窗口。"""
