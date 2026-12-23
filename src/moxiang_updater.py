@@ -38,7 +38,7 @@ import win32api
 # 两个界面的「检查更新」「启动时自动检查」都指向 APP_ID，只下载一份安装包/补丁。
 APP_ID = "suite"
 APP_NAME = "电子书阅读器"
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 
 REPO = "hzj1770niu/moxiang-ebook-suite"
 REPO_URL = "https://github.com/" + REPO

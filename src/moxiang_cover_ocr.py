@@ -21,6 +21,12 @@ import re
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 _TIME = re.compile(r"^\d{1,2}[:']\d{2}|^\d+\.\d+$")
 _FRAG = re.compile(r"^[\s\W_]*[A-Za-z0-9]{1,2}[\s\W_]*$")
+# 曲目编号：唱片封底常把「01.」「3」单独检测成一个框，置信度还偏低。
+# 它们是目录信息，不是艺术字碎片，一律保留。
+_TRACKNO = re.compile(r"^\d{1,2}\s*[.、．)）]?\s*$")
+# 曲目行开头把「一」认成破折号（红色细笔画横），如「01. —水隔天涯」。
+_LEAD_DASH = re.compile(r"^(\d{1,3}\s*[.、．]?\s*)[—–－]\s*(?=[\u4e00-\u9fff])")
+_ORPHAN_PREFIX = re.compile(r"^(ISRC|ISBN)\s*$", re.I)
 
 
 # ---- 简繁判断（复用 moxiang_lexicon 里的 LCMapStringEx 封装） ----
@@ -99,11 +105,130 @@ def is_fragment(text, score=1.0):
         return True
     if _TIME.match(t):
         return False
+    # 曲目编号即便只有 1~3 个字符、置信度低，也是有效目录信息。
+    if _TRACKNO.match(t):
+        return False
     if len(t) <= 2 and not _CJK.search(t):
         return True
     if len(t) <= 3 and float(score) < 0.80 and not _CJK.search(t):
         return True
     return False
+
+
+def is_junk_line(text):
+    """成文后的「字母沙拉」行：大片孤立单字母被同行合并出来的图形噪声。
+
+    封面上的笔刷、色块、花纹常被检测成一堆 1~2 个字母的碎片，排序后
+    拼成「o   i  a  fe    e   teter」「Be       o    t   ay」这类行。
+    只在「无汉字、至少 4 个词、七成以上是 1~2 字符短词、没有长单词」时
+    判定为噪声；正常英文标题（含长单词）与含汉字的曲目行一律不动。
+    """
+    t = str(text or "").strip()
+    if not t or _CJK.search(t) or len(t) < 4:
+        return False
+    toks = t.split()
+    if len(toks) < 4:
+        return False
+    alnum = [re.sub(r"\W", "", x) for x in toks]
+    short = sum(1 for x in alnum if len(x) <= 2)
+    return short / float(len(toks)) >= 0.7 and not any(len(x) >= 7 for x in alnum)
+
+
+def join_orphan_prefixes(text):
+    """把被切开的「ISRC」「ISBN」前缀与下一行编号重新拼回去。
+
+    唱片封底小字里这些前缀常单独成一个框；行合并收紧后可能与编号分家，
+    只在下一行确实以编号/字母代码开头（不以汉字开头）时合并。
+    """
+    lines = str(text or "").split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        cur = lines[i].strip()
+        nxt = lines[i + 1].lstrip() if i + 1 < len(lines) else ""
+        if _ORPHAN_PREFIX.match(cur) and nxt and not _CJK.search(nxt[:4]):
+            out.append(cur + " " + nxt)
+            i += 2
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
+def fix_track_text(text):
+    """曲目行开头的破折号回改成「一」，并接好被切开的标准编号前缀。"""
+    t = str(text or "")
+    t = "\n".join(_LEAD_DASH.sub(r"\g<1>一", x) for x in t.split("\n"))
+    return join_orphan_prefixes(t)
+
+
+def clean_text(text):
+    """唱片图片成文后的保守清理：去图形噪声行 + 曲目行微调。"""
+    if not text:
+        return text
+    lines = [x for x in str(text).split("\n") if not is_junk_line(x)]
+    return fix_track_text("\n".join(lines))
+
+
+def attach_track_numbers(lines, width=None):
+    """把单独成框的曲目编号并回同一行右侧的曲名框。
+
+    唱片封底常把「01」「02」印在左侧独立一列，OCR 检测成独立小框且基线
+    比曲名低半行；旧流程会把它当碎片丢掉（曲目没编号），或收紧行合并后
+    单独占一行（编号与曲名分家，读屏念起来更乱）。这里只在「至少 3 个
+    独立编号 + 右侧近距离有含汉字的曲名框 + 纵向在同一行」时把编号
+    前置到曲名文本里，并删掉编号框；证据不足一律原样返回。
+    """
+    nums = [i for i, L in enumerate(lines)
+            if _TRACKNO.match(str(L[4]).strip())]
+    if len(nums) < 3:
+        return lines
+    hs = sorted(L[3] - L[1] for L in lines if L[3] > L[1])
+    med_h = hs[len(hs) // 2] if hs else 20.0
+    max_dx = max(60.0, med_h * 5.0)
+    tol_y = max(12.0, med_h * 1.3)
+    drop, merged = set(), {}
+    for i in nums:
+        L = lines[i]
+        nx1, ncy = float(L[2]), (float(L[1]) + float(L[3])) / 2.0
+        best, best_key = None, None
+        for j, M in enumerate(lines):
+            if j in nums or j in merged or j in drop:
+                continue
+            t = str(M[4]).strip()
+            if not _CJK.search(t) or _TIME.match(t) or _TRACKNO.match(t):
+                continue
+            dx = float(M[0]) - nx1
+            if dx < -4.0 or dx > max_dx:
+                continue
+            mcy = (float(M[1]) + float(M[3])) / 2.0
+            dy = abs(ncy - mcy)
+            if dy > tol_y:
+                continue
+            # 编号框基线通常比曲名低半行，纵向距离相近时优先取「上方」
+            # 的曲名，避免整列编号错位一行（01 配到第二首歌）。
+            key = (0 if ncy > mcy else 1, dy, dx)
+            if best_key is None or key < best_key:
+                best, best_key = j, key
+        if best is None:
+            continue
+        M = lines[best]
+        merged[best] = "%s %s" % (str(L[4]).strip(), str(M[4]).strip())
+        drop.add(i)
+    if not merged:
+        return lines
+    # 大多数编号都并回曲名后，剩下没配上的孤立编号多半是别处的装饰数字，
+    # 单独占一行反而干扰阅读；一并删掉（只在确实成表时才这么做）。
+    if len(merged) >= 3:
+        drop.update(nums)
+    out = []
+    for i, L in enumerate(lines):
+        if i in drop:
+            continue
+        if i in merged:
+            out.append((L[0], L[1], L[2], L[3], merged[i]))
+        else:
+            out.append(L)
+    return out
 
 
 # ---- 栏分组：唱片封面/封底曲目表专用 ----

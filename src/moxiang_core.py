@@ -16,11 +16,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.3"
+SUITE_VERSION = "3.4"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2596,7 +2596,11 @@ def _order_image_ocr_lines(lines, width):
     # 容差同时受「真实行距」与「行高」约束，取较小者，杜绝容差大于行距
     tol = (min(max(4.0, med_step * 0.45), max(4.0, med_h * 0.60))
            if med_step else max(4.0, med_h * 0.45))
-    x_gap = max(12.0, med_h * 1.20)
+    # 唱片封底/封面的「大字标题 + 副标题」「logo + 版权小字」常常只隔
+    # 十几像素就变成另一栏文字；旧值 med_h*1.20 会把它们横向拼成一行
+    # （「陈洁丽拥有迷人的声线…」「DXD dsc版权所有翻版必究」），读起来
+    # 就是错行。收紧到 0.82 倍行高后，真同行碎片的短间隔仍能合上。
+    x_gap = max(10.0, med_h * 0.82)
     # 允许同行碎片有少量 x 重叠（OCR 框贴合不准），但整行框重叠几百像素
     # 必须排除：dx = 后一框左边缘 - 前一框右边缘，整行框会是很大的负数。
     overlap_tol = max(4.0, med_h * 0.35)
@@ -2611,6 +2615,13 @@ def _order_image_ocr_lines(lines, width):
         cy = (L[1] + L[3]) / 2.0
         dx = L[0] - buf[-1][2] if buf else 0.0
         near = bool(buf) and (-overlap_tol <= dx <= x_gap)
+        # 两个框在 x 上重叠且高度差超过 1.45 倍时，多半是「大字标题」
+        # 与「普通文字行」被误判成同一视觉行的碎片，不要横向拼接。
+        if near and dx < 0 and buf:
+            h1 = buf[-1][3] - buf[-1][1]
+            h2 = L[3] - L[1]
+            if min(h1, h2) > 0 and max(h1, h2) / min(h1, h2) > 1.45:
+                near = False
         if last_cy is not None and abs(cy - last_cy) <= tol and near:
             buf.append(L)
         else:
@@ -2763,6 +2774,13 @@ def read_image(src, ocr_engine=None):
         COV = None
     lines = _ocr_result_to_lines(result)
     h, w = img.shape[:2]
+    # 唱片封底把曲目编号单独印成一列时，编号框与曲名框基线错开，
+    # 事前并回同一行，既不丢编号也不让编号单独占一行（详见 cover_ocr）。
+    if COV is not None and lines:
+        try:
+            lines = COV.attach_track_numbers(lines, w)
+        except Exception:
+            pass
     # 拍摊开的书页时，画面边缘的相邻页碎片会被版面排序当成一栏，
     # 与正文同一行横向拼接，看起来像「错字很多」。先剔除这类边缘碎片栏。
     lines = _drop_margin_fragments(lines, w)
@@ -2802,6 +2820,9 @@ def read_image(src, ocr_engine=None):
     if COV is not None:
         try:
             text = COV.refine_text(text)
+            # 唱片图片专用保守清理：图形噪声行、破折号冒充「一」、
+            # 被切开的 ISRC/ISBN 前缀。普通书页照片不会命中这些规则。
+            text = COV.clean_text(text)
         except Exception:
             pass
     return text, ("" if text.strip() else "这张图片里没有识别到文字")

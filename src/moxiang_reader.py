@@ -449,6 +449,7 @@ MID_SET_RMENU      = 5043   # 右键菜单直接显示（经典样式）
 MID_SET_REOPEN     = 5044   # 启动时自动打开上次的书（勾选开关）
 MID_SET_PORTABLE   = 5045   # 设置 → 创建绿色便携版
 MID_SET_INSTALL    = 5046   # 设置 → 安装到本机（仅便携版显示）
+MID_VIEW_IMAGE     = 5047   # 查看 → 显示原图（图片输入时同屏显示原图）
 MID_HELP_KEYS      = 5050
 MID_HELP_ABOUT     = 5051
 MID_HELP_INTRO     = 5052   # 功能介绍与开源声明
@@ -1522,6 +1523,15 @@ class ReaderApp:
         item(vm, MID_VIEW_FIND, "查找(&F)...\tCtrl+F")
         item(vm, MID_VIEW_FINDNEXT, "查找下一个(&N)\tF3")
         sep(vm)
+        # 图片输入：识别文字的同时在屏幕上显示原图，F7 随时呼出/关闭。
+        _img_doc = bool(getattr(self, "current_path", None)) and (
+            str(self.current_path).lower().endswith(
+                tuple(getattr(core, "IMAGE_INPUT_EXTS", ()))))
+        item(vm, MID_VIEW_IMAGE, "显示原图(&G)...\tF7",
+             checked=bool(getattr(self, "_image_viewer", None)
+                          and self._image_viewer.visible),
+             grayed=not _img_doc)
+        sep(vm)
         item(vm, MID_VIEW_TOC, "目录(&C)...\tF5",
              grayed=not getattr(self, "_toc_items", None))
         item(vm, MID_VIEW_TOC_CUR, "回到当前章(&U)\tF6",
@@ -1929,6 +1939,12 @@ class ReaderApp:
                         except Exception:
                             pass
                     ctypes.windll.user32.KillTimer(hwnd, 1)
+                    try:
+                        _iv = getattr(self, "_image_viewer", None)
+                        if _iv:
+                            _iv.close()
+                    except Exception:
+                        pass
                     self.tray.remove()   # 真退出时移除托盘图标
                     self._unregister_speech_hotkeys()
                     try:
@@ -2511,6 +2527,37 @@ class ReaderApp:
         rows = max(10, int(round(34 * 24.0 / float(self.font_size))))
         return rows, cols
 
+    # ---------------- 原图同屏显示（图片格式输入） ----------------
+    def _viewer(self):
+        """惰性创建原图预览窗口（不影响非图片输入的任何界面）。"""
+        v = getattr(self, "_image_viewer", None)
+        if v is None:
+            try:
+                import moxiang_image_view as iv
+                v = iv.ImageViewer(self)
+                self._image_viewer = v
+            except Exception as e:
+                self._status("原图窗口不可用：%s" % str(e)[:60])
+                return None
+        return v
+
+    def _auto_show_original(self, path):
+        """打开图片：识别文字的同时把原图放到屏幕上；换回普通书时收起。"""
+        is_img = str(path).lower().endswith(
+            tuple(getattr(core, "IMAGE_INPUT_EXTS", ())))
+        v = getattr(self, "_image_viewer", None)
+        if is_img:
+            v = self._viewer()
+            if v is not None:
+                v.show(path)
+        elif v is not None and v.visible:
+            v.hide(announce=False)
+
+    def _toggle_original_image(self):
+        v = self._viewer()
+        if v is not None:
+            v.toggle()
+
     def open_document(self, path, jump=None):
         if self.loading:
             return
@@ -2549,6 +2596,8 @@ class ReaderApp:
         self.loading = True
         self._cancel_loading = False
         self.current_path = path
+        # 图片格式：识别文字的同时把原图显示在屏幕上（F7 可随时开关）。
+        self._auto_show_original(path)
         # 一打开就记「当前是哪本书」：即使载入过程中直接关机/强退，
         # 下次启动恢复也能找到它，不会还停留在上一本。
         if self.settings.get("last_book") != str(path):
@@ -3582,6 +3631,8 @@ class ReaderApp:
             self._status(FIND_HINT)
         elif cid == MID_VIEW_FINDNEXT:
             self.find_next()
+        elif cid == MID_VIEW_IMAGE:
+            self._toggle_original_image()
         elif cid == MID_BM_MANAGE:
             self.show_bookmarks()
         elif cid == MID_VIEW_STOP:
@@ -4825,7 +4876,9 @@ class ReaderApp:
             "TXT 会先写出已识别内容，若识别尚未完成，后续每页结果自动续写；"
             "其它格式在识别完成后一次写出并朗读结果。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
-            "Ctrl+L 书库　F5 目录　F6 回到当前章　F8/F9 连接手机\n"
+            "Ctrl+L 书库　F5 目录　F6 回到当前章　F7 显示/关闭原图　F8/F9 连接手机\n"
+            "打开图片格式时会自动在屏幕上显示原图；在原图窗口里按加号/减号缩放、"
+            "0 适应窗口、方向键平移、Home 回到中央、Esc 关闭。\n"
             "Ctrl+N 为选中文本写笔记　Ctrl+J 摘录选中文本　Ctrl+M 管理笔记与摘录\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
             "「设置 → 阅读」可选择识别性能档与 GPU 加速；GPU 加速用本机显卡，不联网。\n"
@@ -5325,6 +5378,14 @@ def pump_message(app, msg):
     main() 仍调用同一个函数，键盘与无障碍行为完全不变。
     """
     user32 = ctypes.windll.user32
+    # 原图窗口的键盘（Esc 关闭、加减号缩放、0 适应、方向键平移、Home 居中）
+    # 必须先于主窗口的全局 Esc / 方向键逻辑分派，否则 Esc 会把阅读器藏进托盘。
+    _iv = getattr(app, "_image_viewer", None)
+    if (_iv is not None and _iv.visible and _iv.hwnd
+            and msg.hwnd == _iv.hwnd
+            and msg.message == win32con.WM_KEYDOWN
+            and _iv.handle_key(msg.wParam)):
+        return False
     # Alt+F4 是系统级关闭快捷键，必须先于菜单激活处理：菜单模式会启动
     # 嵌套消息循环并吞掉后续按键。这里显式投递 WM_CLOSE，走与
     # 「文件 → 退出」相同的清理路径（保存位置、停止朗读、释放热键）。
@@ -5423,6 +5484,12 @@ def pump_message(app, msg):
     if (msg.message == win32con.WM_KEYDOWN
             and msg.wParam == win32con.VK_F5):
         win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_VIEW_TOC, 0)
+        return False
+    # F7 显示 / 关闭原图窗口（图片输入时打开即自动显示）
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F7):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                             MID_VIEW_IMAGE, 0)
         return False
     # F3 查找下一个：工具栏「查找下一个」按钮已退出 Tab 顺序，
     # 其菜单入口（视图 → 查找下一个）与 F3 提供纯键盘访问。

@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "3.3"
+APP_VER = "3.4"
 EXE_NAME = "电子书阅读器.exe"
 # 与安装脚本 setup_suite.iss 的 AssocProgID 保持一致，只写一套注册项；
 # 旧版用过的 EbookReader.Document 已废弃，注册时自动清理。

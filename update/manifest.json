@@ -1898,27 +1898,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.3",
+        "version": "3.4",
         "date": "2026-12-23",
-        "file": "电子书阅读器_安装包_v3.3.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe",
-        "size": 692206404,
-        "sha256": "988ca909415b594cec1a2a6336b2b9d6cdaaf1c4de531c7875dfcf1268600e8a",
+        "file": "电子书阅读器_安装包_v3.4.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
+        "size": 692214949,
+        "sha256": "df13afa0c85a4678b53829cd19413b2cc149336acdf1f1ee932c3db78f9289a2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-setup-v3.3-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.3",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.4",
         "patch": {
-          "file": "suite-patch-3.3.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.3/moxiang-suite-patch-v3.3.zip",
-          "size": 958154,
-          "sha256": "c2f1b3bd9c901368e9ff6f2de8ce85357ad56a77de5dcdff97c34738e9a669e3",
+          "file": "suite-patch-3.4.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-patch-v3.4.zip",
+          "size": 966970,
+          "sha256": "d657043ad7350b8ad08403f629119c6d5c69964e6265c80901c8950a7df7c0ca",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.4",
+          "date": "2026-12-23",
+          "notes": [
+            "打开任意图片格式时，一边 OCR 识别文字、一边在屏幕上并排显示「原图」窗口；F7 或「视图 → 显示原图」可随时开关，原图窗口支持加减号缩放、0 适应、方向键平移、Home 居中、Esc 关闭，中文无障碍标注与朗读齐全，且不抢正文焦点。",
+            "唱片封面/封底识别修正：大字标题与副标题、logo 与版权小字不再横向串成一行；单独成框的曲目编号不再被丢弃，左侧编号列会并回同一行曲名；「—水隔天涯」回改「一水隔天涯」；ISRC/ISBN 前缀接回编号；图形笔刷产生的一串孤立字母整行剔除。",
+            "用桌面「陈洁丽」封底与 F 盘音乐库 25 张真实封面/封底实测调参，4 张书页照片样本识别结果逐字不变；新增封面识别修正专项回归 42 项。",
+            "回归：封面识别修正、原图同屏显示实机验证（文本 + 原图 + F7 + 缩放 + Esc）、图片导出格式、校对、合并版、版本一致性、便携版安装到本机、中文关联、网页帮助全部通过。"
+          ]
+        },
         {
           "version": "3.3",
           "date": "2026-12-23",
