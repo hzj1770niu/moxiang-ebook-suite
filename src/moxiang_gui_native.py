@@ -277,6 +277,7 @@ MID = {
     "tool_phone_convert": 5068,  # 手机传文件转换（旧入口，保留兼容）
     "tool_phone_connect": 5069,  # 统一「连接手机」入口
     "help_donate": 5067,         # 帮助 → 打赏作者（微信/支付宝收款码）
+    "suite_reader": 5070,        # 3.0 合并版：文件 → 返回阅读器主界面
 }
 
 HELP_KEYS_TEXT = (
@@ -294,24 +295,30 @@ HELP_KEYS_TEXT = (
     "任务列表：Alt+向上 / Alt+向下 上移、下移选中项；也可以直接用鼠标拖拽，"
     "列表序号会随顺序同步更新。\n"
     "Esc 隐藏窗口到通知区域：转换继续在后台运行，不需要任何开关。\n"
-    "通知区域：Win+B 选中「墨香电子书转换工坊」图标，回车或双击恢复窗口；"
+    "通知区域：Win+B 选中「电子书阅读器」图标，回车或双击恢复窗口；"
     "右键（或 Shift+F10）打开操作菜单，顶部可直接「暂停 / 继续 / 停止 / 仅取消未开始任务」，"
     "不用先恢复窗口；再往下是与 Alt 菜单一致的完整副本，方向键可找到「退出」。\n"
     "托盘图标的提示文字与菜单顶部状态行会实时显示当前书名、百分比、已用时间与剩余时间。\n"
     "任务页「任务详情」实时显示总时长、已用时间与剩余时间；读屏对象浏览"
     "（争渡小键盘 4/6、NVDA 对象浏览、宝益控件浏览）可直接读到这段文字。\n"
-    "Alt+F4 与「文件 → 退出」仍是真正退出程序，行为不变。\n"
+    "3.0 合并版：按 Alt 打开阅读器主界面的「转换(&C)」菜单即可进入本转换界面；"
+    "本界面「文件 → 返回阅读器主界面」、Esc 或 Alt+F4 都回到主界面，"
+    "「文件 → 退出应用」、主界面与通知区域的「退出」才是真正退出整个应用。\n"
+    "转换进行中，通知区域与主界面工具栏会显示转换进度，"
+    "并提供暂停、继续、停止等操作；没有转换任务时工具栏显示阅读相关操作。\n"
     "帮助文档窗口：方向键、PageUp、PageDown 滚动，Esc 关闭。"
 )
 
 ABOUT_TEXT = (
     "%s v%s\n\n"
+    "3.0 起阅读与批量转换合并为同一个应用：主界面读书，按 Alt 打开菜单进入"
+    "「转换界面」，两个界面可随时互相切换，共用一个托盘、一个安装包与一个更新入口。\n\n"
     "在电脑上把已有电子书转换并输出为新文件，供手机、电子书阅读器、"
     "听书机等便携设备使用。全部处理在本机完成，不上传文档。\n\n"
     "界面为 Windows 原生控件，遵循微软 Windows 无障碍指南与 "
     "UI Automation 规范；不针对任何特定读屏软件定制。\n\n"
     "任务队列采用单任务并发，支持暂停、继续、停止、取消、失败重试与"
-    "关闭后恢复未完成任务。"
+    "关闭后恢复未完成任务；转换进度可在托盘与主界面工具栏上查看和操作。"
 )
 
 _notify = u32.NotifyWinEvent
@@ -525,6 +532,103 @@ def _auto_id():
     return _AUTO_ID[0]
 
 
+class _SuiteTrayProxy:
+    """3.0 合并版：转换界面不再单独占用一个托盘图标。
+
+    把转换界面对托盘的全部调用（提示文字、进度状态、气泡、转换完成后关机）
+    转发到唯一的「电子书阅读器」托盘；同时把当前任务进度交给主界面工具栏，
+    实现「工具栏显示的进度取决于正在进行的任务」。
+    """
+    def __init__(self, app):
+        self.app = app
+        self.main = None
+        self.hidden = False
+        self.shutdown_after = False
+        self.shutdown_pending = False
+        self.running = False
+        self.paused = False
+        self._last_text = ""
+        self._last_line = ""
+
+    def attach(self, main_tray):
+        self.main = main_tray
+
+    def set_tip(self, text, status_line=None):
+        self._last_text = str(text or "")
+        if status_line is not None:
+            self._last_line = str(status_line)
+        if self.main:
+            try:
+                self.main.set_tip(self._last_text, status_line)
+            except Exception:
+                pass
+        self._notify_toolbar()
+
+    def set_state(self, running, paused=False):
+        self.running = bool(running)
+        self.paused = bool(paused)
+        if self.main:
+            try:
+                self.main.set_state(self.running, self.paused)
+            except Exception:
+                pass
+        self._notify_toolbar()
+
+    def set_shutdown_after(self, on):
+        self.shutdown_after = bool(on)
+        if self.main:
+            try:
+                self.main.set_shutdown_after(self.shutdown_after)
+            except Exception:
+                pass
+
+    def set_shutdown_pending(self, on):
+        self.shutdown_pending = bool(on)
+        if self.main:
+            try:
+                self.main.set_shutdown_pending(self.shutdown_pending)
+            except Exception:
+                pass
+
+    def balloon(self, text, title=None):
+        if self.main:
+            try:
+                self.main.balloon(text, title)
+            except Exception:
+                pass
+
+    def _notify_toolbar(self):
+        cb = getattr(self.app, "_suite_progress", None)
+        if cb:
+            try:
+                cb(self.running, self.paused,
+                   self._last_line or self._last_text)
+            except Exception:
+                pass
+
+    def remove(self):
+        # 唯一托盘由主窗口销毁时移除；转换界面退出不能把它一起删掉。
+        pass
+
+    def restore(self):
+        try:
+            win32gui.ShowWindow(self.app.hwnd, win32con.SW_RESTORE)
+            win32gui.SetForegroundWindow(self.app.hwnd)
+        except Exception:
+            pass
+
+    def hide(self, text=None, balloon=False):
+        try:
+            self.app._suite_hide()
+        except Exception:
+            pass
+
+    def handle(self, wparam, lparam):
+        if self.main:
+            return self.main.handle(wparam, lparam)
+        return 0
+
+
 class NativeApp:
     WIN_W, WIN_H = 1040, 880
     TXT_HIDE_SHIFT = 134         # TXT 时书名行 + 封面组整块消失，下方行上移这么多
@@ -641,13 +745,17 @@ class NativeApp:
         ctypes.windll.shell32.DragAcceptFiles(self.hwnd, True)
         # 通知区域图标：Esc 隐藏窗口后后台继续转换，托盘实时显示进度。
         # 主菜单已由 _refresh_menus 建好，托盘菜单会按当前菜单逐项复制。
-        self.tray = tray.Tray(
-            self.hwnd, self, "墨香电子书转换工坊",
-            icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
-            notify=lambda t: self.uia_notify(t, msaa=False),
-            on_hide=lambda: self.log_msg("[托盘] 窗口已隐藏，转换继续在后台运行。"),
-            on_restore=lambda: self.log_msg("[托盘] 窗口已恢复。"),
-            shutdown_after=True)
+        if getattr(self, "_suite_mode", False):
+            # 3.0 合并版：只有一个托盘图标（电子书阅读器），转换界面用代理转发。
+            self.tray = _SuiteTrayProxy(self)
+        else:
+            self.tray = tray.Tray(
+                self.hwnd, self, "墨香电子书转换工坊",
+                icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
+                notify=lambda t: self.uia_notify(t, msaa=False),
+                on_hide=lambda: self.log_msg("[托盘] 窗口已隐藏，转换继续在后台运行。"),
+                on_restore=lambda: self.log_msg("[托盘] 窗口已恢复。"),
+                shutdown_after=True)
         # 统一手机入口网关：程序启动即常驻局域网服务 + 注册 + 心跳 + 尝试绑定
         # 8765 网关。托盘隐藏 / 关引导页都不影响；仅真退出时 stop()。
         self.WM_APP_LAN_FILES = WM_APP_LAN_FILES
@@ -659,8 +767,51 @@ class NativeApp:
         except Exception as e:
             self._gw_binding = None
             self.log_msg("[手机网关] 接入失败：%s" % str(e)[:100])
-        self.set_status("就绪。按 Alt 键或 F10 打开菜单，F1 打开帮助文档；"
-                        "按 Esc 隐藏窗口到通知区域，后台继续转换。")
+        if getattr(self, "_suite_mode", False):
+            self.set_status("就绪。按 Alt 或 F10 打开菜单，F1 打开帮助文档；"
+                            "「文件 → 返回阅读器主界面」或按 Esc 回到主界面；"
+                            "转换进度在通知区域与主界面工具栏上显示。")
+        else:
+            self.set_status("就绪。按 Alt 键或 F10 打开菜单，F1 打开帮助文档；"
+                            "按 Esc 隐藏窗口到通知区域，后台继续转换。")
+
+    # ---------------- 3.0 合并版：界面互斥切换与统一退出 ----------------
+    def suite_show(self):
+        """由阅读器 Alt 菜单 / 托盘菜单调用：显示转换界面，隐藏主界面。"""
+        try:
+            win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
+            win32gui.SetForegroundWindow(self.hwnd)
+        except Exception:
+            pass
+        h = getattr(self, "_suite_reader_hwnd", 0)
+        if h:
+            try:
+                win32gui.ShowWindow(h, win32con.SW_HIDE)
+            except Exception:
+                pass
+
+    def _suite_hide(self):
+        """转换界面按 Esc / Alt+F4 / 「返回阅读器主界面」：回到主界面。"""
+        try:
+            win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
+        except Exception:
+            pass
+        h = getattr(self, "_suite_reader_hwnd", 0)
+        if h:
+            try:
+                win32gui.ShowWindow(h, win32con.SW_RESTORE)
+                win32gui.SetForegroundWindow(h)
+            except Exception:
+                pass
+
+    def _suite_exit_app(self):
+        """转换界面的「退出应用」与主界面、托盘的退出是同一条路径。"""
+        h = getattr(self, "_suite_reader_hwnd", 0)
+        if h:
+            try:
+                win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+            except Exception:
+                pass
 
     def _lan_notify(self):
         """局域网照片服务线程 → 主线程：只投递消息，不碰控件。"""
@@ -712,9 +863,9 @@ class NativeApp:
                 limit = (cx, cy, cw, chh)
         self.hwnd = win32gui.CreateWindowEx(
             win32con.WS_EX_CONTROLPARENT, "MoxiangToolNativeGUI",
-            "%s v%s" % (core.APP_NAME, core.APP_VERSION),
+            "%s - 转换界面 v%s" % (core.SUITE_NAME, core.APP_VERSION),
             win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VSCROLL |
-            win32con.WS_VISIBLE,
+            (0 if getattr(self, "_suite_mode", False) else win32con.WS_VISIBLE),
             x, y, w, h, 0, 0, hInst, None)
         # 品牌化标题栏：明眼人一眼识别这是「墨香」软件；高对比度下跳过，
         # 交还系统配色（尊重无障碍设置）。纯视觉、不改控件/焦点/Tab/读屏树。
@@ -1829,10 +1980,12 @@ class NativeApp:
                                 self.WIN_W, self.WIN_H, True)
         except Exception:
             pass
-        try:
-            win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
-        except Exception:
-            pass
+        # 3.0 合并版：转换界面由 Alt 菜单按需打开，构造期间不能自己显示。
+        if not getattr(self, "_suite_mode", False):
+            try:
+                win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
+            except Exception:
+                pass
 
     # ---------------- 标准菜单栏 ----------------
     def _refresh_menus(self):
@@ -1866,6 +2019,7 @@ class NativeApp:
         pending = st.get("pending", 0) + st.get("encrypted", 0)
         failed = st.get("failed", 0)
         m = win32gui.CreateMenu()
+        suite = getattr(self, "_suite_mode", False)
 
         # 文件(&F)
         fm = pop()
@@ -1874,7 +2028,12 @@ class NativeApp:
         item(fm, MID["file_paste"], "粘贴文件路径(&V)\tCtrl+V")
         item(fm, MID["set_openout"], "打开保存文件夹(&E)…\tCtrl+Shift+O")
         sep(fm)
-        item(fm, MID["file_exit"], "退出(&X)\tAlt+F4")
+        if getattr(self, "_suite_mode", False):
+            # 3.0 合并版：转换界面上的阅读器入口，符合「两个界面互相给入口」。
+            item(fm, MID["suite_reader"], "返回阅读器主界面(&R)…")
+            item(fm, MID["file_exit"], "退出应用(&X)\tAlt+F4")
+        else:
+            item(fm, MID["file_exit"], "退出(&X)\tAlt+F4")
         submenu(m, fm, "文件(&F)")
 
         # 转换(&C)
@@ -1908,7 +2067,10 @@ class NativeApp:
              grayed=not has or running)
         item(tm, MID["task_proof"], "校对选中图片/PDF识别文字(&P)…",
              grayed=not has or running)
-        item(tm, MID["tool_phone_connect"], "连接手机(&P)…", grayed=running)
+        if not suite:
+            # 3.0 合并版：统一手机入口已在主界面（文件 F9 / 视图 F8），
+            # 转换界面不再重复放一个入口；网关与手机功能完全不受影响。
+            item(tm, MID["tool_phone_connect"], "连接手机(&P)…", grayed=running)
         sep(tm)
         fmtm = pop()
         # 与「设置 → 默认输出格式」的子项加前缀区分，避免两个菜单里
@@ -1937,8 +2099,11 @@ class NativeApp:
         item(sm, MID["set_perf"], "性能档(&P)…")
         item(sm, MID["set_speech"], "语音播报(&V)",
              checked=self.manager.settings.get("speech", True))
-        item(sm, MID["set_autoupdate"], "启动时自动检查更新(&U)",
-             checked=self.manager.settings.get("auto_check_update", False))
+        if not suite:
+            # 3.0 合并版：自动检查更新统一由主界面「设置 → 选项 → 常规」控制，
+            # 转换界面的自动检查在 _suite_mode 下不执行；这里不再显示重复且失效的开关。
+            item(sm, MID["set_autoupdate"], "启动时自动检查更新(&U)",
+                 checked=self.manager.settings.get("auto_check_update", False))
         sep(sm)
         dfmt = pop()
         for i, label in enumerate(FORMAT_ITEMS):
@@ -1948,16 +2113,24 @@ class NativeApp:
         submenu(m, sm, "设置(&S)")
 
         # 帮助(&H)
+        # 3.0 合并版：与主界面重复的全局功能入口一律只留在主界面 Alt 菜单
+        # （帮助文档、功能介绍与开源声明、关于、检查更新、项目主页、打赏作者）。
+        # 删掉本界面这几项不影响任何本质功能：打开的是同一个帮助文档/介绍文件、
+        # 同一个 APP_ID=suite 的更新对话框、同一个打赏窗口、同一个项目主页；
+        # 仅保留转换界面专属的「快捷键说明」，其内容与主界面那份不同。
         hm = pop()
-        item(hm, MID["help_doc"], "帮助文档(&D)…\tF1")
-        item(hm, MID["help_keys"], "快捷键说明(&K)")
-        item(hm, MID["help_intro"], "功能介绍与开源声明(&I)…")
-        item(hm, MID["help_about"], "关于(&A)…")
-        sep(hm)
-        item(hm, MID["help_update"], "检查更新(&U)…")
-        item(hm, MID["help_home"], "项目主页与下载(&G)…")
-        sep(hm)
-        item(hm, MID["help_donate"], "打赏作者(&T)…（自愿赞赏 · 微信 / 支付宝收款码）")
+        if suite:
+            item(hm, MID["help_keys"], "快捷键说明(&K)")
+        else:
+            item(hm, MID["help_doc"], "帮助文档(&D)…\tF1")
+            item(hm, MID["help_keys"], "快捷键说明(&K)")
+            item(hm, MID["help_intro"], "功能介绍与开源声明(&I)…")
+            item(hm, MID["help_about"], "关于(&A)…")
+            sep(hm)
+            item(hm, MID["help_update"], "检查更新(&U)…")
+            item(hm, MID["help_home"], "项目主页与下载(&G)…")
+            sep(hm)
+            item(hm, MID["help_donate"], "打赏作者(&T)…（自愿赞赏 · 微信 / 支付宝收款码）")
         submenu(m, hm, "帮助(&H)")
 
         win32gui.SetMenu(self.hwnd, m)
@@ -1967,6 +2140,11 @@ class NativeApp:
     # ---------------- 窗口过程 ----------------
     def wnd_proc(self, hwnd, msg, wparam, lparam):
         try:
+            # 3.0 合并版：转换界面是应用内的一个窗口，关闭只回主界面，
+            # 不销毁窗口、不 PostQuitMessage（否则整个应用会退出）。
+            if msg == win32con.WM_CLOSE and getattr(self, "_suite_mode", False):
+                self._suite_hide()
+                return 0
             if msg == tray.WM_TRAY:
                 return self.tray.handle(wparam, lparam)
             if msg == tray.WM_TRAY_RESTORE:
@@ -4201,6 +4379,10 @@ class NativeApp:
 
     def _open_doc(self, name, title):
         p = self._doc_path(name)
+        if not p and name.startswith("电子书阅读器_"):
+            # 3.0 合并版文档名；老安装目录里仍可能是转换工坊时期的旧文件名。
+            p = self._doc_path("墨香电子书转换工坊_" +
+                               name[len("电子书阅读器_"):])
         if not p:
             self.set_status("未找到文档：" + name, announce=True)
             win32gui.MessageBox(self.hwnd, "未找到文档：" + name, title,
@@ -4214,28 +4396,28 @@ class NativeApp:
         self.set_status("已关闭文档：" + title)
 
     def show_help(self):
-        self._open_doc("墨香电子书转换工坊_帮助文档.txt",
-                       core.APP_NAME + " - 帮助文档")
+        self._open_doc("电子书阅读器_帮助文档.txt",
+                       core.SUITE_NAME + " - 帮助文档")
 
     def show_keys(self):
         win32gui.MessageBox(self.hwnd, HELP_KEYS_TEXT,
-                            core.APP_NAME + " - 快捷键说明",
+                            core.SUITE_NAME + " - 快捷键说明",
                             win32con.MB_OK | win32con.MB_ICONINFORMATION)
         self.set_status("快捷键说明窗口已打开")
 
     def show_intro(self):
-        self._open_doc("墨香电子书转换工坊_功能介绍与开源声明.txt",
-                       core.APP_NAME + " - 功能介绍与开源声明")
+        self._open_doc("电子书阅读器_功能介绍与开源声明.txt",
+                       core.SUITE_NAME + " - 功能介绍与开源声明")
 
     def show_about(self):
-        text = ABOUT_TEXT % (core.APP_NAME, core.APP_VERSION)
+        text = ABOUT_TEXT % (core.SUITE_NAME, core.APP_VERSION)
         try:
             from moxiang_donate import DISCLAIMER
             text += "\n\n" + DISCLAIMER
         except Exception:
             pass
         win32gui.MessageBox(self.hwnd, text,
-                            "关于 " + core.APP_NAME,
+                            "关于 " + core.SUITE_NAME,
                             win32con.MB_OK | win32con.MB_ICONINFORMATION)
 
     # ---------------- 菜单命令 ----------------
@@ -4256,7 +4438,12 @@ class NativeApp:
         elif cid == M["file_paste"]:
             self.paste_paths()
         elif cid == M["file_exit"]:
-            win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
+            if getattr(self, "_suite_mode", False):
+                self._suite_exit_app()
+            else:
+                win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
+        elif cid == M["suite_reader"]:
+            self._suite_hide()
         elif cid == M["conv_files"]:
             self.choose_mode("files")
         elif cid == M["conv_merge"]:
@@ -4351,7 +4538,7 @@ class NativeApp:
         """帮助 → 打赏作者：打开微信赞赏码与支付宝收款码窗口。"""
         try:
             import moxiang_donate
-            moxiang_donate.show_donate_dialog(self.hwnd, core.APP_NAME)
+            moxiang_donate.show_donate_dialog(self.hwnd, core.SUITE_NAME)
             self.set_status("打赏窗口已关闭。")
         except Exception as e:
             self._crash_log("open_donate: %s" % e)
@@ -4360,6 +4547,9 @@ class NativeApp:
         """启动时静默检查更新；有新版本才弹窗，失败不打扰用户。"""
         if not self.manager.settings.get("auto_check_update", False):
             return
+        # 3.0 合并版：自动检查统一由主窗口（阅读器）执行一次，转换界面不重复检查。
+        if getattr(self, "_suite_mode", False):
+            return
         if getattr(self, "_update_prompted", False):
             return
 
@@ -4367,7 +4557,7 @@ class NativeApp:
             hit = None
             try:
                 import moxiang_updater as upd
-                hit = upd.check_latest("converter", core.APP_VERSION)
+                hit = upd.check_latest(upd.APP_ID, core.APP_VERSION)
             except Exception:
                 hit = None
             if hit:
@@ -4396,7 +4586,7 @@ class NativeApp:
         self.set_status("发现新版本 %s，正在打开更新窗口。" % (hit.get("latest") or ""),
                         announce=True)
         try:
-            upd.show_update_dialog(self.hwnd, core.APP_NAME, "converter",
+            upd.show_update_dialog(self.hwnd, core.SUITE_NAME, upd.APP_ID,
                                    core.APP_VERSION, auto=True,
                                    release=hit.get("release"))
         except Exception as e:
@@ -4407,7 +4597,7 @@ class NativeApp:
         try:
             import moxiang_updater as upd
             upd.show_update_dialog(
-                self.hwnd, core.APP_NAME, "converter", core.APP_VERSION)
+                self.hwnd, core.SUITE_NAME, upd.APP_ID, core.APP_VERSION)
             self.set_status("检查更新已结束。")
         except Exception as e:
             win32gui.MessageBox(
@@ -4491,14 +4681,14 @@ class NativeApp:
             line = "正在转换 %d%%%s" % (pr, queue)
             tip = line + tpart
         try:
-            self.tray.set_tip("墨香电子书转换工坊｜" + tip, line)
+            self.tray.set_tip("电子书阅读器｜" + tip, line)
         except Exception:
             pass
 
     def _tray_idle(self, text="就绪"):
         self._tray_name = ""
         try:
-            self.tray.set_tip("墨香电子书转换工坊｜" + text, text)
+            self.tray.set_tip("电子书阅读器｜" + text, text)
         except Exception:
             pass
 
@@ -4731,7 +4921,7 @@ class NativeApp:
         if on:
             self.tray.balloon("全部转换任务结束后将自动关机。"
                               "可在通知区域右键再次点击该项取消。",
-                              title=core.APP_NAME)
+                              title=core.SUITE_NAME)
 
     def _shutdown_after_done(self):
         """队列全部结束后：若勾选了「转换完成后关机」，给 60 秒缓冲再关机。
@@ -4745,17 +4935,17 @@ class NativeApp:
         # 一次性：避免队列里后续消息重复触发关机；转入可取消的倒计时状态
         self.tray.set_shutdown_after(False)
         self.tray.set_shutdown_pending(True)
-        self.tray.set_tip("墨香电子书转换工坊｜转换完成，60 秒后自动关机",
+        self.tray.set_tip("电子书阅读器｜转换完成，60 秒后自动关机",
                           "转换完成，60 秒后自动关机；托盘右键可取消")
         msg = "全部转换结束，将在 60 秒后自动关机。要取消，请在通知区域右键点击「转换完成后关机」。"
         self.set_status(msg, announce=True)
         self.log_msg("[关机] " + msg)
-        self.tray.balloon(msg, title=core.APP_NAME)
+        self.tray.balloon(msg, title=core.SUITE_NAME)
         try:
             import subprocess
             subprocess.Popen(
                 ["shutdown.exe", "/s", "/t", "60",
-                 "/c", "墨香电子书转换工坊：转换已完成，60 秒后关机"],
+                 "/c", "电子书阅读器：转换已完成，60 秒后关机"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=0x08000000)
         except Exception as e:
@@ -4813,7 +5003,7 @@ class NativeApp:
         # 隐藏状态下任务全部结束，用系统通知告知（读屏也会朗读）。
         if self.tray.hidden:
             self.tray.balloon("转换队列已结束：" + msg,
-                              title="墨香电子书转换工坊")
+                              title=core.SUITE_NAME)
         # 用户勾选了「转换完成后关机」：播报完结果后给 60 秒缓冲再关机。
         # 放在最后，确保成功/失败汇总先读给用户听。
         self._shutdown_after_done()
@@ -4934,10 +5124,67 @@ def _check_os_support():
             "缺少本程序运行所需的系统组件，无法启动。\n\n"
             "请升级到 Windows 10 1809 或 Windows 11 后再打开本程序。"
             % (major, minor, build),
-            "墨香电子书转换工坊 - 系统版本不支持",
+            "电子书阅读器 - 系统版本不支持",
             0x00000000 | 0x00000030)
     except Exception:
         pass
+    return False
+
+
+def pump_message(app, msg):
+    """处理消息队列中的一条消息；返回 True 表示该退出消息循环。
+
+    3.0 合并版在同一个进程里同时跑阅读器与转换界面两个窗口，主循环
+    按消息所属窗口把消息交给对应的 pump_message；单独启动本文件时
+    main() 仍调用同一个函数，键盘与无障碍行为完全不变。
+    """
+    user32 = ctypes.windll.user32
+    # Alt+F4 是系统级关闭快捷键，必须在菜单模式判断之前处理：菜单模式
+    # 的嵌套消息循环会吞掉 F4。显式投递 WM_CLOSE 走与「文件 → 退出」
+    # 相同的清理路径（保存队列、取消未开始任务、释放资源）。
+    if (msg.message == win32con.WM_SYSKEYDOWN
+            and msg.wParam == win32con.VK_F4
+            and (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+        win32gui.PostMessage(app.hwnd, win32con.WM_CLOSE, 0, 0)
+        return False
+    # 菜单模式：跳过对话框管理器，由系统菜单处理方向键、回车与 Esc。
+    # 除窗口过程记录的标志外，再按系统线程状态判定，避免标志残留或漏收。
+    if app._menu_active or in_menu_mode(app.hwnd):
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+        return False
+    # Alt / F10 交给系统默认窗口过程：DefWindowProc 自行激活标准菜单栏
+    # 并维护 Alt 键状态，Alt+F4 才能由系统生成 SC_CLOSE 正常退出。
+    # 跳过 IsDialogMessageW（会消费该消息），不再手动注入 SC_KEYMENU。
+    if ((msg.message == win32con.WM_SYSKEYDOWN
+         and msg.wParam == win32con.VK_MENU)
+            or (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_F10)):
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+        return False
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F1):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID["help_doc"], 0)
+        return False
+    if _handle_hotkey(app, msg):
+        return False
+    # 裸 Tab / Shift+Tab：进入对话框管理器前快照单选状态并标记导航中，
+    # 返回后恢复。避免 BS_AUTORADIOBUTTON 在焦点落到组首时自我勾选，
+    # 把用户用左右光标选好的模式顶回默认项（详见 _restore_after_tab）。
+    tab_key = (msg.message == win32con.WM_KEYDOWN
+               and msg.wParam == win32con.VK_TAB)
+    if tab_key:
+        app._tab_nav_active = True
+        app._tab_radio_before = {
+            c: (win32gui.SendMessage(app.hwnds[c], BM_GETCHECK, 0, 0) == 1)
+            for c in app._radio_cids if c in app.hwnds
+        }
+    if not user32.IsDialogMessageW(app.hwnd, ctypes.byref(msg)):
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+    if tab_key:
+        app._restore_after_tab()
     return False
 
 
@@ -4965,53 +5212,8 @@ def main():
         r = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
         if r in (0, -1):
             break
-        # Alt+F4 是系统级关闭快捷键，必须在菜单模式判断之前处理：菜单模式
-        # 的嵌套消息循环会吞掉 F4。显式投递 WM_CLOSE 走与「文件 → 退出」
-        # 相同的清理路径（保存队列、取消未开始任务、释放资源）。
-        if (msg.message == win32con.WM_SYSKEYDOWN
-                and msg.wParam == win32con.VK_F4
-                and (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
-            win32gui.PostMessage(app.hwnd, win32con.WM_CLOSE, 0, 0)
-            continue
-        # 菜单模式：跳过对话框管理器，由系统菜单处理方向键、回车与 Esc。
-        # 除窗口过程记录的标志外，再按系统线程状态判定，避免标志残留或漏收。
-        if app._menu_active or in_menu_mode(app.hwnd):
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-            continue
-        # Alt / F10 交给系统默认窗口过程：DefWindowProc 自行激活标准菜单栏
-        # 并维护 Alt 键状态，Alt+F4 才能由系统生成 SC_CLOSE 正常退出。
-        # 跳过 IsDialogMessageW（会消费该消息），不再手动注入 SC_KEYMENU。
-        if ((msg.message == win32con.WM_SYSKEYDOWN
-             and msg.wParam == win32con.VK_MENU)
-                or (msg.message == win32con.WM_KEYDOWN
-                    and msg.wParam == win32con.VK_F10)):
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-            continue
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_F1):
-            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID["help_doc"], 0)
-            continue
-        if _handle_hotkey(app, msg):
-            continue
-        # 裸 Tab / Shift+Tab：进入对话框管理器前快照单选状态并标记导航中，
-        # 返回后恢复。避免 BS_AUTORADIOBUTTON 在焦点落到组首时自我勾选，
-        # 把用户用左右光标选好的模式顶回默认项（详见 _restore_after_tab）。
-        tab_key = (msg.message == win32con.WM_KEYDOWN
-                   and msg.wParam == win32con.VK_TAB)
-        if tab_key:
-            app._tab_nav_active = True
-            app._tab_radio_before = {
-                c: (win32gui.SendMessage(app.hwnds[c], BM_GETCHECK, 0, 0) == 1)
-                for c in app._radio_cids if c in app.hwnds
-            }
-        if not user32.IsDialogMessageW(app.hwnd, ctypes.byref(msg)):
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-        if tab_key:
-            app._restore_after_tab()
-
+        if pump_message(app, msg):
+            break
 
 if __name__ == "__main__":
     try:

@@ -1,0 +1,413 @@
+﻿; 电子书阅读器 3.1 - 合并版 Inno Setup 安装脚本
+; 阅读与批量转换合并为一个应用：单一 payload、单一托盘、单一更新入口
+; 不播放任何安装引导音频；开始安装的文案为两款软件合并后的一份
+
+#define MyAppName "电子书阅读器"
+#define MyAppVersion "3.1"
+#define MyAppPublisher "站在树上的牛"
+#define MyAppDir "电子书阅读器"
+
+[Setup]
+AppId={{C1E7A9D4-3B58-4F21-9A6E-5D80B2C7F413}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+DefaultDirName={localappdata}\{#MyAppDir}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=no
+OutputDir=D:\墨香电子书转换工坊工作区\installer\output
+OutputBaseFilename=电子书阅读器_安装包_v{#MyAppVersion}
+Compression=lzma2/max
+SolidCompression=no
+WizardStyle=modern
+LicenseFile=D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt
+UninstallDisplayIcon={app}\src\ebook_reader.ico
+UninstallDisplayName={#MyAppName} {#MyAppVersion}（阅读 + 转换合并版）
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
+MinVersion=10.0.17763
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=commandline
+CloseApplications=no
+ShowLanguageDialog=no
+DirExistsWarning=no
+
+[Messages]
+; 「开始安装」页文案：两款软件合并成一份，不再分别介绍阅读器与转换工坊
+ReadyLabel1=已准备好安装电子书阅读器 3.1
+ReadyLabel2a=阅读与批量转换已合并为一个应用：一个图标启动、一个任务栏与通知区域图标、一个安装包、一个更新入口。点「安装」即刻开始。
+ReadyLabel2b=安装时会自动卸载并清理原来的「墨香电子书转换工坊」与「电子书阅读器」，你的书库、设置与局域网配对码保持不变。
+ButtonInstall=开始安装(&I)
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务:"
+Name: "fileassoc"; Description: "注册文件关联：右键「通过电子书阅读器打开 / 转换」"; GroupDescription: "文件关联:"
+Name: "defaultassoc"; Description: "设为所有支持格式的默认打开程序（可随时在设置中改回）"; GroupDescription: "文件关联:"; Flags: unchecked
+
+[Types]
+Name: "full"; Description: "一键安装（全部功能）"
+Name: "custom"; Description: "自定义安装（只装基础程序；以后运行本安装包选一键安装即可补齐）"; Flags: iscustom
+
+[Components]
+Name: "core"; Description: "基础程序（必需，约 200 MB）：阅读器、转换界面、OCR 识别、格式解析"; Types: full custom; Flags: fixed
+Name: "lex"; Description: "通用词库 5 MB，35 万词：朗读前自动改形近错字（灸→炙、己→已），几乎不占内存"; Types: full
+Name: "tcm"; Description: "专业词库 8 KB，620 条：中医、古籍、方剂、药名好认不误改"; Types: full
+Name: "csc"; Description: "神经纠错模型 115 MB：朗读前语义复核，适合老旧、模糊、扫描件的书（吃 CPU）"; Types: full
+
+[Files]
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\Python313\*"; DestDir: "{app}\Python313"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Excludes: "Doc\*"
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\*"; DestDir: "{app}\src"; Excludes: "data\dict.txt, data\dict_trad.txt, nvdaControllerClient64.dll, _patch_backup_*.py"; Flags: ignoreversion recursesubdirs createallsubdirs
+; nvdaControllerClient64.dll 会被运行中的程序用 LoadLibrary 加载并锁住。
+; 旧脚本每次升级都覆盖它，只要用户没关软件就报「无法复制 / 拒绝访问 / 错误 5」，
+; 与是否安装 NVDA 完全无关。此 DLL 是 NVDA 官方 controller client，各版本字节一致，
+; 因此从通配复制中排除，只在首次安装（文件不存在）时复制一次，升级时完全不碰。
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\src\nvdaControllerClient64.dll"; DestDir: "{app}\src"; Flags: onlyifdoesntexist
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\rapidocr_v6\*"; DestDir: "{app}\rapidocr_v6"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
+; 以下三项是可选的词库与模型：不勾就不装，朗读时自动只用基础规则。
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict.txt"; DestDir: "{app}\lexicon"; Components: lex; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\tcm.txt"; DestDir: "{app}\lexicon"; Components: tcm; Flags: ignoreversion
+; 繁体词库无条件安装：老用户升级会沿用旧组件选择，挂在可选 lex 下可能永不补齐
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict_trad.txt"; DestDir: "{app}\lexicon"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\model_quantized.onnx"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\vocab.txt"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
+; 安装完成页「显示本次更新日志」复选框打开的文本，由 output/_gen_release_notes.py 按版本号生成
+Source: "D:\墨香电子书转换工坊工作区\installer\更新日志_v{#MyAppVersion}.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+
+
+[Registry]
+; 强制本程序的 pythonw.exe 使用高性能 GPU（独立显卡）。
+; 等价于「设置 → 系统 → 显示 → 显示卡 → 高性能」，值名必须是 exe 完整路径。
+; 仅对双显卡笔记本有意义；单显卡机器无影响。卸载时只删本值，不动其他程序。
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\Python313\pythonw.exe"; ValueData: "GpuPreference=2;"; Flags: uninsdeletevalue
+
+[InstallDelete]
+; 升级安装时先清掉旧版 CPU 版 onnxruntime（含 dist-info），否则
+; Python313 的 onlyifdoesntexist 不会覆盖，新版的 DirectML 执行器不生效。
+; 这些是纯运行库文件，不含任何用户数据；全新安装时此段为空操作。
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime"
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-1.32.0.dist-info"
+Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-*.dist-info"
+
+[UninstallDelete]
+Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"
+Type: files; Name: "{group}\{#MyAppName}.lnk"
+; 历史版本曾使用「墨香电子书阅读器」作为快捷方式名，一并清理避免残留双图标
+Type: files; Name: "{autodesktop}\墨香电子书阅读器.lnk"
+Type: files; Name: "{group}\墨香电子书阅读器.lnk"
+Type: dirifempty; Name: "{group}"
+
+[Run]
+; 通过启动器运行：它先检查系统版本（低于 Windows 10 1809 给出中文提示并退出），
+; 再拉起 pythonw；直接指向 pythonw 在老系统上只会弹系统的 DLL 缺失错误。
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\src\moxiang_suite_launcher.vbs"""; Description: "立即运行 {#MyAppName} 3.1（阅读 + 转换）"; Flags: postinstall skipifsilent nowait
+; 完成页复选框：勾选后点「完成」即显示本版本更新日志；默认不勾选，不打扰用户
+Filename: "{sys}\notepad.exe"; Parameters: """{app}\更新日志_v{#MyAppVersion}.txt"""; Description: "显示本次更新日志（v{#MyAppVersion}）"; Flags: postinstall skipifsilent nowait unchecked
+
+[Code]
+procedure CurStepChangedMerge(CurStep: TSetupStep); forward;
+procedure RegisterAssocs; forward;
+procedure UnregisterAssocs; forward;
+
+procedure CreateShortcutSafe(LnkPath, Target, Params, WorkDir, IconPath: String);
+var
+  WshShell: Variant;
+  lnk: Variant;
+begin
+  if FileExists(LnkPath) then Exit;
+  ForceDirectories(ExtractFileDir(LnkPath));
+  try
+    WshShell := CreateOleObject('WScript.Shell');
+    lnk := WshShell.CreateShortcut(LnkPath);
+    lnk.TargetPath := Target;
+    lnk.Arguments := Params;
+    lnk.WorkingDirectory := WorkDir;
+    if IconPath <> '' then lnk.IconLocation := IconPath;
+    lnk.Save;
+  except
+    Log('CreateShortcutSafe failed: ' + LnkPath);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Target, Params, WorkDir, IconPath: String;
+begin
+  CurStepChangedMerge(CurStep);
+  if CurStep <> ssPostInstall then Exit;
+  Target := ExpandConstant('{sys}\wscript.exe');
+  Params := '"' + ExpandConstant('{app}\src\moxiang_suite_launcher.vbs') + '"';
+  WorkDir := ExpandConstant('{app}\src');
+  IconPath := ExpandConstant('{app}\src\ebook_reader.ico');
+  CreateShortcutSafe(ExpandConstant('{group}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+  if WizardIsTaskSelected('desktopicon') then
+    CreateShortcutSafe(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
+  { 图标名统一为「电子书阅读器」：清除历史遗留的「墨香电子书阅读器」快捷方式 }
+  DeleteFile(ExpandConstant('{autodesktop}\墨香电子书阅读器.lnk'));
+  DeleteFile(ExpandConstant('{group}\墨香电子书阅读器.lnk'));
+  { 资源管理器文件关联：右键打开 / 转换，全部支持格式 }
+  if WizardIsTaskSelected('fileassoc') then
+    RegisterAssocs;
+end;
+
+{ ==================== 资源管理器文件关联 ====================
+  全部写在 HKCU\Software\Classes，无需管理员权限；卸载时删除我们建的
+  右键动词，默认关联则恢复安装前的原值，不留下垃圾。 }
+const
+  AssocProgID = 'MoxiangReader.Assoc';
+  AssocRoot = 'Software\Classes\SystemFileAssociations\';
+
+var
+  AssocVerbs: array[0..1] of String;
+  AssocLabels: array[0..1] of String;
+  AssocExts: array[0..21] of String;
+  AssocInited: Boolean;
+
+procedure InitAssocTables;
+begin
+  if AssocInited then Exit;
+  AssocVerbs[0] := 'MoxiangReader.Open';
+  AssocVerbs[1] := 'MoxiangReader.Convert';
+  AssocLabels[0] := '通过电子书阅读器打开';
+  AssocLabels[1] := '通过电子书阅读器转换';
+  AssocExts[0] := '.pdf';   AssocExts[1] := '.epub';  AssocExts[2] := '.txt';
+  AssocExts[3] := '.html';  AssocExts[4] := '.htm';   AssocExts[5] := '.xhtml';
+  AssocExts[6] := '.mobi';  AssocExts[7] := '.azw';   AssocExts[8] := '.azw3';
+  AssocExts[9] := '.prc';   AssocExts[10] := '.fb2';  AssocExts[11] := '.lit';
+  AssocExts[12] := '.pdb';  AssocExts[13] := '.chm';  AssocExts[14] := '.doc';
+  AssocExts[15] := '.docx'; AssocExts[16] := '.rtf';  AssocExts[17] := '.mht';
+  AssocExts[18] := '.odt';  AssocExts[19] := '.djvu';
+  { WPS 文字文档：阅读器能打开（Word 内核直接转、私有内核借本机 WPS 转） }
+  AssocExts[20] := '.wps';  AssocExts[21] := '.wpt';
+  AssocInited := True;
+end;
+
+procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1, dwItem2: LongWord);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+function ReaderCommand: String;
+begin
+  { 一律经启动器：它在老系统上给出中文「最低要求 Windows 10 1809」提示后退出，
+    不会出现系统级的 DLL 缺失错误。 }
+  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_suite_launcher.vbs') + '" "%1"';
+end;
+
+function ConverterCommand: String;
+begin
+  { 单本书的「转换」用「导出为」完成（选格式 → 保存）；批量转换在
+    Alt → 转换(&C) 的转换界面里。--export 让主界面打开书后直接弹「导出为」。 }
+  Result := '"' + ExpandConstant('{sys}\wscript.exe') + '" "' +
+            ExpandConstant('{app}\src\moxiang_suite_launcher.vbs') + '" --export "%1"';
+end;
+
+procedure RefreshAssocs;
+begin
+  SHChangeNotify($08000000, 0, 0, 0);  { SHCNE_ASSOCCHANGED }
+end;
+
+procedure RegisterAssocs;
+var
+  I, J: Integer;
+  Base, Old: String;
+begin
+  InitAssocTables;
+  Base := 'Software\Classes\' + AssocProgID;
+  RegWriteStringValue(HKCU, Base, '', '电子书阅读器文档');
+  RegWriteStringValue(HKCU, Base + '\DefaultIcon', '',
+    ExpandConstant('{app}\src\ebook_reader.ico') + ',0');
+  RegWriteStringValue(HKCU, Base + '\shell\open', '', '通过电子书阅读器打开');
+  RegWriteStringValue(HKCU, Base + '\shell\open\command', '', ReaderCommand);
+  RegWriteStringValue(HKCU, Base + '\shell\convert', '', '通过电子书阅读器转换');
+  RegWriteStringValue(HKCU, Base + '\shell\convert\command', '', ConverterCommand);
+
+  for I := 0 to High(AssocExts) do
+  begin
+    for J := 0 to High(AssocVerbs) do
+    begin
+      { 动词必须写在 SystemFileAssociations\.扩展名\shell 下。
+        Windows 11 24H2 起，资源管理器不再读取「Software\Classes\.扩展名\shell」
+        里第三方注册的动词（实测写了也不显示，连经典菜单都不出现），
+        只认 SystemFileAssociations 与 *；WinRAR、7-Zip 能显示也是因为写在
+        这两处。SystemFileAssociations 从 Vista 起就支持，Win10 同样有效。 }
+      RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J],
+        '', AssocLabels[J]);
+      if J = 0 then
+        RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+          '', ReaderCommand)
+      else
+        RegWriteStringValue(HKCU, AssocRoot + AssocExts[I] + '\shell\' + AssocVerbs[J] + '\command',
+          '', ConverterCommand);
+      { 旧版本把动词写在 .扩展名\shell 下，新版资源管理器已忽略；
+        升级时清掉，避免在仍认旧位置的系统上出现两份。 }
+      RegDeleteKeyIncludingSubkeys(HKCU,
+        'Software\Classes\' + AssocExts[I] + '\shell\' + AssocVerbs[J]);
+    end;
+    { 默认打开程序：先备份原值，卸载时还原 }
+    if WizardIsTaskSelected('defaultassoc') then
+    begin
+      Old := '';
+      if RegQueryStringValue(HKCU, 'Software\Classes\' + AssocExts[I], '', Old) then
+        RegWriteStringValue(HKCU, Base + '\Backup', Copy(AssocExts[I], 2, 999), Old)
+      else
+        RegWriteStringValue(HKCU, Base + '\Backup', Copy(AssocExts[I], 2, 999), '(none)');
+      RegWriteStringValue(HKCU, 'Software\Classes\' + AssocExts[I], '', AssocProgID);
+    end;
+  end;
+  RefreshAssocs;
+end;
+
+procedure UnregisterAssocs;
+var
+  I, J: Integer;
+  Base, Old, Ext: String;
+begin
+  InitAssocTables;
+  Base := 'Software\Classes\' + AssocProgID;
+  for I := 0 to High(AssocExts) do
+  begin
+    Ext := AssocExts[I];
+    for J := 0 to High(AssocVerbs) do
+    begin
+      RegDeleteKeyIncludingSubkeys(HKCU, AssocRoot + Ext + '\shell\' + AssocVerbs[J]);
+      { 旧版本注册位置，一并清理 }
+      RegDeleteKeyIncludingSubkeys(HKCU,
+        'Software\Classes\' + Ext + '\shell\' + AssocVerbs[J]);
+    end;
+    Old := '';
+    if RegQueryStringValue(HKCU, Base + '\Backup', Copy(Ext, 2, 999), Old) then
+    begin
+      if Old = '(none)' then
+        RegDeleteValue(HKCU, 'Software\Classes\' + Ext, '')
+      else
+        RegWriteStringValue(HKCU, 'Software\Classes\' + Ext, '', Old);
+    end
+    else if RegQueryStringValue(HKCU, 'Software\Classes\' + Ext, '', Old) and
+            (Old = AssocProgID) then
+      RegDeleteValue(HKCU, 'Software\Classes\' + Ext, '');
+  end;
+  RegDeleteKeyIncludingSubkeys(HKCU, Base);
+  RefreshAssocs;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    UnregisterAssocs;
+end;
+
+{ ==================== 3.1 合并版安装流程 ====================
+  1) 安装前卸载原来的两款软件并清理快捷方式（合并后只留一个应用）；
+  2) 安装后把局域网固定连接码复制到本应用数据目录备份，手机书签继续有效；
+  3) 「选择安装方式」页的文案把原来两款软件的介绍合并为一份。 }
+var
+  ModePage: TInputOptionWizardPage;
+
+procedure UninstallOldApps; forward;
+
+procedure InitializeWizard;
+begin
+  ModePage := CreateInputOptionPage(wpLicense,
+    '选择安装方式',
+    '电子书阅读器 3.1 已把阅读与批量转换合并为一个应用：一键安装会把阅读、转换引擎、OCR 识别、通用词库、专业词库与神经纠错模型一次装好；' +
+    '自定义安装默认不勾任何附加组件，只装基础程序，适合配置较低或只需要阅读与基本转换的电脑。',
+    '选好后点「下一步」继续。以后阅读与转换只保留一个更新入口，共用资源只打包一份。',
+    True, False);
+  ModePage.Add('一键安装（推荐）：全部功能 —— 含 5 MB 通用词库、专业词库、115 MB 神经纠错模型');
+  ModePage.Add('自定义安装：只装基础程序 —— 词库和模型由你在下一步自己勾选');
+  ModePage.Values[0] := True;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = wpSelectComponents) and ModePage.Values[0];
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = ModePage.ID then
+  begin
+    if ModePage.Values[0] then
+      WizardSelectComponents('*')
+    else
+      WizardSelectComponents('');
+  end;
+end;
+
+procedure UninstallOldApps;
+var
+  Old: array[0..1] of String;
+  I, RC: Integer;
+begin
+  Old[0] := ExpandConstant('{localappdata}\墨香电子书转换工坊\unins000.exe');
+  Old[1] := ExpandConstant('{localappdata}\电子书阅读器\unins000.exe');
+  for I := 0 to 1 do
+  begin
+    if FileExists(Old[I]) then
+      Exec(Old[I], '/VERYSILENT /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, RC);
+  end;
+  { 旧安装目录残留（用户数据都在 %APPDATA%，安装目录里没有个人资料） }
+  DelTree(ExpandConstant('{localappdata}\墨香电子书转换工坊'), True, True, True);
+  { 旧阅读器目录若仍是「只有旧入口」的残留，删掉让新安装从零开始 }
+  if FileExists(ExpandConstant('{localappdata}\电子书阅读器\src\moxiang_reader.py')) and
+     (not FileExists(ExpandConstant('{localappdata}\电子书阅读器\src\moxiang_app.py'))) then
+    DelTree(ExpandConstant('{localappdata}\电子书阅读器'), True, True, True);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  UninstallOldApps;
+end;
+
+procedure CleanupLegacyShortcuts;
+begin
+  { group 常量在 InitializeSetup 阶段尚未初始化，只能在安装完成后清理 }
+  DeleteFile(ExpandConstant('{group}\墨香电子书转换工坊.lnk'));
+  DeleteFile(ExpandConstant('{autodesktop}\墨香电子书转换工坊.lnk'));
+  DeleteFile(ExpandConstant('{autodesktop}\墨香电子书阅读器.lnk'));
+  DeleteFile(ExpandConstant('{group}\墨香电子书阅读器.lnk'));
+  RemoveDir(ExpandConstant('{group}\墨香电子书转换工坊'));
+  RemoveDir(ExpandConstant('{group}\墨香电子书阅读器'));
+end;
+
+procedure CopyPairCode;
+var
+  Src, Dst: String;
+begin
+  { 固定连接码本来就在 %APPDATA%\墨香\pair_code.json，与应用目录无关；
+    这里再复制一份到本应用数据目录，保证合并升级后配对码原样可用。 }
+  Src := ExpandConstant('{userappdata}\墨香\pair_code.json');
+  Dst := ExpandConstant('{userappdata}\电子书阅读器\pair_code.json');
+  if FileExists(Src) then
+  begin
+    ForceDirectories(ExtractFileDir(Dst));
+    if not FileExists(Dst) then
+      FileCopy(Src, Dst, False);
+  end
+  else if FileExists(Dst) then
+  begin
+    ForceDirectories(ExtractFileDir(Src));
+    FileCopy(Dst, Src, False);
+  end;
+end;
+
+procedure CurStepChangedMerge(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    CleanupLegacyShortcuts;
+    CopyPairCode;
+  end;
+end;
+

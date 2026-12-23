@@ -592,17 +592,30 @@ class SettingsDialog(ModalDialog):
     CID_SPK_VNEXT = 1506
     CID_SPK_VPREV = 1507
     CID_SPK_RESET = 1508
+    # 3.0 合并版：「转换」选项卡 —— 与转换界面读写同一份设置
+    CID_CONV_FORMAT = 1601
+    CID_CONV_SPEECH = 1602
+    CID_CONV_TOAST = 1603
+    CID_CONV_LEXFIX = 1604
+    CID_CONV_DEEPFIX = 1605
+    CID_CONV_KEEPLAYOUT = 1606
+    CID_CONV_OPENOUT = 1607
+    CID_CONV_OUTINFO = 1608
     CID_OK, CID_CANCEL, CID_APPLY = 1, 2, 3
 
     def __init__(self, app, perf_labels=None):
         super().__init__(app, data.APP_NAME + " - 设置")
         self.s = data.load_settings()
+        # 3.0：转换设置并入本设置对话框，仍读写转换界面原来那份 settings.json，
+        # 老用户的输出目录、格式、词库等选择不会丢。
+        import moxiang_queue as mq
+        self.cs = mq.load_settings()
         self.perf_labels = perf_labels or ["自动（推荐）"]
         self.result_message = ""
         self._build()
 
     def _build(self):
-        self.create_tabs(["常规", "阅读", "书库", "朗读", "文件关联"],
+        self.create_tabs(["常规", "阅读", "书库", "朗读", "文件关联", "转换"],
                          h=396)
         X, W = 26, 566
 
@@ -826,10 +839,73 @@ class SettingsDialog(ModalDialog):
                           _auto_id(), tabstop=False)
         self._refresh_assoc_info()
 
+        # --- 转换（3.0 合并版：转换相关设置并入阅读器设置）---
+        import moxiang_core as core
+        self._conv_keys = list(core.OUTPUT_KEYS)
+        self.page_ctl(5, "Static", "默认输出格式：", X, 56, 160, 22,
+                      _auto_id(), win32con.SS_LEFT, tabstop=False)
+        cb = self.page_ctl(5, "ComboBox", "", X + 166, 52, 260, 200,
+                           self.CID_CONV_FORMAT,
+                           win32con.CBS_DROPDOWNLIST | win32con.WS_VSCROLL)
+        for label in core.OUTPUT_LABELS:
+            b = ctypes.create_unicode_buffer(str(label))
+            u32.SendMessageW(cb, 0x0143, 0, ctypes.addressof(b))  # CB_ADDSTRING
+        cur = self._conv_keys.index(self.cs.get("format", "txt")) \
+            if self.cs.get("format", "txt") in self._conv_keys else 0
+        u32.SendMessageW(cb, 0x014E, cur, 0)                      # CB_SETCURSEL
+        rows = (
+            (self.CID_CONV_SPEECH, "转换进度语音播报", "speech"),
+            (self.CID_CONV_TOAST, "每个任务完成或失败时发系统通知", "toast"),
+            (self.CID_CONV_LEXFIX, "词库纠错：形近错字自动改", "lex_fix"),
+            (self.CID_CONV_DEEPFIX, "深度校对（神经纠错模型，速度较慢）", "deep_fix"),
+            (self.CID_CONV_KEEPLAYOUT, "保留原排版（另存原页画面保真副本）",
+             "keep_layout"),
+        )
+        for i, (cid, label, key) in enumerate(rows):
+            self.page_ctl(5, "Button", label, X, 92 + i * 32, W, 24, cid,
+                          win32con.BS_AUTOCHECKBOX)
+            win32gui.SendMessage(self.hwnds[cid], BM_SETCHECK,
+                                 1 if self.cs.get(key, False) else 0, 0)
+        self.page_ctl(5, "Static", "", X, 262, W, 22, self.CID_CONV_OUTINFO,
+                      tabstop=False)
+        self._refresh_conv_outinfo()
+        self.page_ctl(5, "Button", "打开转换保存文件夹(&E)", X, 292, 220, 32,
+                      self.CID_CONV_OPENOUT, win32con.BS_PUSHBUTTON)
+        self.page_ctl(5, "Static",
+                      "3.0 起转换界面与阅读器共用一个程序；这里改的设置"
+                      "对转换界面立即生效。", X, 336, W, 22, _auto_id(),
+                      tabstop=False)
+
         # --- 底部按钮（始终可见）---
         self.button("确定", 356, 464, 84, self.CID_OK, default=True)
         self.button("取消", 448, 464, 84, self.CID_CANCEL)
         self.button("应用", 540, 464, 84, self.CID_APPLY)
+
+    def _refresh_conv_outinfo(self):
+        try:
+            self.set_text(self.CID_CONV_OUTINFO,
+                          "转换保存文件夹：" + str(self.cs.get("out_dir") or ""))
+        except Exception:
+            pass
+
+    def collect_conv(self):
+        """读取「转换」选项卡，返回要写入工坊 settings.json 的键值。"""
+        import moxiang_core as core
+        keys = getattr(self, "_conv_keys", None) or list(core.OUTPUT_KEYS)
+        h = self.hwnds.get(self.CID_CONV_FORMAT)
+        try:
+            idx = int(win32gui.SendMessage(h, 0x0147, 0, 0))  # CB_GETCURSEL
+        except Exception:
+            idx = 0
+        fmt = keys[idx] if 0 <= idx < len(keys) else "txt"
+        return {
+            "format": fmt,
+            "speech": self.is_checked(self.CID_CONV_SPEECH),
+            "toast": self.is_checked(self.CID_CONV_TOAST),
+            "lex_fix": self.is_checked(self.CID_CONV_LEXFIX),
+            "deep_fix": self.is_checked(self.CID_CONV_DEEPFIX),
+            "keep_layout": self.is_checked(self.CID_CONV_KEEPLAYOUT),
+        }
 
     def _first_focus(self):
         return self._tab
@@ -929,6 +1005,26 @@ class SettingsDialog(ModalDialog):
         self.s = self.collect()
         data.save_settings(self.s)
         self.app.settings = self.s
+        # 3.0：同一份设置对话框也保存转换设置，并即时同步到运行中的转换界面。
+        try:
+            import moxiang_queue as mq
+            cs = dict(self.cs)
+            cs.update(self.collect_conv())
+            mq.save_settings(cs)
+            self.cs = cs
+            self._refresh_conv_outinfo()
+            conv = getattr(self.app, "_suite_conv_app", None)
+            if conv is not None:
+                try:
+                    conv.manager.settings = cs
+                except Exception:
+                    pass
+                try:
+                    conv._sync_controls()
+                except Exception:
+                    pass
+        except Exception as exc:
+            self.result_message = "转换设置保存失败：%s" % (exc,)
         # 立即应用到正在运行的实时识别会话：改完开关不用重开服务。
         # 失败时明确提示，不能只显示「设置已保存」让用户以为已经生效。
         try:
@@ -975,6 +1071,16 @@ class SettingsDialog(ModalDialog):
             self.close(False)
         elif cid == self.CID_APPLY:
             self.apply()
+        elif cid == self.CID_CONV_OPENOUT:
+            p = str(self.cs.get("out_dir") or "")
+            try:
+                if p and os.path.isdir(p):
+                    os.startfile(p)
+                    self.app._status("已打开转换保存文件夹。")
+                else:
+                    self.app._status("转换保存文件夹不存在：" + p)
+            except Exception as e:
+                self.app._status("打开转换保存文件夹失败：" + str(e))
         elif cid == self.CID_SPK_RESET:
             defaults = {"toggle": "Ctrl+P", "rate_up": "Ctrl+Shift+Up",
                         "rate_down": "Ctrl+Shift+Down",

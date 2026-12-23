@@ -433,14 +433,27 @@ def make_code(n=6):
 
 
 def code_path():
-    """固定连接码文件：%APPDATA%\\墨香\\pair_code.json。"""
+    """固定连接码文件：%APPDATA%\\墨香\\pair_code.json。
+
+    3.0 合并版安装时会把同一个码复制一份到「电子书阅读器」数据目录；
+    万一主文件被清理，这里自动从备份恢复，保证用户手机上的地址与二维码
+    升级后原样可用，不需要重新配对。
+    """
     base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     d = Path(base) / "墨香"
     try:
         d.mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
-    return d / "pair_code.json"
+    p = d / "pair_code.json"
+    if not p.is_file():
+        backup = Path(base) / "电子书阅读器" / "pair_code.json"
+        try:
+            if backup.is_file():
+                p.write_bytes(backup.read_bytes())
+        except Exception:
+            pass
+    return p
 
 
 def _valid_code(c):

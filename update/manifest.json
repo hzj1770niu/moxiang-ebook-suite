@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "updated": "2026-12-22",
+  "updated": "2026-12-23",
   "repo": "hzj1770niu/moxiang-ebook-suite",
-  "note": "安装包尚未上传到下载服务器时，latest_release.pending 为 true 且 url 为空；程序只展示更新日志，不提供下载。上传后填入 url/size/sha256 并把 pending 改为 false 即可自动生效，无需升级程序。",
+  "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
@@ -1003,7 +1003,9 @@
             "新增标准自动化属性（名称、帮助文本、快捷键）。"
           ]
         }
-      ]
+      ],
+      "deprecated": true,
+      "deprecated_note": "3.0 起两款软件已合并为「电子书阅读器」合并版，旧分离安装包不再发布与使用，请改用 suite 更新入口。"
     },
     "converter": {
       "name": "墨香电子书转换工坊",
@@ -1887,6 +1889,55 @@
           "notes": [
             "菜单栏按功能域组织；新增选项卡界面与任务队列，支持多选添加、剪贴板粘贴、拖拽添加、路径去重、冲突处理、加密 PDF 标记、失败重试、暂停、继续、停止、取消与关闭后恢复。",
             "新增队列语音播报与播报开关、帮助文档与 F1 入口、标准自动化属性与状态事件通知。"
+          ]
+        }
+      ],
+      "deprecated": true,
+      "deprecated_note": "3.0 起两款软件已合并为「电子书阅读器」合并版，旧分离安装包不再发布与使用，请改用 suite 更新入口。"
+    },
+    "suite": {
+      "name": "电子书阅读器（阅读 + 转换合并版）",
+      "latest_release": {
+        "version": "3.1",
+        "date": "2026-12-23",
+        "file": "电子书阅读器_安装包_v3.1.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.1/moxiang-suite-setup-v3.1-x64.exe",
+        "size": 692104547,
+        "sha256": "d2e6b13fba518f8a86c6c1a86fa71f545d3ed92567ff707646ee3130e4602810",
+        "pending": false,
+        "mirrors": [
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.1/moxiang-suite-setup-v3.1-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.1/moxiang-suite-setup-v3.1-x64.exe"
+        ],
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.1",
+        "patch": {
+          "file": "suite-patch-3.1.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.1/moxiang-suite-patch-v3.1.zip",
+          "size": 938688,
+          "sha256": "23c887a51b66d9e0b6ce09ebbe9624cc6a3bfa9ab88a604d0b86da0bfb71135f",
+          "pending": false
+        }
+      },
+      "releases": [
+        {
+          "version": "3.1",
+          "date": "2026-12-23",
+          "notes": [
+            "唱片封面 / 图片 OCR 增强：剔除单字母与半截词碎片、繁体封面混入的简体字按整页统一回转、封底左右两栏不再拼成一行、低置信行裁剪放大重识别；F 盘音乐库 38 张真实唱片封面实测碎片行 29→0、繁简混排 13→4，书本正文识别路径不受影响。",
+            "网页版阅读字体设置：与电脑版共用同一份阅读器设置（字号 6~24 磅、行距 1.4~2.6、字体 系统默认/宋体/黑体/楷体/等宽），工具条新增「阅读字体」按钮与中文无障碍标签，改动即时生效并写回电脑端。",
+            "补丁更新：3.1 同时发布完整安装包与补丁包，检查更新默认只下载补丁包（仅代码，几百 KB），校验后自动替换、失败可退回完整包；正式版只以合并版为基础，旧的两个分离安装包不再发布。",
+            "已跑全面无障碍与全量回归：发版一键回归 33 个文件 0 失败，GUI 交互、托盘菜单、版本一致性、网页帮助、更新弹窗全部通过。"
+          ]
+        },
+        {
+          "version": "3.0",
+          "date": "2026-12-23",
+          "notes": [
+            "3.0 起「墨香电子书转换工坊」与「电子书阅读器」合并为一个应用「电子书阅读器 3.0」：一个图标启动等于过去启动两个程序，共用一个进程、一个安装包、一份共用资源与一个更新入口。",
+            "主界面 Alt 菜单新增「转换(&C)」→「打开转换界面」入口；转换界面「文件 → 返回阅读器主界面」是阅读器入口，两个界面互斥显示、随时切换。任务栏与通知区域只保留一个电子书阅读器图标与菜单。",
+            "工具栏按当前任务显示进度：转换进行中显示转换进度与暂停、继续、停止按钮，键盘等价操作在「转换(&C)」菜单里；设置对话框新增「转换」选项卡，转换相关设置并入阅读器。",
+            "版本号直接升级到 3.0，日后阅读与转换只维护 suite 一个更新入口；安装引导音频删除、开始安装文案合并为一份；局域网固定连接码原样保留并复制备份。",
+            "共用运行库、OCR 模型、词库与证书只打包一份，安装占用约减少一半；旧两个应用在安装时卸载并清理快捷方式；已跑全面无障碍回归。"
           ]
         }
       ]

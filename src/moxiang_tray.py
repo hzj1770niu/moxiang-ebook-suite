@@ -38,6 +38,7 @@ TRAY_CMD_RESUME = 5995
 TRAY_CMD_STOP = 5994
 TRAY_CMD_CANCEL = 5993
 TRAY_CMD_SHUTDOWN_AFTER = 5992  # 转换完成后关机（点击切换勾选；倒计时中点击取消）
+TRAY_CMD_CONVERTER = 5991       # 3.0 合并版：打开转换界面（转发主窗口命令号）
 
 # ---- Shell_NotifyIcon 常量 ----
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
@@ -344,7 +345,12 @@ class Tray:
             win32gui.AppendMenu(m, MF_STRING | MF_GRAYED, TRAY_CMD_STATUS,
                                 self.status_line)
             win32gui.AppendMenu(m, MF_SEPARATOR, 0, "")
-        win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_SHOW, "显示主窗口(&S)")
+        if getattr(self.app, "_suite_conv_cmd", 0):
+            win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_SHOW, "进入主程序(&S)")
+            win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_CONVERTER,
+                                "打开转换界面(&C)")
+        else:
+            win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_SHOW, "显示主窗口(&S)")
         win32gui.AppendMenu(m, MF_STRING, TRAY_CMD_HIDE, "隐藏窗口(&H)\tEsc")
         win32gui.AppendMenu(m, MF_SEPARATOR, 0, "")
         # 转换控制放顶层：窗口隐藏时右键就能暂停/停止，不用先恢复界面。
@@ -435,6 +441,12 @@ class Tray:
             return
         if cmd == TRAY_CMD_SHOW:
             self.restore()
+            return
+        if cmd == TRAY_CMD_CONVERTER:
+            # 3.0 合并版：与 Alt → 转换(&C) 完全同一条命令路径
+            cid = int(getattr(self.app, "_suite_conv_cmd", 0) or 0)
+            if cid:
+                win32gui.PostMessage(self.hwnd, win32con.WM_COMMAND, cid, 0)
             return
         if cmd == TRAY_CMD_HIDE:
             self.hide()

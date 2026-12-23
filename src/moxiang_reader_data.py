@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "1.4.74"
+APP_VER = "3.1"
 EXE_NAME = "电子书阅读器.exe"
 PROGID = "EbookReader.Document"
 
@@ -1120,7 +1120,11 @@ def _install_launcher():
         cands.insert(0, here)
     for base in cands:
         py = base / "Python313" / "pythonw.exe"
-        sc = base / "src" / "moxiang_reader.py"
+        # 3.0 起阅读与转换合并为一个程序，关联一律指向合并版入口；
+        # 只有旧版单独安装的目录才回退到单阅读器脚本。
+        sc = base / "src" / "moxiang_app.py"
+        if not sc.exists():
+            sc = base / "src" / "moxiang_reader.py"
         if py.exists() and sc.exists():
             return py, sc
     return None, None
@@ -1135,15 +1139,23 @@ def _wscript_path():
 def _launcher_command():
     """构造「打开方式」实际执行的命令行（含 "%1" 占位符）。
 
-    优先经 moxiang_launcher.vbs 启动：它会在 Windows 7/8/8.1 等不支持的系统上
-    先给出中文提示再退出，而不是让 pythonw 弹「缺少 DLL」的系统错误。
+    优先经 moxiang_suite_launcher.vbs 启动合并版：它会在 Windows 7/8/8.1 等
+    不支持的系统上先给出中文提示再退出，而不是让 pythonw 弹「缺少 DLL」的
+    系统错误；同时保证右键打开文件也能一次带起阅读与转换两个界面。
+    兼容旧版单独安装时回退 moxiang_launcher.vbs。
     """
     py, sc = _install_launcher()
     if py:
+        vbs = sc.parent / "moxiang_suite_launcher.vbs"
+        if vbs.exists() and (sc.parent / "moxiang_app.py").exists():
+            return '"%s" "%s" "%%1"' % (_wscript_path(), vbs)
         vbs = sc.parent / "moxiang_launcher.vbs"
         if vbs.exists():
             return '"%s" "%s" "%%1"' % (_wscript_path(), vbs)
         return '"%s" "%s" "%%1"' % (py, sc)
+    dev_vbs = SCRIPT_PATH.parent / "moxiang_suite_launcher.vbs"
+    if dev_vbs.exists() and (SCRIPT_PATH.parent / "moxiang_app.py").exists():
+        return '"%s" "%s" "%%1"' % (_wscript_path(), dev_vbs)
     dev_vbs = SCRIPT_PATH.parent / "moxiang_launcher.vbs"
     if dev_vbs.exists():
         return '"%s" "%s" "%%1"' % (_wscript_path(), dev_vbs)

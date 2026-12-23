@@ -34,6 +34,12 @@ import win32con
 import win32api
 
 # ---------------------------------------------------------------- 仓库配置
+# 3.0 合并版：阅读器与转换工坊合为一个应用，日后只维护这一个更新入口。
+# 两个界面的「检查更新」「启动时自动检查」都指向 APP_ID，只下载一份安装包/补丁。
+APP_ID = "suite"
+APP_NAME = "电子书阅读器"
+APP_VERSION = "3.1"
+
 REPO = "hzj1770niu/moxiang-ebook-suite"
 REPO_URL = "https://github.com/" + REPO
 RELEASES_URL = REPO_URL + "/releases"
@@ -229,11 +235,23 @@ def fetch_manifest(timeout=_MANIFEST_TIMEOUT):
 
 
 def app_release(manifest, app_id):
-    """返回该应用最新发布条目 dict，找不到返回 None。"""
+    """返回该应用最新发布条目 dict，找不到返回 None。
+
+    3.0 合并版统一用 "suite"；若线上清单还是旧结构（只有 reader / converter），
+    回退到旧阅读器条目，保证「检查更新」仍能正常给出「已是最新版本」，
+    不会弹「清单中未找到本软件的发布信息」。
+    """
     try:
-        return manifest["apps"][app_id].get("latest_release")
+        apps = manifest["apps"]
+        if app_id in apps:
+            return apps[app_id].get("latest_release")
+        if app_id == APP_ID:
+            for old in ("reader", "converter"):
+                if old in apps:
+                    return apps[old].get("latest_release")
     except Exception:
-        return None
+        pass
+    return None
 
 
 def collect_notes(manifest, app_id, current_ver):
@@ -1024,8 +1042,15 @@ class UpdateDialog:
         self._status_text = ""
         self._err = ""
 
-        r = win32gui.GetWindowRect(parent)
-        px, py = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        try:
+            r = win32gui.GetWindowRect(parent)
+            px, py = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        except Exception:
+            # 自动检查是异步的：父窗口可能已经关闭，或调用方传 0。
+            # 不能让 GetWindowRect 抛 1400 把整个更新窗口打崩，退回屏幕居中。
+            r = win32gui.GetWindowRect(win32gui.GetDesktopWindow())
+            px, py = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+            parent = 0
         ex = win32con.WS_EX_DLGMODALFRAME | win32con.WS_EX_CONTROLPARENT
         style = (win32con.WS_POPUP | win32con.WS_CAPTION |
                  win32con.WS_SYSMENU | win32con.WS_VISIBLE)

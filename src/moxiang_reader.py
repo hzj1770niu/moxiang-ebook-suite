@@ -353,6 +353,8 @@ ID = {
     "find": 106, "findedit": 107, "findbtn": 108,
     "rich": 200, "status": 300, "progress": 400,
     "toc": 210, "toclab": 211, "tocfilter": 212,
+    # 3.0 合并版：工具栏「当前任务进度」与转换控制按钮（默认隐藏）
+    "tasktext": 902, "btn_pause": 903, "btn_resume": 904, "btn_stop": 905,
 }
 
 # ---------------- 树控件（系统标准 SysTreeView32，非自绘）----------------
@@ -465,6 +467,12 @@ MID_LIVE_OCR       = 5085   # 视图 → 手机相机实时识别（旧入口，
 MID_PHONE_CONNECT  = 5088   # 统一「连接手机」入口（一个地址涵盖全部功能）
 MID_HELP_DONATE    = 5086   # 帮助 → 打赏作者（微信 / 支付宝收款码）
 MID_PHONE_CONVERT  = 5087   # 文件 → 手机传文件转换（手机选文件→电脑转换→下载）
+# 3.0 合并版：Alt 菜单「转换(&C)」入口与工具栏转换控制命令
+MID_SUITE_CONVERTER  = 5090   # 打开转换界面
+MID_SUITE_PAUSE      = 5091   # 暂停转换（工具栏按钮同命令号见 ID）
+MID_SUITE_RESUME     = 5092   # 继续转换
+MID_SUITE_STOP       = 5093   # 停止转换
+
 MID_SPEECH_VOICE_BASE = 5300  # 5300..5399 语音库动态列表
 MID_RECENT_BASE    = 5100   # 5100..5119 最近打开
 MID_BOOKMARK_BASE  = 5200   # 5200..5219 书签快捷跳转
@@ -1264,10 +1272,12 @@ class ReaderApp:
         # 通知区域图标：主界面按 Esc 隐藏窗口，内置朗读在后台继续。
         # 托盘菜单按当前主菜单逐项复制，含「文件 → 退出」，光标可找到退出。
         self.tray = tray.Tray(
-            self.hwnd, self, "电子书阅读器",
+            self.hwnd, self, "电子书阅读器 v%s" % data.APP_VER,
             icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
             notify=lambda t: uia_notify(self.hwnd, t),
-            on_restore=lambda: self._status("窗口已恢复。"))
+            on_restore=lambda: self._status("窗口已恢复。"),
+            # 3.0 合并版唯一托盘要保留「转换完成后关机」勾选能力。
+            shutdown_after=bool(getattr(self, "_suite_mode", False)))
         # 统一手机入口网关：程序启动即常驻实时识别/单文件转换服务 + 注册 +
         # 心跳 + 尝试绑定 8765。托盘隐藏/关引导页不停；仅真退出 stop()。
         self.WM_APP_LIVE_TEXT = WM_APP_LIVE_TEXT
@@ -1331,6 +1341,13 @@ class ReaderApp:
                   win32con.BS_PUSHBUTTON, tabstop=False)
         self._ctl("Static", "Alt 菜单栏｜Ctrl+F 查找",
                   790, 18, 196, 24, 901, win32con.SS_LEFT, font=self.f_small, tabstop=False)
+        # 3.0 合并版「当前任务进度」区：没有转换任务时保持阅读界面原样，
+        # 转换进行中与 901 同一位置换成转换进度文字，并在状态栏右侧给出
+        # 暂停 / 继续 / 停止按钮（键盘等价操作在 Alt → 转换(&C) 菜单里）。
+        tk = self._ctl("Static", "转换进度：就绪", 790, 18, 196, 24,
+                       I["tasktext"], win32con.SS_LEFT, font=self.f_small,
+                       tabstop=False)
+        win32gui.ShowWindow(tk, win32con.SW_HIDE)
 
         # 阅读区：只读 RichEdit。
         # 注意 1：绝不能在创建样式里带 ES_READONLY —— 实测该样式会让 RichEdit
@@ -1352,9 +1369,16 @@ class ReaderApp:
 
         # 状态栏：用 Static 原生控件，WM_SETTEXT 可更新且读屏可读
         self._ctl("Static", "就绪。按 Alt 键或 F10 打开菜单，Ctrl+O 打开电子书。",
-                  16, 722, 968, 26, I["status"],
+                  16, 722, 700, 26, I["status"],
                   win32con.SS_LEFT | win32con.SS_NOTIFY,
                   font=self.f_small, tabstop=False)
+        for cid, label, x in ((I["btn_pause"], "暂停(&P)", 724),
+                              (I["btn_resume"], "继续(&R)", 812),
+                              (I["btn_stop"], "停止(&T)", 900)):
+            b = self._ctl("Button", label, x, 720, 84, 30, cid,
+                          win32con.BS_PUSHBUTTON, font=self.f_small,
+                          tabstop=False)
+            win32gui.ShowWindow(b, win32con.SW_HIDE)
 
         # 目录面板：顶部过滤框 + 系统标准 SysTreeView32，默认隐藏
         lab = self._ctl("Static", "过滤：", 16, 54, 50, 28, I["toclab"],
@@ -1385,6 +1409,14 @@ class ReaderApp:
              "输入框：查找内容。输入文字后按回车查找下一个。", "Ctrl+F"),
             (I["findbtn"], None, "按钮：查找下一个。按回车定位下一处匹配。", None),
             (901, None, "说明文字：菜单与查找快捷键。", None),
+            (I["tasktext"], "当前任务进度",
+             "状态：显示当前正在进行的转换任务进度；没有转换任务时隐藏。", None),
+            (I["btn_pause"], None,
+             "按钮：暂停转换。键盘等价操作在 Alt 菜单的转换菜单里。", None),
+            (I["btn_resume"], None,
+             "按钮：继续转换。键盘等价操作在 Alt 菜单的转换菜单里。", None),
+            (I["btn_stop"], None,
+             "按钮：停止转换。键盘等价操作在 Alt 菜单的转换菜单里。", None),
             (I["rich"], "阅读正文", BODY_HINT, None),
             (I["progress"], "处理进度",
              "进度条：显示打开、识别、导出等后台任务的完成百分比；"
@@ -1565,6 +1597,17 @@ class ReaderApp:
         else:
             item(lm, MID_LIB_TO_LIB, "加入书库(&I)")
         submenu(m, lm, "书库(&L)")
+
+        # 3.0 合并版：转换界面入口只放在 Alt 菜单栏上，主界面不放入口按钮。
+        # 菜单项同时是工具栏上转换进度控制按钮的键盘等价操作。
+        if getattr(self, "_suite_mode", False):
+            cm = pop()
+            item(cm, MID_SUITE_CONVERTER, "打开转换界面(&O)...")
+            sep(cm)
+            item(cm, MID_SUITE_PAUSE, "暂停转换(&P)")
+            item(cm, MID_SUITE_RESUME, "继续转换(&R)")
+            item(cm, MID_SUITE_STOP, "停止转换(&T)")
+            submenu(m, cm, "转换(&C)")
 
         # 设置(&S)
         sm = pop()
@@ -1894,6 +1937,11 @@ class ReaderApp:
             self.change_font(-2)
         elif cid == I["findbtn"] and code in (win32con.BN_CLICKED, 0):
             self.find_next()
+        elif cid in (I["btn_pause"], I["btn_resume"], I["btn_stop"]) \
+                and code in (win32con.BN_CLICKED, 0):
+            self._suite_conv_cmd({I["btn_pause"]: MID_SUITE_PAUSE,
+                                  I["btn_resume"]: MID_SUITE_RESUME,
+                                  I["btn_stop"]: MID_SUITE_STOP}[cid])
         elif cid == CMD_FIND_FOCUS:
             win32gui.SetFocus(self.hwnds[I["findedit"]])
             notify_a11y(self.hwnds[I["findedit"]], EVENT_OBJECT_FOCUS)
@@ -3397,6 +3445,73 @@ class ReaderApp:
         except Exception:
             pass
 
+    # ---------------- 3.0 合并版：转换界面入口与当前任务进度 ----------------
+    def suite_show_converter(self):
+        """Alt → 转换(&C) / 托盘菜单：打开转换界面，主界面暂时隐藏。"""
+        conv = getattr(self, "_suite_conv_app", None)
+        if not conv:
+            self._status("转换界面尚未就绪。")
+            return
+        try:
+            conv.suite_show()
+            self._status("已打开转换界面；按 Alt 打开文件菜单可返回主界面。")
+        except Exception:
+            _log_exception("suite_show_converter")
+            self._status("无法打开转换界面。")
+
+    def _suite_conv_cmd(self, cid):
+        """工具栏按钮 / 转换菜单：暂停、继续、停止转换，转发给转换界面。"""
+        conv = getattr(self, "_suite_conv_app", None)
+        if not conv:
+            return
+        names = {MID_SUITE_PAUSE: ("pause_queue", "已暂停转换。"),
+                 MID_SUITE_RESUME: ("resume_queue", "已继续转换。"),
+                 MID_SUITE_STOP: ("stop_queue", "已停止转换。")}
+        hit = names.get(cid)
+        if not hit:
+            return
+        try:
+            getattr(conv, hit[0])()
+            self._status(hit[1])
+        except Exception:
+            _log_exception("suite_conv_cmd")
+
+    def suite_progress_update(self, running, paused, text):
+        """由转换界面的托盘代理调用：工具栏按当前任务切换显示内容与操作。"""
+        if not getattr(self, "_suite_mode", False):
+            return
+        I = ID
+        text = str(text or "")[:120]
+        def show(cid, on):
+            h = self.hwnds.get(cid)
+            if h:
+                try:
+                    win32gui.ShowWindow(h, win32con.SW_SHOW if on else win32con.SW_HIDE)
+                except Exception:
+                    pass
+        show(901, not running)
+        show(I["tasktext"], running)
+        show(I["btn_pause"], bool(running and not paused))
+        show(I["btn_resume"], bool(running and paused))
+        show(I["btn_stop"], bool(running))
+        if running:
+            try:
+                set_text(self.hwnds[I["tasktext"]],
+                         "转换进度：" + (text or "准备中")[:40])
+                notify_a11y(self.hwnds[I["tasktext"]], EVENT_OBJECT_NAMECHANGE)
+            except Exception:
+                pass
+            m = re.search(r"(\d+)%", text)
+            if m:
+                self._progress(int(m.group(1)) / 100.0)
+            if text and text != getattr(self, "_suite_last_progress_text", ""):
+                self._suite_last_progress_text = text
+                self._status(text)
+        elif getattr(self, "_suite_last_progress_text", ""):
+            self._suite_last_progress_text = ""
+            self._status("就绪。按 Alt 键或 F10 打开菜单，Ctrl+O 打开电子书；"
+                         "Alt → 转换(&C) 可进入转换界面。")
+
     def _on_menu(self, cid):
         I = ID
         if cid == MID_FILE_OPEN:
@@ -3429,6 +3544,10 @@ class ReaderApp:
             self.export_as(core.OUTPUT_KEYS[cid - MID_EXPORT_BASE])
         elif cid == MID_FILE_EXIT:
             win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
+        elif cid == MID_SUITE_CONVERTER:
+            self.suite_show_converter()
+        elif cid in (MID_SUITE_PAUSE, MID_SUITE_RESUME, MID_SUITE_STOP):
+            self._suite_conv_cmd(cid)
         elif cid == MID_VIEW_FONTUP:
             self.change_font(2)
         elif cid == MID_VIEW_FONTDOWN:
@@ -4032,7 +4151,7 @@ class ReaderApp:
             hit = None
             try:
                 import moxiang_updater as upd
-                hit = upd.check_latest("reader", data.APP_VER)
+                hit = upd.check_latest(upd.APP_ID, data.APP_VER)
             except Exception:
                 hit = None        # 断网、清单不可用：静默放弃
             if hit:
@@ -4060,7 +4179,7 @@ class ReaderApp:
         except Exception:
             pass
         try:
-            upd.show_update_dialog(self.hwnd, data.APP_NAME, "reader",
+            upd.show_update_dialog(self.hwnd, data.APP_NAME, upd.APP_ID,
                                    data.APP_VER, auto=True,
                                    release=hit.get("release"))
         except Exception as e:
@@ -4072,7 +4191,7 @@ class ReaderApp:
         try:
             import moxiang_updater as upd
             upd.show_update_dialog(
-                self.hwnd, data.APP_NAME, "reader", data.APP_VER)
+                self.hwnd, data.APP_NAME, upd.APP_ID, data.APP_VER)
             self._status("检查更新已结束。")
         except Exception as e:
             win32gui.MessageBox(
@@ -4561,9 +4680,12 @@ class ReaderApp:
             "%s v%s\n\n"
             "这是给自己用的「在电脑上读书」工具：为了能够直接在电脑上阅读自己"
             "已经拥有的各种电子书，不改动原文件。\n\n"
-            "与「墨香电子书转换工坊」的区别：转换工具面向批量格式转换，"
-            "方便在手机、电子书阅读器、听书机等便携设备上使用；本阅读器主要负责"
-            "在电脑上把书读出来。另可用「文件 → 导出为」把正文导出为 TXT、EPUB、"
+            "3.0 起原「墨香电子书转换工坊」已并入本应用：按 Alt 打开菜单即可进入"
+            "「转换界面」做批量格式转换，两个界面相互切换，共用一个托盘图标、"
+            "一个安装包与一个更新入口。\n\n"
+            "本应用主要负责在电脑上把书读出来并做批量格式转换，"
+            "方便在手机、电子书阅读器、听书机等便携设备上使用。"
+            "另可用「文件 → 导出为」把正文导出为 TXT、EPUB、"
             "PDF（图文重排或原版式）、MOBI、AZW3 等全部支持格式；TXT 支持边识别边续写。\n\n"
             "完全依赖 Windows 原生无障碍（MSAA / UIA），兼容 NVDA、争渡、"
             "讲述人、阳光、JAWS 等任意读屏软件；程序本身不做内置朗读。\n\n"
@@ -4936,6 +5058,155 @@ def _check_os_support():
     return False
 
 
+def pump_message(app, msg):
+    """处理消息队列中的一条消息；返回 True 表示该退出消息循环。
+
+    3.0 合并版在同一个进程里同时跑阅读器与转换界面两个窗口，主循环
+    按消息所属窗口把消息交给对应的 pump_message；单独启动本文件时
+    main() 仍调用同一个函数，键盘与无障碍行为完全不变。
+    """
+    user32 = ctypes.windll.user32
+    # Alt+F4 是系统级关闭快捷键，必须先于菜单激活处理：菜单模式会启动
+    # 嵌套消息循环并吞掉后续按键。这里显式投递 WM_CLOSE，走与
+    # 「文件 → 退出」相同的清理路径（保存位置、停止朗读、释放热键）。
+    if (msg.message == win32con.WM_SYSKEYDOWN
+            and msg.wParam == win32con.VK_F4
+            and (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+        win32gui.PostMessage(app.hwnd, win32con.WM_CLOSE, 0, 0)
+        return False
+    # Alt / F10 交给系统默认窗口过程：DefWindowProc 会自行激活标准菜单栏
+    # 并维护 Alt 键状态，Alt+F4 才能由系统生成 SC_CLOSE 正常退出。
+    # 这里跳过 IsDialogMessageW（它会消费该消息），也不再手动注入
+    # SC_KEYMENU —— 吞掉原始 Alt 消息会让系统漏记 Alt 按下，导致 Alt+F4 失效。
+    if ((msg.message == win32con.WM_SYSKEYDOWN
+         and msg.wParam == win32con.VK_MENU)
+            or (msg.message == win32con.WM_KEYDOWN
+                and msg.wParam == win32con.VK_F10)):
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+        return False
+    # F1 帮助文档
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F1):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_HELP_DOC, 0)
+        return False
+    # 目录树内的回车/空格跳转、Ctrl+上下切章、Esc 关闭：消息循环层处理。
+    # 不用 SetWindowLongPtr 替换树控件的窗口过程——那样会把系统控件的
+    # 消息处理链打断（TVM_INSERTITEM 全部失败，树永远是空的）。
+    if msg.message == win32con.WM_KEYDOWN:
+        focus = win32gui.GetFocus()
+        if focus and focus == app.hwnds.get(ID.get("toc")):
+            if msg.wParam in (win32con.VK_RETURN, win32con.VK_SPACE):
+                app._toc_activate()
+                return False
+            if msg.wParam in (win32con.VK_ESCAPE, win32con.VK_F5):
+                app._toc_close()
+                return False
+            if (msg.wParam in (win32con.VK_UP, win32con.VK_DOWN)
+                    and (win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)):
+                # 仅在目录面板获得焦点时生效，不干扰正文里的 Ctrl+↑/↓
+                app._toc_step(-1 if msg.wParam == win32con.VK_UP else 1)
+                return False
+            if msg.wParam == win32con.VK_F4:
+                app._toc_focus_filter()     # 目录里 F4 进过滤框
+                return False
+            if win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000:
+                return False  # 目录里不响应其它 Ctrl 组合（避免误跳）
+        if focus and focus == app.hwnds.get(ID.get("tocfilter")):
+            if msg.wParam in (win32con.VK_DOWN, win32con.VK_RETURN):
+                # 过滤结果用键盘进入：选中第一条匹配项并朗读
+                app._toc_focus_tree(first=True)
+                return False
+            if msg.wParam == win32con.VK_ESCAPE:
+                app._toc_filter_clear()
+                return False
+    # Esc 隐藏窗口到通知区域：后台朗读继续，无需开关。
+    # 目录树 / 过滤框里的 Esc 已在上面按原语义处理（关目录、清过滤）；
+    # 菜单激活时的 Esc 由系统菜单循环消费，模态对话框有自己的消息循环，
+    # 都不会走到这里。Alt+F4 在循环最前面单独处理，保持原退出不变。
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_ESCAPE
+            and msg.hwnd == app.hwnd
+            and not (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+        app.tray.hide()
+        return False
+    # 目录里直接打字定位（只认可打印字符；Ctrl 组合产生的控制字符跳过）
+    if msg.message == win32con.WM_CHAR:
+        focus = win32gui.GetFocus()
+        if focus and focus == app.hwnds.get(ID.get("toc")):
+            w = int(msg.wParam)
+            if w >= 0x20 and w != 0x7F:
+                try:
+                    app._toc_typeahead(chr(w))
+                except Exception:
+                    _log_exception("toc_typeahead")
+                return False
+    # F8：显示 / 唤醒「手机相机实时识别」引导页。连接后引导页自动隐藏，
+    # 全盲用户按 F8 即可随时把它叫回来（show_live_ocr 已处理唤醒或新建）。
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F8):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                             MID_LIVE_OCR, 0)
+        return False
+    # F9：显示 / 唤醒「手机传文件转换」引导页（手机选文件→电脑转换→下载）。
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F9):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                             MID_PHONE_CONVERT, 0)
+        return False
+    # F6 回到当前章：焦点与正文同步到正在阅读的章节
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F6):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                             MID_VIEW_TOC_CUR, 0)
+        return False
+    # F5 目录：与「查看 → 目录」同一入口
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F5):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_VIEW_TOC, 0)
+        return False
+    # F3 查找下一个：工具栏「查找下一个」按钮已退出 Tab 顺序，
+    # 其菜单入口（视图 → 查找下一个）与 F3 提供纯键盘访问。
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_F3):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                             MID_VIEW_FINDNEXT, 0)
+        return False
+    # 光标跳过空白行：正文获得焦点、裸上下方向键（无 Ctrl/Shift/Alt）
+    # 且设置开启时，遇到纯空白行一次跳到最近的有文字行。放在目录树 /
+    # 过滤框处理之后，目录里的上下键仍由各自逻辑处理，不受影响。
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam in (win32con.VK_UP, win32con.VK_DOWN)
+            and app.settings.get("skip_blank_lines", True)
+            and win32gui.GetFocus() == app.hwnds.get(ID.get("rich"))
+            and not (win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
+            and not (win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000)
+            and not (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+        if blanknav.skip_blank_line(
+                app.hwnds[ID["rich"]],
+                1 if msg.wParam == win32con.VK_DOWN else -1):
+            return False
+    # Ctrl 组合键：键盘消息发给子控件，必须在消息分派前拦截
+    if _handle_hotkey(app, msg):
+        return False
+    # RichEdit 会吞掉 Tab，手动轮转焦点，保证纯键盘可达全部控件
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_TAB):
+        _cycle_tab(app, bool(win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000))
+        return False
+    # 查找框内回车 = 查找下一个（窗口没有默认按钮，IsDialogMessageW
+    # 不会自动发 IDOK，这里显式处理，与界面提示一致）
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_RETURN
+            and win32gui.GetFocus() == app.hwnds[ID["findedit"]]):
+        app.find_next()
+        return False
+    if not user32.IsDialogMessageW(app.hwnd, ctypes.byref(msg)):
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+    return False
+
+
 def main():
     if not _check_os_support():
         return
@@ -5016,147 +5287,10 @@ def main():
     # 无需 CoWaitForMultipleHandles 轮询（轮询反而会造成 input-sync 争用）。
     while True:
         r = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
-        if r in (0, -1):  # WM_QUIT 或错误
-            return
-        # Alt+F4 是系统级关闭快捷键，必须先于菜单激活处理：菜单模式会启动
-        # 嵌套消息循环并吞掉后续按键。这里显式投递 WM_CLOSE，走与
-        # 「文件 → 退出」相同的清理路径（保存位置、停止朗读、释放热键）。
-        if (msg.message == win32con.WM_SYSKEYDOWN
-                and msg.wParam == win32con.VK_F4
-                and (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
-            win32gui.PostMessage(app.hwnd, win32con.WM_CLOSE, 0, 0)
-            continue
-        # Alt / F10 交给系统默认窗口过程：DefWindowProc 会自行激活标准菜单栏
-        # 并维护 Alt 键状态，Alt+F4 才能由系统生成 SC_CLOSE 正常退出。
-        # 这里跳过 IsDialogMessageW（它会消费该消息），也不再手动注入
-        # SC_KEYMENU —— 吞掉原始 Alt 消息会让系统漏记 Alt 按下，导致 Alt+F4 失效。
-        if ((msg.message == win32con.WM_SYSKEYDOWN
-             and msg.wParam == win32con.VK_MENU)
-                or (msg.message == win32con.WM_KEYDOWN
-                    and msg.wParam == win32con.VK_F10)):
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-            continue
-        # F1 帮助文档
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_F1):
-            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_HELP_DOC, 0)
-            continue
-        # 目录树内的回车/空格跳转、Ctrl+上下切章、Esc 关闭：消息循环层处理。
-        # 不用 SetWindowLongPtr 替换树控件的窗口过程——那样会把系统控件的
-        # 消息处理链打断（TVM_INSERTITEM 全部失败，树永远是空的）。
-        if msg.message == win32con.WM_KEYDOWN:
-            focus = win32gui.GetFocus()
-            if focus and focus == app.hwnds.get(ID.get("toc")):
-                if msg.wParam in (win32con.VK_RETURN, win32con.VK_SPACE):
-                    app._toc_activate()
-                    continue
-                if msg.wParam in (win32con.VK_ESCAPE, win32con.VK_F5):
-                    app._toc_close()
-                    continue
-                if (msg.wParam in (win32con.VK_UP, win32con.VK_DOWN)
-                        and (win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)):
-                    # 仅在目录面板获得焦点时生效，不干扰正文里的 Ctrl+↑/↓
-                    app._toc_step(-1 if msg.wParam == win32con.VK_UP else 1)
-                    continue
-                if msg.wParam == win32con.VK_F4:
-                    app._toc_focus_filter()     # 目录里 F4 进过滤框
-                    continue
-                if win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000:
-                    continue      # 目录里不响应其它 Ctrl 组合（避免误跳）
-            if focus and focus == app.hwnds.get(ID.get("tocfilter")):
-                if msg.wParam in (win32con.VK_DOWN, win32con.VK_RETURN):
-                    # 过滤结果用键盘进入：选中第一条匹配项并朗读
-                    app._toc_focus_tree(first=True)
-                    continue
-                if msg.wParam == win32con.VK_ESCAPE:
-                    app._toc_filter_clear()
-                    continue
-        # Esc 隐藏窗口到通知区域：后台朗读继续，无需开关。
-        # 目录树 / 过滤框里的 Esc 已在上面按原语义处理（关目录、清过滤）；
-        # 菜单激活时的 Esc 由系统菜单循环消费，模态对话框有自己的消息循环，
-        # 都不会走到这里。Alt+F4 在循环最前面单独处理，保持原退出不变。
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_ESCAPE
-                and msg.hwnd == app.hwnd
-                and not (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
-            app.tray.hide()
-            continue
-        # 目录里直接打字定位（只认可打印字符；Ctrl 组合产生的控制字符跳过）
-        if msg.message == win32con.WM_CHAR:
-            focus = win32gui.GetFocus()
-            if focus and focus == app.hwnds.get(ID.get("toc")):
-                w = int(msg.wParam)
-                if w >= 0x20 and w != 0x7F:
-                    try:
-                        app._toc_typeahead(chr(w))
-                    except Exception:
-                        _log_exception("toc_typeahead")
-                    continue
-        # F8：显示 / 唤醒「手机相机实时识别」引导页。连接后引导页自动隐藏，
-        # 全盲用户按 F8 即可随时把它叫回来（show_live_ocr 已处理唤醒或新建）。
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_F8):
-            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
-                                 MID_LIVE_OCR, 0)
-            continue
-        # F9：显示 / 唤醒「手机传文件转换」引导页（手机选文件→电脑转换→下载）。
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_F9):
-            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
-                                 MID_PHONE_CONVERT, 0)
-            continue
-        # F6 回到当前章：焦点与正文同步到正在阅读的章节
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_F6):
-            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
-                                 MID_VIEW_TOC_CUR, 0)
-            continue
-        # F5 目录：与「查看 → 目录」同一入口
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_F5):
-            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, MID_VIEW_TOC, 0)
-            continue
-        # F3 查找下一个：工具栏「查找下一个」按钮已退出 Tab 顺序，
-        # 其菜单入口（视图 → 查找下一个）与 F3 提供纯键盘访问。
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_F3):
-            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
-                                 MID_VIEW_FINDNEXT, 0)
-            continue
-        # 光标跳过空白行：正文获得焦点、裸上下方向键（无 Ctrl/Shift/Alt）
-        # 且设置开启时，遇到纯空白行一次跳到最近的有文字行。放在目录树 /
-        # 过滤框处理之后，目录里的上下键仍由各自逻辑处理，不受影响。
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam in (win32con.VK_UP, win32con.VK_DOWN)
-                and app.settings.get("skip_blank_lines", True)
-                and win32gui.GetFocus() == app.hwnds.get(ID.get("rich"))
-                and not (win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
-                and not (win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000)
-                and not (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
-            if blanknav.skip_blank_line(
-                    app.hwnds[ID["rich"]],
-                    1 if msg.wParam == win32con.VK_DOWN else -1):
-                continue
-        # Ctrl 组合键：键盘消息发给子控件，必须在消息分派前拦截
-        if _handle_hotkey(app, msg):
-            continue
-        # RichEdit 会吞掉 Tab，手动轮转焦点，保证纯键盘可达全部控件
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_TAB):
-            _cycle_tab(app, bool(win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000))
-            continue
-        # 查找框内回车 = 查找下一个（窗口没有默认按钮，IsDialogMessageW
-        # 不会自动发 IDOK，这里显式处理，与界面提示一致）
-        if (msg.message == win32con.WM_KEYDOWN
-                and msg.wParam == win32con.VK_RETURN
-                and win32gui.GetFocus() == app.hwnds[ID["findedit"]]):
-            app.find_next()
-            continue
-        if not user32.IsDialogMessageW(app.hwnd, ctypes.byref(msg)):
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-
+        if r in (0, -1):
+            break
+        if pump_message(app, msg):
+            break
 
 reader_toc.install(ReaderApp)
 

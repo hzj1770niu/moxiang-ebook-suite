@@ -15,8 +15,12 @@ import threading
 from pathlib import Path
 from dataclasses import dataclass, asdict
 
-APP_NAME = "墨香电子书转换工坊"
-APP_VERSION = "2.0.97"
+APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
+APP_VERSION = "3.1"
+# 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
+# 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
+SUITE_NAME = "电子书阅读器"
+SUITE_VERSION = "3.1"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2747,16 +2751,38 @@ def read_image(src, ocr_engine=None):
                 result, img = alt, flat_img
         except Exception:
             pass
+    # 唱片封面 / CD 内页：大字被拆成的单字母、半截词、低置信碎片先剔除，
+    # 否则混进正文就像「大量错字」。只在单张图片输入这一条路径生效。
+    try:
+        import moxiang_cover_ocr as COV
+        result = [x for x in result
+                  if not COV.is_fragment(x[1], float(x[2]) if len(x) > 2 else 1.0)]
+        # 低置信行单独放大重识别（只换明显更可信的），修繁体/艺术字形近错字
+        result = COV.rerun_low_conf(ocr_engine, img, result)
+    except Exception:
+        COV = None
     lines = _ocr_result_to_lines(result)
     h, w = img.shape[:2]
     # 拍摊开的书页时，画面边缘的相邻页碎片会被版面排序当成一栏，
     # 与正文同一行横向拼接，看起来像「错字很多」。先剔除这类边缘碎片栏。
     lines = _drop_margin_fragments(lines, w)
 
-    # 单行/少量水平排列文字（如书名、标题图、一行标语）：OCR 会把同一行
-    # 拆成多个文本框，layout_order_lines 的栏位判定偶尔把左右顺序弄反。
-    # 若所有行的纵向中心落在同一条水平带内，直接按 x 排序拼成一行。
-    if lines:
+    # 唱片封底曲目表常是左右两栏：不能把两栏同一高度的文字横向拼成一行。
+    # 有明确栏间隙证据时走分栏排序，否则完全沿用原来的照片行排序。
+    cover_lines = None
+    if COV is not None and lines:
+        try:
+            cover_lines, used = COV.order_cover_lines(lines, w)
+            if not used:
+                cover_lines = None
+        except Exception:
+            cover_lines = None
+    if cover_lines is not None:
+        text = "\n".join(cover_lines)
+    elif lines:
+        # 单行/少量水平排列文字（如书名、标题图、一行标语）：OCR 会把同一行
+        # 拆成多个文本框，layout_order_lines 的栏位判定偶尔把左右顺序弄反。
+        # 若所有行的纵向中心落在同一条水平带内，直接按 x 排序拼成一行。
         centers = [(y0 + y1) / 2.0 for (x0, y0, x1, y1, _t) in lines]
         band = max(centers) - min(centers)
         avg_h = sum((y1 - y0) for (x0, y0, x1, y1, _t) in lines) / float(len(lines))
@@ -2771,6 +2797,13 @@ def read_image(src, ocr_engine=None):
             text = "\n".join(ordered)
     else:
         text = ""
+    # 港台版唱片封面整页繁体时，混入的简体字（二次识别/模型字形不稳造成）
+    # 读起来就是错字；按整页多数派统一回转，简繁本来就混排时不动。
+    if COV is not None:
+        try:
+            text = COV.refine_text(text)
+        except Exception:
+            pass
     return text, ("" if text.strip() else "这张图片里没有识别到文字")
 
 

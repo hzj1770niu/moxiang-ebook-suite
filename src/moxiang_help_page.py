@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """网页端通用功能说明页 /help 的渲染。
 
-一个入口、一份内容：把两款软件 F1 帮助文档的全部章节合成同一页，
-按「转换工坊 / 电子书阅读器」分组做目录与可展开章节。内容来自
+一个入口、一份内容：把主程序 3.0 帮助文档与转换界面附录的全部章节合成同一页，
+按「转换界面功能说明 / 电子书阅读器 3.0」分组做目录与可展开章节。内容来自
 moxiang_help_content.py 内嵌快照，与当前运行的是哪个程序无关，
 也不改动电脑端原有的 F1 帮助文档入口。
 """
@@ -86,7 +86,7 @@ def render_help_html():
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>功能说明</title>' + CSS + '</head><body><main>'
         '<h1>功能说明</h1>'
-        '<p class="tip">转换工坊与电子书阅读器全部功能模块的说明，与电脑端 F1 帮助文档一致。</p>'
+        '<p class="tip">电子书阅读器 3.0 全部功能模块的说明：主程序与转换界面，与电脑端 F1 帮助文档一致。</p>'
         '<p><a class="tohome" href="/">返回首页</a></p>'
         + "".join(toc) + "".join(body)
         + '</main>' + JS + '</body></html>'

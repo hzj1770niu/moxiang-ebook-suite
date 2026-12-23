@@ -38,6 +38,57 @@ DEFAULT_PORT = 8768
 PORT_TRIES = 12
 MAX_UPLOAD = 512 * 1024 * 1024        # 单文件上限 512MB（扫描 PDF 可能较大）
 
+# 网页端阅读字体设置与电脑版共用同一份阅读器设置（settings.json）。
+# font_size 是半点（24 = 12 磅），网页按 1pt = 4/3px 换算；行距与字体名
+# 是网页端专有键，电脑端设置页以完整设置为底本保存，不会把它们写丢。
+_WEB_FONT_FACES = {
+    "system": '-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif',
+    "song": '"SimSun","Songti SC","Noto Serif CJK SC",serif',
+    "hei": '"SimHei","Heiti SC","Microsoft YaHei",sans-serif',
+    "kai": '"KaiTi","Kaiti SC","STKaiti",serif',
+    "mono": '"Consolas","Courier New",monospace',
+}
+
+
+def reader_font_values():
+    """返回网页阅读页初始字体：字号 px、行距、CSS 字体族、磅值、字体键。"""
+    s = {}
+    try:
+        import moxiang_reader_data as rd
+        s = rd.load_settings() or {}
+    except Exception:
+        s = {}
+    try:
+        pt = max(6, min(24, int(round(float(s.get("font_size", 24)) / 2.0))))
+    except Exception:
+        pt = 12
+    try:
+        lh = max(1.4, min(2.6, float(s.get("web_line_height", 1.9))))
+    except Exception:
+        lh = 1.9
+    face = str(s.get("web_font_face", "system"))
+    if face not in _WEB_FONT_FACES:
+        face = "system"
+    return {"px": int(round(pt * 4.0 / 3.0)), "lh": round(lh, 2),
+            "css": _WEB_FONT_FACES[face], "pt": pt, "face": face}
+
+
+def set_reader_font(pt, lh=None, face=None):
+    """网页端改字号 / 行距 / 字体：写回电脑版阅读器设置，两端立即一致。"""
+    import moxiang_reader_data as rd
+    s = dict(rd.load_settings() or {})
+    pt = max(6, min(24, int(pt)))
+    s["font_size"] = pt * 2
+    if lh is not None:
+        s["web_line_height"] = round(max(1.4, min(2.6, float(lh))), 2)
+    if face is not None:
+        if str(face) not in _WEB_FONT_FACES:
+            raise ValueError("不支持的字体")
+        s["web_font_face"] = str(face)
+    rd.save_settings(s)
+    return reader_font_values()
+
+
 # 全局转换进度小窗：任务运行中持续显示进度，完成后保留一段时间供下载；
 # 超时后小窗自动消失，没有任务时页面上不出现任何小窗。
 TASK_WINDOW_TTL = 20 * 60
@@ -1069,6 +1120,10 @@ READ_PAGE = r"""<!doctype html>
 <title></title>
 <style>
 *{box-sizing:border-box}
+/* 阅读字体：与电脑版「设置 → 常规 → 字号」共用同一份 settings.json；
+   __FONT_PX__ / __FONT_LH__ / __FONT_FACE__ 由服务端按当前设置注入。
+   只作用于正文 #body，工具条与面板字号保持固定，键盘/读屏操作不受影响。 */
+:root{--rdSize:__FONT_PX__px;--rdLh:__FONT_LH__;--rdFace:__FONT_FACE__}
 body{margin:0;padding:16px 14px 60px;font:18px/1.9 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f7f7f5;color:#1b1b1f}
 h1{font-size:20px;margin:0 0 8px;word-break:break-all}
 h1:empty{display:none}
@@ -1085,9 +1140,14 @@ h2{font-size:17px;margin:0 0 8px}
 .panel button{display:block;width:100%;padding:10px;margin:6px 0;border:1px solid #c9ced8;border-radius:9px;background:#f4f8ff;color:#0b63c5;font-size:16px;text-align:left;cursor:pointer}
 .panel input{width:100%;padding:10px;border:1px solid #c9ced8;border-radius:9px;font-size:16px}
 .hide{display:none}
-#body{background:#fff;border-radius:14px;padding:18px 16px;box-shadow:0 2px 10px rgba(0,0,0,.06);min-height:200px}
+#body{background:#fff;border-radius:14px;padding:18px 16px;box-shadow:0 2px 10px rgba(0,0,0,.06);min-height:200px;font-size:var(--rdSize);line-height:var(--rdLh);font-family:var(--rdFace)}
 #body p{margin:0 0 14px;white-space:pre-wrap;word-break:break-word}
 #body img{display:block;max-width:100%;height:auto;margin:14px auto;border-radius:8px}
+.fontrow{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:15px}
+.fontrow label{flex:none;min-width:64px}
+.fontrow input[type=range]{flex:1;min-width:0}
+.fontrow select{flex:1;min-width:0;padding:9px;border:1px solid #c9ced8;border-radius:9px;font-size:16px;background:#fff}
+.fontval{flex:none;min-width:52px;text-align:right;color:#0b63c5;font-weight:600}
 .tip{font-size:14px;color:#5c6270}
 body.full{padding:0}
 body.full #title,body.full #mxAppBar,body.full #mxTaskWin{display:none!important}
@@ -1111,6 +1171,7 @@ body.full #libBtn{display:none}
   <button id="tocBtn" type="button" aria-label="章节目录">章节目录</button>
   <button id="bmBtn" type="button" aria-label="跳到书签">跳到书签</button>
   <button id="findBtn" type="button" aria-label="查找">查找</button>
+  <button id="fontBtn" type="button" aria-label="阅读字体设置">阅读字体</button>
   <button id="bmAdd" type="button" aria-label="添加书签">添加书签</button>
   <button id="libBtn" type="button" hidden aria-label="加入到书库">加入到书库</button>
 </div>
@@ -1128,6 +1189,23 @@ body.full #libBtn{display:none}
     <input id="findTerm" type="text" aria-label="查找关键词" placeholder="查找关键词">
     <div id="findList"></div>
   </div>
+  <div id="fontBox" class="panel hide" aria-label="阅读字体设置">
+    <div class="fontrow"><label for="fontSize">字号</label>
+      <input id="fontSize" type="range" min="6" max="24" step="1" value="__FONT_PT__"
+             aria-label="正文字号，磅">
+      <span class="fontval" id="fontSizeVal">__FONT_PT__ 磅</span></div>
+    <div class="fontrow"><label for="fontLh">行距</label>
+      <input id="fontLh" type="range" min="1.4" max="2.6" step="0.1" value="__FONT_LH__"
+             aria-label="正文行距">
+      <span class="fontval" id="fontLhVal">__FONT_LH__</span></div>
+    <div class="fontrow"><label for="fontFace">字体</label>
+      <select id="fontFace" aria-label="正文字体">
+        <option value="system">系统默认</option><option value="song">宋体</option>
+        <option value="hei">黑体</option><option value="kai">楷体</option>
+        <option value="mono">等宽</option>
+      </select></div>
+    <p class="tip">与电脑版共用同一份阅读字体设置，改动会同步到电脑端。</p>
+  </div>
 </div>
 <div id="body" aria-label="正文"></div>
 <script>
@@ -1142,7 +1220,12 @@ var CODE="__CODE__", JID="", NEXT=0, TOTAL=0, TIMER=null, LAST="", CURP=null,
     INTERACTED=false, REFOCUS=null, PARA_MIN=60, PARA_MAX=140;
 var STS='/read_status?j=', IMG='/read_img?j=', START='/read_start', STOP='/read_stop',
     BMLIST='/bookmark_list?j=', BMADD='/bookmark_add', BMDEL='/bookmark_del', POS='/read_pos',
-    LIBJOIN='/library_join', FIND='/read_search?j=';
+    LIBJOIN='/library_join', FIND='/read_search?j=', FONTSET='/read_font',
+    RDPT=__FONT_PT__, RDLH=__FONT_LH__, RDFACE="__FONT_FACE_KEY__",
+    RDCSS={"system":'__FONT_FACE__',"song":'"SimSun","Songti SC","Noto Serif CJK SC",serif',
+           "hei":'"SimHei","Heiti SC","Microsoft YaHei",sans-serif',
+           "kai":'"KaiTi","Kaiti SC","STKaiti",serif',
+           "mono":'"Consolas","Courier New",monospace'};
 function api(path,opt){return fetch(path+(path.indexOf('?')<0?'?':'&')+'k='+encodeURIComponent(CODE),opt);}
 function qs(n){var m=new RegExp('[?&]'+n+'=([^&]*)').exec(location.search);return m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';}
 function say(s){if(s===LAST)return;LAST=s;document.getElementById('stat').textContent=s;}
@@ -1468,6 +1551,44 @@ document.getElementById('findBtn').addEventListener('click',function(){
 });
 document.getElementById('findTerm').addEventListener('keydown',function(e){
   if(e.key==='Enter'){e.preventDefault();doFind();}
+});
+// 阅读字体设置：与电脑版共用 settings.json。服务端已按电脑端当前设置注入
+// 初始值；网页端改字号/行距/字体即时生效，并写回同一份设置。
+function applyFont(pt,lh,face){
+  var css=RDCSS[face]||RDCSS.system;
+  document.documentElement.style.setProperty('--rdSize',Math.round(pt*4/3)+'px');
+  document.documentElement.style.setProperty('--rdLh',lh);
+  document.documentElement.style.setProperty('--rdFace',css);
+  var a=document.getElementById('fontSizeVal'), b=document.getElementById('fontLhVal');
+  if(a)a.textContent=pt+' 磅';
+  if(b)b.textContent=lh;
+}
+function saveFont(){
+  var pt=parseInt(document.getElementById('fontSize').value,10);
+  var lh=parseFloat(document.getElementById('fontLh').value);
+  var face=document.getElementById('fontFace').value;
+  applyFont(pt,lh,face);
+  api(FONTSET,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({pt:pt,lh:lh,face:face})}).then(function(r){return r.json();}).then(function(j){
+      if(!j.ok)say('字体设置保存失败：'+(j.error||'请稍后重试'));
+      else {RDPT=j.pt;RDLH=j.lh;RDFACE=j.face;say('阅读字体已设置为 '+j.pt+' 磅，已同步到电脑端。');}
+    }).catch(function(){say('字体设置保存失败，请稍后重试');});
+}
+(function(){
+  var s=document.getElementById('fontSize'), l=document.getElementById('fontLh'),
+      f=document.getElementById('fontFace');
+  if(s)s.value=RDPT; if(l)l.value=RDLH; if(f)f.value=RDFACE;
+  applyFont(RDPT,RDLH,RDFACE);
+})();
+document.getElementById('fontBtn').addEventListener('click',function(){
+  var box=document.getElementById('fontBox');
+  var show=box.classList.contains('hide');box.classList.toggle('hide',!show);
+  if(show){try{document.getElementById('fontSize').focus();}catch(e){}}
+  say(show?'阅读字体设置已展开。':'阅读字体设置已收起。');
+});
+['fontSize','fontLh','fontFace'].forEach(function(id){
+  var el=document.getElementById(id);
+  if(el)el.addEventListener('change',saveFont);
 });
 document.getElementById('bmAdd').addEventListener('click',function(){
   if(!JID){say('还在打开这本书，请稍候再添加书签。');return;}
@@ -1949,7 +2070,14 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok(q):
                 self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
                 return
-            self._html(READ_PAGE.replace("__CODE__", self.server.lan_code))
+            fv = reader_font_values()
+            page = (READ_PAGE.replace("__CODE__", self.server.lan_code)
+                    .replace("__FONT_FACE_KEY__", fv["face"])
+                    .replace("__FONT_PX__", str(fv["px"]))
+                    .replace("__FONT_PT__", str(fv["pt"]))
+                    .replace("__FONT_LH__", str(fv["lh"]))
+                    .replace("__FONT_FACE__", fv["css"]))
+            self._html(page)
             return
         if u.path == "/read_status":
             if not self._ok(q):
@@ -2152,6 +2280,25 @@ class _Handler(BaseHTTPRequestHandler):
                 req = {}
             self._json(svc.read_pos(str(req.get("j") or ""), req.get("bi", 0),
                                     str(req.get("src") or ""), req.get("t", 0)))
+            return
+        if u.path == "/read_font":
+            # 网页端阅读字体：与电脑版共用同一份阅读器设置，只放行合法范围。
+            raw, _n = self._body(64 * 1024)
+            try:
+                req = json.loads((raw or b"{}").decode("utf-8"))
+            except Exception:
+                req = {}
+            if not isinstance(req, dict):
+                req = {}
+            try:
+                pt = int(req.get("pt", 12))
+                lh = float(req.get("lh", 1.9))
+                face = req.get("face", "system")
+                fv = set_reader_font(pt, lh, face)
+                self._json({"ok": True, "pt": fv["pt"], "lh": fv["lh"],
+                            "face": fv["face"], "px": fv["px"]})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:120]}, 400)
             return
         if u.path == "/library_join":
             # 非全屏阅读页加入书库 / 从书库移除；只按当前阅读会话取路径，
