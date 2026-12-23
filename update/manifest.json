@@ -2,32 +2,56 @@
   "schema": 1,
   "updated": "2026-12-23",
   "repo": "hzj1770niu/moxiang-ebook-suite",
-  "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
+  "note": "3.0 起主更新入口为 suite；reader / converter 两条保留给 3.0/3.1 及更早的旧客户端，指向同一份 3.4 合并版完整安装包，使旧版「检查更新」也能发现新版本并正常升级。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "1.4.74",
-        "date": "2026-12-22",
-        "file": "电子书阅读器_安装包_v1.4.74.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.74/ebook-reader-setup-v1.4.74-x64.exe",
-        "size": 713094548,
-        "sha256": "d8ac6b3c383defad2df0c81d43a1d9e7ee32fcbb2d7130ff661eacb74fc74947",
+        "version": "3.4",
+        "date": "2026-12-23",
+        "file": "电子书阅读器_安装包_v3.4.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
+        "size": 692214949,
+        "sha256": "df13afa0c85a4678b53829cd19413b2cc149336acdf1f1ee932c3db78f9289a2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.74/ebook-reader-setup-v1.4.74-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.74/ebook-reader-setup-v1.4.74-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/reader-v1.4.74",
-        "patch": {
-          "file": "电子书阅读器_补丁包_v1.4.74.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.74/ebook-reader-patch-1.4.74.zip",
-          "size": 843533,
-          "sha256": "131374ac733eda83a9fd0a2975020b5d61bdf50af2a1edb5c78a396d4fd55494",
-          "pending": false
-        }
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.4"
       },
       "releases": [
+        {
+          "version": "3.4",
+          "date": "2026-12-23",
+          "notes": [
+            "打开任意图片格式时，一边 OCR 识别文字、一边在屏幕上并排显示「原图」窗口；F7 或「视图 → 显示原图」可随时开关，原图窗口支持加减号缩放、0 适应、方向键平移、Home 居中、Esc 关闭，中文无障碍标注与朗读齐全，且不抢正文焦点。",
+            "唱片封面/封底识别修正：大字标题与副标题、logo 与版权小字不再横向串成一行；单独成框的曲目编号不再被丢弃，左侧编号列会并回同一行曲名；「—水隔天涯」回改「一水隔天涯」；ISRC/ISBN 前缀接回编号；图形笔刷产生的一串孤立字母整行剔除。",
+            "用桌面「陈洁丽」封底与 F 盘音乐库 25 张真实封面/封底实测调参，4 张书页照片样本识别结果逐字不变；新增封面识别修正专项回归 42 项。",
+            "回归：封面识别修正、原图同屏显示实机验证（文本 + 原图 + F7 + 缩放 + Esc）、图片导出格式、校对、合并版、版本一致性、便携版安装到本机、中文关联、网页帮助全部通过。"
+          ]
+        },
+        {
+          "version": "3.3",
+          "date": "2026-12-23",
+          "notes": [
+            "绿色便携版新增「设置 → 安装到本机」：优先使用便携文件夹里现成的官方安装包，没有则联网下载最新版安装包，随后弹出与平时完全相同的安装向导；装好后自动把「便携数据」里的书库、设置、书签、配对码迁移到本机（不覆盖已有文件），之后自动更新、补丁、中文文件关联、开始菜单/桌面快捷方式、卸载程序与正常安装版完全一致。",
+            "便携版使用说明与帮助文档新增第 54 章，说明安装到本机的流程、迁移内容与取消/失败时的表现；便携版用不了的功能清单同步补充「可用安装到本机转为安装版」。",
+            "3.3 起不再构建与分发共存测试版，只保留正式版一条通道（安装包 + 补丁包）。",
+            "回归：便携版安装到本机（含数据迁移、退出码取消、离线安装包优先）、中文关联、便携版创建、网页帮助、版本一致性全部通过。",
+            "修复「打开方式」里仍显示「Microsoft ® Windows Based Script Host」：文件关联、右键打开/转换、开始菜单与桌面快捷方式改用中文启动器「电子书阅读器.exe」（带中文程序名与书本图标的启动器），资源管理器「打开方式」直接显示中文「电子书阅读器」；实际运行进程仍是原来的 pythonw.exe。"
+          ]
+        },
+        {
+          "version": "3.2",
+          "date": "2026-12-23",
+          "notes": [
+            "中文关联与「打开方式」：安装与程序内注册统一使用同一个 ProgID，清理旧版残留的英文解释器项（pythonw.exe / wscript.exe）与旧 ProgID；按 Windows 标准登记应用能力，设置→默认应用、打开方式列表、右键「通过电子书阅读器打开 / 转换」全部显示中文名。",
+            "新增「设置 → 创建绿色便携版」：从当前已安装版本（或本机已有的指定版本）一键生成免安装便携版文件夹，可选同时生成 ZIP；便携版的书库、设置、书签、配对码、网页阅读数据全部保存在同目录「便携数据」，不在本机留痕，不自动更新。",
+            "正式版升级后重新创建便携版即可得到最新便携版，不再单独维护绿色版分支；命令行亦可用 output/_make_portable.py。",
+            "回归：封面 OCR、网页阅读字体、补丁更新、版本一致性、无障碍与托盘回归全部通过。"
+          ]
+        },
         {
           "version": "1.4.74",
           "date": "2026-12-22",
@@ -1010,27 +1034,51 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "2.0.97",
-        "date": "2026-12-22",
-        "file": "墨香电子书转换工坊_安装包_v2.0.97.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.97/moxiang-converter-setup-v2.0.97-x64.exe",
-        "size": 707322646,
-        "sha256": "688e448313fa52db18335d45cb186d967bdf075223324e83597c85c100e2c78c",
+        "version": "3.4",
+        "date": "2026-12-23",
+        "file": "电子书阅读器_安装包_v3.4.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
+        "size": 692214949,
+        "sha256": "df13afa0c85a4678b53829cd19413b2cc149336acdf1f1ee932c3db78f9289a2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.97/moxiang-converter-setup-v2.0.97-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.97/moxiang-converter-setup-v2.0.97-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/converter-v2.0.97",
-        "patch": {
-          "file": "墨香电子书转换工坊_补丁包_v2.0.97.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.97/ebook-converter-patch-2.0.97.zip",
-          "size": 843534,
-          "sha256": "73334ee3d6b76b3a07ce3b932e21b9eda5c4c53f78ba47b8cf08afbfb6536459",
-          "pending": false
-        }
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.4"
       },
       "releases": [
+        {
+          "version": "3.4",
+          "date": "2026-12-23",
+          "notes": [
+            "打开任意图片格式时，一边 OCR 识别文字、一边在屏幕上并排显示「原图」窗口；F7 或「视图 → 显示原图」可随时开关，原图窗口支持加减号缩放、0 适应、方向键平移、Home 居中、Esc 关闭，中文无障碍标注与朗读齐全，且不抢正文焦点。",
+            "唱片封面/封底识别修正：大字标题与副标题、logo 与版权小字不再横向串成一行；单独成框的曲目编号不再被丢弃，左侧编号列会并回同一行曲名；「—水隔天涯」回改「一水隔天涯」；ISRC/ISBN 前缀接回编号；图形笔刷产生的一串孤立字母整行剔除。",
+            "用桌面「陈洁丽」封底与 F 盘音乐库 25 张真实封面/封底实测调参，4 张书页照片样本识别结果逐字不变；新增封面识别修正专项回归 42 项。",
+            "回归：封面识别修正、原图同屏显示实机验证（文本 + 原图 + F7 + 缩放 + Esc）、图片导出格式、校对、合并版、版本一致性、便携版安装到本机、中文关联、网页帮助全部通过。"
+          ]
+        },
+        {
+          "version": "3.3",
+          "date": "2026-12-23",
+          "notes": [
+            "绿色便携版新增「设置 → 安装到本机」：优先使用便携文件夹里现成的官方安装包，没有则联网下载最新版安装包，随后弹出与平时完全相同的安装向导；装好后自动把「便携数据」里的书库、设置、书签、配对码迁移到本机（不覆盖已有文件），之后自动更新、补丁、中文文件关联、开始菜单/桌面快捷方式、卸载程序与正常安装版完全一致。",
+            "便携版使用说明与帮助文档新增第 54 章，说明安装到本机的流程、迁移内容与取消/失败时的表现；便携版用不了的功能清单同步补充「可用安装到本机转为安装版」。",
+            "3.3 起不再构建与分发共存测试版，只保留正式版一条通道（安装包 + 补丁包）。",
+            "回归：便携版安装到本机（含数据迁移、退出码取消、离线安装包优先）、中文关联、便携版创建、网页帮助、版本一致性全部通过。",
+            "修复「打开方式」里仍显示「Microsoft ® Windows Based Script Host」：文件关联、右键打开/转换、开始菜单与桌面快捷方式改用中文启动器「电子书阅读器.exe」（带中文程序名与书本图标的启动器），资源管理器「打开方式」直接显示中文「电子书阅读器」；实际运行进程仍是原来的 pythonw.exe。"
+          ]
+        },
+        {
+          "version": "3.2",
+          "date": "2026-12-23",
+          "notes": [
+            "中文关联与「打开方式」：安装与程序内注册统一使用同一个 ProgID，清理旧版残留的英文解释器项（pythonw.exe / wscript.exe）与旧 ProgID；按 Windows 标准登记应用能力，设置→默认应用、打开方式列表、右键「通过电子书阅读器打开 / 转换」全部显示中文名。",
+            "新增「设置 → 创建绿色便携版」：从当前已安装版本（或本机已有的指定版本）一键生成免安装便携版文件夹，可选同时生成 ZIP；便携版的书库、设置、书签、配对码、网页阅读数据全部保存在同目录「便携数据」，不在本机留痕，不自动更新。",
+            "正式版升级后重新创建便携版即可得到最新便携版，不再单独维护绿色版分支；命令行亦可用 output/_make_portable.py。",
+            "回归：封面 OCR、网页阅读字体、补丁更新、版本一致性、无障碍与托盘回归全部通过。"
+          ]
+        },
         {
           "version": "2.0.97",
           "date": "2026-12-22",
