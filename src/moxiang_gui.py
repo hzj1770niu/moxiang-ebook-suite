@@ -800,7 +800,7 @@ class App:
         elif event == "book_done":
             body = f"识别完成：{name}（第 {bi}/{bt} 本）"
             SR.say(body)
-            TOAST.show("墨香电子书转换工坊", body)
+            TOAST.show("墨香电子书", body)
             self.log_msg("[通知] " + body)
 
     def _poll(self):
@@ -828,7 +828,7 @@ class App:
                     self.pct.config(text="100%")
                     msg = self._result_message(a, b)
                     self.detail.config(text="处理完成｜" + msg)
-                    TOAST.show("墨香电子书转换工坊", msg)
+                    TOAST.show("墨香电子书", msg)
                     self.announce(msg)
                     self.log_msg("[完成] " + msg)
                     for w in getattr(a, "warnings", []) or []:

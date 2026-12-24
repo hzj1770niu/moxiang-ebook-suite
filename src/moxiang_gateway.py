@@ -851,7 +851,7 @@ class GatewayService:
         if not has_converter and not has_reader:
             notice = "当前没有检测到正在运行的电脑端程序，请先启动程序后刷新本页。"
         elif not has_converter:
-            notice = "转换工坊尚未启动，多文件排队与打包下载暂不可用。"
+            notice = "转换功能尚未启动，多文件排队与打包下载暂不可用。"
         elif not has_reader:
             notice = "电子书阅读器尚未启动，相机实时识别暂不可用。"
 
@@ -1003,7 +1003,7 @@ function doConvert(){
   // 上传与转换必须用同一个后台服务（token 只在上传的服务里有效）。
   var target=routeFor(fs.length);
   if(!target){
-    prog.textContent='多文件处理需要「电子书转换工坊」，请先启动它再刷新本页。';return;
+    prog.textContent='多文件处理需要转换功能，请先启动它再刷新本页。';return;
   }
   if(fs.length>1&&String(target.capacity||'').toLowerCase()==='single'){
     prog.textContent='该文件数量超出目标程序处理范围（仅单文件），未执行。';return;

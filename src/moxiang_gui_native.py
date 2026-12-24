@@ -750,7 +750,7 @@ class NativeApp:
             self.tray = _SuiteTrayProxy(self)
         else:
             self.tray = tray.Tray(
-                self.hwnd, self, "墨香电子书转换工坊",
+                self.hwnd, self, "墨香电子书",
                 icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
                 notify=lambda t: self.uia_notify(t, msaa=False),
                 on_hide=lambda: self.log_msg("[托盘] 窗口已隐藏，转换继续在后台运行。"),

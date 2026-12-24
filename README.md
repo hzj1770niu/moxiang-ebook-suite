@@ -8,7 +8,7 @@ books and PDFs with OCR, and for reading ebooks with a screen reader.
 
 | 软件 | 用途 | 当前版本 |
 | --- | --- | --- |
-| 墨香电子书转换工坊 (Moxiang Ebook Converter) | 把已有电子书、扫描书与 PDF 识别转换成全部 13 种支持格式，供手机、阅读器、听书机等设备使用 | 2.0.63 |
+| 墨香电子书 (Moxiang Ebook Converter) | 把已有电子书、扫描书与 PDF 识别转换成全部 13 种支持格式，供手机、阅读器、听书机等设备使用 | 2.0.63 |
 | 电子书阅读器 (Ebook Reader) | 直接在电脑上打开并阅读已有电子书，不改动原文件，可导出全部 13 种支持格式，带内置语音朗读、目录导航 | 1.4.39 |
 
 两款软件均为本机处理，不上传用户文档；界面全部采用 Windows 原生控件，
@@ -16,7 +16,7 @@ books and PDFs with OCR, and for reading ebooks with a screen reader.
 
 ## 直接下载 / Download
 
-- 墨香电子书转换工坊 2.0.63：
+- 墨香电子书：
   https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/converter-v2.0.63/moxiang-converter-setup-v2.0.63-x64.exe
 - 电子书阅读器 1.4.39：
   https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/reader-v1.4.39/ebook-reader-setup-v1.4.39-x64.exe
@@ -93,7 +93,7 @@ CHANGELOG.md  按版本汇总的更新日志
 
 安装包（约 700 MB / 个）不在本仓库内，通过 GitHub Release 分发。
 仓库 main 分支为开发主线；正式发布版本与下载以 `update/manifest.json` 为准。
-构建脚本中的 `D:\墨香电子书转换工坊工作区` 为作者本机路径，
+构建脚本中的 `D:\墨香电子书工作区` 为作者本机路径，
 复现构建时请改成自己的目录，并自备 Python 3.13 运行环境与依赖。
 
 ## 更新日志约定
