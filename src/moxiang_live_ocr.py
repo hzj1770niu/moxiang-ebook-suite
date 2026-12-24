@@ -324,6 +324,10 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 #hint{font-size:20px;font-weight:700;color:#0b63c5;min-height:1.6em;margin:6px 0}
 #stat{font-size:14px;color:#5c6270;white-space:pre-wrap}
 #text{font-size:15px;white-space:pre-wrap;max-height:38vh;overflow:auto;margin-top:8px;border-top:1px solid #eee;padding-top:8px}
+#frameText{font-size:16px;white-space:pre-wrap;max-height:24vh;overflow:auto;margin-top:8px;padding:9px 10px;border:1px solid #d5dce8;border-radius:9px;background:#f8faff;min-height:2.6em}
+#text:focus,#frameText:focus,#editArea:focus{outline:3px solid #0b63c5;outline-offset:2px}
+#editArea{width:100%;min-height:34vh;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;padding:10px;border:1px solid #0b63c5;border-radius:10px;background:#fff;color:#1b1b1f}
+#editStat{font-size:14px;color:#5c6270;white-space:pre-wrap;margin-top:6px}
 .hide{display:none!important}
 .pickrow{display:flex;align-items:center;gap:8px}
 .pickrow .btn{margin:8px 0}
@@ -352,7 +356,22 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
   <button class="btn sec" id="speak">重听方向提示</button>
   <button class="btn ghost" id="stop">暂停 / 继续</button>
   <div id="stat">准备就绪。</div>
-  <div id="text" aria-live="polite"></div>
+  <div id="frameStat" aria-live="polite" style="font-size:14px;color:#5c6270;margin-top:6px">本帧文字：等待相机…</div>
+  <div id="frameText" role="region" tabindex="0" aria-live="off"
+       aria-label="本帧识别到的文字，可用 Tab 键聚焦后逐行阅读">（还没有识别到文字）</div>
+  <div class="pickrow" style="margin-top:8px">
+    <button class="btn mini" id="editBtn" aria-label="编辑已追加的识别文字，修改错字">✎ 编辑文字</button>
+  </div>
+  <div id="text" role="region" tabindex="0" aria-live="polite"
+       aria-label="已追加的识别文字，可用 Tab 键聚焦后逐行阅读"></div>
+  <textarea id="editArea" class="hide" aria-label="编辑已追加的识别文字，可修改错字"></textarea>
+  <!-- 保存/取消放在编辑框之后，保证进入编辑态后按 Tab 就能到达，不必 Shift+Tab。 -->
+  <div class="pickrow hide" id="editOps">
+    <button class="btn mini" id="editSave" aria-label="保存文字修改">保存修改</button>
+    <button class="btn mini" id="editCancel" aria-label="取消编辑，不保存修改">取消编辑</button>
+  </div>
+  <div id="editStat" aria-live="polite"></div>
+  <p class="tip" style="margin:8px 0 0">本页的编辑与导出只用于相机 / 相册照片；「选择文件」入口不进入本页。</p>
 </div>
 <div class="card hide" id="pendingCard">
   <div id="pending" role="list" aria-label="待发送照片"></div>
@@ -406,7 +425,12 @@ shutCancel.addEventListener('click',function(){
 });
 var v=document.getElementById('v'), hintEl=document.getElementById('hint'),
     stat=document.getElementById('stat'), textEl=document.getElementById('text'),
-    cam=document.getElementById('cam'), shoot=document.getElementById('shootLabel');
+    frameTextEl=document.getElementById('frameText'),
+    frameStatEl=document.getElementById('frameStat'),
+    cam=document.getElementById('cam'), shoot=document.getElementById('shootLabel'),
+    editBtn=document.getElementById('editBtn'), editSave=document.getElementById('editSave'),
+    editCancel=document.getElementById('editCancel'), editArea=document.getElementById('editArea'),
+    editOps=document.getElementById('editOps'), editStat=document.getElementById('editStat');
 var paused=false, busy=false, stream=null, timer=null, lastHint='', lastHintAt=0,
     frames=0, words=0, mode='init', lastFrameAt=0;
 function setHint(s,force){
@@ -462,12 +486,88 @@ function sayNow(s){
     }
   }catch(e){}
 }
+// ---------- 网页文字区：本帧文字立刻上屏 + 追加文字可编辑 ----------
+// 读屏要求：两个文字区都是 role=region + tabindex=0，Tab 可聚焦朗读；
+// 聚焦变化与状态变化由 aria-live 区朗读，不用 aria-live 全文逐帧轰炸。
+var editing=false;
+function editSay(s){ editStat.textContent=s; }
+function showFrameText(s){
+  // 相机取景/拍照的每一帧全文：立马呈现在手机（或电脑）屏幕上。
+  var t=String(s||'').trim();
+  frameTextEl.textContent=t||'（这一帧没有识别到文字）';
+  var lines=t?t.split(/\n+/).length:0;
+  frameStatEl.textContent=t?('本帧识别到 '+lines+' 行、'+t.length+' 字，可 Tab 聚焦阅读')
+                           :'本帧没有识别到文字';
+}
+function appendText(s){
+  if(!s) return;
+  words+=s.length;
+  if(editing){
+    // 编辑态：新识别文字自动追加到末尾，但保留用户光标与已改的错字，绝不覆盖。
+    var st=editArea.selectionStart, en=editArea.selectionEnd, v=editArea.value;
+    // 用户编辑后可能删掉末尾换行：先补一个换行，避免新文字粘在上一行末尾。
+    editArea.value = v + ((v && v.charAt(v.length-1)!=='\n') ? '\n' : '') + s + '\n';
+    try{ editArea.setSelectionRange(st,en); }catch(e){}
+    editSay('编辑中：新识别 '+s.length+' 字已自动追加到末尾，未覆盖你的修改。');
+  }else{
+    textEl.textContent += s+'\n'; textEl.scrollTop=textEl.scrollHeight;
+  }
+}
+function enterEdit(){
+  if(editing) return;
+  editing=true;
+  editArea.value=textEl.textContent;
+  textEl.classList.add('hide');
+  editArea.classList.remove('hide');
+  editBtn.classList.add('hide');
+  editOps.classList.remove('hide');
+  editArea.focus();
+  editSay('已进入编辑，可修改错字；按 Tab 到「保存修改」，Alt+S 保存、Esc 取消；后续识别到的新文字会自动追加到末尾，不会覆盖你的修改。');
+  sayNow('已进入文字编辑，可修改错字');
+}
+function exitEdit(save){
+  if(!editing) return;
+  editing=false;
+  var t=editArea.value;
+  textEl.textContent=t;
+  textEl.classList.remove('hide');
+  editArea.classList.add('hide');
+  editOps.classList.add('hide');
+  editBtn.classList.remove('hide');
+  if(save){
+    editSay('正在保存修改…');
+    fetch('/set_text?k='+encodeURIComponent(CODE),{method:'POST',cache:'no-store',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:t,only:false})})
+      .then(function(r){return r.json();})
+      .then(function(j){
+        editSay(j&&j.ok?('已保存修改，共 '+j.chars+' 字；后续新文字会继续追加。')
+                       :('保存失败：'+((j&&j.error)||'未知错误')));
+        sayNow(j&&j.ok?'修改已保存':'保存失败');
+      }).catch(function(e){editSay('保存失败：'+e);sayNow('保存失败');});
+  }else{
+    editSay('已取消编辑，文字未改动。');
+    sayNow('已取消编辑');
+  }
+  try{ editBtn.focus(); }catch(e){}
+}
+editBtn.addEventListener('click',enterEdit);
+editSave.addEventListener('click',function(){exitEdit(true);});
+editCancel.addEventListener('click',function(){exitEdit(false);});
+// 读屏/键盘全程可达：编辑态里 Alt+S 保存、Esc 取消，不必依赖鼠标或反向 Tab。
+document.addEventListener('keydown',function(e){
+  if(!editing) return;
+  if(e.key==='Escape'){ e.preventDefault(); exitEdit(false); }
+  else if(e.altKey && (e.key==='s'||e.key==='S')){ e.preventDefault(); exitEdit(true); }
+});
 function handle(j){
   frames++;
   if(!j || j.error){ sayNow('识别失败，请重拍这一页'); render(); return; }
+  // 不管是实时取景还是相册/拍照发送，本帧全文都立刻上屏，读屏可聚焦。
+  if(j && ('text' in j)) showFrameText(j.text);
   if(pageMode){
     // 逐页拍照：整页识别完成后给明确回执；重复页不重复送入电脑。
-    if(j.added){ words+=j.added.length; textEl.textContent+=j.added+'\n'; textEl.scrollTop=textEl.scrollHeight; }
+    appendText(j.added);
     sayNow(j.added ? ('整页已发送到电脑，新增 '+j.added.length+' 字')
                    : '这一页没有新文字');
   } else {
@@ -475,16 +575,24 @@ function handle(j){
     // 手机端：只要识别到文字就朗读（含重复、含倒回扫描），与去重/送电脑无关。
     if(j && j.text) speakText(j.text);
     // 电脑端/文本框：只写去重后的新增文字，重复内容不重复送入。
-    if(j && j.added){ words+=j.added.length; textEl.textContent+=j.added+'\n'; textEl.scrollTop=textEl.scrollHeight; }
+    appendText(j.added);
   }
   render();
 }
-var pageQueue=[]; // 串行队列，元素是 File；出队后压缩再上传，保证顺序一张一张追加
+var pageQueue=[], batchRunning=false; // 串行队列，元素是 File；出队后压缩再上传，保证顺序一张一张追加
 function nextQueued(){
   if(pageMode && pageQueue.length && !busy && !paused){
+    batchRunning=true;
     var f=pageQueue.shift();
     setHint('正在识别下一页，请稍候…',true);
     uploadPhoto(f); return true;
+  }
+  // 识别中导出后，队列继续跑完：播报「新文字已自动追加，可再次导出」。
+  // 已完成的照片不重新入队、不重复识别，只处理未开始与未完成的后续任务。
+  if(batchRunning && pageMode && !pageQueue.length && !busy){
+    batchRunning=false;
+    sayNow('剩余照片已全部识别并追加，可再次导出获取完整文本');
+    expSay('新识别的文字已自动追加，可再次导出获取完整文本。');
   }
   return false;
 }
@@ -682,17 +790,23 @@ var expStat=document.getElementById('expStat'), expRes=document.getElementById('
     expOnly=document.getElementById('expOnly'), expGo=document.getElementById('expGo');
 function expSay(s){expStat.textContent=s;}
 document.getElementById('expGo').addEventListener('click',function(){
-  expGo.disabled=true; expRes.innerHTML=''; expSay('正在电脑上导出，请稍候…');
+  // 识别过程中点导出：先复用已完成的结果生成文档，不中断后台队列；
+  // 队列里未开始/未识别完成的照片继续跑，新文字自动追加，可再次导出。
+  var left=pageQueue.length+(busy?1:0);
+  expGo.disabled=true; expRes.innerHTML='';
+  expSay('正在电脑上导出（复用已识别的 '+words+' 字'+(left?('，还有 '+left+' 张照片在识别'):'')+'），请稍候…');
   fetch('/export?k='+encodeURIComponent(CODE),{method:'POST',
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({fmt:document.getElementById('expFmt').value,only:expOnly.checked})})
+    body:JSON.stringify({fmt:document.getElementById('expFmt').value,
+                         only:expOnly.checked, pending:left})})
     .then(function(r){return r.json().then(function(j){return {r:r,j:j};});})
     .then(function(x){
       expGo.disabled=false;
       var j=x.j;
-      if(j&&j.no_text){expSay(j.msg||'还没有可识别文字，未生成空文档。');return;}
+      if(j&&j.no_text){expSay((j.msg||'还没有可识别文字，未生成空文档。')+(j.pending?('还有 '+j.pending+' 张照片在识别，完成后可再导出。'):''));return;}
       if(!x.r.ok||!j.ok){expSay((j&&j.error)?('导出未完成：'+j.error):('HTTP '+x.r.status));return;}
-      expSay('导出完成，共 '+j.chars+' 字。');
+      expSay('导出完成，共 '+j.chars+' 字（复用已识别结果）。'+
+             (j.pending?('还有 '+j.pending+' 张照片未识别完成，后台继续识别，新文字会自动追加，可再次导出获取完整文本。'):''));
       (j.results||[]).forEach(function(it){
         var a=document.createElement('a');a.className='dl';
         a.href='/download/'+encodeURIComponent(it.name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
@@ -837,6 +951,24 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.server.live.reset_dedup()
             self._json({"ok": True})
+            return
+        if u.path == "/set_text":
+            # 网页端「编辑文字」保存：编辑后的全文成为新的去重/导出基线，
+            # 后续识别只追加新文字，不覆盖用户改过的错字。
+            if not self._ok_code(q):
+                self._drain_body()
+                self._json({"error": "配对码不正确，请重新复制地址"}, 403)
+                return
+            raw, n = self._read_body(MAX_FRAME)
+            if raw is None:
+                self._json({"error": "请求无效"}, 400)
+                return
+            try:
+                req = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._json({"error": "请求格式错误"}, 400)
+                return
+            self._json(self.server.live.set_text(req))
             return
         if u.path == "/export":
             if not self._ok_code(q):
@@ -1072,6 +1204,21 @@ class LiveOcrService:
         with self._lock:
             return self._appended
 
+    def set_text(self, req):
+        """网页端「编辑文字」保存：以网页上编辑后的全文为准回写服务端。
+
+        ``_appended`` 同时是 ``incremental()`` 的去重基线，回写后已完成
+        的文字不会被重复送入电脑；后续帧只把新增部分追加到末尾，用户
+        改过的错字不会被覆盖。``_export_all`` 同步更新，保证「导出全部」
+        与网页上编辑后的文字一致。识别队列不受影响，继续跑未完成的照片。
+        """
+        text = str((req or {}).get("text", "") or "")
+        with self._lock:
+            self._appended = text
+            self._export_all = text
+            self.words = len(text)
+        return {"ok": True, "chars": len(text)}
+
     def clear_text(self):
         with self._lock:
             self._appended = ""
@@ -1096,12 +1243,19 @@ class LiveOcrService:
         """
         fmt = str((req or {}).get("fmt", "txt") or "txt").lower()
         only = bool((req or {}).get("only", False))
+        # 网页在识别过程中点导出时带回队列里「未开始 / 未完成」的照片数：
+        # 导出只复用已完成的结果，后台队列不中断，新文字随后自动追加。
+        try:
+            pending = max(0, int((req or {}).get("pending", 0) or 0))
+        except Exception:
+            pending = 0
         with self._lock:
             src = self._appended if only else self._export_all
             text = str(src or "")
             folder = self._export_folder
         if not text.strip():
             return {"ok": True, "no_text": True, "chars": 0, "results": [],
+                    "pending": pending, "running": bool(pending),
                     "msg": ("还没有可识别文字，未生成空文档。可先在手机上"
                             "直接保存原图，或拍一张带文字的照片再导出。")}
         import moxiang_core as core
@@ -1138,6 +1292,7 @@ class LiveOcrService:
         with self._lock:
             self._tokens[tok] = str(p)
         return {"ok": True, "chars": len(text),
+                "pending": pending, "running": bool(pending),
                 "results": [{"name": p.name, "size": p.stat().st_size, "token": tok}]}
 
     def download(self, handler, token):
