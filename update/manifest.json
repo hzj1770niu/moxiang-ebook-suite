@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "repo": "hzj1770niu/moxiang-ebook-suite",
-  "note": "3.0 起主更新入口为 suite；reader / converter 两条保留给 3.0/3.1 及更早的旧客户端，指向同一份 3.4 合并版完整安装包，使旧版「检查更新」也能发现新版本并正常升级。",
+  "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
@@ -1946,27 +1946,39 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.4",
-        "date": "2026-12-23",
-        "file": "电子书阅读器_安装包_v3.4.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
-        "size": 692214949,
-        "sha256": "df13afa0c85a4678b53829cd19413b2cc149336acdf1f1ee932c3db78f9289a2",
+        "version": "3.5",
+        "date": "2026-12-24",
+        "file": "电子书阅读器_安装包_v3.5.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.5/moxiang-suite-setup-v3.5-x64.exe",
+        "size": 692231268,
+        "sha256": "a5b60fcbd7c48535750cd236a1af1596361b20af7fcc3fa34e2c58f566713836",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-setup-v3.4-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.5/moxiang-suite-setup-v3.5-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.5/moxiang-suite-setup-v3.5-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.4",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.5",
         "patch": {
-          "file": "suite-patch-3.4.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.4/moxiang-suite-patch-v3.4.zip",
-          "size": 966970,
-          "sha256": "d657043ad7350b8ad08403f629119c6d5c69964e6265c80901c8950a7df7c0ca",
+          "file": "suite-patch-3.5.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.5/moxiang-suite-patch-v3.5.zip",
+          "size": 985824,
+          "sha256": "87fef23759266a5201c11b9dda4faea709d0eba1dd7e018ecc511d4b77e2a6f0",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.5",
+          "date": "2026-12-24",
+          "notes": [
+            "阅读器 Ctrl+O 支持多选：在全是图片的文件夹里 Ctrl+A 全选或多选，按文件名数字从小到大逐张追加图片，每追加一张立即用现有/预设 OCR 引擎识别文字，并把每张的识别结果逐张追加到正文；换书时自动取消上一批。",
+            "手机端访问电脑磁盘图片文件夹时，多选模式或「全选图片」也能按数字升序逐张识别并追加：新增 /browse_batch_ocr 三个路由、增量轮询与合并文字下载，识别进度与逐张结果都有中文读屏播报。",
+            "修复原生打开对话框的多选缓冲解析：create_unicode_buffer 返回的 c_wchar_Array 没有 .raw 属性，导致单选与多选打开都报「打开失败」。改为 string_at 读取整块缓冲并在双 NUL 处截断，抽出 parse_ofn_buffer 纯函数做回归。",
+            "修复斜拍书页行序错乱：_baseline_detrend 二次拟合外推会把首行中心推到负数，现限制拟合区间、幅度超半行距或产生大量逆序时放弃校正；D 盘 4 张实测行序恢复，F 盘 120 张离线复核 avg_rec 0.9614→0.9679。",
+            "批量识别「合并导出为可编辑的 Word 模板」不再出现「由墨香…提供」署名，也不再把 001.jpg 之类图片文件名写进封面、页眉和每页章名；正常书名与章名不变。",
+            "回归：全量一键回归 42 个文件 0 失败；桌面端真实对话框多选 4 张图片逐张追加（正文 1593 字）、手机端线上 HTTP 探针 14 项全过、托盘菜单与版本一致性复测通过。"
+          ]
+        },
         {
           "version": "3.4",
           "date": "2026-12-23",

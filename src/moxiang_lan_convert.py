@@ -19,6 +19,7 @@ APP 里挑任意本软件支持的格式（PDF / EPUB / TXT / Word / 图片等�
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import queue
@@ -27,6 +28,7 @@ import secrets
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote, quote
@@ -100,6 +102,153 @@ from moxiang_lan_server import (local_ipv4, make_code, qrcode_bmp,  # noqa: F401
 # 网页文件选择框 accept 串与服务端校验同源，新增格式只改 core.INPUT_EXTS。
 _ACCEPT = ",".join(core.INPUT_EXTS + (".docx", ".wps"))
 _ALLOWED = tuple(e.lower() for e in set(core.INPUT_EXTS) | {".docx", ".wps"})
+
+# 网页版「原图 / 预览图」：与电脑端图片输入同源，只读打开用户磁盘上的图片，
+# 绝不写/删/改名。浏览器能直接显示的格式按原字节返回（不重编码、不丢画质），
+# HEIC/TIFF 等浏览器看不了的格式统一转成高质量 JPEG。
+_IMAGE_VIEW_EXTS = tuple(e.lower() for e in getattr(core, "IMAGE_INPUT_EXTS", ()))
+_BROWSER_IMAGE_MIME = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+}
+_THUMB_CACHE = OrderedDict()
+_THUMB_CACHE_MAX = 96
+
+
+def is_image_file(path):
+    """只读判断是否为可显示的图片文件（按扩展名 + 文件存在）。"""
+    try:
+        p = Path(str(path or ""))
+        return p.suffix.lower() in _IMAGE_VIEW_EXTS and p.is_file()
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# 手机端「多选/全选图片 → 按数字升序逐张追加识别」
+# 与电脑端 Ctrl+O 多选图片同一套口径：core.image_number_sorted 排序、
+# core.read_image 用现有/预设 OCR 引擎逐张识别，识别完一张就追加一张文字。
+# 只读打开磁盘图片，绝不写/删/改名；结果只存在内存里供页面轮询。
+# ---------------------------------------------------------------------------
+_BATCH_OCR = {}
+_BATCH_OCR_LOCK = threading.Lock()
+_BATCH_OCR_MAX = 8          # 最多保留 8 批，避免长时间运行内存堆积
+
+
+def batch_ocr_start(paths):
+    """启动一批逐张识别，返回 (会话 id, 图片总数, 错误信息)。"""
+    imgs = [str(p) for p in (paths or []) if is_image_file(p)]
+    imgs = core.image_number_sorted(imgs)
+    if not imgs:
+        return "", 0, "没有可识别的图片（请在选择模式里勾选或全选图片）"
+    jid = secrets.token_hex(8)
+    sess = {"id": jid, "total": len(imgs), "items": [], "running": True,
+            "error": "", "started": time.time()}
+    with _BATCH_OCR_LOCK:
+        # 只保留最近的若干批，旧的直接丢弃（页面已拿到结果的批次无需保留）
+        if len(_BATCH_OCR) >= _BATCH_OCR_MAX:
+            for k in sorted(_BATCH_OCR,
+                            key=lambda x: _BATCH_OCR[x].get("started", 0))[
+                                :len(_BATCH_OCR) - _BATCH_OCR_MAX + 1]:
+                _BATCH_OCR.pop(k, None)
+        _BATCH_OCR[jid] = sess
+
+    def run():
+        eng = None
+        try:
+            loaded = core.load_ocr_engine()
+            eng = loaded[0] if isinstance(loaded, tuple) else loaded
+        except Exception as e:
+            sess["error"] = "识别引擎加载失败：%s" % str(e)[:100]
+        for p in imgs:
+            if not sess["running"]:
+                break
+            text, err = "", ""
+            try:
+                text, err = core.read_image(p, ocr_engine=eng)
+            except Exception as e:
+                err = str(e)[:100]
+            with _BATCH_OCR_LOCK:
+                sess["items"].append({"name": Path(p).name,
+                                      "text": text or "", "error": err or ""})
+        with _BATCH_OCR_LOCK:
+            sess["running"] = False
+
+    threading.Thread(target=run, daemon=True).start()
+    return jid, len(imgs), ""
+
+
+def batch_ocr_status(jid, since=0):
+    """返回批次进度；since 用于前端只取新增的识别结果（逐张追加）。"""
+    with _BATCH_OCR_LOCK:
+        s = _BATCH_OCR.get(str(jid or ""))
+        if not s:
+            return {"ok": False, "error": "批次不存在或已过期"}
+        items = [dict(x) for x in s["items"][int(since):]]
+        return {"ok": True, "id": s["id"], "total": s["total"],
+                "done": len(s["items"]), "running": s["running"],
+                "error": s["error"], "items": items}
+
+
+def batch_ocr_text(jid):
+    """合并这一批已识别的文字，供手机下载/继续处理。"""
+    with _BATCH_OCR_LOCK:
+        s = _BATCH_OCR.get(str(jid or ""))
+        if not s:
+            return ""
+        return "\n\n".join(x["text"] for x in s["items"] if x["text"])
+
+
+def source_image_bytes(path, thumb=False):
+    """只读返回磁盘图片的 (字节, MIME)；失败返回 (None, "")。
+
+    thumb=True：最长边 360 的 JPEG 小预览，供文件浏览时「经过即看到预览图」；
+    thumb=False：完整原图，供点开后显示。缩略图按 (路径, mtime, 大小) 缓存，
+    避免读屏/鼠标逐行经过时反复解码同一张大图。
+    """
+    try:
+        p = Path(str(path or ""))
+        ext = p.suffix.lower()
+        if ext not in _IMAGE_VIEW_EXTS or not p.is_file():
+            return None, ""
+        if not thumb and ext in _BROWSER_IMAGE_MIME:
+            return p.read_bytes(), _BROWSER_IMAGE_MIME[ext]
+        st = p.stat()
+        key = (str(p), int(st.st_mtime_ns), int(st.st_size), bool(thumb))
+        if thumb:
+            hit = _THUMB_CACHE.get(key)
+            if hit is not None:
+                _THUMB_CACHE.move_to_end(key)
+                return hit, "image/jpeg"
+        from PIL import Image, ImageOps
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except Exception:
+            pass
+        im = Image.open(str(p))
+        try:
+            im = ImageOps.exif_transpose(im)
+        except Exception:
+            pass
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        limit = 360 if thumb else 3600
+        w, h = im.size
+        if max(w, h) > limit:
+            k = float(limit) / max(w, h)
+            im = im.resize((max(1, int(w * k)), max(1, int(h * k))),
+                           Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=82 if thumb else 92)
+        body = buf.getvalue()
+        if thumb:
+            _THUMB_CACHE[key] = body
+            while len(_THUMB_CACHE) > _THUMB_CACHE_MAX:
+                _THUMB_CACHE.popitem(last=False)
+        return body, "image/jpeg"
+    except Exception:
+        return None, ""
 
 # 下载响应的真实 MIME。统一返回 application/octet-stream 时，Chrome 会把文件
 # 标成「不常见内容」（DOWNLOAD_DANGER_TYPE_UNCOMMON_CONTENT），弹出「继续/取消」
@@ -268,6 +417,134 @@ def image_has_text(path):
 # ---------------------------------------------------------------------------
 # 网页
 # ---------------------------------------------------------------------------
+# 网页版图片预览：文件浏览时「经过即看到预览图」，点开是完整原图。
+# 两个浏览页（首页内嵌浏览器、独立文件浏览页）共用同一份样式与脚本，
+# 用 __PV_CSS__ / __PV_JS__ 占位符分别注入，避免两份逻辑走样。
+PV_CSS = r"""
+.mxthumb{flex:none;width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid #dfe3ea;background:#fff}
+.mxpv{margin:10px 0;padding:10px;border:1px solid #dfe3ea;border-radius:10px;background:#fff}
+.mxpv.hide{display:none!important}
+.mxpvbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.mxpvname{flex:1;min-width:0;word-break:break-all;font-size:14px;color:#1b1b1f}
+.mxpvbtn{padding:9px 10px;border-radius:9px;border:1px solid #c9ced8;background:#f0f5fc;color:#0b63c5;font-size:14px;cursor:pointer}
+.mxpvimg{display:block;max-width:100%;max-height:320px;height:auto;margin:0 auto;border-radius:8px}
+.mxpv.cssfull{position:fixed;left:0;top:0;right:0;bottom:0;z-index:99;margin:0;border-radius:0;background:#000;display:flex!important;flex-direction:column;justify-content:center;padding:0}
+.mxpv.cssfull .mxpvbar,.mxpv:fullscreen .mxpvbar{padding:8px;background:#000;justify-content:center}
+.mxpv.cssfull .mxpvname,.mxpv:fullscreen .mxpvname{color:#fff;text-align:center;flex:0 1 auto}
+.mxpv.cssfull .mxpvimg,.mxpv:fullscreen .mxpvimg{max-height:calc(100vh - 70px);max-width:100vw;object-fit:contain;border-radius:0}
+.mxpv:fullscreen{background:#000;display:flex!important;flex-direction:column;justify-content:center;padding:0}
+"""
+
+PV_JS = r"""
+// ---- 图片预览：焦点/鼠标/触摸经过图片文件即显示预览图，不必点开 ----
+var mxPv=document.getElementById('mxPv'), mxPvImg=document.getElementById('mxPvImg'),
+    mxPvName=document.getElementById('mxPvName'), mxPvFull=document.getElementById('mxPvFull'),
+    mxPvBig=document.getElementById('mxPvBig'),
+    mxPvList=document.getElementById('brList'),
+    mxPvPath='', mxPvCssFull=false, mxPvLast='';
+function mxIsImg(n){return /\.(png|jpg|jpeg|jpe|jfif|bmp|gif|tif|tiff|webp|ico|cur|avif|heic|heif)$/i.test(String(n||''));}
+function mxPvUrl(p,thumb){return (thumb?'/browse_thumb?p=':'/browse_image?p=')+encodeURIComponent(p)+'&k='+encodeURIComponent(CODE);}
+function mxPvSay(s){try{say(s);}catch(e){}}
+function mxPvAnnounce(s){if(s===mxPvLast)return;mxPvLast=s;mxPvSay(s);}
+function mxPvShow(p,name){
+  if(!p||!mxIsImg(name)||!mxPv)return;
+  if(mxPvPath===p&&!mxPv.classList.contains('hide'))return;
+  mxPvPath=p;
+  mxPvImg.src=mxPvUrl(p,true);
+  mxPvImg.alt=name+' 的预览图';
+  mxPvName.textContent='预览：'+name;
+  mxPv.setAttribute('aria-label','图片预览：'+name);
+  mxPv.classList.remove('hide');
+}
+function mxPvIsFull(){return !!(document.fullscreenElement||document.webkitFullscreenElement)||mxPvCssFull;}
+function mxPvSyncBtn(){if(!mxPvFull)return;var on=mxPvIsFull();
+  mxPvFull.textContent=on?'退出全屏':'全屏显示预览图';
+  mxPvFull.setAttribute('aria-label',on?'退出全屏':'全屏显示预览图');}
+function mxPvCss(){mxPvCssFull=true;mxPv.classList.add('cssfull');mxPvSyncBtn();mxPvAnnounce('已全屏');}
+function mxPvExit(){
+  if(document.fullscreenElement||document.webkitFullscreenElement){
+    try{(document.exitFullscreen||document.webkitExitFullscreen).call(document);}catch(e){}
+  }
+  mxPvCssFull=false;mxPv.classList.remove('cssfull');mxPvSyncBtn();mxPvAnnounce('已退出全屏');
+}
+function mxPvToggleFull(){
+  if(!mxPv||mxPv.classList.contains('hide'))return;
+  if(mxPvIsFull()){mxPvExit();return;}
+  var req=mxPv.requestFullscreen||mxPv.webkitRequestFullscreen;
+  if(req){
+    try{var r=req.call(mxPv);
+      if(r&&r.then)r.then(function(){mxPvSyncBtn();mxPvAnnounce('已全屏');},function(){mxPvCss();});
+      else{mxPvSyncBtn();mxPvAnnounce('已全屏');}
+      return;}catch(e){}
+  }
+  mxPvCss();
+}
+// 点开就是完整原图 + OCR 识别文字：与列表里点文件名走同一条阅读页链路。
+function mxPvShowBig(){
+  if(!mxPvPath)return;
+  var n=String(mxPvName.textContent||'').replace(/^预览：/,'');
+  mxPvAnnounce('正在打开 '+n+'，显示完整原图并识别文字');
+  location.href='/read?p='+encodeURIComponent(mxPvPath)+'&k='+encodeURIComponent(CODE);
+}
+// 进入含图片的目录即自动显示第一张预览图，不必点开、也不必有焦点动作。
+function mxPvAutoFirst(){
+  if(!mxPvList||!mxPv)return;
+  var rows=mxPvList.querySelectorAll('.brrow,.row');
+  for(var i=0;i<rows.length;i++){
+    var r=rows[i];
+    if(r.dataset.img==='1'&&r.dataset.p){
+      mxPvShow(r.dataset.p,r.dataset.nm||'');
+      return;
+    }
+  }
+}
+if(document.addEventListener){
+  document.addEventListener('fullscreenchange',function(){
+    if(document.fullscreenElement||document.webkitFullscreenElement){mxPvSyncBtn();mxPvAnnounce('已全屏');}
+    else{mxPvCssFull=false;mxPv.classList.remove('cssfull');mxPvSyncBtn();mxPvAnnounce('已退出全屏');}
+  });
+  document.addEventListener('keydown',function(e){
+    if(!mxPv||mxPv.classList.contains('hide'))return;
+    // F11 常被浏览器自身占用，Ctrl+Alt+F 是网页端可靠的备用全屏快捷键。
+    if(e.key==='F11'||((e.key==='f'||e.key==='F')&&e.ctrlKey&&e.altKey)){
+      e.preventDefault();mxPvToggleFull();return;}
+    if(e.key==='Escape'&&mxPvCssFull){e.preventDefault();mxPvExit();}
+  });
+}
+if(mxPvFull)mxPvFull.addEventListener('click',mxPvToggleFull);
+if(mxPvBig)mxPvBig.addEventListener('click',mxPvShowBig);
+function mxRowOf(node){
+  while(node&&node!==document){
+    if(node.classList&&(node.classList.contains('brrow')||node.classList.contains('row')))return node;
+    node=node.parentNode;
+  }
+  return null;
+}
+function mxPvHover(e){
+  var r=mxRowOf(e.target);
+  if(!r||r.dataset.dir==='1'||r.dataset.img!=='1')return;
+  mxPvShow(r.dataset.p,r.dataset.nm||'');
+}
+if(mxPvList){
+  mxPvList.addEventListener('focusin',mxPvHover);
+  mxPvList.addEventListener('mouseover',mxPvHover);
+  mxPvList.addEventListener('pointerover',mxPvHover);
+  mxPvList.addEventListener('touchstart',mxPvHover,{passive:true});
+}
+mxPvSyncBtn();
+"""
+
+PV_HTML = r"""
+<div id="mxPv" class="mxpv hide" aria-label="图片预览">
+  <div class="mxpvbar">
+    <span id="mxPvName" class="mxpvname"></span>
+    <button id="mxPvBig" type="button" class="mxpvbtn" aria-label="打开并识别此图">打开并识别此图</button>
+    <button id="mxPvFull" type="button" class="mxpvbtn" aria-label="全屏显示预览图">全屏显示预览图</button>
+  </div>
+  <img id="mxPvImg" class="mxpvimg" alt="预览图">
+</div>
+"""
+
 PAGE = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -336,6 +613,7 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
 .brname{text-align:left;border:0;background:none;padding:0;font:inherit;color:#1b1b1f}
 .bracts.hide{display:none}
 .brbar button:focus-visible,.brsearch button:focus-visible,.brname:focus-visible,.bracts button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
+__PV_CSS__
 </style>
 </head>
 <body>
@@ -359,12 +637,16 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
     <div class="brpath" id="brPath">正在加载…</div>
     <div class="brnav" id="brRoots"></div>
     <div class="brlist" id="brList"></div>
+    __PV_HTML__
     <div id="brActs" class="bracts hide">
+      <button class="btn sec" id="brAll" aria-label="全选本文件夹图片">☑ 全选图片</button>
+      <button class="btn sec" id="brOcr" aria-label="批量识别并追加">🔤 批量识别并追加</button>
       <button class="btn sec" id="brPick">加入转换列表</button>
       <button class="btn ghost" id="brOnly">仅下载</button>
       <button class="btn ghost" id="brZip">打包下载</button>
     </div>
     <div id="brDown" aria-live="polite"></div>
+    <div id="brOcrRes" aria-live="polite"></div>
     <p class="brhint" id="brHint"></p>
   </div>
   <div id="stat" aria-live="polite">准备就绪，请先选择文件。</div>
@@ -544,12 +826,16 @@ function brRender(items,label){
   });
   fs.forEach(function(f){
     var row=document.createElement('div');row.className='brrow';
-    row.dataset.p=f.path;row.dataset.dir='';
+    row.dataset.p=f.path;row.dataset.dir='';row.dataset.nm=f.name;
+    var isImg=mxIsImg(f.name);row.dataset.img=isImg?'1':'';
     var cb=document.createElement('input');cb.type='checkbox';
     cb.setAttribute('aria-label',f.name);
     cb.addEventListener('change',function(){brToggle(f.path,cb.checked,f.name);});
     row.appendChild(cb);
-    row.appendChild(brIco(f.kind==='book'?'📖':'📄'));
+    if(isImg){
+      var th=document.createElement('img');th.className='mxthumb';th.loading='lazy';
+      th.src=mxPvUrl(f.path,true);th.alt=f.name+' 的预览图';row.appendChild(th);
+    }else row.appendChild(brIco(f.kind==='book'?'📖':'📄'));
     row.appendChild(brNm(f,false));
     var sz=document.createElement('span');sz.className='brsize';sz.setAttribute('aria-hidden','true');
     sz.textContent=(f.size/1048576).toFixed(1)+'MB';row.appendChild(sz);
@@ -559,6 +845,7 @@ function brRender(items,label){
     var e=document.createElement('div');e.className='brpath';e.textContent='（此文件夹是空的）';brList.appendChild(e);
   }
   brUpdate();
+  mxPvAutoFirst();
   say(label+'，共 '+items.length+' 项');
 }
 function brApply(){
@@ -632,6 +919,53 @@ document.getElementById('brMode').addEventListener('click',function(){
   b.setAttribute('aria-label',brMulti?'退出选择':'选择');
   brApply();
   say(brMulti?'已进入多选模式。':'已退出多选模式。');
+});
+// ---- 全选图片 + 批量识别并追加（与手机磁盘浏览页同一体验）----
+var brOcrRes=document.getElementById('brOcrRes');
+document.getElementById('brAll').addEventListener('click',function(){
+  if(!brMulti){say('请先进入多选模式');return;}
+  var src=(brRemote!==null)?brRemote:brRaw,n=0;
+  src.forEach(function(it){if(!it.dir&&mxIsImg(it.name)){brChecked[it.path]=1;n++;}});
+  brUpdate();
+  say(n?('已全选 '+n+' 张图片，按文件名数字从小到大识别。'):'此文件夹没有图片');
+});
+var brOcrJob=null,brOcrSince=0;
+function brAppendOcr(it,idx,total){
+  var d=document.createElement('div');
+  d.style.cssText='padding:10px;margin:8px 0;border:1px solid #dfe3ea;border-radius:10px;background:#fff';
+  var h=document.createElement('div');h.style.fontWeight='600';
+  h.textContent='第 '+idx+'/'+total+' 张 '+it.name;d.appendChild(h);
+  var t=document.createElement('div');t.style.whiteSpace='pre-wrap';
+  t.textContent=it.text||(it.error?('识别失败：'+it.error):'（这张图片没有识别到文字）');
+  d.appendChild(t);brOcrRes.appendChild(d);
+  say('第 '+idx+'/'+total+' 张 '+it.name+' 已识别，追加 '+String(it.text||'').length+' 字');
+}
+function brPollOcr(id){
+  api('/browse_batch_ocr_status?id='+encodeURIComponent(id)+'&since='+brOcrSince)
+    .then(function(r){return r.json();}).then(function(j){
+      if(!j.ok){say('识别批次已过期，请重新全选并识别');return;}
+      (j.items||[]).forEach(function(it){brOcrSince++;brAppendOcr(it,brOcrSince,j.total);});
+      if(j.running){setTimeout(function(){brPollOcr(id);},700);return;}
+      var a=document.createElement('a');a.className='dl';
+      a.href='/browse_batch_ocr_download?id='+encodeURIComponent(id)+'&k='+encodeURIComponent(CODE);
+      a.setAttribute('download','batch_ocr.txt');a.setAttribute('aria-label','下载合并识别文字');
+      a.textContent='⬇ 下载合并识别文字';brOcrRes.appendChild(a);
+      say('已按顺序追加 '+j.total+' 张图片及识别文字，共 '+brOcrSince+' 段。');
+      brOcrJob=null;
+    }).catch(function(){setTimeout(function(){brPollOcr(id);},1500);});
+}
+document.getElementById('brOcr').addEventListener('click',function(){
+  var paths=selectedPaths();
+  if(!paths.length){say('请先在多选模式里勾选图片，或点全选图片');return;}
+  if(brOcrJob){say('正在识别上一批，请等完成');return;}
+  brOcrRes.innerHTML='';brOcrSince=0;
+  say('正在按数字顺序逐张识别 '+paths.length+' 个所选文件…');
+  api('/browse_batch_ocr',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({paths:paths})}).then(function(r){return r.json();}).then(function(j){
+      if(!j.ok){say('启动失败：'+(j.error||'未知错误'));return;}
+      brOcrJob=j.id;say('已开始：'+j.total+' 张图片，识别一张就追加一张文字。');
+      brPollOcr(j.id);
+    }).catch(function(e){say('启动失败：'+e);});
 });
 function brOnSearch(){
   var q=brSearch.value.trim(), seq=brNavSeq;
@@ -765,6 +1099,7 @@ fetch('/picked?k='+encodeURIComponent(CODE)).then(function(r){return r.json();})
 fetch('/ping?k='+encodeURIComponent(CODE)).then(function(r){return r.json();}).then(function(j){
   if(!j.ok)say('配对码不正确，请重新从电脑复制地址或扫码。');
 });
+__PV_JS__
 </script>
 </body>
 </html>
@@ -814,6 +1149,7 @@ body{margin:0;padding:0 0 110px;font:16px/1.6 -apple-system,BlinkMacSystemFont,"
 .empty{padding:16px 12px;color:#8a90a0}
 #stat,#brDown,#brRes{font-size:14px;padding:0 12px;color:#5c6270;white-space:pre-wrap}
 .hide{display:none!important}
+__PV_CSS__
 </style>
 </head>
 <body>
@@ -829,9 +1165,12 @@ body{margin:0;padding:0 0 110px;font:16px/1.6 -apple-system,BlinkMacSystemFont,"
   <label><input id="brDeep" type="checkbox" aria-label="含子目录"> 含子目录</label>
 </div>
 <div id="brList" class="list browse"></div>
+__PV_HTML__
 <div id="brActs" class="acts hide">
   <div class="tfmt"><label for="brFmt">转换后的格式</label><select id="brFmt" aria-label="转换后的格式">__FMTS__</select></div>
   __ENHANCE__
+  <button id="brAll" type="button" aria-label="全选本文件夹图片">☑ 全选图片</button>
+  <button id="brOcr" type="button" aria-label="批量识别并追加">🔤 批量识别并追加</button>
   <button id="brConvert" type="button">转换所选文件</button>
   <button id="brPick" type="button">加入转换列表</button>
   <button id="brOnly" type="button">仅下载</button>
@@ -885,13 +1224,18 @@ function icon(t){var e=document.createElement('span');e.className='ico';e.setAtt
 function addRow(item,isDir){
   var row=document.createElement('div');row.className='row';
   row.dataset.p=item.path;row.dataset.dir=isDir?'1':'';
+  if(!isDir)row.dataset.nm=item.name;
+  var isImg=(!isDir)&&mxIsImg(item.name);row.dataset.img=isImg?'1':'';
   if(!isDir){
     var cb=document.createElement('input');cb.type='checkbox';
     cb.setAttribute('aria-label',item.name);
     cb.addEventListener('change',function(){setChecked(item.path,cb.checked,item.name);});
     row.appendChild(cb);
   }
-  row.appendChild(icon(isDir?'📁':(item.kind==='book'?'📖':'📄')));
+  if(isImg){
+    var th=document.createElement('img');th.className='mxthumb';th.loading='lazy';
+    th.src=mxPvUrl(item.path,true);th.alt=item.name+' 的预览图';row.appendChild(th);
+  }else row.appendChild(icon(isDir?'📁':(item.kind==='book'?'📖':'📄')));
   var nm=document.createElement('button');nm.type='button';nm.className='nm'+(isDir?' dir':'');
   nm.textContent=item.name;nm.setAttribute('aria-label',item.name);
   if(!isDir)nm.setAttribute('aria-pressed','false');
@@ -913,6 +1257,7 @@ function renderList(items,label){
   items.forEach(function(it){addRow(it,it.dir);});
   if(!items.length){var e=document.createElement('div');e.className='empty';e.textContent='（此文件夹是空的）';brList.appendChild(e);}
   updateTools();
+  mxPvAutoFirst();
   say(label+'，共 '+items.length+' 项');
 }
 function applyFilter(){
@@ -997,6 +1342,52 @@ brMode.addEventListener('click',function(){
   brMode.setAttribute('aria-label',brMulti?'退出选择':'选择');
   clearSel();applyFilter();
   say(brMulti?'已进入多选模式。':'已退出多选模式。');
+});
+// ---- 全选图片 + 批量识别并追加：手机端与电脑端 Ctrl+O 全选同一体验 ----
+document.getElementById('brAll').addEventListener('click',function(){
+  if(!brMulti){say('请先进入多选模式');return;}
+  var src=(brRemote!==null)?brRemote:brRaw,n=0;
+  src.forEach(function(it){if(!it.dir&&mxIsImg(it.name)){brChecked[it.path]=1;n++;}});
+  updateTools();
+  say(n?('已全选 '+n+' 张图片，按文件名数字从小到大识别。'):'此文件夹没有图片');
+});
+var ocrJob=null,ocrSince=0;
+function appendOcrItem(it,idx,total){
+  var d=document.createElement('div');
+  d.style.cssText='padding:10px 12px;margin:8px 0;border:1px solid #dfe3ea;border-radius:10px;background:#fff';
+  var h=document.createElement('div');h.style.fontWeight='600';
+  h.textContent='第 '+idx+'/'+total+' 张 '+it.name;d.appendChild(h);
+  var t=document.createElement('div');t.style.whiteSpace='pre-wrap';
+  t.textContent=it.text||(it.error?('识别失败：'+it.error):'（这张图片没有识别到文字）');
+  d.appendChild(t);brRes.appendChild(d);
+  say('第 '+idx+'/'+total+' 张 '+it.name+' 已识别，追加 '+String(it.text||'').length+' 字');
+}
+function pollOcr(id){
+  api('/browse_batch_ocr_status?id='+encodeURIComponent(id)+'&since='+ocrSince)
+    .then(function(r){return r.json();}).then(function(j){
+      if(!j.ok){say('识别批次已过期，请重新全选并识别');return;}
+      (j.items||[]).forEach(function(it){ocrSince++;appendOcrItem(it,ocrSince,j.total);});
+      if(j.running){setTimeout(function(){pollOcr(id);},700);return;}
+      var a=document.createElement('a');a.className='dl';
+      a.href='/browse_batch_ocr_download?id='+encodeURIComponent(id)+'&k='+encodeURIComponent(CODE);
+      a.setAttribute('download','batch_ocr.txt');a.setAttribute('aria-label','下载合并识别文字');
+      a.textContent='⬇ 下载合并识别文字';brRes.appendChild(a);
+      say('已按顺序追加 '+j.total+' 张图片及识别文字，共 '+ocrSince+' 段。');
+      ocrJob=null;
+    }).catch(function(){setTimeout(function(){pollOcr(id);},1500);});
+}
+document.getElementById('brOcr').addEventListener('click',function(){
+  var paths=selectedPaths();
+  if(!paths.length){say('请先在多选模式里勾选图片，或点全选图片');return;}
+  if(ocrJob){say('正在识别上一批，请等完成');return;}
+  brRes.innerHTML='';ocrSince=0;
+  say('正在按数字顺序逐张识别 '+paths.length+' 个所选文件…');
+  api('/browse_batch_ocr',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({paths:paths})}).then(function(r){return r.json();}).then(function(j){
+      if(!j.ok){say('启动失败：'+(j.error||'未知错误'));return;}
+      ocrJob=j.id;say('已开始：'+j.total+' 张图片，识别一张就追加一张文字。');
+      pollOcr(j.id);
+    }).catch(function(e){say('启动失败：'+e);});
 });
 function onSearch(){
   var q=brSearch.value.trim(), seq=sNavSeq;
@@ -1105,6 +1496,7 @@ document.getElementById('brPick').addEventListener('click',function(){
   }).catch(function(e){say('导入失败：'+e);});
 });
 // 打开即直接显示所有磁盘与常用文件夹，不需要任何二次确认；默认是浏览态而非选择态。
+__PV_JS__
 loadRoots();
 </script>
 </body>
@@ -1161,6 +1553,20 @@ body.full.hideui #tools,body.full.hideui #panels{display:none!important}
 body.full.hideui #body{margin:0;padding:16px 14px 60px;min-height:100vh}
 /* 书库按钮不放进全屏按钮组。 */
 body.full #libBtn{display:none}
+/* 原图面板：图片输入时与识别文字同屏显示完整原图；纯正文全屏下也不隐藏，
+   读屏对象浏览随时能到达「全屏显示原图」按钮。 */
+#origBox{background:#fff;border:1px solid #d8dde6;border-radius:12px;padding:10px;margin:0 0 12px}
+#origBox.hide{display:none!important}
+body.full.hideui #origBox{display:block!important}
+.origbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.origname{flex:1;min-width:0;word-break:break-all;font-size:15px;color:#1b1b1f}
+.origbtn{padding:9px 10px;border-radius:9px;border:1px solid #c9ced8;background:#f0f5fc;color:#0b63c5;font-size:15px;cursor:pointer}
+#origImg{display:block;max-width:100%;max-height:70vh;height:auto;margin:0 auto;border-radius:8px}
+body.origcssfull #origBox{position:fixed;left:0;top:0;right:0;bottom:0;z-index:99;margin:0;border-radius:0;background:#000;display:flex!important;flex-direction:column;justify-content:center;padding:0}
+body.origcssfull .origbar,#origBox:fullscreen .origbar{padding:8px;background:#000;justify-content:center}
+body.origcssfull .origname,#origBox:fullscreen .origname{color:#fff;text-align:center;flex:0 1 auto}
+body.origcssfull #origImg,#origBox:fullscreen #origImg{max-height:calc(100vh - 70px);max-width:100vw;object-fit:contain;border-radius:0}
+#origBox:fullscreen{background:#000;display:flex!important;flex-direction:column;justify-content:center;padding:0}
 </style>
 </head>
 <body class="full hideui">
@@ -1206,6 +1612,13 @@ body.full #libBtn{display:none}
       </select></div>
     <p class="tip">与电脑版共用同一份阅读字体设置，改动会同步到电脑端。</p>
   </div>
+</div>
+<div id="origBox" class="hide" aria-label="原图">
+  <div class="origbar">
+    <span id="origName" class="origname"></span>
+    <button id="origFullBtn" type="button" class="origbtn" aria-label="全屏显示原图">全屏显示原图</button>
+  </div>
+  <img id="origImg" alt="原图">
 </div>
 <div id="body" aria-label="正文"></div>
 <script>
@@ -1505,6 +1918,67 @@ function showError(msg){
   b.textContent='';var p=document.createElement('p');p.textContent=msg;p.setAttribute('tabindex','-1');
   b.appendChild(p);try{p.focus({preventScroll:true});}catch(e){}
 }
+// ---- 图片输入：点开即显示完整原图，可快捷键/读屏对象浏览到全屏 ----
+var origBox=document.getElementById('origBox'), origImg=document.getElementById('origImg'),
+    origName=document.getElementById('origName'),
+    origFullBtn=document.getElementById('origFullBtn'),
+    origCssFull=false, origLast='', ORIGURL='/browse_image?p=';
+function mxIsImgPath(p){return /\.(png|jpg|jpeg|jpe|jfif|bmp|gif|tif|tiff|webp|ico|cur|avif|heic|heif)$/i.test(String(p||''));}
+function origAnnounce(s){if(s===origLast)return;origLast=s;say(s);}
+function showOriginal(p,force){
+  if(!origBox||!(force||mxIsImgPath(p)))return;
+  var n=String(p).split(/[\\\/]/).pop();
+  origImg.src=ORIGURL+encodeURIComponent(p)+'&k='+encodeURIComponent(CODE);
+  origImg.alt=n+' 的完整原图';
+  origName.textContent='原图：'+n;
+  origBox.setAttribute('aria-label','原图：'+n);
+  origBox.classList.remove('hide');
+  origAnnounce('已显示原图：'+n+'。按 Ctrl+Alt+F 或 F11 全屏显示原图，按 F7 定位到原图。');
+}
+// 图片打开后原图常驻显示，不提供也不需要提供「关闭图片」按钮；
+// F7 只负责定位 / 重新显示原图，绝不会把图片关掉。
+function origFocus(){
+  if(!origBox)return;
+  if(origBox.classList.contains('hide')){
+    var p=qs('p');
+    if(!p){say('未指定图片。');return;}
+    showOriginal(p,true);
+  }else{
+    if(origIsFull())origExit();
+    origAnnounce('原图已显示。按 Ctrl+Alt+F 或 F11 全屏显示原图。');
+    if(origFullBtn){try{origFullBtn.focus();}catch(e){}}
+  }
+}
+function origIsFull(){return !!(document.fullscreenElement||document.webkitFullscreenElement)||origCssFull;}
+function origSyncBtn(){if(!origFullBtn)return;var on=origIsFull();
+  origFullBtn.textContent=on?'退出全屏':'全屏显示原图';
+  origFullBtn.setAttribute('aria-label',on?'退出全屏':'全屏显示原图');}
+function origCss(){origCssFull=true;document.body.classList.add('origcssfull');
+  origSyncBtn();origAnnounce('已全屏');}
+function origExit(){
+  if(document.fullscreenElement||document.webkitFullscreenElement){
+    try{(document.exitFullscreen||document.webkitExitFullscreen).call(document);}catch(e){}
+  }
+  origCssFull=false;document.body.classList.remove('origcssfull');
+  origSyncBtn();origAnnounce('已退出全屏');
+}
+function origToggleFull(){
+  if(!origBox||origBox.classList.contains('hide'))return;
+  if(origIsFull()){origExit();return;}
+  var req=origBox.requestFullscreen||origBox.webkitRequestFullscreen;
+  if(req){
+    try{var r=req.call(origBox);
+      if(r&&r.then)r.then(function(){origSyncBtn();origAnnounce('已全屏');},function(){origCss();});
+      else{origSyncBtn();origAnnounce('已全屏');}
+      return;}catch(e){}
+  }
+  origCss();
+}
+if(origFullBtn)origFullBtn.addEventListener('click',origToggleFull);
+document.addEventListener('fullscreenchange',function(){
+  if(document.fullscreenElement||document.webkitFullscreenElement){origSyncBtn();origAnnounce('已全屏');}
+  else{origCssFull=false;document.body.classList.remove('origcssfull');origSyncBtn();origAnnounce('已退出全屏');}
+});
 function begin(){
   var p=qs('p');
   if(!p){say('未指定要打开的文件。');showError('无法打开这本书：未指定文件。');return;}
@@ -1521,7 +1995,7 @@ function begin(){
       // 浏览电脑磁盘打开的书若命中书库，服务端把有效来源提升为 lib，
       // 从书库最后退出时的共用进度接着读，后续进度也写回共用进度。
       if(j.shared)SRC=j.src||'lib';
-      JID=j.id;loadBookmarks();poll();
+      JID=j.id;showOriginal(p,j.image);loadBookmarks();poll();
     }).catch(function(e){say('启动失败：'+e);showError('无法打开这本书：'+e);});
 }
 // 返回手势/按钮都回到打开这本书的那一层文件夹，像文件管理器一样。
@@ -1650,6 +2124,10 @@ document.getElementById('fullBtn').addEventListener('click',function(){
 document.addEventListener('keydown',function(e){
   INTERACTED=true;if(REFOCUS){clearTimeout(REFOCUS);REFOCUS=null;}
   var ae=document.activeElement, tg=ae?ae.tagName:'';
+  if(e.key==='F11'||((e.key==='f'||e.key==='F')&&e.ctrlKey&&e.altKey)){
+    e.preventDefault();origToggleFull();return;}
+  if(e.key==='F7'){e.preventDefault();origFocus();return;}
+  if(e.key==='Escape'&&origCssFull){e.preventDefault();origExit();return;}
   if((e.key==='Backspace'||(e.altKey&&e.key==='ArrowLeft'))
      &&tg!=='INPUT'&&tg!=='SELECT'&&tg!=='TEXTAREA'){
     e.preventDefault();goBack();return;   // 退格 / Alt+←：返回上一层文件夹
@@ -2027,6 +2505,9 @@ class _Handler(BaseHTTPRequestHandler):
                         .replace("__ZIP_ROW_HIDE__", "hide" if single else "")
                         .replace("__ENHANCE__", enhance_checkboxes("pg"))
                         .replace("__SHUT_HIDE__", "")   # 关机入口两种模式都显示
+                        .replace("__PV_CSS__", PV_CSS)
+                        .replace("__PV_HTML__", PV_HTML)
+                        .replace("__PV_JS__", PV_JS)
                         .replace("__SINGLE__", "true" if single else "false"))
             self._html(page)
             return
@@ -2042,6 +2523,9 @@ class _Handler(BaseHTTPRequestHandler):
             page = (BROWSE_PAGE.replace("__CODE__", self.server.lan_code)
                         .replace("__SINGLE__", "true" if single else "false")
                         .replace("__FMTS__", fmts)
+                        .replace("__PV_CSS__", PV_CSS)
+                        .replace("__PV_HTML__", PV_HTML)
+                        .replace("__PV_JS__", PV_JS)
                         .replace("__ENHANCE__", enhance_checkboxes("br")))
             self._html(page)
             return
@@ -2104,6 +2588,21 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._send(b, ct)
             return
+        if u.path in ("/browse_thumb", "/browse_image"):
+            # 网页版图片预览 / 完整原图：只读打开用户磁盘上的图片，
+            # 与 /browse 同口径，绝不写/删/改名；必须带配对码。
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            p = unquote(q.get("p", [""])[0])
+            body, ctype = source_image_bytes(
+                p, thumb=(u.path == "/browse_thumb"))
+            if body is None:
+                self._json({"error": "图片不存在或无法显示"}, 404)
+                return
+            self._send(body, ctype,
+                       extra={"X-Content-Type-Options": "nosniff"})
+            return
         if u.path == "/bookmark_list":
             if not self._ok(q):
                 self._json({"error": "配对码不正确"}, 403)
@@ -2157,6 +2656,24 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             info["ok"] = True
             self._json(info)
+            return
+        if u.path == "/browse_batch_ocr_status":
+            # 手机端多选/全选图片后逐张追加识别：返回新增的识别结果片段。
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(batch_ocr_status(q.get("id", [""])[0],
+                                        q.get("since", ["0"])[0]))
+            return
+        if u.path == "/browse_batch_ocr_download":
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            body = batch_ocr_text(q.get("id", [""])[0]).encode("utf-8")
+            self._send(body, "text/plain; charset=utf-8",
+                       extra={"Content-Disposition":
+                              'attachment; filename="batch_ocr.txt"',
+                              "X-Content-Type-Options": "nosniff"})
             return
         if u.path == "/browse_search":
             # 搜索当前文件夹及其子文件夹里的文件/文件夹名称（只读）。
@@ -2259,7 +2776,8 @@ class _Handler(BaseHTTPRequestHandler):
                 s = svc.read_hub.get(jid)
                 eff = getattr(s, "src", "") if s is not None else ""
             self._json({"ok": bool(jid), "id": jid, "error": err or None,
-                        "src": eff, "shared": eff in ("lib", "bm")},
+                        "src": eff, "shared": eff in ("lib", "bm"),
+                        "image": is_image_file(p)},
                        200 if jid else 400)
             return
         if u.path == "/read_stop":
@@ -2358,6 +2876,22 @@ class _Handler(BaseHTTPRequestHandler):
             items = svc.download_only(paths, want_zip)
             self._json({"ok": bool(items), "items": items,
                         "error": None if items else "没有可用文件（文件不存在或不可读）"})
+            return
+        if u.path == "/browse_batch_ocr":
+            # 手机端磁盘浏览：多选/全选图片 → 按数字升序逐张识别并追加文字。
+            raw, _n = self._body(1024 * 1024)
+            if raw is None:
+                self._json({"error": "请求无效"}, 400)
+                return
+            try:
+                req = json.loads(raw.decode("utf-8"))
+                paths = [str(x) for x in (req.get("paths") or [])]
+            except Exception:
+                self._json({"error": "请求格式错误"}, 400)
+                return
+            jid, total, err = batch_ocr_start(paths)
+            self._json({"ok": bool(jid), "id": jid, "total": total,
+                        "error": err or None}, 200 if jid else 400)
             return
         if u.path == "/browse_pick":
             # 只读选书：把本地书复制一份到中转目录，原文件绝不改动/删除。

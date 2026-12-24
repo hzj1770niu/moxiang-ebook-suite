@@ -218,6 +218,8 @@ WM_APP_LIVE_SESSION = win32con.WM_APP + 41
 WM_APP_PORTABLE = win32con.WM_APP + 42
 # 便携版「安装到本机」：后台线程下载/运行安装包/迁移数据完成后通知主线程。
 WM_APP_INSTALL = win32con.WM_APP + 43
+# Ctrl+O 多选图片批量追加识别：后台线程只投递，主线程切换原图/追加文字/播报。
+WM_APP_BATCH_OCR = win32con.WM_APP + 44
 
 # 边识别边读用的滚动位置 / 追加消息（RichEdit 2.0+）
 EM_GETSCROLLPOS = getattr(win32con, "EM_GETSCROLLPOS", win32con.WM_USER + 221)
@@ -450,6 +452,7 @@ MID_SET_REOPEN     = 5044   # 启动时自动打开上次的书（勾选开关�
 MID_SET_PORTABLE   = 5045   # 设置 → 创建绿色便携版
 MID_SET_INSTALL    = 5046   # 设置 → 安装到本机（仅便携版显示）
 MID_VIEW_IMAGE     = 5047   # 查看 → 显示原图（图片输入时同屏显示原图）
+MID_VIEW_IMAGE_FULL = 5048  # 查看 → 原图全屏（F11）
 MID_HELP_KEYS      = 5050
 MID_HELP_ABOUT     = 5051
 MID_HELP_INTRO     = 5052   # 功能介绍与开源声明
@@ -538,6 +541,28 @@ def filter_ptr(filt):
 
 
 _FILTER_REFS = []
+
+
+def parse_ofn_buffer(buf, nmax):
+    """把 GetOpenFileNameW 写回的宽字符缓冲解析成文件路径列表。
+
+    多选格式为 "目录\\0文件1\\0文件2\\0\\0"，单选为 "完整路径\\0\\0"。
+    create_unicode_buffer 返回的 c_wchar_Array **没有 .raw 属性**（.raw 是
+    create_string_buffer 的 c_char_Array 才有的），必须用 string_at 读整块
+    内存；并在双 NUL 结束符处截断，避免读到缓冲区尾部残留内容。
+    抽成纯函数是为了能脱离 GUI 直接做回归测试。
+    """
+    raw = ctypes.string_at(ctypes.cast(buf, ctypes.c_void_p),
+                           nmax * ctypes.sizeof(ctypes.c_wchar))
+    raw = raw.decode("utf-16-le", errors="ignore").split("\0\0", 1)[0]
+    parts = [x for x in raw.split("\0") if x]
+    if not parts:
+        return []
+    if len(parts) == 1:
+        return [parts[0]]
+    base = parts[0]
+    return [p for p in (os.path.join(base, n) for n in parts[1:])
+            if os.path.isfile(p)]
 
 
 class OPENFILENAMEW(ctypes.Structure):
@@ -1531,6 +1556,10 @@ class ReaderApp:
              checked=bool(getattr(self, "_image_viewer", None)
                           and self._image_viewer.visible),
              grayed=not _img_doc)
+        _iv_full = getattr(self, "_image_viewer", None)
+        item(vm, MID_VIEW_IMAGE_FULL, "原图全屏(&Q)...\tF11",
+             checked=bool(_iv_full and _iv_full.fullscreen),
+             grayed=not (_img_doc and _iv_full and _iv_full.visible))
         sep(vm)
         item(vm, MID_VIEW_TOC, "目录(&C)...\tF5",
              grayed=not getattr(self, "_toc_items", None))
@@ -1790,6 +1819,13 @@ class ReaderApp:
                     self._ensure_live_session()
                 except Exception:
                     _log_exception("live_session")
+                return 0
+            if msg == WM_APP_BATCH_OCR:
+                # 多选图片批量识别：只有主线程能碰 RichEdit、原图窗口与读屏播报。
+                try:
+                    self._drain_batch_ocr()
+                except Exception:
+                    _log_exception("batch_ocr")
                 return 0
             if msg == WM_APP_SPEECH_NOTICE:
                 self._status(getattr(self, "_speech_notice", "") or "")
@@ -2072,9 +2108,20 @@ class ReaderApp:
         if self.loading:
             return
         try:
-            path, err = self._get_open_file_name()
-            if path:
-                self.open_document(path)
+            paths, err = self._get_open_file_name()
+            if not paths:
+                return
+            exts = tuple(getattr(core, "IMAGE_INPUT_EXTS", ()))
+            imgs = [p for p in paths
+                    if str(p).lower().endswith(exts)]
+            if len(paths) > 1 and len(imgs) == len(paths):
+                # 文件夹里全是图片、用户 Ctrl+A 全选（或多选）时，按数字升序
+                # 逐张追加图片并立即逐张识别，识别结果同步追加到正文。
+                self.open_image_batch(imgs)
+            else:
+                if len(paths) > 1:
+                    self._status("多选中含非图片文件，只打开第一项。")
+                self.open_document(paths[0])
         except Exception as e:
             msg = "打开失败：" + str(e)
             self._status(msg)
@@ -2088,23 +2135,125 @@ class ReaderApp:
                 pass
 
     def _get_open_file_name(self):
-        """用原生 OPENFILENAMEW 对话框，标准控件，读屏可读。"""
-        buf = ctypes.create_unicode_buffer(4096)
+        """用原生 OPENFILENAMEW 对话框，标准控件，读屏可读；支持多选。
+
+        返回 (路径列表, 错误信息)。单选时列表只有一项；多选（文件对话框内
+        Ctrl+A 全选）时 GetOpenFileNameW 把目录与文件名用 NUL 分隔写回缓冲。
+        """
+        nmax = 65536
+        buf = ctypes.create_unicode_buffer(nmax)
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
         ofn.hwndOwner = self.hwnd
         ofn.lpstrFilter = filter_ptr(FILE_FILTER.replace("|", "\0") + "\0\0")
         ofn.nFilterIndex = 1
         ofn.lpstrFile = ctypes.cast(buf, ctypes.c_void_p)
-        ofn.nMaxFile = 4096
-        ofn.lpstrTitle = "打开电子书"
+        ofn.nMaxFile = nmax
+        ofn.lpstrTitle = "打开电子书（可 Ctrl+A 全选图片）"
         # OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
-        # OFN_HIDEREADONLY | OFN_NOCHANGEDIR
-        ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000004 | 0x00000008
+        # OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT
+        ofn.Flags = (0x00080000 | 0x00001000 | 0x00000800 | 0x00000004
+                     | 0x00000008 | 0x00000200)
         ok = ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
-        if ok:
-            return buf.value, None
-        return None, None
+        if not ok:
+            return None, None
+        # 多选格式为 "目录\0文件1\0文件2\0\0"；单选为 "完整路径\0\0"。
+        return (parse_ofn_buffer(buf, nmax) or None), None
+
+    # ---------------- Ctrl+O 多选图片：逐张追加 + 立即逐张识别 ----------------
+    def _cancel_batch(self):
+        """换书 / 重新打开时立刻停掉上一批，避免旧批文字灌进新书。"""
+        self._batch_active = False
+
+    def _post_batch(self, kind, payload=None):
+        """后台线程投递事件，主线程收到 WM_APP_BATCH_OCR 后统一处理。"""
+        try:
+            with self._batch_lock:
+                self._batch_events.append((kind, payload))
+            win32gui.PostMessage(self.hwnd, WM_APP_BATCH_OCR, 0, 0)
+        except Exception:
+            _log_exception("batch_post")
+
+    def _drain_batch_ocr(self):
+        evs = []
+        with self._batch_lock:
+            evs, self._batch_events = self._batch_events, []
+        for kind, payload in evs:
+            if kind == "image":
+                # 每追加一张图片，原图窗口同步切到这一张（不抢正文焦点）。
+                self._auto_show_original(payload)
+            elif kind == "text":
+                text = payload or ""
+                if text.strip():
+                    self._append_live_text(text)
+                self._batch_done += 1
+                self._status("已追加第 %d/%d 张图片文字（%d 字）"
+                             % (self._batch_done, self._batch_total,
+                                len(text.strip())))
+            elif kind == "say":
+                self._say(payload or "")
+            elif kind == "done":
+                self._batch_active = False
+                self._say(payload or "批量识别完成")
+
+    def open_image_batch(self, paths):
+        """按文件名数字升序逐张追加图片，立刻用现有 OCR 引擎逐张识别并追加文字。
+
+        第一张先走 open_document 建立正文/书库/原图窗口；其余图片在后台线程
+        里依次显示原图、识别、把文字追加到正文末尾，全程不阻塞读屏与键盘。
+        """
+        if self.loading:
+            return
+        paths = core.image_number_sorted(paths)
+        if not paths:
+            return
+        self._cancel_batch()
+        self._batch_lock = getattr(self, "_batch_lock", threading.Lock())
+        with self._batch_lock:
+            self._batch_events = []
+        self._batch_total = len(paths)
+        self._batch_done = 1          # 第一张由 open_document 负责显示与识别
+        self._say("已选择 %d 张图片，按文件名数字从小到大逐张追加并识别。"
+                  % len(paths))
+        self.open_document(paths[0])
+        # open_document 会取消上一批；这里再置位，标记本批正式开始。
+        self._batch_active = True
+        rest = paths[1:]
+        if not rest:
+            self._batch_active = False
+            return
+        threading.Thread(target=self._batch_worker, args=(rest,),
+                         daemon=True).start()
+
+    def _batch_worker(self, paths):
+        """一次加载 OCR 引擎，逐张复用；每张识别完立刻投递主线程追加。"""
+        eng = None
+        try:
+            loaded = core.load_ocr_engine()
+            eng = loaded[0] if isinstance(loaded, tuple) else loaded
+        except Exception as e:
+            self._post_batch("say", "识别引擎加载失败：%s" % str(e)[:60])
+        for i, p in enumerate(paths):
+            if not getattr(self, "_batch_active", False):
+                return
+            # 第一张可能还在加载，等它把正文准备好再追加，避免覆盖。
+            while getattr(self, "loading", False) and getattr(
+                    self, "_batch_active", False):
+                time.sleep(0.1)
+            if not getattr(self, "_batch_active", False):
+                return
+            self._post_batch("image", p)
+            text, err = "", ""
+            try:
+                text, err = core.read_image(p, ocr_engine=eng)
+            except Exception as e:
+                err = str(e)[:80]
+            if err and not text.strip():
+                text = ""
+            self._post_batch("text", text)
+        if getattr(self, "_batch_active", False):
+            self._post_batch("done", "已按顺序追加 %d 张图片及识别文字，共 %d 张。"
+                             % (self._batch_total, self._batch_total))
 
     # ---------------- 导出为（一个另存为对话框，含全部格式） ----------------
     def _save_filter(self):
@@ -2561,6 +2710,8 @@ class ReaderApp:
     def open_document(self, path, jump=None):
         if self.loading:
             return
+        # 换书即停掉尚未跑完的多图批量识别，旧批文字不许灌进新书。
+        self._cancel_batch()
         # 朗读中换书：立刻让上一本噤声，新书载入完成后自动接着念新书。
         # 放在最前面，避免旧书的声音还在念、用户却已经在看新书。
         self._resume_speech_after_load = bool(
@@ -3633,6 +3784,14 @@ class ReaderApp:
             self.find_next()
         elif cid == MID_VIEW_IMAGE:
             self._toggle_original_image()
+        elif cid == MID_VIEW_IMAGE_FULL:
+            v = getattr(self, "_image_viewer", None)
+            if v is None or not v.visible:
+                # 菜单理论上已置灰；保险起见先把原图显示出来再全屏。
+                self._auto_show_original(str(getattr(self, "current_path", "") or ""))
+                v = getattr(self, "_image_viewer", None)
+            if v is not None and v.visible:
+                v.toggle_fullscreen()
         elif cid == MID_BM_MANAGE:
             self.show_bookmarks()
         elif cid == MID_VIEW_STOP:
@@ -4876,9 +5035,11 @@ class ReaderApp:
             "TXT 会先写出已识别内容，若识别尚未完成，后续每页结果自动续写；"
             "其它格式在识别完成后一次写出并朗读结果。\n\n"
             "Ctrl+O 打开电子书　Ctrl+F 查找　Ctrl+D 添加书签　Ctrl+B 管理书签　"
-            "Ctrl+L 书库　F5 目录　F6 回到当前章　F7 显示/关闭原图　F8/F9 连接手机\n"
+            "Ctrl+L 书库　F5 目录　F6 回到当前章　F7 显示/关闭原图　F11 原图全屏　F8/F9 连接手机\n"
             "打开图片格式时会自动在屏幕上显示原图；在原图窗口里按加号/减号缩放、"
-            "0 适应窗口、方向键平移、Home 回到中央、Esc 关闭。\n"
+            "0 适应窗口、方向键平移、Home 回到中央、Esc 关闭；"
+            "F11 或窗口内「全屏」按钮可全屏显示，进入时会朗读「已全屏」，"
+            "再按 F11、Esc 或「退出全屏」按钮回到并排窗口。\n"
             "Ctrl+N 为选中文本写笔记　Ctrl+J 摘录选中文本　Ctrl+M 管理笔记与摘录\n"
             "Ctrl+= 增大字号　Ctrl+- 减小字号　Ctrl+Q 停止后台识别（仅加载中）\n"
             "「设置 → 阅读」可选择识别性能档与 GPU 加速；GPU 加速用本机显卡，不联网。\n"
@@ -5382,7 +5543,7 @@ def pump_message(app, msg):
     # 必须先于主窗口的全局 Esc / 方向键逻辑分派，否则 Esc 会把阅读器藏进托盘。
     _iv = getattr(app, "_image_viewer", None)
     if (_iv is not None and _iv.visible and _iv.hwnd
-            and msg.hwnd == _iv.hwnd
+            and msg.hwnd in (_iv.hwnd, getattr(_iv, "btn_hwnd", 0))
             and msg.message == win32con.WM_KEYDOWN
             and _iv.handle_key(msg.wParam)):
         return False
@@ -5490,6 +5651,14 @@ def pump_message(app, msg):
             and msg.wParam == win32con.VK_F7):
         win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
                              MID_VIEW_IMAGE, 0)
+        return False
+    # F11 原图全屏 / 退出全屏；仅原图窗口显示时拦截，不影响其它界面。
+    _iv_f11 = getattr(app, "_image_viewer", None)
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == 0x7A
+            and _iv_f11 is not None and _iv_f11.visible):
+        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                             MID_VIEW_IMAGE_FULL, 0)
         return False
     # F3 查找下一个：工具栏「查找下一个」按钮已退出 Tab 顺序，
     # 其菜单入口（视图 → 查找下一个）与 F3 提供纯键盘访问。

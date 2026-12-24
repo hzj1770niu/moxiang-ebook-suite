@@ -47,6 +47,27 @@ _SUB_RE = re.compile(
     r"|[一二三四五六七八九十]+\s*[、.．]\s*\S)")
 _END_PUNCT = "。！？；，、,.!?;:”」』）)]】》"
 
+# 批量图片合并时，标题/章名可能被注入源图片文件名（001.jpg、01 001、
+# 001合并 等）。这类名字既不是书名也不是章节标题，写进页眉或每章标题会
+# 在「每章另起一页」的 Word 里变成每页重复的图片文件名，必须挡掉。
+_IMG_EXT_RE = re.compile(
+    r"\.(?:jpe?g|png|bmp|tiff?|webp|gif|heic|jfif|pdf|txt|epub)$", re.I)
+_NUM_MERGE_RE = re.compile(r"^\s*\d{1,6}\s*合并\s*$")
+
+
+def _is_filename_title(t):
+    """判断是不是「图片文件名式」的标题（而不是人起的书名/章名）。"""
+    s = str(t or "").strip()
+    if not s:
+        return False
+    if _IMG_EXT_RE.search(s) or _NUM_MERGE_RE.match(s):
+        return True
+    # 按文件分章的章名形如「01 001」：去掉前导序号后仍是纯编号/半角串
+    body = re.sub(r"^\s*\d{1,4}\s+", "", s).strip()
+    if not body or re.search(r"[\u4e00-\u9fff]", body):
+        return False
+    return bool(re.fullmatch(r"[0-9A-Za-z_.\-]+", body))
+
 
 # ---------------------------------------------------------------------------
 # OOXML 底层小工具
@@ -179,7 +200,8 @@ def _build_styles(doc, columns=1, body_pt=12):
 def _build_header_footer(doc, title):
     sec = doc.sections[0]
     hp = sec.header.paragraphs[0]
-    hp.text = title or "墨香电子书"
+    # 传空串表示「不要页眉文字」：批量图片场景不留任何每页重复文本。
+    hp.text = title or ""
     hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     hp.style = doc.styles["Caption"]
     for r in hp.runs:
@@ -272,7 +294,10 @@ def _from_chapters(chapters):
     blocks = []
     for t, body in chapters:
         tt = _clean(t or "")
-        if tt and tt != "正文":
+        # 图片批量合并时「按文件分章」会生成「01 001」这类文件名式章名；
+        # Heading 1 自带「每章另起一页」，写进去就成了每页重复的图片文件名。
+        # 这一层直接丢掉这种标题，正文照常保留。
+        if tt and tt != "正文" and not _is_filename_title(tt):
             # split_chapters 会把「第一节」也当章级标记；在 Word 模板里
             # 按标题语义降级为二级，否则自动目录里章与节平级、层级全乱。
             blocks.append(("h", tt, 2 if _is_sub(t or "") else 1))
@@ -360,15 +385,15 @@ def write_docx_template(text, out_path, title=None, elements=None,
 
         doc = Document()
         _build_styles(doc, columns=columns)
-        _build_header_footer(doc, title)
+        # 页眉每页重复：图片文件名/编号式标题不作页眉，避免 001.jpg 每页出现。
+        _build_header_footer(doc,
+                             "" if _is_filename_title(title) else title)
         _set_update_fields(doc)
 
-        # 封面标题
-        p = doc.add_paragraph(title, style="Title")
+        # 封面标题：图片文件名式标题换成中性书名，正文/封面都不再出现 001.jpg
+        cover_title = "转换结果" if _is_filename_title(title) else title
+        p = doc.add_paragraph(cover_title, style="Title")
         p.paragraph_format.page_break_before = False
-        sub = doc.add_paragraph("由墨香电子书转换工坊生成 · 可在 Word 中继续编辑",
-                                style="Caption")
-        sub.paragraph_format.page_break_before = False
 
         # 自动目录（TOC 域）
         # 目录标题故意不用 Heading 样式：否则 TOC 域会把「目录」自己列进目录

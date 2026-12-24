@@ -98,6 +98,14 @@ def unify_script(text):
 
 
 # ---- 碎片过滤 ----
+# 唱片封面上常见、只有两三个字母却确实有效的介质 / 规格标识。
+# 这些框经常被检测成独立小框，丢掉后封底信息就少一行（真实 F 盘样本里
+# 出现过 PHILIPS 封面单独一个「CD」框被 is_fragment 当成碎片删掉）。
+_MEDIA_TAG = re.compile(
+    r"^(?:CD|LD|VCD|DVD|SACD|DTS|HQ|LP|EP|XRCD|LPCD|HDCD|K2HD|UHQ|MQA|SHM|"
+    r"BD|AAD|ADD|DDD|Stereo|MONO|STEREO)\s*\d*$", re.I)
+
+
 def is_fragment(text, score=1.0):
     """低价值的碎片行：单个字母/数字、被裁切的半截词、低置信孤立字。"""
     t = str(text or "").strip()
@@ -107,6 +115,9 @@ def is_fragment(text, score=1.0):
         return False
     # 曲目编号即便只有 1~3 个字符、置信度低，也是有效目录信息。
     if _TRACKNO.match(t):
+        return False
+    # 介质 / 规格标识是有效信息，不能按「单个字母」误删。
+    if _MEDIA_TAG.match(t):
         return False
     if len(t) <= 2 and not _CJK.search(t):
         return True
@@ -122,9 +133,15 @@ def is_junk_line(text):
     拼成「o   i  a  fe    e   teter」「Be       o    t   ay」这类行。
     只在「无汉字、至少 4 个词、七成以上是 1~2 字符短词、没有长单词」时
     判定为噪声；正常英文标题（含长单词）与含汉字的曲目行一律不动。
+
+    F 盘真实唱片图里还发现一类误删：全是短词的**信息行**被当成沙拉，
+    例如「Nos. 16, 24, 25, 26 and 27」「in D major, op. 43」「CD 1 2 3」。
+    真正的图形噪声几乎不含数字与标点，故含数字或标点时一律保留。
     """
     t = str(text or "").strip()
     if not t or _CJK.search(t) or len(t) < 4:
+        return False
+    if re.search(r"[0-9]", t) or re.search(r"[^\w\s]", t):
         return False
     toks = t.split()
     if len(toks) < 4:
@@ -231,12 +248,168 @@ def attach_track_numbers(lines, width=None):
     return out
 
 
+# ---- 跨栏合并框：检测模型的「双栏同行连成一个框」 ----
+def _engine_items(out):
+    """把 v6 对象 / v3 二元组统一成 [(box, text, score), ...]。"""
+    if hasattr(out, "boxes") and hasattr(out, "txts"):
+        if out.boxes is None or out.txts is None:
+            return []
+        return list(zip(out.boxes, out.txts, out.scores))
+    if isinstance(out, tuple):
+        return out[0] or []
+    return out or []
+
+
+def _box_line(item):
+    try:
+        box, text, score = item[0], str(item[1]), float(item[2])
+        xs = [float(p[0]) for p in box]
+        ys = [float(p[1]) for p in box]
+        return (min(xs), min(ys), max(xs), max(ys), text, score, item)
+    except Exception:
+        return None
+
+
+def _x_hist_gaps(lines, width, bins=100, min_cells=2):
+    hist = [0] * bins
+    for L in lines:
+        a = max(0, min(bins - 1, int(float(L[0]) / width * bins)))
+        b = max(0, min(bins - 1, int(float(L[2]) / width * bins)))
+        for k in range(a, b + 1):
+            hist[k] += 1
+    gaps, start = [], None
+    for k in range(bins):
+        if hist[k] == 0:
+            if start is None:
+                start = k
+        else:
+            if start is not None:
+                if k - start >= min_cells and 18 <= start < bins - 8:
+                    gaps.append((start, k))
+                start = None
+    return gaps
+
+
+def split_wide_boxes(engine, img, result):
+    """把「左右两栏同一视觉行被检测成一个超宽框」的框切开重识别。
+
+    PP-OCR 的检测模型在紧凑双栏版面（书页、唱片封底曲目表）上，偶尔把
+    左右两栏同一高度的文字连成一个横跨整页的框，识别结果就成了
+    「左栏前半句 + 右栏另一句」这种看似大量错字的串行。后处理排序无法
+    拆开框内文字，只能回到原图：先用其它窄框的 x 投影找到贯穿版面的
+    空白竖带，再把超宽框按竖带切成左右两片分别识别，坐标映射回原图。
+
+    只在证据充分时动手：>= 6 个框、>= 4 个窄框、空白竖带两侧各 >= 3 个
+    窄框且有 >= 2 对同高行、宽框本身高度接近普通行高；两片识别出的文字
+    总长度还必须与原文本相近。证据不足或任何异常都原样返回。
+    """
+    if engine is None or img is None or not result:
+        return result
+    try:
+        h, w = img.shape[:2]
+        if w < 400 or h < 120:
+            return result
+        ls = [x for x in (_box_line(it) for it in result) if x]
+        if len(ls) < 6:
+            return result
+        narrow = [L for L in ls if (L[2] - L[0]) < w * 0.55]
+        if len(narrow) < 4:
+            return result
+        hs = sorted(L[3] - L[1] for L in ls if L[3] > L[1])
+        med_h = hs[len(hs) // 2] if hs else 20.0
+        gaps = _x_hist_gaps(narrow, w)
+        if not gaps:
+            return result
+        # 真正的「双栏同行被连成一个框」通常一次影响多行；只有一个超宽框
+        # 时多半只是页面底部的一条英文版权长句，切开反而把句子拆成三段。
+        wide_c = [L for L in ls
+                  if (L[2] - L[0]) >= w * 0.62 and len(L[4].strip()) >= 8
+                  and (L[3] - L[1]) <= max(40.0, med_h * 2.2)]
+        if len(wide_c) < 2:
+            return result
+        best = None
+        for a, b in gaps:
+            cut = (a + b) / 2.0 / 100 * w
+            left = [L for L in narrow if (L[0] + L[2]) / 2.0 < cut]
+            right = [L for L in narrow if (L[0] + L[2]) / 2.0 > cut]
+            if len(left) < 3 or len(right) < 3:
+                continue
+            # 两栏行数应大致均衡；「一列时长 + 一整页曲目」这类不对称版面
+            # 的宽框往往只是横跨全页的版权长句，不是跨栏串行。
+            if min(len(left), len(right)) < 0.35 * max(len(left), len(right)):
+                continue
+            tol = max(8.0, med_h * 0.9)
+            used, pairs = set(), 0
+            for L in left:
+                cy = (L[1] + L[3]) / 2.0
+                for j, M in enumerate(right):
+                    if j not in used and abs(cy - (M[1] + M[3]) / 2.0) <= tol:
+                        used.add(j)
+                        pairs += 1
+                        break
+            if pairs >= 2 and (best is None or (b - a) > (best[1] - best[0])):
+                best = (a, b, cut, left, right, tol)
+        if best is None:
+            return result
+        _a, _b, cut, left, right, tol = best
+        # 注意：跨栏合并框所在的那一行，左右两栏本来就都被并进这个框里，
+        # 因此不能要求「同高还有左右窄框」；全局的栏缝 + 同高配对证据已足够。
+        out, changed = [], 0
+        for L in ls:
+            x0, y0, x1, y1, text, score, item = L
+            wide = ((x1 - x0) >= w * 0.62 and x0 < cut < x1
+                    and len(text.strip()) >= 8
+                    and (y1 - y0) <= max(40.0, med_h * 2.2))
+            if not wide:
+                out.append(item)
+                continue
+            try:
+                yy0, yy1 = max(0, int(y0) - 3), min(h, int(y1) + 4)
+                xx0, xx1 = max(0, int(x0) - 3), min(w, int(x1) + 4)
+                pieces = []
+                for lo, hi, ox in ((xx0, int(cut), xx0),
+                                   (int(cut), xx1, int(cut))):
+                    crop = img[yy0:yy1, lo:hi]
+                    if crop.size == 0 or crop.shape[1] < 12 or crop.shape[0] < 8:
+                        pieces.append([])
+                        continue
+                    got = []
+                    for it in _engine_items(engine(crop)):
+                        bl = _box_line(it)
+                        if bl and str(bl[4]).strip():
+                            got.append((bl[0] + ox, bl[1] + yy0, bl[2] + ox,
+                                        bl[3] + yy0, str(bl[4]).strip(), float(bl[5])))
+                    got.sort(key=lambda q: q[0])
+                    pieces.append(got)
+                if not pieces[0] or not pieces[1]:
+                    out.append(item)
+                    continue
+                la = " ".join(x[4] for x in pieces[0])
+                rb = " ".join(x[4] for x in pieces[1])
+                n0 = len(text.strip())
+                if not (0.55 * n0 <= len(la) + len(rb) <= 1.6 * n0 + 6
+                        and len(la) <= n0 + 4 and len(rb) <= n0 + 4):
+                    out.append(item)
+                    continue
+                for got in pieces:
+                    for (gx0, gy0, gx1, gy1, gt, gs) in got:
+                        box = [(gx0, gy0), (gx1, gy0), (gx1, gy1), (gx0, gy1)]
+                        out.append((box, gt, gs))
+                changed += 1
+            except Exception:
+                out.append(item)
+        return out if changed else result
+    except Exception:
+        return result
+
+
 # ---- 栏分组：唱片封面/封底曲目表专用 ----
 def _column_split(lines, width):
     """把行按 x 投影切成若干「栏」，返回 [[行, ...], ...]（按栏左边界排序）。
 
-    只在证据充分时切：至少 8 行、存在宽度 >= 画面 4% 的空白间隙、
-    且每栏都有 >= 3 行。切不出来返回 None，交给原有排序逻辑。
+    只在证据充分时切：至少 8 行、画面中部存在宽度 >= 2% 的空白间隙、
+    每栏都有 >= 3 行，且左右两栏有 >= 2 对「同一视觉高度」的文字行。
+    切不出来返回 None，交给原有排序逻辑。
     """
     n = len(lines)
     if n < 8 or not width or width <= 0:
@@ -248,7 +421,7 @@ def _column_split(lines, width):
         b = max(0, min(bins - 1, int(float(x1) / width * bins)))
         for k in range(a, b + 1):
             hist[k] += 1
-    # 找连续空白 >= 4 格的间隙（画面 4% 宽）
+    # 找连续空白 >= 2 格的间隙；只要画面中部的内部间隙（页边空白不算栏缝）
     gaps, start = [], None
     for k in range(bins):
         if hist[k] == 0:
@@ -256,7 +429,7 @@ def _column_split(lines, width):
                 start = k
         else:
             if start is not None:
-                if k - start >= 4 and 0 < start < bins - 1:
+                if k - start >= 2 and 18 <= start < bins - 8:
                     gaps.append((start, k))
                 start = None
     if not gaps:
@@ -279,7 +452,60 @@ def _column_split(lines, width):
                 break
     if any(len(g) < 3 for g in groups):
         return None
+    # 双栏的决定性证据：左右栏存在同一视觉高度的行（>= 2 对）。
+    # 单栏书页偶尔也会出现一条窄空白带（缩进/短行），但没有左右配对，
+    # 这样就不会被误切成「先读完整左半、再读完整右半」。
+    if len(groups) == 2:
+        hs = sorted(L[3] - L[1] for L in lines if L[3] > L[1])
+        med_h = hs[len(hs) // 2] if hs else 20.0
+        tol = max(8.0, med_h * 0.9)
+        left = sorted(((L[1] + L[3]) / 2.0) for L in groups[0])
+        right = sorted(((L[1] + L[3]) / 2.0) for L in groups[1])
+        pairs, used, dys = 0, set(), []
+        for a in left:
+            for j, b in enumerate(right):
+                if j not in used and abs(a - b) <= tol:
+                    used.add(j)
+                    pairs += 1
+                    dys.append(abs(a - b))
+                    break
+        if pairs < 2:
+            return None
+        # 斜拍 / 透视图里两栏基线整体错开，配对行的中心差会明显大于字高；
+        # 这种版面强行分栏会把左右栏文字按错位的 y 拼在一起，宁可回退到
+        # 原来的行排序（它至少不会把不同栏的长句并成一行）。
+        dys.sort()
+        if dys[len(dys) // 2] > max(10.0, med_h * 0.45):
+            return None
     return [g for g in groups if g]
+
+
+def _intra_two_columns(group, med_h):
+    """判断某一「栏」内部是否还藏着没切开的左右两栏。
+
+    边缘碎片不再被误删后，x 直方图会多出版权 / 厂牌窄栏，_column_split
+    有时只把它切出去，真正的左右双栏却全留在同一个组里；这时栏内排序
+    会把「YOU ARE」「ALL RIGHT」这类左右同高行拼成一行，反而比不分栏更糟。
+    组内左半 / 右半还有 >= 2 对同高度行时，判定为「没切干净」，整体回退。
+    """
+    n = len(group)
+    if n < 6:
+        return False
+    xs = [(float(L[0]) + float(L[2])) / 2.0 for L in group]
+    mid = (min(xs) + max(xs)) / 2.0
+    left = [(L[1] + L[3]) / 2.0 for L, x in zip(group, xs) if x < mid]
+    right = [(L[1] + L[3]) / 2.0 for L, x in zip(group, xs) if x >= mid]
+    if len(left) < 2 or len(right) < 2:
+        return False
+    tol = max(8.0, med_h * 0.9)
+    used, pairs = set(), 0
+    for a in sorted(left):
+        for j, b in enumerate(sorted(right)):
+            if j not in used and abs(a - b) <= tol:
+                used.add(j)
+                pairs += 1
+                break
+    return pairs >= 2
 
 
 def order_cover_lines(lines, width, scores=None):
@@ -293,6 +519,9 @@ def order_cover_lines(lines, width, scores=None):
         return None, False
     med_h = sorted(L[3] - L[1] for L in lines if L[3] > L[1])
     med_h = med_h[len(med_h) // 2] if med_h else 20.0
+    # 没切干净的组宁可整体回退，也不要把两栏同高行横向拼成一行。
+    if any(_intra_two_columns(g, med_h) for g in groups):
+        return None, False
     tol = max(5.0, med_h * 0.55)
     out = []
     for g in groups:

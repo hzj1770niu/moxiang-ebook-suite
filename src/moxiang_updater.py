@@ -38,7 +38,7 @@ import win32api
 # 两个界面的「检查更新」「启动时自动检查」都指向 APP_ID，只下载一份安装包/补丁。
 APP_ID = "suite"
 APP_NAME = "电子书阅读器"
-APP_VERSION = "3.4"
+APP_VERSION = "3.5"
 
 REPO = "hzj1770niu/moxiang-ebook-suite"
 REPO_URL = "https://github.com/" + REPO
@@ -135,11 +135,14 @@ def _manifest_rank(m, url=""):
     """给清单打「新鲜度」分值，用于在多个来源之间挑最新的一份。
 
     比较依据依次是：
+      0. 是否含 apps.suite（3.0 合并版之后的新结构）——旧结构清单即使
+         被 CDN 缓存成较新的日期，也不能盖过新结构清单；
       1. 清单 updated 日期（YYYY-MM-DD，字典序即可比较）；
       2. 各应用 latest_release.version 里最高的一个（整数元组）；
       3. 来源可信度：GitHub API 与转发镜像是实时源，排在 jsDelivr 这类
          会缓存的 CDN 之前——版本相同的时候优先用实时源的结果。
     """
+    has_suite = 1 if "suite" in (m.get("apps") or {}) else 0
     best_ver = (0,)
     try:
         for app in (m.get("apps") or {}).values():
@@ -151,7 +154,7 @@ def _manifest_rank(m, url=""):
     # 实时源得 1 分，CDN 得 0 分
     live = 1 if ("api.github.com" in url or "gh-proxy" in url
                  or "ghfast" in url or "raw.githubusercontent" in url) else 0
-    return (str(m.get("updated") or ""), best_ver, live)
+    return (has_suite, str(m.get("updated") or ""), best_ver, live)
 
 
 def _fetch_manifest_one(url, timeout):
@@ -222,8 +225,26 @@ def fetch_manifest(timeout=_MANIFEST_TIMEOUT):
         time.sleep(0.05)
     if results:
         grace_deadline = time.monotonic() + _MANIFEST_GRACE
-        while time.monotonic() < grace_deadline:
+        live_marks = ("api.github.com", "gh-proxy", "ghfast",
+                      "raw.githubusercontent")
+        while True:
+            now = time.monotonic()
             if all(not t.is_alive() for t in threads):
+                break
+            # 3.1/3.2 客户端曾出现「检查更新到 100% 说已是最新版 3.1」：
+            # jsDelivr 的 @main 缓存了几小时前的旧结构清单，而实时源慢于
+            # 2.5 秒宽限期。只要当前最佳清单来自 CDN 且实时源还没回来，
+            # 就继续等到硬截止，不让旧缓存抢先胜出。
+            try:
+                best = max(results, key=lambda x: _manifest_rank(x[0], x[1]))
+                best_live = any(k in best[1] for k in live_marks)
+                await_live = any(t.is_alive() and any(k in u for k in live_marks)
+                                 for t, u in zip(threads, urls))
+            except Exception:
+                best_live, await_live = True, False
+            limit = hard_deadline if (await_live and not best_live) \
+                else grace_deadline
+            if now >= limit:
                 break
             time.sleep(0.05)
 
@@ -1391,8 +1412,16 @@ class UpdateDialog:
                         host = (src or "").split("/")[2]
                     except Exception:
                         host = ""
+                    # 旧结构清单（无 apps.suite）或 jsDelivr 缓存源读到的
+                    # 结果不能当成权威结论；明确提示再查一次，避免把缓存
+                    # 里的 1.4.74 当成「已是最新版 3.1」误导用户。
+                    stale = ("suite" not in (m.get("apps") or {})
+                             or "jsdelivr" in host.lower())
                     self._post_status(
-                        "已是最新版本 %s，无需更新。（清单日期 %s%s）"
+                        ("注意：本次读到的更新清单可能来自旧缓存，"
+                         "建议点「重新检查」再确认一次，也可访问项目主页查看最新版本。"
+                         if stale else "")
+                        + "已是最新版本 %s，无需更新。（清单日期 %s%s）"
                         "焦点已放在「取消更新」按钮，按回车关闭本窗口。"
                         % (self.current_ver, m.get("updated") or "未知",
                            ("，来源 %s" % host) if host else ""))

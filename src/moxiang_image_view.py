@@ -32,6 +32,10 @@ _LIVE = {}
 
 SPI_GETWORKAREA = 0x0030
 STM_SETIMAGE = 0x0172
+GWL_STYLE = -16
+SWP_FRAMECHANGED = 0x0020
+WM_COMMAND = 0x0111
+BN_CLICKED = 0
 
 
 class _RECT(ctypes.Structure):
@@ -66,6 +70,9 @@ class ImageViewer:
         self.pan_x = 0
         self.pan_y = 0
         self.visible = False
+        self.fullscreen = False
+        self.btn_hwnd = 0
+        self._restore_rect = None
         self._registered = False
 
     # ---------------- 对外接口 ----------------
@@ -90,7 +97,8 @@ class ImageViewer:
                 self._create()
             name = Path(str(path)).name
             win32gui.SetWindowText(self.hwnd, "原图 - %s" % name)
-            self._place()
+            if not self.fullscreen:
+                self._place()
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNOACTIVATE)
             self.visible = True
             win32gui.InvalidateRect(self.hwnd, None, True)
@@ -101,6 +109,8 @@ class ImageViewer:
         return True
 
     def hide(self, announce=True):
+        if self.fullscreen:
+            self.exit_fullscreen(announce=False)
         if self.hwnd and win32gui.IsWindow(self.hwnd):
             try:
                 win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
@@ -123,6 +133,8 @@ class ImageViewer:
     def close(self):
         """程序退出时真正销毁窗口。"""
         self.visible = False
+        if self.fullscreen:
+            self.exit_fullscreen(announce=False)
         if self.hwnd and win32gui.IsWindow(self.hwnd):
             try:
                 win32gui.DestroyWindow(self.hwnd)
@@ -136,6 +148,98 @@ class ImageViewer:
     def _announce(self, text):
         try:
             self.owner._say(text)
+        except Exception:
+            pass
+
+    # ---------------- 全屏（F11 / 全屏按钮 / 读屏对象浏览） ----------------
+    def toggle_fullscreen(self):
+        """F11、菜单、窗口内「全屏」按钮共用的切换入口。"""
+        if not self.visible:
+            self._announce("请先打开一张图片。")
+            return
+        if self.fullscreen:
+            self.exit_fullscreen()
+        else:
+            self._enter_fullscreen()
+
+    def _screen_rect(self):
+        import win32api
+        return (0, 0, win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1))
+
+    def _enter_fullscreen(self):
+        if self.fullscreen or not self.hwnd or not win32gui.IsWindow(self.hwnd):
+            return
+        try:
+            self._restore_rect = win32gui.GetWindowRect(self.hwnd)
+            style = win32gui.GetWindowLong(self.hwnd, GWL_STYLE)
+            style = (style & ~win32con.WS_OVERLAPPEDWINDOW) | win32con.WS_POPUP
+            win32gui.SetWindowLong(self.hwnd, GWL_STYLE, style)
+            l, t, r, b = self._screen_rect()
+            win32gui.SetWindowPos(
+                self.hwnd, win32con.HWND_TOPMOST, l, t, r - l, b - t,
+                win32con.SWP_NOACTIVATE | SWP_FRAMECHANGED)
+            self.fullscreen = True
+            self._layout_button()
+            self._sync_button()
+            win32gui.InvalidateRect(self.hwnd, None, True)
+            # 用户要求：全屏后必须听到「已全屏」提示。
+            self._announce("已全屏。按 F11 或 Esc 退出全屏。")
+        except Exception as e:
+            self._announce("全屏失败：%s" % str(e)[:60])
+
+    def exit_fullscreen(self, announce=True):
+        if not self.fullscreen or not self.hwnd or not win32gui.IsWindow(self.hwnd):
+            self.fullscreen = False
+            return
+        try:
+            style = win32gui.GetWindowLong(self.hwnd, GWL_STYLE)
+            style = (style & ~win32con.WS_POPUP) | win32con.WS_OVERLAPPEDWINDOW
+            win32gui.SetWindowLong(self.hwnd, GWL_STYLE, style)
+            rect = self._restore_rect or (100, 100, 740, 820)
+            win32gui.SetWindowPos(
+                self.hwnd, win32con.HWND_NOTOPMOST,
+                rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1],
+                win32con.SWP_NOACTIVATE | SWP_FRAMECHANGED)
+            self.fullscreen = False
+            self._layout_button()
+            self._sync_button()
+            win32gui.InvalidateRect(self.hwnd, None, True)
+            if announce:
+                self._announce("已退出全屏。")
+        except Exception as e:
+            self.fullscreen = False
+            if announce:
+                self._announce("退出全屏失败：%s" % str(e)[:60])
+
+    def _layout_button(self):
+        """把「全屏 / 退出全屏」按钮摆在窗口角落；读屏对象浏览可到达。"""
+        if not self.btn_hwnd or not win32gui.IsWindow(self.btn_hwnd):
+            return
+        try:
+            _l, _t, r, _b = win32gui.GetClientRect(self.hwnd)
+            w, h = 100, 28
+            x, y = (8, 8) if self.fullscreen else (max(0, r - w - 8), 8)
+            win32gui.SetWindowPos(self.btn_hwnd, 0, x, y, w, h,
+                                  win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
+        except Exception:
+            pass
+
+    def _sync_button(self):
+        """按钮文字与 UIA 动态注解随全屏状态同步，NVDA 对象导航能读到。"""
+        if not self.btn_hwnd or not win32gui.IsWindow(self.btn_hwnd):
+            return
+        name = "退出全屏" if self.fullscreen else "全屏"
+        try:
+            win32gui.SetWindowText(self.btn_hwnd, name)
+        except Exception:
+            pass
+        try:
+            import moxiang_a11y as a11y
+            a11y.annotate(
+                self.btn_hwnd, name=name,
+                help_text=("退出全屏，回到并排原图窗口。" if self.fullscreen else
+                           "把原图放大到整个屏幕显示；按 F11 也可全屏。"),
+                shortcut="F11")
         except Exception:
             pass
 
@@ -191,10 +295,22 @@ class ImageViewer:
             a11y.annotate(self.hwnd,
                           name="原图预览",
                           help_text="显示当前打开图片的原始画面。按加号放大、减号缩小、"
-                                    "0 适应窗口、方向键平移、Home 回到中央、Esc 关闭窗口。",
+                                    "0 适应窗口、方向键平移、Home 回到中央、"
+                                    "F11 全屏、Esc 关闭窗口。",
                           shortcut="F7")
         except Exception:
             pass
+        # 真实按钮控件：读屏对象浏览 / Tab 可直接到达「全屏」「退出全屏」，
+        # 不依赖只能靠快捷键的操作，满足读屏无障碍要求。
+        try:
+            self.btn_hwnd = win32gui.CreateWindowEx(
+                0, "Button", "全屏",
+                win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_TABSTOP,
+                0, 0, 10, 10, self.hwnd, 1001, hInst, None)
+        except Exception:
+            self.btn_hwnd = 0
+        self._layout_button()
+        self._sync_button()
         return self.hwnd
 
     def _place(self):
@@ -258,7 +374,13 @@ class ImageViewer:
     def handle_key(self, vk):
         """键盘操作；返回 True 表示这条消息已消费（供消息循环提前拦截）。"""
         if vk == win32con.VK_ESCAPE:
-            self.hide()
+            if self.fullscreen:
+                self.exit_fullscreen()
+            else:
+                self.hide()
+            return True
+        if vk == 0x7A:   # F11：全屏 / 退出全屏
+            self.toggle_fullscreen()
             return True
         if vk in (win32con.VK_ADD, 0xBB):   # 小键盘 + / 主键盘 =
             self.zoom = min(4.0, self.zoom * 1.25)
@@ -295,7 +417,11 @@ class ImageViewer:
         try:
             if msg == win32con.WM_PAINT:
                 return self._paint(hwnd)
+            if msg == WM_COMMAND and lparam == self.btn_hwnd:
+                self.toggle_fullscreen()
+                return 0
             if msg == win32con.WM_SIZE:
+                self._layout_button()
                 win32gui.InvalidateRect(hwnd, None, True)
                 return 0
             if msg == win32con.WM_CLOSE:

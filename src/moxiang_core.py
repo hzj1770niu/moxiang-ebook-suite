@@ -16,11 +16,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.4"
+APP_VERSION = "3.5"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.4"
+SUITE_VERSION = "3.5"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2491,6 +2491,24 @@ def _ocr_result_score(result):
     return good * (0.5 + avg) - 2.0 * low
 
 
+def image_number_key(path):
+    """批量图片排序键：按文件名里的数字从小到大（001、002、010…）。
+
+    没有数字的文件名排在最后、再按名称排，保证「全选一个纯图片文件夹」
+    时的追加顺序就是书页顺序，不受资源管理器返回顺序影响。
+    """
+    import os
+    import re
+    name = os.path.basename(str(path))
+    nums = [int(x) for x in re.findall(r"\d+", name)]
+    return (nums or [1 << 30], name.lower())
+
+
+def image_number_sorted(paths):
+    """去重后按数字升序排好一组图片路径。"""
+    return sorted(set(map(str, paths or [])), key=image_number_key)
+
+
 def _baseline_detrend(lines):
     """卷曲页残余弯曲：减去「同一视觉行内框中心随 x 变化的共同二次趋势」。
 
@@ -2551,8 +2569,22 @@ def _baseline_detrend(lines):
         keep = np.abs(r) <= max(1.5, 2.5 * mad)
         if keep.sum() >= 10:
             c = np.polyfit(t[keep], y[keep], 2)
-        f = np.polyval(c, (cx - c0) / half)
+        # 训练样本的 x 只覆盖部分行；外推到全图时二次项会爆炸（004.jpg
+        # 曾把首行中心从 309 推到 -4134），必须把 t 夹回拟合区间。
+        t_all = np.clip((cx - c0) / half, -1.0, 1.0)
+        f = np.polyval(c, t_all)
         if float(np.max(np.abs(f))) < max(1.5, step * 0.10):
+            return lines
+        # 拉直一根弯曲基线只需要补偿「不到半行距」的偏移。幅度超过半行距，
+        # 或校正后把原本单调的行序拧出大量逆序，说明拟合到的是斜拍/透视的
+        # 整体倾斜而不是书页弯曲：此时一律放弃校正，保留原始 y 排序。
+        # D:/测试 4 张斜拍书页就是这样被拧成「大量错字」的（实为行序错乱）。
+        if float(np.max(np.abs(f))) > max(2.0, step * 0.5):
+            return lines
+        cy2 = cy - f
+        back = sum(1 for i in range(len(cy2) - 1)
+                   if cy2[i + 1] < cy2[i] - max(2.0, med_h * 0.15))
+        if back > max(2, int(len(cy2) * 0.12)):
             return lines
         # 取到 0.01 像素：消除浮点残差，否则同一行碎片的中心 y 会差
         # 1e-14 而抢在 x 之前参与排序，反而把碎片顺序打乱。
@@ -2615,6 +2647,16 @@ def _order_image_ocr_lines(lines, width):
         cy = (L[1] + L[3]) / 2.0
         dx = L[0] - buf[-1][2] if buf else 0.0
         near = bool(buf) and (-overlap_tol <= dx <= x_gap)
+        # 竖排文字：每个字列是一个窄高框，同一 y 带里有多列，横向拼起来
+        # 就成了「雨林唱片陈洁丽演唱」这种假串行。竖排列一律单独成行。
+        if near and buf:
+            vw_a = buf[-1][2] - buf[-1][0]
+            vh_a = buf[-1][3] - buf[-1][1]
+            vw_b = L[2] - L[0]
+            vh_b = L[3] - L[1]
+            if (vh_a > max(60.0, vw_a * 2.0)
+                    or vh_b > max(60.0, vw_b * 2.0)):
+                near = False
         # 两个框在 x 上重叠且高度差超过 1.45 倍时，多半是「大字标题」
         # 与「普通文字行」被误判成同一视觉行的碎片，不要横向拼接。
         if near and dx < 0 and buf:
@@ -2696,7 +2738,14 @@ def _drop_margin_fragments(lines, width):
         chars, cnt = stat(g)
         seg_w = (hi - lo) / float(bins)
         edge = (lo == 0) or (hi == bins)
-        if (edge and seg_w < 0.20 and cnt >= 3
+        # 唱片封底/内页的左右窄栏常是厂牌竖排大字（KOCH / SCHWANN /
+        # KRENEK）、「The Complete」「Alle Werke」这类多词标题，或曲目时间表。
+        # 它们同样贴边、字数少于主栏，按旧条件会被当成「相邻页碎片」整栏删掉，
+        # 用户看到的就是漏字。只有每行都是「无空格、不超过 4 字」的真碎片
+        # 才允许剔除；组内出现任何长行 / 多词行时整组保留。
+        tiny = all(len(str(lines[i][4]).strip()) <= 4
+                   and " " not in str(lines[i][4]).strip() for i in g)
+        if (edge and seg_w < 0.20 and cnt >= 3 and tiny
                 and chars < main_chars * 0.40
                 and sum(float(lines[i][2]) - float(lines[i][0]) for i in g) / cnt
                 < width * 0.25):
@@ -2733,6 +2782,18 @@ def read_image(src, ocr_engine=None):
             pass
         if im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
+        # 超高像素照片（扫描件 / 单反翻拍）先等比缩到安全边长：
+        # OCR 检测模型本身会把图缩到 ~1000px，原尺寸只带来数倍内存与耗时，
+        # 大图还容易触发引擎/预处理分配超大临时数组导致 MemoryError。
+        # 版面坐标全程在同一张缩放图上，不影响行序；「显示原图」读的是原文件。
+        try:
+            W, H = im.size
+            if max(W, H) > 3600:
+                s = 3600.0 / max(W, H)
+                im = im.resize((max(1, int(W * s)), max(1, int(H * s))),
+                               Image.Resampling.LANCZOS)
+        except Exception:
+            pass
         img = np.asarray(im)
     except Exception as e:
         return "", "图片打不开：%s" % e
@@ -2754,7 +2815,20 @@ def read_image(src, ocr_engine=None):
         flat_img = DEW.dewarp_page(img)
     except Exception:
         flat_img = None
-    result = run_ocr_enhanced(ocr_engine, img)
+    try:
+        result = run_ocr_enhanced(ocr_engine, img)
+    except MemoryError:
+        # 极少数超大图在引擎内部仍要分配大临时数组；再缩一半兜底，
+        # 保证「打不开/内存不足」有明确提示而不是整个识别流程抛异常。
+        try:
+            im2 = Image.fromarray(img[:, :, :3] if getattr(img, "ndim", 0) == 3 else img)
+            im2 = im2.resize((max(1, im2.width // 2), max(1, im2.height // 2)),
+                             Image.Resampling.LANCZOS)
+            img = np.asarray(im2)
+            flat_img = None
+            result = run_ocr_enhanced(ocr_engine, img)
+        except MemoryError:
+            return "", "图片太大，内存不足，无法识别；请先缩小图片再试"
     if flat_img is not None:
         try:
             alt = run_ocr_enhanced(ocr_engine, flat_img)
@@ -2766,6 +2840,12 @@ def read_image(src, ocr_engine=None):
     # 否则混进正文就像「大量错字」。只在单张图片输入这一条路径生效。
     try:
         import moxiang_cover_ocr as COV
+        # 检测模型把紧凑双栏的左右两行连成一个超宽框时，回到原图切开重识别，
+        # 否则排序再准也拆不开框内已经串在一起的左右半句。
+        try:
+            result = COV.split_wide_boxes(ocr_engine, img, result)
+        except Exception:
+            pass
         result = [x for x in result
                   if not COV.is_fragment(x[1], float(x[2]) if len(x) > 2 else 1.0)]
         # 低置信行单独放大重识别（只换明显更可信的），修繁体/艺术字形近错字
