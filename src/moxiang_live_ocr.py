@@ -306,6 +306,9 @@ def incremental(appended: str, frame_text: str, min_new: int = 3):
 _PDF_JOBS = {}
 _PDF_JOBS_LOCK = threading.Lock()
 _PDF_JOBS_MAX = 8
+# MuPDF 全局 context 非线程安全：HTTP 线程判类型与后台线程逐页渲染必须串行，
+# 否则高频并发（回归里网页上传 + 实时取景同时跑）会让 pythonw.exe 段错误。
+_FITZ_LOCK = threading.Lock()
 
 
 def _pdf_text_is_garbled(raw):
@@ -359,12 +362,14 @@ def pdf_job_start(data, name, live):
         return "", 0, "", "不是有效的 PDF 文件"
     try:
         import fitz
-        doc = fitz.open(stream=data, filetype="pdf")
-        total = len(doc)
-        if total <= 0:
-            return "", 0, "", "PDF 没有页面"
-        text_layer = pdf_is_text_layer(doc)
-        doc.close()
+        with _FITZ_LOCK:
+            doc = fitz.open(stream=data, filetype="pdf")
+            total = len(doc)
+            if total <= 0:
+                doc.close()
+                return "", 0, "", "PDF 没有页面"
+            text_layer = pdf_is_text_layer(doc)
+            doc.close()
     except Exception as e:
         return "", 0, "", "PDF 打开失败：%s" % str(e)[:120]
     if text_layer:
@@ -398,24 +403,30 @@ def _pdf_job_run(jid, data, live):
     try:
         import fitz
         # 后台线程自己重新打开文档，避免 PyMuPDF 文档对象跨线程共用。
-        doc = fitz.open(stream=data, filetype="pdf")
-        total = len(doc)
+        with _FITZ_LOCK:
+            doc = fitz.open(stream=data, filetype="pdf")
+            total = len(doc)
         for i in range(total):
             with _PDF_JOBS_LOCK:
                 if not sess["running"]:
                     break
-            kind, raw = pdf_page_kind(doc, i)
+            # 所有 fitz 文档操作串行（MuPDF 全局 context 非线程安全），
+            # OCR 推理阶段释放锁，避免长时间阻塞网页端其它请求。
+            with _FITZ_LOCK:
+                kind, raw = pdf_page_kind(doc, i)
             text, err = "", ""
             try:
                 if kind == "text":
                     # 混合型 PDF 里的文字页：直接用文字层（带分栏排序），不 OCR
                     try:
                         import moxiang_core as core
-                        text = core.extract_pdf_text_layer(doc, doc[i])
+                        with _FITZ_LOCK:
+                            text = core.extract_pdf_text_layer(doc, doc[i])
                     except Exception:
                         text = raw
                 else:
-                    png = doc[i].get_pixmap(dpi=150).tobytes("png")
+                    with _FITZ_LOCK:
+                        png = doc[i].get_pixmap(dpi=150).tobytes("png")
                     text, err = live.ocr_frame_text(png)
                 if text:
                     live.append_page_text(text)   # 整页全文追加，不走帧去重
@@ -425,10 +436,11 @@ def _pdf_job_run(jid, data, live):
                 sess["items"].append({"name": "第 %d 页" % (i + 1),
                                      "kind": kind, "text": text or "",
                                      "chars": len(text or ""), "error": err})
-        try:
-            doc.close()
-        except Exception:
-            pass
+        with _FITZ_LOCK:
+            try:
+                doc.close()
+            except Exception:
+                pass
     except Exception as e:
         with _PDF_JOBS_LOCK:
             sess["error"] = str(e)[:160]
@@ -1156,6 +1168,14 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def handle_one_request(self):
+        # 浏览器/读屏软件关闭页面时产生的连接重置不是故障，别刷屏成
+        # 「Exception occurred during processing of request」吓人日志。
+        try:
+            super().handle_one_request()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            self.close_connection = True
+
     def _json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -1470,7 +1490,10 @@ class LiveOcrService:
         except Exception:
             pass
         try:
-            res = core.run_ocr(eng, arr)
+            # 同一个 ONNX Runtime 会话不能被两个线程同时推理：PDF 逐页后台
+            # 线程与实时取景 /frame 并发时会段错误，推理全程用引擎锁串行。
+            with self._engine_lock:
+                res = core.run_ocr(eng, arr)
         except Exception as e:
             return [], [], w, h, 0.0, "识别出错：%s" % str(e)[:100]
         lines = core._ocr_result_to_lines(res, score_threshold=0.5)
