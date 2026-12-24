@@ -628,6 +628,7 @@ __PV_CSS__
       <button id="brHome" aria-label="根目录">🖥 根目录</button>
       <button id="brRefresh" aria-label="刷新">🔄 刷新</button>
       <button id="brMode" aria-pressed="false" aria-label="多选">☑ 多选</button>
+      <button id="brSelAll" class="hide" aria-label="全选本文件夹所有文件">☑ 全选</button>
     </div>
     <div class="brsearch">
       <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索">
@@ -772,15 +773,30 @@ var brBox=document.getElementById('browser'), brRoots=document.getElementById('b
     brSearch=document.getElementById('brSearch'), brDeep=document.getElementById('brDeep'),
     brCur='', brParent='', brChecked={}, brMulti=false,
     brRaw=[], brRemote=null, brLabel='根目录', brTimer=null, brNavSeq=0;
-function brSort(a){
-  return (a||[]).slice().sort(function(x,y){
-    var p=String(x.name||''),q=String(y.name||''),u=p.toLowerCase(),v=q.toLowerCase();
-    var gu=/^[a-z]/.test(u)?0:1,gv=/^[a-z]/.test(v)?0:1;
-    if(gu!==gv)return gu-gv;
-    if(u<v)return -1;if(u>v)return 1;
-    return p<q?-1:p>q?1:0;
-  });
+// A→Z 优先、其余跟在后面；同一段内的数字按数值比大小（2 在 10 前），
+// 这就是「已有的 A 到 Z 以及由数字小到大」口径，桌面端 Ctrl+O 全选同源。
+function mxNatCmp(a,b){
+  var x=String((a&&a.name)||a||''),y=String((b&&b.name)||b||'');
+  var gx=/^[a-z]/i.test(x)?0:1,gy=/^[a-z]/i.test(y)?0:1;
+  if(gx!==gy)return gx-gy;
+  var px=x.toLowerCase().match(/[0-9]+|[a-z]+|[^a-z0-9]+/g)||[],
+      py=y.toLowerCase().match(/[0-9]+|[a-z]+|[^a-z0-9]+/g)||[];
+  for(var i=0;i<Math.max(px.length,py.length);i++){
+    var u=px[i],v=py[i];
+    if(u===undefined)return -1;if(v===undefined)return 1;
+    var nu=/^\d+$/.test(u),nv=/^\d+$/.test(v);
+    if(nu&&nv){var d=parseInt(u,10)-parseInt(v,10);if(d)return d<0?-1:1;continue;}
+    if(nu!==nv){
+      // 首段保持原有字典序（1章.txt 在 中文.txt 前），后续段非数字优先，
+      // 让 A.txt 排在 a2.txt 前、a2.txt 又排在 a10.txt 前。
+      if(i===0){if(u<v)return -1;if(u>v)return 1;continue;}
+      return nu?1:-1;
+    }
+    if(u<v)return -1;else if(u>v)return 1;
+  }
+  return x<y?-1:x>y?1:0;
 }
+function brSort(a){return (a||[]).slice().sort(mxNatCmp);}
 function brHead(isRoot){
   brRoots.classList.toggle('hide',!isRoot);
   brHint.classList.toggle('hide',!isRoot);
@@ -814,12 +830,35 @@ function brNm(item,isDir){
   nm.className='brname'+(isDir?' dir':'');nm.textContent=item.name;
   nm.setAttribute('aria-label',item.name);
   nm.addEventListener('click',function(){
-    if(isDir){browse(item.path);return;}
+    if(isDir){
+      // 选择模式下轻点文件夹：整个文件夹的文件按 A→Z / 数字小到大加入列表。
+      if(brMulti){brAddFolder(item);return;}
+      browse(item.path);return;
+    }
     if(brMulti){brToggle(item.path,!brChecked[item.path],item.name);return;}
     say('正在打开 '+item.name+'。');
     location.href='/read?p='+encodeURIComponent(item.path)+'&k='+encodeURIComponent(CODE);
   });
   return nm;
+}
+// 选择模式下轻点文件夹：读该层真实文件 → 自然排序 → 一次加入转换列表。
+function brAddFolder(item){
+  say('正在读取文件夹 '+item.name+'…');
+  api('/browse?p='+encodeURIComponent(item.path)).then(function(r){return r.json();}).then(function(j){
+    if(!j.ok){say('读取失败：'+(j.error||'未知错误'));return;}
+    var fs=(j.files||[]).slice().sort(mxNatCmp);
+    if(!fs.length){say('此文件夹没有可加入的文件');return;}
+    var paths=fs.map(function(f){return f.path;});
+    say('正在把 '+item.name+' 的 '+paths.length+' 个文件加入转换列表…');
+    api('/browse_pick',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({paths:paths})}).then(function(r){return r.json();}).then(function(k){
+      if(!k.ok||!(k.items||[]).length){say('加入失败：'+(k.error||'没有可用文件'));return;}
+      if(job&&!job.done){say('转换进行中，请等完成再加文件。');return;}
+      files=k.items.slice();results.innerHTML='';brDown.innerHTML='';job=null;render();
+      say('已把 '+item.name+' 的 '+files.length+' 个文件加入转换列表');
+      brBox.classList.add('hide');
+    }).catch(function(e){say('加入失败：'+e);});
+  }).catch(function(){say('读取目录失败');});
 }
 function brRender(items,label){
   brList.innerHTML='';
@@ -922,12 +961,22 @@ document.getElementById('brRefresh').addEventListener('click',function(){if(brCu
 document.getElementById('brMode').addEventListener('click',function(){
   brMulti=!brMulti;brClearSel();
   brBox.classList.toggle('single',!brMulti);
+  document.getElementById('brSelAll').classList.toggle('hide',!brMulti);
   var b=document.getElementById('brMode');
   b.textContent=brMulti?'退出选择':'☑ 选择';
   b.setAttribute('aria-pressed',brMulti?'true':'false');
   b.setAttribute('aria-label',brMulti?'退出选择':'选择');
   brApply();
-  say(brMulti?'已进入多选模式。':'已退出多选模式。');
+  say(brMulti?'已进入多选模式。轻点文件夹可把整个文件夹的文件加入转换列表。':'已退出多选模式。');
+});
+// 选择模式下常驻「全选」：当前文件夹所有文件按 A→Z / 数字小到大勾选。
+document.getElementById('brSelAll').addEventListener('click',function(){
+  if(!brMulti){say('请先进入多选模式');return;}
+  var src=(brRemote!==null)?brRemote:brRaw;
+  var fs=src.filter(function(it){return !it.dir;}).sort(mxNatCmp),n=0;
+  fs.forEach(function(it){brChecked[it.path]=1;n++;});
+  brUpdate();
+  say(n?('已全选 '+n+' 个文件，按 A 到 Z、数字从小到大排列'):'此文件夹没有文件');
 });
 // ---- 全选图片 + 批量识别并追加（与手机磁盘浏览页同一体验）----
 var brOcrRes=document.getElementById('brOcrRes');
@@ -1167,6 +1216,7 @@ __PV_CSS__
   <button id="brHome" type="button" aria-label="根目录">🖥 根目录</button>
   <button id="brRefresh" type="button" aria-label="刷新">🔄 刷新</button>
   <button id="brMode" type="button" aria-pressed="false" aria-label="选择">☑ 选择</button>
+  <button id="brSelAll" type="button" class="hide" aria-label="全选本文件夹所有文件">☑ 全选</button>
 </div>
 <div class="sbar">
   <input id="brSearch" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索">
@@ -1200,14 +1250,29 @@ var brList=document.getElementById('brList'), brDown=document.getElementById('br
     brRaw=[], brRemote=null, brLabel='根目录', sTimer=null, LAST='', sNavSeq=0;
 function api(path,opt){return fetch(path+(path.indexOf('?')<0?'?':'&')+'k='+encodeURIComponent(CODE),opt);}
 function say(s){if(s===LAST)return;LAST=s;document.getElementById('stat').textContent=s;}
-function cmpName(a,b){
-  var x=String(a.name||'').toLowerCase(), y=String(b.name||'').toLowerCase();
-  var gx=/^[a-z]/.test(x)?0:1, gy=/^[a-z]/.test(y)?0:1;
+// A→Z 优先、其余跟在后面；数字段按数值比大小（2 在 10 前）。
+function mxNatCmp(a,b){
+  var x=String((a&&a.name)||a||''),y=String((b&&b.name)||b||'');
+  var gx=/^[a-z]/i.test(x)?0:1,gy=/^[a-z]/i.test(y)?0:1;
   if(gx!==gy)return gx-gy;
-  if(x<y)return -1;if(x>y)return 1;
-  var p=String(a.name||''),q=String(b.name||'');
-  return p<q?-1:p>q?1:0;
+  var px=x.toLowerCase().match(/[0-9]+|[a-z]+|[^a-z0-9]+/g)||[],
+      py=y.toLowerCase().match(/[0-9]+|[a-z]+|[^a-z0-9]+/g)||[];
+  for(var i=0;i<Math.max(px.length,py.length);i++){
+    var u=px[i],v=py[i];
+    if(u===undefined)return -1;if(v===undefined)return 1;
+    var nu=/^\d+$/.test(u),nv=/^\d+$/.test(v);
+    if(nu&&nv){var d=parseInt(u,10)-parseInt(v,10);if(d)return d<0?-1:1;continue;}
+    if(nu!==nv){
+      // 首段保持原有字典序（1章.txt 在 中文.txt 前），后续段非数字优先，
+      // 让 A.txt 排在 a2.txt 前、a2.txt 又排在 a10.txt 前。
+      if(i===0){if(u<v)return -1;if(u>v)return 1;continue;}
+      return nu?1:-1;
+    }
+    if(u<v)return -1;else if(u>v)return 1;
+  }
+  return x<y?-1:x>y?1:0;
 }
+function cmpName(a,b){return mxNatCmp(a,b);}
 function sortItems(arr){return (arr||[]).slice().sort(cmpName);}
 function selectedPaths(){return Object.keys(brChecked);}
 function syncRows(){
@@ -1256,7 +1321,11 @@ function addRow(item,isDir){
   var nm=document.createElement('button');nm.type='button';nm.className='nm'+(isDir?' dir':'');
   nm.textContent=item.name;nm.setAttribute('aria-label',item.name);
   nm.addEventListener('click',function(){
-    if(isDir){browse(item.path);return;}
+    if(isDir){
+      // 选择模式下轻点文件夹：整个文件夹的文件按 A→Z / 数字小到大加入列表。
+      if(brMulti){addFolderToPick(item);return;}
+      browse(item.path);return;
+    }
     if(brMulti){setChecked(item.path,!brChecked[item.path],item.name);return;}
     say('正在打开 '+item.name+'…');
     location.href='/read?p='+encodeURIComponent(item.path)+'&k='+encodeURIComponent(CODE);
@@ -1275,6 +1344,23 @@ function renderList(items,label){
   updateTools();
   mxPvAutoFirst();
   say(label+'，共 '+items.length+' 项');
+}
+// 选择模式下轻点文件夹：读该层真实文件 → 自然排序 → 一次加入转换列表。
+function addFolderToPick(item){
+  say('正在读取文件夹 '+item.name+'…');
+  api('/browse?p='+encodeURIComponent(item.path)).then(function(r){return r.json();}).then(function(j){
+    if(!j.ok){say('读取失败：'+(j.error||'未知错误'));return;}
+    var fs=(j.files||[]).slice().sort(mxNatCmp);
+    if(!fs.length){say('此文件夹没有可加入的文件');return;}
+    var paths=fs.map(function(f){return f.path;});
+    say('正在把 '+item.name+' 的 '+paths.length+' 个文件加入转换列表…');
+    api('/browse_pick',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({paths:paths})}).then(function(r){return r.json();}).then(function(k){
+      if(!k.ok||!(k.items||[]).length){say('加入失败：'+(k.error||'没有可用文件'));return;}
+      say('已把 '+item.name+' 的 '+k.items.length+' 个文件加入转换列表，正在打开转换页…');
+      location.href=location.pathname.replace(/files.*$/,'')+'?k='+encodeURIComponent(CODE)+'&from=files';
+    }).catch(function(e){say('加入失败：'+e);});
+  }).catch(function(){say('读取目录失败');});
 }
 function applyFilter(){
   var q=brSearch.value.trim().toLowerCase();
@@ -1353,11 +1439,21 @@ brMode.addEventListener('click',function(){
   brMulti=!brMulti;
   brList.classList.toggle('browse',!brMulti);
   brMode.classList.toggle('on',brMulti);
+  document.getElementById('brSelAll').classList.toggle('hide',!brMulti);
   brMode.textContent=brMulti?'退出选择':'☑ 选择';
   brMode.setAttribute('aria-pressed',brMulti?'true':'false');
   brMode.setAttribute('aria-label',brMulti?'退出选择':'选择');
   clearSel();applyFilter();
-  say(brMulti?'已进入多选模式。':'已退出多选模式。');
+  say(brMulti?'已进入多选模式。轻点文件夹可把整个文件夹的文件加入转换列表。':'已退出多选模式。');
+});
+// 选择模式下常驻「全选」：当前文件夹所有文件按 A→Z / 数字小到大勾选。
+document.getElementById('brSelAll').addEventListener('click',function(){
+  if(!brMulti){say('请先进入多选模式');return;}
+  var src=(brRemote!==null)?brRemote:brRaw;
+  var fs=src.filter(function(it){return !it.dir;}).sort(mxNatCmp),n=0;
+  fs.forEach(function(it){brChecked[it.path]=1;n++;});
+  updateTools();
+  say(n?('已全选 '+n+' 个文件，按 A 到 Z、数字从小到大排列'):'此文件夹没有文件');
 });
 // ---- 全选图片 + 批量识别并追加：手机端与电脑端 Ctrl+O 全选同一体验 ----
 document.getElementById('brAll').addEventListener('click',function(){

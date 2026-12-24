@@ -178,6 +178,10 @@ class ModalDialog:
         self._tab_text_bufs = []
         self._tab = None
         self._cur_page = -1
+        # 焦点守卫暂停标志：弹出 MessageBox / 子对话框期间必须让守卫停手，
+        # 否则 1.2s 定时器会把前台抢回被 disable 的父对话框，读屏焦点在
+        # 两个窗口间来回跳，Tab/回车都落空（12-24 实测的「死循环」）。
+        self._suppress_activate = False
 
         left, top, right, bottom = win32gui.GetWindowRect(app.hwnd)
         px, py = (left + right) // 2, (top + bottom) // 2
@@ -304,8 +308,11 @@ class ModalDialog:
         if msg == win32con.WM_TIMER and wparam == _ACTIVATE_TIMER_ID:
             # 焦点守卫：读屏/设置类窗口可能短暂抢走前台，等它让出后自动
             # 把对话框重新激活，用户不必关掉重开窗口。
+            # 本进程有模态子弹窗（MessageBox 等）时必须暂停，否则会抢走
+            # 子弹窗的前台与键盘焦点，造成焦点死循环。
             try:
-                self._activate_dialog()
+                if self._activate_allowed():
+                    self._activate_dialog()
             except Exception:
                 pass
             return 0
@@ -316,6 +323,20 @@ class ModalDialog:
 
     def on_key(self, hwnd, vk):
         """对话框专用快捷键钩子；返回 True 表示消息已处理。"""
+        # Ctrl+Tab / Ctrl+Shift+Tab 切换设置选项卡。原生对话框管理器并不处理
+        # 这个组合键，帮助文档承诺了它，读屏用户也靠它在各页间移动；只靠
+        # 焦点落在选项卡控件上再用方向键，很容易出现「Tab 切不到目标按钮」。
+        if vk == win32con.VK_TAB and getattr(self, "_tab", None):
+            if win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000:
+                shift = bool(win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000)
+                n = len(self.pages)
+                if n:
+                    cur = int(u32.SendMessageW(self._tab, TCM_GETCURSEL, 0, 0))
+                    self.show_page((cur + (-1 if shift else 1)) % n)
+                    # 旧页焦点已随控件隐藏，明确交回选项卡控件并通知读屏
+                    win32gui.SetFocus(self._tab)
+                    notify_a11y(self._tab, EVENT_OBJECT_FOCUS)
+                return True
         return False
 
     def _is_multiline_edit(self, hwnd):
@@ -349,6 +370,58 @@ class ModalDialog:
         except Exception:
             pass
 
+    def _child_dialog_open(self):
+        """本对话框上是否压着一个模态子弹窗（MessageBox / 子对话框）。"""
+        try:
+            if getattr(self, "_suppress_activate", False):
+                return True
+            # owner=本窗口的 MessageBox 会让 Windows 禁用父窗口
+            if not win32gui.IsWindowEnabled(self.hwnd):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _activate_allowed(self):
+        """焦点守卫（1.2s 定时器）此刻是否允许抢前台。
+
+        只在本进程压着另一个模态窗口（#32770 确认框 / 子对话框）时停手；
+        主窗口或 NVDA 朗读查看器等外部窗口在前台仍照常抢回，否则设置
+        对话框会沉在后面、Tab 切不进控件——那正是「切不到按钮」的另一种
+        表现，不能靠「本进程一律不抢」来回避。
+        """
+        if self._child_dialog_open():
+            return False
+        try:
+            u = ctypes.windll.user32
+            u.GetForegroundWindow.restype = wintypes.HWND
+            fg = u.GetForegroundWindow()
+            if fg and fg != self.hwnd and win32gui.GetClassName(fg) in (
+                    "#32770", "EbookReaderDialog"):
+                u.GetWindowThreadProcessId.argtypes = [wintypes.HWND,
+                                                      ctypes.c_void_p]
+                u.GetWindowThreadProcessId.restype = wintypes.DWORD
+                pid = wintypes.DWORD()
+                u.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+                if pid.value == ctypes.windll.kernel32.GetCurrentProcessId():
+                    return False
+        except Exception:
+            pass
+        return True
+
+    def message_box(self, text, title, flags=0):
+        """统一的确认/提示框：弹出期间暂停焦点守卫，关闭后恢复。
+
+        直接调 win32gui.MessageBox 时，1.2s 的 _ACTIVATE_TIMER_ID 会在
+        MessageBox 自带的消息循环里继续派发，把前台抢回父对话框，
+        读屏就卡在「点确定没反应、焦点来回跳」的死循环。
+        """
+        self._suppress_activate = True
+        try:
+            return win32gui.MessageBox(self.hwnd, text, title, flags)
+        finally:
+            self._suppress_activate = False
+
     def _activate_dialog(self):
         """让模态对话框真正成为前台窗口并拿到系统键盘焦点。
 
@@ -360,6 +433,8 @@ class ModalDialog:
         激活，避免启动主窗口时遇到过的 0x8001010d 崩溃。
         """
         try:
+            if self._child_dialog_open():
+                return True
             hwnd = self.hwnd
             _u = ctypes.windll.user32
             _u.GetForegroundWindow.restype = wintypes.HWND
@@ -1113,9 +1188,7 @@ class SettingsDialog(ModalDialog):
                 self.app._status("当前没有 OCR 识别缓存。")
                 return
             if getattr(self.app, "loading", False):
-                win32gui.MessageBox(
-                    self.hwnd,
-                    "当前正在识别书籍。请先停止后台识别（「视图」菜单或 Ctrl+Q），"
+                self.message_box("当前正在识别书籍。请先停止后台识别（「视图」菜单或 Ctrl+Q），"
                     "再清除缓存。",
                     "清除识别缓存",
                     win32con.MB_OK | win32con.MB_ICONWARNING)
@@ -1126,7 +1199,7 @@ class SettingsDialog(ModalDialog):
                    "清除后再次打开这些书籍时，需重新执行识别流程，"
                    "并占用系统资源。\n\n是否继续？"
                    % (st["books"], st["mb"], pend))
-            if win32gui.MessageBox(self.hwnd, msg, "清除识别缓存",
+            if self.message_box(msg, "清除识别缓存",
                                    win32con.MB_OKCANCEL | win32con.MB_ICONWARNING
                                    | win32con.MB_DEFBUTTON2) == win32con.IDOK:
                 data.ocr_cache_clear()
@@ -2444,9 +2517,7 @@ class CoverListDialog(ListDialog):
         # 确认：删除收藏夹会把它里面的书从这个收藏夹移出，但书还在书库。
         MB_YESNO = 0x00000004
         MB_ICONQUESTION = 0x00000020
-        ans = win32gui.MessageBox(
-            self.hwnd,
-            "确定删除收藏夹「%s」吗？\n\n收藏夹里的书不会被删除，"
+        ans = self.message_box("确定删除收藏夹「%s」吗？\n\n收藏夹里的书不会被删除，"
             "只是不再属于这个收藏夹；书库中仍然保留。" % name,
             data.APP_NAME + " - 书库", MB_YESNO | MB_ICONQUESTION)
         if ans != 6:      # IDYES
@@ -2718,9 +2789,7 @@ class PortableDialog(ModalDialog):
                     break
             if hit is None:
                 self.app._status("本机只找到版本 %s，没有找到版本 %s 的完整程序目录。" % (cur_ver, ver))
-                win32gui.MessageBox(
-                    self.hwnd,
-                    "没有找到版本 %s 的程序目录。\n\n当前安装的是版本 %s。\n"
+                self.message_box("没有找到版本 %s 的程序目录。\n\n当前安装的是版本 %s。\n"
                     "如需从其他版本创建，请先安装该版本（或把它的程序文件夹装到本机），\n"
                     "再在对应版本里用同一个菜单创建。" % (ver, cur_ver),
                     "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONINFORMATION)
@@ -2734,9 +2803,7 @@ class PortableDialog(ModalDialog):
             return
         out = destp / port.folder_name(ver, port._app_name(root))
         if out.exists():
-            win32gui.MessageBox(
-                self.hwnd,
-                "目标文件夹已存在：\n\n%s\n\n请先改名或删除它，或换一个保存位置。" % out,
+            self.message_box("目标文件夹已存在：\n\n%s\n\n请先改名或删除它，或换一个保存位置。" % out,
                 "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONWARNING)
             win32gui.SetFocus(self.hwnds[self.CID_DEST])
             return
@@ -3504,9 +3571,7 @@ class OcrEditDialog(ModalDialog):
             return
         if self._is_dirty():
             import ctypes
-            res = ctypes.windll.user32.MessageBoxW(
-                self.hwnd,
-                "识别文字已修改，尚未保存。是否保存更改？",
+            res = self.message_box("识别文字已修改，尚未保存。是否保存更改？",
                 data.APP_NAME + " - 未保存更改",
                 0x00000003 | 0x00000040)   # YESNOCANCEL + ICONWARNING
             if res == 6:      # IDYES：保存
