@@ -74,16 +74,47 @@ class ImageViewer:
         self.btn_hwnd = 0
         self._restore_rect = None
         self._registered = False
+        # 本批拖入/粘贴/多选的图片，按追加顺序排列；PageUp/PageDown 翻张。
+        self.paths = []
+        self.index = -1
 
     # ---------------- 对外接口 ----------------
-    def show(self, path):
-        """显示指定图片的原图；失败只播报原因，绝不打断阅读。"""
+    def reset_paths(self):
+        """换书 / 开新一批时清空图片列表，不让上一批图混进翻页。"""
+        self.paths = []
+        self.index = -1
+
+    def page(self, delta):
+        """翻到上一张 / 下一张；只有一张时给一句简短回执。"""
+        if len(self.paths) < 2:
+            self._announce("只有一张图片。")
+            return True
+        i = max(0, min(len(self.paths) - 1, self.index + delta))
+        if i == self.index:
+            self._announce("已经是第 %d 张，共 %d 张。"
+                          % (self.index + 1, len(self.paths)))
+            return True
+        self.index = i
+        self.show(self.paths[i], announce=False)
+        self._announce("第 %d 张，共 %d 张。" % (i + 1, len(self.paths)))
+        return True
+
+    def show(self, path, announce=True):
+        """显示指定图片的原图；失败只播报原因，绝不打断阅读。
+
+        路径已在本批列表里就只更新序号，否则按顺序追加，供翻页使用。
+        """
         try:
             im = self._open_image(path)
         except Exception as e:
             self._announce("原图打不开：%s" % str(e)[:60])
             return False
         self.img, self.path = im, str(path)
+        try:
+            self.index = self.paths.index(str(path))
+        except ValueError:
+            self.paths.append(str(path))
+            self.index = len(self.paths) - 1
         try:
             from PIL import ImageWin
             # Dib 只接受 RGB / L 等常规模式，转换在 _open_image 完成。
@@ -102,7 +133,8 @@ class ImageViewer:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNOACTIVATE)
             self.visible = True
             win32gui.InvalidateRect(self.hwnd, None, True)
-            self._announce("已显示原图：%s。按 F7 可再次呼出或关闭，Esc 关闭，加减号缩放。" % name)
+            if announce:
+                self._announce("已显示原图：%s。按 F7 可再次呼出或关闭，Esc 关闭，加减号缩放。" % name)
         except Exception as e:
             self._announce("原图窗口打开失败：%s" % str(e)[:60])
             return False
@@ -296,6 +328,7 @@ class ImageViewer:
                           name="原图预览",
                           help_text="显示当前打开图片的原始画面。按加号放大、减号缩小、"
                                     "0 适应窗口、方向键平移、Home 回到中央、"
+                                    "PageUp 上一张、PageDown 下一张、"
                                     "F11 全屏、Esc 关闭窗口。",
                           shortcut="F7")
         except Exception:
@@ -382,6 +415,10 @@ class ImageViewer:
         if vk == 0x7A:   # F11：全屏 / 退出全屏
             self.toggle_fullscreen()
             return True
+        if vk in (win32con.VK_PRIOR, 0xDB):   # PageUp / [ ：上一张
+            return self.page(-1)
+        if vk in (win32con.VK_NEXT, 0xDD):    # PageDown / ] ：下一张
+            return self.page(1)
         if vk in (win32con.VK_ADD, 0xBB):   # 小键盘 + / 主键盘 =
             self.zoom = min(4.0, self.zoom * 1.25)
             self._announce("原图放大到 %d%%。" % int(self.zoom * 100))

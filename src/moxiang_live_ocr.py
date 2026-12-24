@@ -55,6 +55,10 @@ DEFAULT_TLS_PORT = 8767      # HTTPS：实时取景
 PORT_TRIES = 12
 MAX_FRAME = 20 * 1024 * 1024
 MAX_PDF = 200 * 1024 * 1024      # 扫描版 PDF 上传上限
+# 网页端可切换的识别方案（与转换工坊增强型选项同名同默认值）。
+# 「保留原排版」是转换时另存保真副本，对纯文字追加链路没有意义，不接入。
+SCHEME_DEFAULTS = {"lex_fix": True, "deep_fix": False,
+                   "ad_filter": False, "abbyy": False}
 PDF_TEXT_THRESHOLD = 50          # 单页文字层字符数达此值即视为可用文字页
 CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
@@ -195,9 +199,11 @@ def guide(lines, width, height, score=1.0):
 
     返回 ``(提示文字, 是否已对准)``。提示说的是**手机该往哪边移**：
     文字块偏画面右侧，说明镜头要往右移才能把它放到中间。
+    取景时提示会被反复朗读并显示，因此一律用 2～4 字极简短词，
+    不再用长句解释，避免盖住识别文字与操作按钮；含义见 F1 帮助文档。
     """
     if not lines:
-        return "没有看到文字，请把镜头对准书页", False
+        return "对准书页", False
     x0 = min(float(l[0]) for l in lines)
     x1 = max(float(l[2]) for l in lines)
     y0 = min(float(l[1]) for l in lines)
@@ -211,20 +217,20 @@ def guide(lines, width, height, score=1.0):
 
     # 文字太小/太大优先：这时左右微调没有意义
     if ratio and ratio < 0.018:
-        return "文字太小了，请把手机再靠近一点", False
+        return "靠近", False
     if ratio and ratio > 0.115:
-        return "文字太大了，请稍微拿远一点", False
+        return "拿远", False
     if abs(dx) > 0.13:
-        return "把手机向%s移一点" % ("右" if dx > 0 else "左"), False
+        return "向%s移" % ("右" if dx > 0 else "左"), False
     if abs(dy) > 0.13:
-        return "把手机向%s移一点" % ("下" if dy > 0 else "上"), False
+        return "向%s移" % ("下" if dy > 0 else "上"), False
     if score and score < 0.62:
-        return "画面有点糊，请拿稳手机", False
+        return "拿稳", False
     if chars < 4:
-        return "只看到几个字，请再对准整行文字", False
+        return "对准整行", False
     if (x1 - x0) < width * 0.30:
-        return "已对准，正在识别", True
-    return "已对准，正在识别", True
+        return "已对准", True
+    return "已对准", True
 
 
 def incremental(appended: str, frame_text: str, min_new: int = 3):
@@ -492,13 +498,22 @@ label.lb{display:block;font-size:14px;color:#5c6270;margin-top:10px}
 .dl{display:block;padding:13px;border-radius:10px;background:#0a7a3f;color:#fff;text-decoration:none;font-weight:600;margin:8px 0;text-align:center}
 input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh}
-#hint{font-size:20px;font-weight:700;color:#0b63c5;min-height:1.6em;margin:6px 0}
+#hint{font-size:20px;font-weight:700;color:#0b63c5;min-height:0;margin:6px 0}
 #stat{font-size:14px;color:#5c6270;white-space:pre-wrap}
-#text{font-size:15px;white-space:pre-wrap;max-height:38vh;overflow:auto;margin-top:8px;border-top:1px solid #eee;padding-top:8px}
-#frameText{font-size:16px;white-space:pre-wrap;max-height:24vh;overflow:auto;margin-top:8px;padding:9px 10px;border:1px solid #d5dce8;border-radius:9px;background:#f8faff;min-height:2.6em}
+#text{font-size:17px;line-height:1.9;white-space:pre-wrap;max-height:none;overflow:visible;margin-top:10px;padding:12px;border:1px solid #d5dce8;border-radius:10px;background:#fff;word-break:break-word}
+#frameText{font-size:17px;line-height:1.8;white-space:pre-wrap;max-height:none;overflow:visible;margin-top:8px;padding:10px 12px;border:1px solid #d5dce8;border-radius:9px;background:#f8faff;word-break:break-word}
 #text:focus,#frameText:focus,#editArea:focus{outline:3px solid #0b63c5;outline-offset:2px}
+/* 追加的每一段文字：随内容自然占屏、可触摸、可实时聚焦朗读。
+   tabindex=-1 只做程序化聚焦，绝不污染 Tab 序列与满屏文字下的按钮定位。 */
+#text .seg{display:block;white-space:pre-wrap;word-break:break-word;border-radius:6px;padding:0 2px}
+#text .seg:focus{outline:2px solid #0b63c5;outline-offset:2px;background:#eef4ff}
 #editArea{width:100%;min-height:34vh;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;padding:10px;border:1px solid #0b63c5;border-radius:10px;background:#fff;color:#1b1b1f}
 #editStat{font-size:14px;color:#5c6270;white-space:pre-wrap;margin-top:6px}
+/* 状态播报只给读屏听，不占屏幕、不盖识别文字与按钮 */
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.mxopts{border:1px solid #dfe3ea;border-radius:10px;padding:6px 10px;margin:8px 0;font-size:14px;text-align:left}
+.mxopt{display:flex;align-items:center;gap:8px;padding:4px 0}
+.mxopt input{width:20px;height:20px;flex:none}
 .hide{display:none!important}
 .pickrow{display:flex;align-items:center;gap:8px}
 .pickrow .btn{margin:8px 0}
@@ -520,20 +535,34 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 .qbtn{display:inline-block;padding:9px 11px;margin:2px 5px 2px 0;border-radius:8px;border:0;background:#0b63c5;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
 .qbtn.sec{background:#eaf2fd;color:#0b63c5}
 .qbtn:focus{outline:3px solid #0b63c5;outline-offset:2px}
+/* 常驻操作条：文字区随内容增长占满屏幕时，开始/暂停、拍照、相册、发送始终可点 */
+#quickBar .oprow{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid #eef1f6}
+.qbtn.op{background:#0a7a3f;padding:10px 12px;font-size:15px}
+.qbtn.op.sec{background:#eaf2fd;color:#0b63c5}
+.qbtn.op:focus{outline:3px solid #0a7a3f;outline-offset:2px}
 </style>
 </head>
 <body>
 <nav id="quickBar" role="navigation" aria-label="快捷操作：无论屏幕上追加多少文字，都能一键定位编辑、发送、文字区与导出等控件">
-  <div class="qt">快捷操作（读屏可直接用 Alt+1 到 Alt+5 跳转）：</div>
+  <button class="qbtn" id="qToggle" aria-keyshortcuts="Alt+6" aria-label="Alt+6 开始或暂停实时识别">Alt+6 开始/暂停识别</button>
   <button class="qbtn" id="qEdit" aria-keyshortcuts="Alt+1" aria-label="Alt+1 跳到编辑文字">Alt+1 编辑文字</button>
   <button class="qbtn" id="qSend" aria-keyshortcuts="Alt+2" aria-label="Alt+2 跳到发送照片">Alt+2 发送照片</button>
   <button class="qbtn" id="qText" aria-keyshortcuts="Alt+3" aria-label="Alt+3 跳到已追加文字">Alt+3 已追加文字</button>
   <button class="qbtn" id="qFrame" aria-keyshortcuts="Alt+4" aria-label="Alt+4 跳到本帧文字">Alt+4 本帧文字</button>
   <button class="qbtn sec" id="qExport" aria-keyshortcuts="Alt+5" aria-label="Alt+5 跳到导出并下载">Alt+5 导出下载</button>
+  <div class="oprow" role="group" aria-label="常驻操作">
+    <button class="qbtn op" id="qShot" aria-label="拍一张照片发送到电脑">拍一张</button>
+    <button class="qbtn op sec" id="qPick" aria-label="从相册多选照片">相册多选</button>
+    <button class="qbtn op" id="qSendNow" aria-label="按顺序发送照片到电脑">按顺序发送</button>
+  </div>
 </nav>
 <div class="card">
   <video id="v" autoplay playsinline muted></video>
-  <div id="hint" aria-live="assertive">正在准备相机…</div>
+  <div id="hint" aria-live="assertive"></div>
+  <div id="ann" class="sr-only" aria-live="polite"></div>
+  <!-- 无障碍通道：每一帧刚刷新的文字由读屏自动播报，不用手动触摸。
+       sr-only 不占屏幕；polite 让方向提示（assertive）优先。 -->
+  <div id="frameLive" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   <label class="btn" id="shootLabel" for="cam">📷 拍一张发送到电脑</label>
   <input id="cam" type="file" accept="image/*" capture="environment">
   <label class="btn sec" id="albumLabel" for="album">🖼️ 相册多选发送</label>
@@ -541,28 +570,33 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
   <label class="btn sec" id="pdfLabel" for="pdf">📄 扫描版 PDF 逐页识别</label>
   <input id="pdf" type="file" accept="application/pdf,.pdf" multiple>
   <button class="btn sec" id="speak">重听方向提示</button>
-  <button class="btn ghost" id="stop">暂停 / 继续</button>
-  <div id="stat">准备就绪。</div>
-  <div id="frameStat" aria-live="polite" style="font-size:14px;color:#5c6270;margin-top:6px">本帧文字：等待相机…</div>
-  <div id="frameText" role="region" tabindex="0" aria-live="off"
-       aria-label="本帧识别到的文字，可用 Tab 键聚焦后逐行阅读">（还没有识别到文字）</div>
+  <button class="btn" id="stop" aria-pressed="false" aria-label="开始识别">▶ 开始识别</button>
+  <fieldset class="mxopts" id="live_opts" aria-label="识别方案">
+    <label class="mxopt"><input type="checkbox" data-opt="lex_fix" checked autocomplete="off">词库纠错</label>
+    <label class="mxopt"><input type="checkbox" data-opt="deep_fix" autocomplete="off">深度校对</label>
+    <label class="mxopt"><input type="checkbox" data-opt="ad_filter" autocomplete="off">广告与水印过滤</label>
+    <label class="mxopt"><input type="checkbox" data-opt="abbyy" autocomplete="off">ABBYY 文档结构分析</label>
+  </fieldset>
+  <div id="stat" class="sr-only" aria-live="polite"></div>
+  <div id="frameStat" class="sr-only" aria-live="polite"></div>
+  <div id="frameText" class="hide" role="region" tabindex="0" aria-live="off"
+       aria-label="本帧识别到的文字"></div>
   <div class="pickrow" style="margin-top:8px">
     <button class="btn mini" id="editBtn" aria-label="编辑已追加的识别文字，修改错字">✎ 编辑文字</button>
   </div>
   <!-- 全文区不做 aria-live：追加再多文字也不会持续朗读抢占语音；
-       简短进度由 #frameStat / #pdfStat / #editStat / #expStat 播报，
-       全文由读屏用户 Alt+3 或 Tab 聚焦本 region 后自行逐行阅读。 -->
+       每一段新文字会以 tabindex=-1 的程序化焦点实时送到读屏，
+       不用手动触摸也能立刻听到；Alt+3 或 Tab 可聚焦本 region 逐行阅读。 -->
   <div id="text" role="region" tabindex="0" aria-live="off"
-       aria-label="已追加的识别文字，可按 Alt+3 或 Tab 键聚焦后逐行阅读"></div>
+       aria-label="已追加的识别文字"></div>
   <textarea id="editArea" class="hide" aria-label="编辑已追加的识别文字，可修改错字"></textarea>
   <!-- 保存/取消放在编辑框之后，保证进入编辑态后按 Tab 就能到达，不必 Shift+Tab。 -->
   <div class="pickrow hide" id="editOps">
     <button class="btn mini" id="editSave" aria-label="保存文字修改">保存修改</button>
     <button class="btn mini" id="editCancel" aria-label="取消编辑，不保存修改">取消编辑</button>
   </div>
-  <div id="editStat" aria-live="polite"></div>
-  <div id="pdfStat" aria-live="polite" style="font-size:14px;color:#5c6270;white-space:pre-wrap;margin-top:6px"></div>
-  <p class="tip" style="margin:8px 0 0">本页的编辑与导出只用于相机 / 相册照片与扫描版 PDF（逐页识别追加）；文字层 PDF 及其他格式请用「选择文件」走转换导出，不进入本页编辑。</p>
+  <div id="editStat" class="sr-only" aria-live="polite"></div>
+  <div id="pdfStat" class="sr-only" aria-live="polite"></div>
 </div>
 <div class="card hide" id="pendingCard">
   <div id="pending" role="list" aria-label="待发送照片"></div>
@@ -577,7 +611,7 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
     <label for="expOnly">只导出本次拍/选的照片识别出的文字</label>
   </div>
   <button class="btn" id="expGo">导出并生成下载链接</button>
-  <div id="expStat" aria-live="polite" style="font-size:14px;white-space:pre-wrap;margin-top:8px"></div>
+  <div id="expStat" class="sr-only" aria-live="polite"></div>
   <div id="expResults"></div>
 </div>
 <div id="viewer" class="hide" role="dialog" aria-label="照片">
@@ -589,7 +623,7 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 <div class="card" id="shutCard">
   <button class="btn ghost" id="shutBtn">⏻ 关闭电脑（60 秒后）</button>
   <button class="btn ghost hide" id="shutCancel">取消关机</button>
-  <div id="shutStat" aria-live="polite" style="font-size:14px;margin-top:8px"></div>
+  <div id="shutStat" class="sr-only" aria-live="polite"></div>
 </div>
 <script>
 var CODE="__CODE__", TLS="__TLS__";
@@ -624,15 +658,19 @@ var v=document.getElementById('v'), hintEl=document.getElementById('hint'),
     editOps=document.getElementById('editOps'), editStat=document.getElementById('editStat'),
     pdfStatEl=document.getElementById('pdfStat');
 var paused=false, busy=false, stream=null, timer=null, lastHint='', lastHintAt=0,
-    frames=0, words=0, mode='init', lastFrameAt=0;
+    frames=0, words=0, mode='init', lastFrameAt=0,
+    // 实时识别默认「未开始」：进页面不申请相机、不抓帧、不产生任何文字。
+    // 点一下开始，再点暂停；相册/拍照/扫描版 PDF 的逐页发送不受此状态影响。
+    livePaused=true, liveStarted=false;
 function setHint(s,force){
   var now=Date.now();
   hintEl.textContent=s;
   if(force || (s!==lastHint || now-lastHintAt>2600)){
     lastHint=s; lastHintAt=now;
+    // 方向提示不能抢断正在朗读的识别文字：文字在念时只更新屏幕短词，
+    // 不 cancel、不插播；空闲时才把短方向词念出来。
     try{
-      if(window.speechSynthesis){
-        speechSynthesis.cancel();
+      if(window.speechSynthesis && !speechSynthesis.speaking){
         var u=new SpeechSynthesisUtterance(s); u.lang='zh-CN'; u.rate=1.15;
         speechSynthesis.speak(u);
       }
@@ -640,8 +678,11 @@ function setHint(s,force){
     if(navigator.vibrate) navigator.vibrate(s.indexOf('已对准')>=0?[40]:[25,60,25]);
   }
 }
-function render(){ stat.textContent='模式：'+(mode==='live'?'实时取景':mode==='shot'?'逐页拍照':'准备中')+'　已识别 '+frames+' 帧　电脑已收到 '+words+' 字'+(paused?'　（已暂停）':''); }
-function frameUrl(){ return '/frame?k='+encodeURIComponent(CODE); }
+// 帧数 / 识别了多少字属于干扰信息，用户明确不需要播报：
+// 状态 aria-live 区保持空白，语音只留给识别出来的文字与必要操作回执。
+function render(){ }
+function schemeOpts(){var o={};document.querySelectorAll('#live_opts input[data-opt]').forEach(function(c){o[c.dataset.opt]=c.checked;});return o;}
+function frameUrl(){ return '/frame?k='+encodeURIComponent(CODE)+'&opts='+encodeURIComponent(JSON.stringify(schemeOpts())); }
 // 点「拍照」或从相册选图时，立即让电脑端清掉实时识别积累的去重记录。
 // 这样对上一帧识别有怀疑、重新拍同一页时，整页文字会重新送入电脑，不会被去重挡住。
 function resetDedup(){
@@ -652,11 +693,15 @@ function resetDedup(){
 // 手机端朗读「本帧识别到的全部文字」：不管是否与之前重复、是否倒回扫描，
 // 只要有文字刷新就读出来，方便全盲用户靠声音确认镜头角度与落点。
 // 这与「送电脑」彻底解耦：电脑/文本框只收去重后的 added，这里读的是 j.text。
-// 去重只是不把重复文字送进电脑，绝不影响手机朗读——再次扫描到相同文字，
-// 哪怕刚读过，也要即时朗读一次。这里不做「文字相同就跳过」的节流。
+// 去重只是不把重复文字送进电脑，绝不影响手机朗读。连续取景反复认出
+// 同一页时做短时相同文字节流，避免语音轰炸；换页/换文字立即朗读。
+var lastSpoken='', lastSpokenAt=0;
 function speakText(s){
   s=(s||'').replace(/\s+/g,' ').trim();
   if(!s) return;
+  var now=Date.now();
+  if(s===lastSpoken && now-lastSpokenAt<2600) return;
+  lastSpoken=s; lastSpokenAt=now;
   try{
     if(window.speechSynthesis){
       var u=new SpeechSynthesisUtterance(s); u.lang='zh-CN'; u.rate=1.05;
@@ -667,9 +712,10 @@ function speakText(s){
 // 是实时取景抓帧，还是逐页拍照发送（整页）。两者走同一个识别接口，但反馈不同。
 var pageMode=false;
 // 逐页回执：打断等待提示，立即把结果念出来（setHint 会 cancel，故单独处理）。
-function sayNow(s){
+// 非方向提示的状态回执：只朗读、只写读屏播报区，不在屏幕上留文字。
+function announce(s){
   s=(s||'').trim(); if(!s) return;
-  hintEl.textContent=s;
+  var a=document.getElementById('ann'); if(a) a.textContent=s;
   try{
     if(window.speechSynthesis){
       speechSynthesis.cancel();
@@ -678,21 +724,70 @@ function sayNow(s){
     }
   }catch(e){}
 }
+function sayNow(s){ announce(s); }
 // ---------- 网页文字区：本帧文字立刻上屏 + 追加文字可编辑 ----------
 // 读屏要求：两个文字区都是 role=region + tabindex=0，Tab 可聚焦朗读；
 // 聚焦变化与状态变化由 aria-live 区朗读，不用 aria-live 全文逐帧轰炸。
 var editing=false;
 function editSay(s){ editStat.textContent=s; }
+// 每帧刚刷新的文字：除上屏外，同时走无障碍通道由读屏直接播报，
+// 不需要用户每次去触摸文字区；相同文字短时内不重复轰炸。
+var lastLive='', lastLiveAt=0;
 function showFrameText(s){
-  // 相机取景/拍照的每一帧全文：立马呈现在手机（或电脑）屏幕上。
+  // 每一帧全文立马呈现；无文字时整块收起，不留占位框与解释文字。
   var t=String(s||'').trim();
-  frameTextEl.textContent=t||'（这一帧没有识别到文字）';
-  var lines=t?t.split(/\n+/).length:0;
-  frameStatEl.textContent=t?('本帧识别到 '+lines+' 行、'+t.length+' 字，可 Tab 聚焦阅读')
-                           :'本帧没有识别到文字';
+  frameTextEl.textContent=t;
+  frameTextEl.classList.toggle('hide',!t);
+  frameStatEl.textContent='';
+  if(t){
+    var now=Date.now();
+    if(t!==lastLive || now-lastLiveAt>=2600){
+      var lv=document.getElementById('frameLive');
+      if(lv) lv.textContent=t;
+      lastLive=t; lastLiveAt=now;
+    }
+  }
+}
+// 文字一出来就实时聚焦到最新那一段：读屏不用手动触摸也能立刻朗读。
+function userOperating(){
+  var a=document.activeElement;
+  if(!a || a===document.body) return false;
+  var t=(a.tagName||'').toLowerCase();
+  if(t==='button'||t==='input'||t==='textarea'||t==='select'||t==='a'||t==='label') return true;
+  try{
+    if(a.closest && (a.closest('#quickBar')||a.closest('#editOps')||a.closest('#exportCard'))) return true;
+  }catch(e){}
+  return false;
+}
+function focusLatest(seg){
+  if(editing || userOperating()) return;   // 正在操作常驻按钮/编辑框时绝不抢焦点
+  try{ seg.focus({preventScroll:true}); }catch(e){ try{ seg.focus(); }catch(e2){} }
+  try{ seg.scrollIntoView({block:'nearest'}); }catch(e){}
+}
+// 全文纯文本（编辑/保存共用），段落之间保留换行。
+function fullText(){
+  var segs=textEl.querySelectorAll('.seg');
+  if(!segs.length) return textEl.textContent;
+  var a=[]; for(var i=0;i<segs.length;i++) a.push(segs[i].textContent);
+  return a.join('\n');
+}
+// 把纯文本重建为可聚焦段落（保存修改、方案重置后结构保持一致）。
+function renderText(t,autoFocus){
+  textEl.textContent='';
+  var parts=String(t||'').split('\n'), seg=null;
+  for(var i=0;i<parts.length;i++){
+    if(!parts[i] && i===parts.length-1) break;
+    seg=document.createElement('div');
+    seg.className='seg'; seg.setAttribute('tabindex','-1');
+    seg.textContent=parts[i];
+    textEl.appendChild(seg);
+  }
+  if(autoFocus && seg) focusLatest(seg);
+  return seg;
 }
 function appendText(s){
   if(!s) return;
+  // 只把文字本身自然追加进文档流；不写帧数、不写字数、不弹任何统计回执。
   words+=s.length;
   if(editing){
     // 编辑态：新识别文字自动追加到末尾，但保留用户光标与已改的错字，绝不覆盖。
@@ -700,15 +795,20 @@ function appendText(s){
     // 用户编辑后可能删掉末尾换行：先补一个换行，避免新文字粘在上一行末尾。
     editArea.value = v + ((v && v.charAt(v.length-1)!=='\n') ? '\n' : '') + s + '\n';
     try{ editArea.setSelectionRange(st,en); }catch(e){}
-    editSay('编辑中：新识别 '+s.length+' 字已自动追加到末尾，未覆盖你的修改。');
+    editSay('编辑中：新识别文字已自动追加到末尾，未覆盖你的修改。');
   }else{
-    textEl.textContent += s+'\n'; textEl.scrollTop=textEl.scrollHeight;
+    // 每段独立成块：文字随内容增长占屏，焦点实时送到最新一段并朗读。
+    var seg=document.createElement('div');
+    seg.className='seg'; seg.setAttribute('tabindex','-1');
+    seg.textContent=s;
+    textEl.appendChild(seg);
+    focusLatest(seg);
   }
 }
 function enterEdit(){
   if(editing) return;
   editing=true;
-  editArea.value=textEl.textContent;
+  editArea.value=fullText();
   textEl.classList.add('hide');
   editArea.classList.remove('hide');
   editBtn.classList.add('hide');
@@ -721,7 +821,7 @@ function exitEdit(save){
   if(!editing) return;
   editing=false;
   var t=editArea.value;
-  textEl.textContent=t;
+  renderText(t,false);
   textEl.classList.remove('hide');
   editArea.classList.add('hide');
   editOps.classList.add('hide');
@@ -733,7 +833,7 @@ function exitEdit(save){
       body:JSON.stringify({text:t,only:false})})
       .then(function(r){return r.json();})
       .then(function(j){
-        editSay(j&&j.ok?('已保存修改，共 '+j.chars+' 字；后续新文字会继续追加。')
+        editSay(j&&j.ok?('已保存修改；后续新文字会继续追加。')
                        :('保存失败：'+((j&&j.error)||'未知错误')));
         sayNow(j&&j.ok?'修改已保存':'保存失败');
       }).catch(function(e){editSay('保存失败：'+e);sayNow('保存失败');});
@@ -755,13 +855,13 @@ document.addEventListener('keydown',function(e){
 function handle(j){
   frames++;
   if(!j || j.error){ sayNow('识别失败，请重拍这一页'); render(); return; }
+  if(j && j.scheme_changed){ switchScheme(); return; }
   // 不管是实时取景还是相册/拍照发送，本帧全文都立刻上屏，读屏可聚焦。
   if(j && ('text' in j)) showFrameText(j.text);
   if(pageMode){
     // 逐页拍照：整页识别完成后给明确回执；重复页不重复送入电脑。
     appendText(j.added);
-    sayNow(j.added ? ('整页已发送到电脑，新增 '+j.added.length+' 字')
-                   : '这一页没有新文字');
+    if(j.added) speakText(j.added);
   } else {
     if(j && j.hint) setHint(j.hint,false);
     // 手机端：只要识别到文字就朗读（含重复、含倒回扫描），与去重/送电脑无关。
@@ -776,7 +876,7 @@ function nextQueued(){
   if(pageMode && pageQueue.length && !busy && !paused){
     batchRunning=true;
     var f=pageQueue.shift();
-    setHint('正在识别下一页，请稍候…',true);
+    announce('正在识别下一页');
     uploadPhoto(f); return true;
   }
   // 识别中导出后，队列继续跑完：播报「新文字已自动追加，可再次导出」。
@@ -826,7 +926,7 @@ function uploadPhoto(file){
   }catch(e){ done(file); }
 }
 function grab(){
-  if(paused||!stream||busy) return;
+  if(livePaused||!stream||busy) return;
   var w=v.videoWidth||1280, h=v.videoHeight||960;
   var scale=Math.min(1,1280/Math.max(w,h));
   var c=document.createElement('canvas'); c.width=Math.round(w*scale); c.height=Math.round(h*scale);
@@ -835,28 +935,62 @@ function grab(){
   else upload(null);
 }
 function startLive(s){
-  stream=s; mode='live'; v.srcObject=s; v.style.display='block';
+  stream=s; liveStarted=true; pageMode=false; mode='live';
+  v.srcObject=s; v.style.display='block';
   v.play().catch(function(){});
-  setHint('相机已打开',true); render();
+  announce('相机已打开'); render();
+  if(livePaused){ syncToggle(); return; }
+  if(timer){ clearInterval(timer); }
   timer=setInterval(grab,700); grab();
 }
 function enterPageMode(){
-  // 逐页拍照：停掉实时抓帧，避免两种模式并发上传互相打断；
-  // 页面会继续显示取景画面，拍完一张自动识别整页，可接着拍下一页。
-  // 拍照/选图一开始就把电脑端实时识别的去重历史清掉，重新拍的同一页能整页送入。
+  // 逐页拍照：停掉实时抓帧，避免两种模式并发上传互相打断。
   resetDedup();
   if(timer){ clearInterval(timer); timer=null; }
   pageMode=true; mode='shot'; paused=false;
-  render();
+  livePaused=true; syncToggle(); render();
 }
 function fallback(reason){
   enterPageMode();
   v.style.display='none';
-  setHint('已进入逐页拍照模式。',true);
+  livePaused=true; liveStarted=false;
+  var b=document.getElementById('stop');
+  if(b){ b.disabled=true; b.textContent='相机不可用'; b.setAttribute('aria-label','相机不可用，请用相册多选或拍一张发送照片'); }
+  announce('相机不可用，请改用相册多选或拍一张发送照片');
   stat.textContent=(reason||'');
 }
-function init(){
-  render();
+// 开始/暂停按钮的文案与状态：读屏可播报，aria-pressed 表示是否正在识别。
+function syncToggle(){
+  var b=document.getElementById('stop'); if(!b||b.disabled) return;
+  if(livePaused){
+    b.textContent=liveStarted?'▶ 继续识别':'▶ 开始识别';
+    b.setAttribute('aria-label',liveStarted?'继续识别':'开始识别');
+    b.setAttribute('aria-pressed','false');
+  }else{
+    b.textContent='⏸ 暂停识别';
+    b.setAttribute('aria-label','暂停识别');
+    b.setAttribute('aria-pressed','true');
+  }
+}
+function toggleLive(){
+  var b=document.getElementById('stop');
+  if(b && b.disabled) return;
+  if(livePaused){
+    livePaused=false; pageMode=false; mode='live';
+    if(!liveStarted){ tryCam(); }
+    else{
+      if(timer){ clearInterval(timer); }
+      timer=setInterval(grab,700); announce('已继续实时识别'); grab();
+    }
+    syncToggle(); render();
+  }else{
+    livePaused=true;
+    if(timer){ clearInterval(timer); timer=null; }
+    announce('已暂停实时识别'); syncToggle(); render();
+  }
+  if(b) try{ b.focus(); }catch(e){}
+}
+function tryCam(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||location.protocol!=='https:'){
     fallback('当前不是加密连接，浏览器不允许网页连续取景。'); return;
   }
@@ -864,12 +998,55 @@ function init(){
    .then(startLive)
    .catch(function(e){ fallback('相机权限被拒绝或浏览器不支持：'+(e&&e.name||e)); });
 }
+function initIdle(){ render(); syncToggle(); announce('未开始识别'); }
+// ---------- 识别方案切换：清空旧文字 + 用缓存原图从头重识别 ----------
+// 每套方案的纠错/模型/过滤口径不同，绝不能接着追加；清空后逐张重跑，
+// 网页按识别速度轮询、逐条追加，期间仍可编辑与导出。
+var schemeTimer=null, schemeSince=0;
+function switchScheme(){
+  if(editing) exitEdit(false);
+  if(timer){ clearInterval(timer); timer=null; }
+  livePaused=true; syncToggle();
+  fetch('/scheme?k='+encodeURIComponent(CODE),{method:'POST',cache:'no-store',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({opts:schemeOpts()})})
+   .then(function(r){return r.json();}).then(function(j){
+      if(!j||!j.ok){ announce('方案切换失败'); return; }
+      if(!j.changed) return;
+      textEl.textContent=''; frameTextEl.textContent='';
+      frameTextEl.classList.add('hide'); frameStatEl.textContent='';
+      frames=0; words=0; render();
+      announce('方案已切换，正在清空并重新识别，共 '+j.total+' 张');
+      schemeSince=0;
+      if(schemeTimer){ clearTimeout(schemeTimer); schemeTimer=null; }
+      pollScheme();
+   }).catch(function(){ announce('方案切换失败'); });
+}
+function pollScheme(){
+  fetch('/scheme_status?k='+encodeURIComponent(CODE)+'&since='+schemeSince,{cache:'no-store'})
+   .then(function(r){return r.json();}).then(function(j){
+      if(!j||!j.ok) return;
+      var its=j.items||[];
+      for(var i=0;i<its.length;i++){
+        var it=its[i];
+        if(it.reset!==undefined){ renderText(it.reset,false); words=it.reset.length; }
+        else if(it.text){ appendText(it.text); frames++; showFrameText(it.text); }
+      }
+      schemeSince=j.next||schemeSince;
+      render();
+      if(j.finished){ announce('重新识别完成'); return; }
+      schemeTimer=setTimeout(pollScheme,700);
+   }).catch(function(){ schemeTimer=setTimeout(pollScheme,1500); });
+}
+document.querySelectorAll('#live_opts input[data-opt]').forEach(function(c){
+  c.addEventListener('change',switchScheme);
+});
 shoot.addEventListener('click',function(){ resetDedup(); enterPageMode(); });
 document.getElementById('albumLabel').addEventListener('click',resetDedup);
 cam.addEventListener('change',function(e){
   var fs=e.target.files||[];
   if(fs.length){
-    setHint('正在识别…',true);
+    announce('正在识别');
     enqueueFiles([fs[0]]);
   }
   e.target.value='';
@@ -995,6 +1172,11 @@ function quickEdit(){
   if(editing){ jumpTo('editArea','文字编辑框'); return; }
   if(!jumpTo('editBtn','编辑文字按钮')) return;
 }
+// 本帧文字区无文字时是收起的；Alt+4 / 快捷栏仍要能到达并给中文回执。
+function quickFrame(){
+  if(frameTextEl.classList.contains('hide')) frameTextEl.classList.remove('hide');
+  jumpTo('frameText','本帧文字区');
+}
 function quickSend(){
   if(!jumpTo('sendPending','按顺序发送到电脑按钮')){
     jumpTo('albumLabel','相册多选发送');
@@ -1003,8 +1185,18 @@ function quickSend(){
 document.getElementById('qEdit').addEventListener('click',quickEdit);
 document.getElementById('qSend').addEventListener('click',quickSend);
 document.getElementById('qText').addEventListener('click',function(){jumpTo('text','已追加文字区');});
-document.getElementById('qFrame').addEventListener('click',function(){jumpTo('frameText','本帧文字区');});
+document.getElementById('qFrame').addEventListener('click',quickFrame);
 document.getElementById('qExport').addEventListener('click',function(){jumpTo('expGo','导出并生成下载链接按钮');});
+// 常驻操作条与屏内控件共用同一套处理逻辑：文字区再长，滚到任何位置都能一键操作。
+document.getElementById('qShot').addEventListener('click',function(){ try{ shoot.click(); }catch(e){} });
+document.getElementById('qPick').addEventListener('click',function(){
+  var a=document.getElementById('album'); if(a) try{ a.click(); }catch(e){}
+});
+document.getElementById('qSendNow').addEventListener('click',function(){
+  var sp=document.getElementById('sendPending');
+  if(sp && sp.getClientRects().length){ try{ sp.click(); }catch(e){} }
+  else quickSend();
+});
 // label 本身可聚焦后，回车/空格也要能触发文件选择，不能只靠鼠标。
 document.getElementById('albumLabel').setAttribute('tabindex','0');
 document.getElementById('pdfLabel').setAttribute('tabindex','0');
@@ -1017,14 +1209,15 @@ document.getElementById('shootLabel').setAttribute('tabindex','0');
 });
 document.addEventListener('keydown',function(e){
   if(!e.altKey) return;
-  var map={'1':'edit','2':'send','3':'text','4':'frame','5':'export'};
+  var map={'1':'edit','2':'send','3':'text','4':'frame','5':'export','6':'toggle'};
   var k=map[e.key]; if(!k) return;
   e.preventDefault();
   if(k==='edit') quickEdit();
   else if(k==='send') quickSend();
   else if(k==='text') jumpTo('text','已追加文字区');
-  else if(k==='frame') jumpTo('frameText','本帧文字区');
+  else if(k==='frame') quickFrame();
   else if(k==='export') jumpTo('expGo','导出并生成下载链接按钮');
+  else if(k==='toggle') toggleLive();
 });
 
 // ---------- 扫描版 PDF：逐页识别 → 文字按识别速度逐页追加 ----------
@@ -1125,7 +1318,7 @@ document.getElementById('expGo').addEventListener('click',function(){
   // 队列里未开始/未识别完成的照片继续跑，新文字自动追加，可再次导出。
   var left=pageQueue.length+(busy?1:0)+pdfPendingCount();
   expGo.disabled=true; expRes.innerHTML='';
-  expSay('正在电脑上导出（复用已识别的 '+words+' 字'+(left?('，还有 '+left+' 项待识别'):'')+'），请稍候…');
+  expSay('正在电脑上导出'+(left?('，还有 '+left+' 项待识别'):'')+'，请稍候…');
   fetch('/export?k='+encodeURIComponent(CODE),{method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({fmt:document.getElementById('expFmt').value,
@@ -1136,7 +1329,7 @@ document.getElementById('expGo').addEventListener('click',function(){
       var j=x.j;
       if(j&&j.no_text){expSay((j.msg||'还没有可识别文字，未生成空文档。')+(j.pending?('还有 '+j.pending+' 项在识别，完成后可再导出。'):''));return;}
       if(!x.r.ok||!j.ok){expSay((j&&j.error)?('导出未完成：'+j.error):('HTTP '+x.r.status));return;}
-      expSay('导出完成，共 '+j.chars+' 字（复用已识别结果）。'+
+      expSay('导出完成。'+
              (j.pending?('还有 '+j.pending+' 项未识别完成，后台继续识别，新文字会自动追加，可再次导出获取完整文本。'):''));
       (j.results||[]).forEach(function(it){
         var a=document.createElement('a');a.className='dl';
@@ -1149,12 +1342,10 @@ document.getElementById('expGo').addEventListener('click',function(){
     }).catch(function(e){expGo.disabled=false;expSay('导出失败：'+e);});
 });
 document.getElementById('viewerClose').addEventListener('click',closeViewer);
-document.getElementById('speak').addEventListener('click',function(){setHint(lastHint||'正在准备相机',true);});
-document.getElementById('stop').addEventListener('click',function(){
-  paused=!paused; setHint(paused?'已暂停。':'已继续',true); render();
-  if(!paused && mode==='live') grab();
-});
-init();
+document.getElementById('speak').addEventListener('click',function(){ if(lastHint) setHint(lastHint,true); else announce('未开始识别'); });
+document.getElementById('stop').addEventListener('click',toggleLive);
+document.getElementById('qToggle').addEventListener('click',toggleLive);
+initIdle();
 </script>
 </body>
 </html>
@@ -1187,6 +1378,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _html(self, text, status=200):
+        try:
+            import moxiang_icons
+            text = moxiang_icons.inject(text)
+        except Exception:
+            pass
         body = text.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1256,6 +1452,12 @@ class _Handler(BaseHTTPRequestHandler):
                                 .replace("__TLS__", tls)
                                 .replace("__FMTS__", fmts))
             return
+        if u.path == "/scheme_status":
+            if not self._ok_code(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(self.server.live.scheme_status(q.get("since", ["0"])[0]))
+            return
         if u.path == "/status":
             self._json({"ok": self._ok_code(q), "stats": self.server.live.stats()})
             return
@@ -1289,6 +1491,22 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 ok, info = cancel_shutdown()
                 self._json({"ok": ok, "error": None if ok else info}, 200)
+            return
+        if u.path == "/scheme":
+            if not self._ok_code(q):
+                self._drain_body()
+                self._json({"error": "配对码不正确，请重新复制地址"}, 403)
+                return
+            raw, n = self._read_body(MAX_FRAME)
+            if raw is None:
+                self._json({"error": "请求无效"}, 400)
+                return
+            try:
+                req = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._json({"error": "请求格式错误"}, 400)
+                return
+            self._json(self.server.live.set_scheme(req))
             return
         if u.path == "/reset":
             if not self._ok_code(q):
@@ -1378,7 +1596,12 @@ class _Handler(BaseHTTPRequestHandler):
             data = b"".join(chunks)
             if not sniff_frame(data[:32]):
                 raise ValueError("不是支持的画面格式（JPEG/PNG/HEIC）")
-            out = self.server.live.process_frame(data)
+            try:
+                opts = json.loads(q.get("opts", [""])[0] or "{}")
+            except Exception:
+                opts = None
+            out = self.server.live.process_frame(data, opts)
+
             self._json(out)
         except ValueError as e:
             self._json({"error": str(e)}, 400)
@@ -1416,6 +1639,12 @@ class LiveOcrService:
         self._export_all = ""        # 会话内全部追加文字（reset_dedup 不清空），供「导出全部」
         self._tokens = {}            # 下载令牌 -> 结果文件路径（一次性映射，杜绝穿越）
         self._export_folder = None   # 导出结果目录（由桌面窗口注入）
+        self._scheme = dict(SCHEME_DEFAULTS)
+        self._frame_cache = []       # 本批有效帧原图（有序，供切换方案重跑）
+        self._frame_cache_dir = None # live_ocr_dir/帧缓存，启动清理会一并清掉
+        self._cache_lock = threading.Lock()
+        self._rescan = {"running": False, "items": [], "done": 0,
+                      "total": 0, "finished": False}
         self._last_hint = ""
         self._last_hint_at = 0.0
         self.frames = 0
@@ -1540,15 +1769,156 @@ class LiveOcrService:
             self.words += len(t)
         return len(t)
 
-    def process_frame(self, data: bytes):
-        """识别一帧画面，返回提示与新增文字，并通过 notify 通知主线程。"""
+    def _normalize_scheme(self, src):
+        """只认白名单键；缺省沿用软件默认方案，杜绝未知选项串入。"""
+        out = dict(SCHEME_DEFAULTS)
+        if isinstance(src, dict):
+            for k in SCHEME_DEFAULTS:
+                if k not in src:
+                    continue
+                v = src[k]
+                out[k] = (v if isinstance(v, bool)
+                          else str(v).strip().lower() in ("1", "true", "on", "yes"))
+        return out
+
+    def _apply_scheme_text(self, text):
+        """按当前方案校对一帧文字；不改 core.TEXT_FIX 全局态，避免与转换链路串扰。"""
+        t = str(text or "")
+        if not t:
+            return ""
+        o = dict(self._scheme)
+        try:
+            import moxiang_lexicon as LX
+            if o.get("lex_fix"):
+                t, _n, _ = LX.context_repair(t)
+            # 与转换工坊一致：繁体书回转总是执行，简体书零改动。
+            t, _n2, _ = LX.restore_traditional(t)
+        except Exception:
+            pass
+        if o.get("deep_fix"):
+            try:
+                import moxiang_csc
+                if moxiang_csc.available():
+                    t2, _n3, _ = moxiang_csc.correct(t, use_dml=bool(self.gpu_getter()))
+                    if t2:
+                        t = t2
+            except Exception:
+                pass
+        return t
+
+    def _cache_frame(self, data):
+        """只缓存「确实产生新增文字」的帧原图，避免实时取景每 700ms 一帧撑爆磁盘。
+
+        目录位于 live_ocr_dir 下，重启应用 / 下次打开随其它中转缓存一起清除。
+        """
+        d = self._frame_cache_dir
+        if d is None:
+            return
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            with self._cache_lock:
+                p = d / ("%06d.jpg" % (len(self._frame_cache) + 1))
+                p.write_bytes(data)
+                self._frame_cache.append(str(p))
+        except Exception:
+            pass
+
+    def set_scheme(self, req):
+        """切换识别方案：清空旧文字与去重基线，用缓存原图按新方案从头重跑。"""
+        opts = self._normalize_scheme((req or {}).get("opts"))
+        with self._lock:
+            if opts == self._scheme:
+                return {"ok": True, "changed": False, "scheme": dict(opts)}
+            self._scheme = dict(opts)
+            self._appended = ""
+            self._export_all = ""
+            self.words = 0
+            frames = list(self._frame_cache)
+            self._rescan = {"running": True, "items": [], "done": 0,
+                            "total": len(frames), "finished": False}
+        threading.Thread(target=self._rescan_run, args=(frames, dict(opts)),
+                         name="MoxiangSchemeRescan", daemon=True).start()
+        return {"ok": True, "changed": True, "total": len(frames),
+                "scheme": dict(opts)}
+
+    def scheme_status(self, since=0):
+        """网页轮询：按识别速度逐条取走新文字，不中断、可编辑、可导出。"""
+        try:
+            n = max(0, int(since or 0))
+        except Exception:
+            n = 0
+        with self._lock:
+            r = dict(self._rescan)
+            items = list(r.get("items") or [])[n:]
+            return {"ok": True, "items": items, "since": n,
+                    "next": n + len(items), "total": r.get("total", 0),
+                    "done": r.get("done", 0), "running": bool(r.get("running")),
+                    "finished": bool(r.get("finished")),
+                    "scheme": dict(self._scheme)}
+
+    def _rescan_run(self, frames, opts):
+        """按新方案用缓存原图从头逐帧重识别；整批完成后再做跨页过滤。"""
+        texts = []
+        for p in frames:
+            try:
+                data = Path(p).read_bytes()
+            except Exception:
+                continue
+            ordered, _lines, _w, _h, _score, err = self._ocr_lines(data)
+            if err:
+                continue
+            t = self._apply_scheme_text(
+                "\n".join(str(x).strip() for x in ordered if str(x).strip()))
+            if not t:
+                continue
+            texts.append(t)
+            with self._lock:
+                self._appended = (self._appended + ("\n" if self._appended else "") + t)
+                self._export_all = (self._export_all + ("\n" if self._export_all else "") + t)
+                self.words += len(t)
+                self._rescan["items"].append({"text": t, "chars": len(t)})
+                self._rescan["done"] += 1
+        # 广告水印过滤 / ABBYY 文档结构分析是跨页整书统计，整批齐了才做一次，
+        # 并把最终全文回写，网页端收到 reset 指令后替换文字区。
+        if texts and (opts.get("ad_filter") or opts.get("abbyy")):
+            try:
+                import moxiang_core as core
+                pages = core.filter_repeated_watermarks(
+                    texts, abbyy=bool(opts.get("abbyy")),
+                    ad_enabled=bool(opts.get("ad_filter")))[0]
+                final = "\n".join(str(x) for x in pages if str(x).strip())
+                with self._lock:
+                    self._appended = final
+                    self._export_all = final
+                    self.words = len(final)
+                    self._rescan["items"].append({"reset": final})
+            except Exception:
+                pass
+        with self._lock:
+            self._rescan["running"] = False
+            self._rescan["finished"] = True
+
+    def process_frame(self, data: bytes, opts=None):
+        """识别一帧画面，返回提示与新增文字，并通过 notify 通知主线程。
+
+        网页每帧都带上当前方案；方案与会话不一致时拒绝追加，防止不同方案
+        的文字混进同一批结果（用户 2026-12-24 明确要求）。
+        """
+        if opts is not None:
+            want = self._normalize_scheme(opts)
+            with self._lock:
+                if want != self._scheme:
+                    return {"ok": False, "error": "识别方案已变更，请清空后重新识别",
+                            "scheme_changed": True}
         ordered, lines, w, h, score, err = self._ocr_lines(data)
         if err:
             return {"ok": False, "error": err}
-        frame_text = "\n".join(str(x).strip() for x in ordered if str(x).strip())
+        frame_text = self._apply_scheme_text(
+            "\n".join(str(x).strip() for x in ordered if str(x).strip()))
         hint, aligned = guide(lines, w, h, score)
         added = self._compute_added(frame_text)
         if added:
+            self._cache_frame(data)
             with self._lock:
                 self._appended = (self._appended + ("\n" if self._appended else "")
                                   + added)
@@ -1634,8 +2004,11 @@ class LiveOcrService:
             self._appended = ""
 
     def set_export_folder(self, folder):
-        """由桌面引导窗口注入导出结果目录。"""
+        """由桌面引导窗口注入导出结果目录；帧原图缓存放同一中转目录内，
+        重启应用 / 下次打开时随其它缓存一起被启动清理清掉。"""
         self._export_folder = Path(folder) if folder else None
+        self._frame_cache_dir = (self._export_folder / "帧缓存"
+                                 if self._export_folder else None)
 
     def export_text(self, req):
         """把已追加的识别文字导出成书，返回可直接下载的结果列表。

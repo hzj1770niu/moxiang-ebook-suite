@@ -232,12 +232,38 @@ def file_stem(path, index):
     return stem or raw_stem
 
 
+_CODE_STEM_RE = re.compile(r"^[0-9A-Za-z_.\-]+$")
+_IMG_EXT_RE = re.compile(
+    r"\.(?:jpe?g|png|bmp|tiff?|webp|gif|heic|jfif|pdf|txt|epub)$", re.I)
+_NUM_MERGE_RE = re.compile(r"^\s*\d{1,6}\s*合并\s*$")
+
+
+def is_filename_stem(stem):
+    """判断是不是「编号/图片文件名式」的 stem（001、CD2、a_01、01 001）。
+
+    判据统一在 moxiang_core.is_filename_title：这类名字是源文件编号，
+    不是原书里人起的书名或章节名，不能写进导出的文稿；含汉字的一律视为
+    正常章名保留。空 stem 也算编号式（原稿没有章名）。
+    """
+    if not str(stem or "").strip():
+        return True
+    return core.is_filename_title(stem)
+
+
 def chapters_by_file(path, text, index, width):
     """按文件分章：一个文件正好一章，章名是「序号 + 文件名」。
 
     这条路径不依赖其它文件，读一个就能写一章，可以边读边写。
+    源文件名是编号式（多张图片 001.jpg、002.jpg…）时不能拿它当章名：
+    「按文件分章」的章名会成为 EPUB/PDF/Word 每页重复的图片文件名，
+    是原文里根本不存在的内容。改用空章名（无标题约定），
+    Word 模板与 EPUB 写出器都会跳过标题与目录项，其它格式经 EPUB
+    路径同样干净，导出文稿只留识别出来的原文。
     """
-    return [("%0*d %s" % (width, index + 1, file_stem(path, index)), text)]
+    stem = file_stem(path, index)
+    if is_filename_stem(stem):
+        return [("", text)]
+    return [("%0*d %s" % (width, index + 1, stem), text)]
 
 
 def chapters_by_rule(joined_text):
@@ -268,7 +294,8 @@ def write_epub_book(chapters, out_path, title, author="", cover=None):
         return None, "缺少 ebooklib"
     book = epub.EpubBook()
     book.set_identifier("moxiang-merge-%d" % int(time.time() * 1000))
-    book.set_title(str(title or DEFAULT_TITLE))
+    # 空书名＝多图批量来源：dc:title 不写图片文件名，也不写凭空的中性书名。
+    book.set_title(str(title or ""))
     book.set_language("zh-CN")
     for name in split_authors(author):
         try:
@@ -287,21 +314,28 @@ h1 { text-align:center; font-size:1.4em; margin:1.2em 0 0.8em; }
 
     items = []
     for idx, (ctitle, cbody) in enumerate(chapters):
-        ctitle = (ctitle or ("第%d节" % (idx + 1))).strip()
-        c = epub.EpubHtml(title=ctitle, file_name="chap%04d.xhtml" % (idx + 1),
+        ctitle = (ctitle or "").strip()
+        # 空章名 / 「正文」都表示原文本来没有章节标题：不写 h1、不造
+        # 「第N节」这种凭空标题，导出的每一页只放识别出来的原文。
+        named = bool(ctitle) and ctitle != "正文"
+        c = epub.EpubHtml(title=ctitle or "正文",
+                          file_name="chap%04d.xhtml" % (idx + 1),
                           lang="zh-CN")
         paras = [p for p in cbody.split("\n\n") if p.strip()]
         if not paras:
             paras = [p for p in cbody.split("\n") if p.strip()]
-        head = "" if ctitle == "正文" else "<h1>%s</h1>" % _esc(ctitle)
+        head = "<h1>%s</h1>" % _esc(ctitle) if named else ""
         body = "".join("<p>%s</p>" % _esc(p) for p in paras)
         c.content = ("<html><head><title>%s</title>"
                      "<link rel='stylesheet' href='style/main.css'/></head>"
-                     "<body>%s%s</body></html>" % (_esc(ctitle), head, body))
+                     "<body>%s%s</body></html>" % (_esc(ctitle or "正文"), head, body))
         book.add_item(c)
         items.append(c)
 
-    book.toc = tuple(items)
+    # 只有真实章名才进目录：编号式图片合并没有章名，避免目录里出现一串
+    # 「正文」空条目、Calibre 转 docx 时又生成「Table of Contents」。
+    book.toc = tuple(it for it, (t, _b) in zip(items, chapters)
+                     if (t or "").strip() and (t or "").strip() != "正文")
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
 
@@ -348,6 +382,10 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
     out_path = Path(out_path)
     fmt = str(fmt or "").lower().lstrip(".") or "epub"
     title = str(title or "").strip() or DEFAULT_TITLE
+    # 多图批量（书名被填成 001 / 001.jpg 这类源文件名）视为「原稿没有书名」：
+    # EPUB 元数据、Word 封面/目录/页眉都不写这个编号。
+    if core.is_filename_title(title):
+        title = ""
     sources = [Path(str(p)) for p in (paths or [])]
     res = MergeOutcome(fmt=fmt, files=len(sources))
     if len(sources) < 2:

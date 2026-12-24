@@ -408,6 +408,8 @@ class TVINSERTSTRUCTW(ctypes.Structure):
 # 消息循环层快捷键命令（会以 WM_COMMAND 发给主窗口）
 CMD_FIND_FOCUS = 4001   # Ctrl+F
 CMD_OPEN_FILE = 4002    # Ctrl+O
+CMD_PASTE_IMAGE = 4003 # Ctrl+V：把剪贴板里的图片粘贴到空白页
+WM_DROPFILES = 0x0233  # 资源管理器把文件拖到窗口
 
 # 查找框提示：菜单、快捷键、获得焦点三条路径共用同一句，避免文案分叉。
 FIND_HINT = "查找输入框。输入文字后回车查找。"
@@ -482,6 +484,7 @@ MID_SUITE_CONVERTER  = 5090   # 打开转换界面
 MID_SUITE_PAUSE      = 5091   # 暂停转换（工具栏按钮同命令号见 ID）
 MID_SUITE_RESUME     = 5092   # 继续转换
 MID_SUITE_STOP       = 5093   # 停止转换
+MID_FILE_PASTE_IMAGE = 5094   # 文件 → 粘贴图片（Ctrl+V）
 
 MID_SPEECH_VOICE_BASE = 5300  # 5300..5399 语音库动态列表
 MID_RECENT_BASE    = 5100   # 5100..5119 最近打开
@@ -1286,6 +1289,13 @@ class ReaderApp:
         if icon:
             for which in (1, 0):   # ICON_BIG / ICON_SMALL
                 _user32.SendMessageW(self.hwnd, win32con.WM_SETICON, which, icon)
+        # 资源管理器把图片拖到空白页：整窗口接受 WM_DROPFILES。
+        try:
+            _daf = ctypes.windll.shell32.DragAcceptFiles
+            _daf.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            _daf(self.hwnd, 1)
+        except Exception:
+            pass
         # 品牌化标题栏（纯视觉：不改控件/焦点/读屏树；高对比度交还系统）
         _apply_titlebar_brand(self.hwnd)
         self._build_menu()
@@ -1359,17 +1369,19 @@ class ReaderApp:
         # 唯一的 Tab 停靠控件。窗口一激活，Windows 就把键盘焦点交给正文区，
         # 读屏「从当前位置开始朗读」无需再按 Tab 切换，也不会被工具栏抢走。
         # 鼠标点击、Ctrl+F 聚焦查找框（直接 SetFocus）均不受影响。
-        self._ctl("Button", "打开(O)", 16, 12, 100, 32, I["open"], win32con.BS_PUSHBUTTON,
+        # 统一图标形状（打开=文件夹、查找=放大镜、暂停/继续/停止等），
+        # 纯视觉：_apply_a11y 里同名 name 保持原来的纯中文，读屏描述不变。
+        self._ctl("Button", "📂 打开(O)", 16, 12, 100, 32, I["open"], win32con.BS_PUSHBUTTON,
                   font=self.f_big, tabstop=False)
-        self._ctl("Button", "增大字号", 124, 12, 80, 32, I["fontup"],
+        self._ctl("Button", "➕ 增大字号", 124, 12, 80, 32, I["fontup"],
                   win32con.BS_PUSHBUTTON, tabstop=False)
-        self._ctl("Button", "减小字号", 212, 12, 80, 32, I["fontdown"],
+        self._ctl("Button", "➖ 减小字号", 212, 12, 80, 32, I["fontdown"],
                   win32con.BS_PUSHBUTTON, tabstop=False)
         self._ctl("Static", "查找：", 310, 18, 50, 24, 900, win32con.SS_LEFT, font=self.f_small)
         self._ctl("Edit", "", 362, 14, 300, 28, I["findedit"],
                   win32con.ES_AUTOHSCROLL, win32con.WS_EX_CLIENTEDGE, font=self.f_small,
                   tabstop=False)
-        self._ctl("Button", "查找下一个", 670, 12, 110, 32, I["findbtn"],
+        self._ctl("Button", "🔍 查找下一个", 670, 12, 110, 32, I["findbtn"],
                   win32con.BS_PUSHBUTTON, tabstop=False)
         self._ctl("Static", "Alt 菜单栏｜Ctrl+F 查找",
                   790, 18, 196, 24, 901, win32con.SS_LEFT, font=self.f_small, tabstop=False)
@@ -1404,9 +1416,9 @@ class ReaderApp:
                   16, 722, 700, 26, I["status"],
                   win32con.SS_LEFT | win32con.SS_NOTIFY,
                   font=self.f_small, tabstop=False)
-        for cid, label, x in ((I["btn_pause"], "暂停(&P)", 724),
-                              (I["btn_resume"], "继续(&R)", 812),
-                              (I["btn_stop"], "停止(&T)", 900)):
+        for cid, label, x in ((I["btn_pause"], "⏸ 暂停(&P)", 724),
+                              (I["btn_resume"], "▶ 继续(&R)", 812),
+                              (I["btn_stop"], "⏹ 停止(&T)", 900)):
             b = self._ctl("Button", label, x, 720, 84, 30, cid,
                           win32con.BS_PUSHBUTTON, font=self.f_small,
                           tabstop=False)
@@ -1433,21 +1445,21 @@ class ReaderApp:
         import moxiang_a11y as a11y
         I = ID
         rows = (
-            (I["open"], None, "按钮：打开电子书。按回车打开文件选择对话框。", "Ctrl+O"),
-            (I["fontup"], None, "按钮：增大字号。按回车增大正文字号。", "Ctrl+="),
-            (I["fontdown"], None, "按钮：减小字号。按回车减小正文字号。", "Ctrl+-"),
+            (I["open"], "打开(O)", "按钮：打开电子书。按回车打开文件选择对话框。", "Ctrl+O"),
+            (I["fontup"], "增大字号", "按钮：增大字号。按回车增大正文字号。", "Ctrl+="),
+            (I["fontdown"], "减小字号", "按钮：减小字号。按回车减小正文字号。", "Ctrl+-"),
             (900, None, "说明文字：查找。", None),
             (I["findedit"], "查找内容",
              "输入框：查找内容。输入文字后按回车查找下一个。", "Ctrl+F"),
-            (I["findbtn"], None, "按钮：查找下一个。按回车定位下一处匹配。", None),
+            (I["findbtn"], "查找下一个", "按钮：查找下一个。按回车定位下一处匹配。", None),
             (901, None, "说明文字：菜单与查找快捷键。", None),
             (I["tasktext"], "当前任务进度",
              "状态：显示当前正在进行的转换任务进度；没有转换任务时隐藏。", None),
-            (I["btn_pause"], None,
+            (I["btn_pause"], "暂停(&P)",
              "按钮：暂停转换。键盘等价操作在 Alt 菜单的转换菜单里。", None),
-            (I["btn_resume"], None,
+            (I["btn_resume"], "继续(&R)",
              "按钮：继续转换。键盘等价操作在 Alt 菜单的转换菜单里。", None),
-            (I["btn_stop"], None,
+            (I["btn_stop"], "停止(&T)",
              "按钮：停止转换。键盘等价操作在 Alt 菜单的转换菜单里。", None),
             (I["rich"], "阅读正文", BODY_HINT, None),
             (I["progress"], "处理进度",
@@ -1513,6 +1525,7 @@ class ReaderApp:
         # 文件(&F)
         fm = pop()
         item(fm, MID_FILE_OPEN, "打开电子书(&O)...\tCtrl+O")
+        item(fm, MID_FILE_PASTE_IMAGE, "粘贴图片(&V)\tCtrl+V")
         if self.settings.get("show_recent", True):
             recent = pop()
             if self._recent_paths:
@@ -1786,6 +1799,16 @@ class ReaderApp:
     # ---------------- 窗口过程 ----------------
     def wnd_proc(self, hwnd, msg, wparam, lparam):
         try:
+            if msg == WM_DROPFILES:
+                # 只接图片；文字一律追加到已有识别文字末尾，不写图片文件名。
+                try:
+                    paths = _drop_paths(wparam)
+                    if paths:
+                        self._accept_image_paths(paths, '拖拽')
+                    ctypes.windll.shell32.DragFinish(ctypes.c_void_p(wparam))
+                except Exception:
+                    _log_exception('drop_files')
+                return 0
             if msg == tray.WM_TRAY:
                 return self.tray.handle(wparam, lparam)
             if msg == tray.WM_TRAY_RESTORE:
@@ -2016,6 +2039,8 @@ class ReaderApp:
             self._status(FIND_HINT)
         elif cid == CMD_OPEN_FILE:
             self.pick_file()
+        elif cid == CMD_PASTE_IMAGE:
+            self._paste_image()
         elif cid == I["findedit"] and code == win32con.EN_SETFOCUS:
             notify_a11y(self.hwnds[I["findedit"]], EVENT_OBJECT_FOCUS)
             if not self._focus_status_silent():
@@ -2224,6 +2249,66 @@ class ReaderApp:
             return
         threading.Thread(target=self._batch_worker, args=(rest,),
                          daemon=True).start()
+
+    def _image_doc_active(self):
+        """当前是不是「正在读一批图片」：决定拖进来的图是开新批还是接末尾。"""
+        return (bool(str(getattr(self, "current_path", "") or ""))
+                and _is_image_path(self.current_path)
+                and not getattr(self, "loading", False))
+
+    def _accept_image_paths(self, paths, source="拖拽"):
+        """空白页拖入/粘贴图片：第一张立刻出结果，后续接在第一张文字末尾。
+
+        · 只接图片；非图片一律忽略，不改动任何既有文字。
+        · 图片始终保留在原图窗口，PageUp / PageDown 可翻张查看。
+        · 文字不含图片文件名，追加顺序按文件名数字从小到大。
+        · 已有正文可继续用「文件 → 导出为」另存为任意格式。
+        """
+        imgs = core.image_number_sorted(
+            [str(p) for p in paths if _is_image_path(p) and os.path.isfile(p)])
+        if not imgs:
+            self._say("只支持把图片拖到阅读器或粘贴图片。")
+            return
+        self._batch_lock = getattr(self, "_batch_lock", threading.Lock())
+        if not self._image_doc_active():
+            # 空白页：第一张走 open_document 立刻识别出结果，同批其余逐张追加。
+            self.open_image_batch(imgs)
+            return
+        # 已有图片正文：不重新打开文档，直接把新图接到当前识别文字结尾。
+        self._cancel_batch()
+        with self._batch_lock:
+            self._batch_events = []
+        self._batch_total = len(imgs)
+        self._batch_done = 0
+        self._batch_active = True
+        self._say("已追加 %d 张图片，正在按顺序识别并接在已有文字末尾。"
+                  % len(imgs))
+        threading.Thread(target=self._batch_worker, args=(imgs,),
+                         daemon=True).start()
+
+    def _paste_image(self):
+        """Ctrl+V：资源管理器复制的图片文件（CF_HDROP）或图片数据（CF_DIB）。"""
+        paths = []
+        try:
+            import win32clipboard as clip
+            clip.OpenClipboard(self.hwnd)
+            try:
+                if clip.IsClipboardFormatAvailable(clip.CF_HDROP):
+                    got = clip.GetClipboardData(clip.CF_HDROP) or ()
+                    paths = [str(p) for p in got]
+                elif clip.IsClipboardFormatAvailable(clip.CF_DIB):
+                    p = _dib_to_png(clip.GetClipboardData(clip.CF_DIB))
+                    if p:
+                        paths = [p]
+            finally:
+                clip.CloseClipboard()
+        except Exception as e:
+            self._status("剪贴板读取失败：%s" % str(e)[:60])
+            return
+        if not paths:
+            self._say("剪贴板里没有图片，只支持图片。")
+            return
+        self._accept_image_paths(paths, "粘贴")
 
     def _batch_worker(self, paths):
         """一次加载 OCR 引擎，逐张复用；每张识别完立刻投递主线程追加。"""
@@ -2712,6 +2797,9 @@ class ReaderApp:
             return
         # 换书即停掉尚未跑完的多图批量识别，旧批文字不许灌进新书。
         self._cancel_batch()
+        _iv_reset = getattr(self, '_image_viewer', None)
+        if _iv_reset is not None and hasattr(_iv_reset, 'reset_paths'):
+            _iv_reset.reset_paths()
         # 朗读中换书：立刻让上一本噤声，新书载入完成后自动接着念新书。
         # 放在最前面，避免旧书的声音还在念、用户却已经在看新书。
         self._resume_speech_after_load = bool(
@@ -3732,6 +3820,8 @@ class ReaderApp:
         I = ID
         if cid == MID_FILE_OPEN:
             self.pick_file()
+        elif cid == MID_FILE_PASTE_IMAGE:
+            self._paste_image()
         elif MID_RECENT_BASE <= cid < MID_RECENT_BASE + 20:
             i = cid - MID_RECENT_BASE
             if i < len(self._recent_paths):
@@ -5395,6 +5485,7 @@ def _handle_hotkey(app, msg):
     table = {
         ord("F"): CMD_FIND_FOCUS,
         ord("O"): CMD_OPEN_FILE,
+        ord("V"): CMD_PASTE_IMAGE,
         ord("D"): MID_BM_ADD,
         ord("B"): MID_BM_MANAGE,   # 唯一书签列表入口，见「书签」菜单
         ord("L"): MID_LIB_OPEN,
@@ -5413,6 +5504,66 @@ def _handle_hotkey(app, msg):
         return False
     win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND, cid, 0)
     return True
+
+
+def _is_image_path(p):
+    """只认图片扩展名：拖拽 / 粘贴一律不接其它格式。"""
+    return str(p or "").lower().endswith(
+        tuple(getattr(core, "IMAGE_INPUT_EXTS", ())))
+
+
+def _drop_paths(hdrop):
+    """把 WM_DROPFILES 的 HDROP 解成路径列表（DragQueryFileW）。"""
+    sh = ctypes.windll.shell32
+    try:
+        q = sh.DragQueryFileW
+        q.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p,
+                      ctypes.c_uint]
+        q.restype = ctypes.c_uint
+        n = q(ctypes.c_void_p(hdrop), 0xFFFFFFFF, None, 0)
+        out = []
+        for i in range(n):
+            buf = ctypes.create_unicode_buffer(1024)
+            if q(ctypes.c_void_p(hdrop), i, buf, 1024):
+                out.append(buf.value)
+        return out
+    except Exception:
+        return []
+
+
+def _dib_to_png(dib):
+    """剪贴板 CF_DIB（没有 BMP 文件头）补 14 字节头后交给 PIL 存成 PNG。
+
+    返回临时 PNG 路径；重启/下次打开时由系统临时目录自行回收，
+    不写到用户素材所在的磁盘，也不留中转垃圾。
+    """
+    import io
+    import struct
+    import tempfile
+    if not dib or len(dib) < 40:
+        return ""
+    try:
+        bi_size = struct.unpack_from("<I", dib, 0)[0]
+        if bi_size < 40 or len(dib) < bi_size:
+            return ""
+        off_bits = 14 + bi_size
+        bitcount = struct.unpack_from("<H", dib, 14)[0]
+        clr_used = struct.unpack_from("<I", dib, 32)[0]
+        if bitcount <= 8 and clr_used:
+            off_bits += clr_used * 4
+        head = b"BM" + struct.pack("<IHHI", 14 + len(dib), 0, 0, off_bits)
+        from PIL import Image
+        im = Image.open(io.BytesIO(head + bytes(dib)))
+        im.load()
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        fd, path = tempfile.mkstemp(prefix="moxiang_paste_", suffix=".png")
+        import os as _os
+        with _os.fdopen(fd, "wb") as f:
+            im.save(f, "PNG")
+        return path
+    except Exception:
+        return ""
 
 
 def _handoff_path():

@@ -41,6 +41,36 @@ IMAGE_INPUT_EXTS = (
 INPUT_EXTS = (((".pdf", ".epub", ".txt", ".html", ".htm", ".xhtml")
                + CALIBRE_INPUT_EXTS + WPS_INPUT_EXTS + IMAGE_INPUT_EXTS))
 
+# ---- 源文件名式标题判据（唯一一份，供导出/模板/合并共用）------------------
+# 多张图片 001.jpg、002.png，或按文件分章生成的「01 001」「001合并」，
+# 都是源文件编号，不是原书里人起的书名或章节名。任何导出格式都不能把它
+# 写进文稿、书名元数据、页眉或章名——那都是原稿里根本不存在的内容。
+_IMG_EXT_RE = re.compile(
+    r"\.(?:jpe?g|png|bmp|tiff?|webp|gif|heic|jfif|pdf|txt|epub)$", re.I)
+_NUM_MERGE_RE = re.compile(r"^\s*\d{1,6}\s*合并\s*$")
+
+
+def is_filename_title(t):
+    """判断「编号/图片文件名式」标题；含汉字或正常词组的书名/章名返回 False。"""
+    s = str(t or "").strip()
+    if not s:
+        return False
+    if _IMG_EXT_RE.search(s) or _NUM_MERGE_RE.match(s):
+        return True
+    body = re.sub(r"^\s*\d{1,4}\s+", "", s).strip()
+    if not body or re.search(r"[\u4e00-\u9fff]", body):
+        return False
+    return bool(re.fullmatch(r"[0-9A-Za-z_.\-]+", body))
+
+
+def doc_title(title):
+    """导出用的书名：文件名式一律返回空串（表示「原稿没有书名」）。
+
+    空串由各写出器处理：EPUB 不写图片名作 dc:title，Word 模板进入纯正文
+    模式不写封面/目录/页眉。正常书名原样保留。
+    """
+    return "" if is_filename_title(title) else str(title or "").strip()
+
 
 def input_file_filter():
     """两个软件共用的「打开文件」过滤器串（竖线分隔）。
@@ -4841,7 +4871,9 @@ h1 { text-align:center; font-size:1.4em; margin:1.2em 0 0.8em; }
 
     chap_items = []
     for idx, (ctitle, cbody) in enumerate(chapters):
-        c = epub.EpubHtml(title=ctitle or f"第{idx+1}节",
+        # 空章名不造「第N节」：那是原稿里没有的标题，Calibre 转 Word 时会
+        # 变成正文里凭空出现的一行。
+        c = epub.EpubHtml(title=ctitle or "",
                           file_name=f"chap{idx+1:04d}.xhtml", lang="zh-CN")
         paras = [p for p in cbody.split("\n\n") if p.strip()]
         if not paras:
@@ -4854,7 +4886,9 @@ h1 { text-align:center; font-size:1.4em; margin:1.2em 0 0.8em; }
         book.add_item(c)
         chap_items.append(c)
 
-    book.toc = tuple(chap_items)
+    # 只有真实章名才进目录；图片批量没有章名时不生成一串空目录项。
+    book.toc = tuple(c for c, (t, _b) in zip(chap_items, chapters)
+                     if (t or "").strip() and (t or "").strip() != "正文")
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
     book.spine = ["nav"] + chap_items
@@ -4883,11 +4917,13 @@ p { text-indent: 2em; margin: 0.4em 0; }
     book.add_item(style)
 
     paras = [p for p in text.split("\n\n") if p.strip()]
-    c1 = epub.EpubHtml(title="正文", file_name="chap01.xhtml", lang="zh-CN")
+    # 无章节结构的原文：不造「正文」这种原稿没有的章名/目录项，
+    # 否则 Calibre 转 Word 时会把它写成一行凭空标题。
+    c1 = epub.EpubHtml(title="", file_name="chap01.xhtml", lang="zh-CN")
     body = "".join(f"<p>{p.replace('&', '&amp;').replace('<', '&lt;')}</p>" for p in paras)
     c1.content = f"<html><head><link rel='stylesheet' href='style/main.css'/></head><body>{body}</body></html>"
     book.add_item(c1)
-    book.toc = (c1,)
+    book.toc = ()
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
     book.spine = ["nav", c1]
@@ -6489,6 +6525,12 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
     fmt = str(fmt).lower().lstrip(".")
     if fmt not in OUTPUT_KEYS:
         return None, "不支持的导出格式：%s" % fmt
+    # 图片 / 多图批量来源：源文件名是「001.jpg」这类编号，既不是书名也不是
+    # 章名。统一在这里挡成空书名，EPUB 的 dc:title、Word 的封面/目录/页眉
+    # 就不会写出原稿里根本不存在的文字。
+    src_title = title if title is not None else out_path.stem
+    book_title = doc_title(src_title)
+    plain = is_filename_title(src_title)
     try:
         out_path.parent.mkdir(parents=True, exist_ok=True)
     except Exception as e:
@@ -6530,25 +6572,25 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
     if fmt == "pdf":
         if has_img:
             return write_pdf_elements(elements, {}, out_path,
-                                      title or out_path.stem, progress)
+                                      book_title, progress)
         return write_pdf(text, out_path)
     if fmt == "pdf_layout":
         # 无源文件上下文（纯文本导出）：没有原版式可保，输出可朗读的重排 PDF
         if has_img:
             return write_pdf_elements(elements, {}, out_path,
-                                      title or out_path.stem, progress)
+                                      book_title, progress)
         return export_pdf_layout(text, None, out_path, progress)
     if fmt == "epub":
         if has_img:
             return write_epub_elements(elements, {}, out_path,
-                                       title or out_path.stem)
+                                       book_title)
         # 阅读器导出也是给手机图书看的：有章节就拆文件，别整本塞一页
         chapters = split_chapters(text)
         if len(chapters) <= 1 and len(text) > 24000:
             chapters = chunk_chapters(text)
         if len(chapters) > 1:
-            return write_epub_chapters(chapters, out_path, title or out_path.stem)
-        return write_epub(text, out_path, title or out_path.stem)
+            return write_epub_chapters(chapters, out_path, book_title)
+        return write_epub(text, out_path, book_title)
     if fmt == "docx_tpl":
         # Word 样式模板：按公开 OOXML 样式机制本地写出，不走 Calibre，
         # 标题套内置 Heading 样式、带 TOC 域与页眉页码，可继续编辑。
@@ -6561,7 +6603,7 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
                          "请改用其他格式或稍后重试；电脑上已记录详细信息。")
         try:
             return dtpl.write_docx_template(
-                text, out_path, title=title or out_path.stem,
+                text, out_path, title=book_title, plain_body=plain,
                 elements=elements, chapters=split_chapters(text),
                 progress=progress)
         except Exception:
@@ -6569,8 +6611,8 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
                          "未能写出可编辑 Word；电脑上已记录详细信息。")
     if has_img:
         return _via_calibre(lambda p: write_epub_elements(
-            elements, {}, p, title or out_path.stem))
-    return _via_calibre(lambda p: write_epub(text, p, title or out_path.stem))
+            elements, {}, p, book_title))
+    return _via_calibre(lambda p: write_epub(text, p, book_title))
 
 
 # ---------------------------------------------------------------------------
@@ -7272,6 +7314,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             warnings.append("已按原书位置保留 %d 张插图" % n_img)
 
     stem = wps_stem or Path(src).stem   # .wps 用原文件名，别用中转文件名
+    # 源文件名是编号式（001.jpg / 001）时统一挡成空书名：EPUB 元数据、
+    # Word 封面与目录都不写原稿里不存在的图片标题。输出文件名仍可用编号。
+    book_title = doc_title(title or stem)
+    plain = is_filename_title(title or stem)
     safe = re.sub(r'[\\/:*?"<>|]', "_", out_name or stem)
     # MOBI/AZW3/DOCX 等先走已验证的 EPUB 路径，最后一步交给内置 Calibre
     base_fmt = "epub" if fmt in CALIBRE_OUTPUT_KEYS else fmt
@@ -7329,24 +7375,24 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                             fixed_els.append((k, seg))
                 else:
                     fixed_els.append((k, v))
-            ret, err = write_epub_elements(fixed_els, {}, out, title or stem, cover=cover_img)
+            ret, err = write_epub_elements(fixed_els, {}, out, book_title, cover=cover_img)
         elif html_data:
             # HTML：用原图片与标题层级生成带目录的 EPUB
-            ret, err = write_epub_html(html_data, out, title or stem)
+            ret, err = write_epub_html(html_data, out, book_title)
         elif ext == ".txt":
             # TXT：正则识别章节标题，生成带目录的 EPUB
             chapters = split_chapters(text)
             if len(chapters) > 1:
-                ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
+                ret, err = write_epub_chapters(chapters, out, book_title, cover=cover_img)
                 warnings.append(f"正则识别章节 {len(chapters)} 个，已生成目录")
             elif len(text) > 24000:
                 # 没识别到章节标题：按篇幅切成「第 N 部分」，至少保证有目录、
                 # 单章不超大（Apple Books 翻页闪退主因），与阅读器导出口径一致。
                 chapters = chunk_chapters(text)
-                ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
+                ret, err = write_epub_chapters(chapters, out, book_title, cover=cover_img)
                 warnings.append(f"未识别到章节标题，已按篇幅自动分成 {len(chapters)} 部分")
             else:
-                ret, err = write_epub(text, out, title or stem)
+                ret, err = write_epub(text, out, book_title)
         else:
             # 无插图的 PDF / Word / Kindle 等源：同样按章节拆文件，
             # 一本书塞进一个 XHTML 在 iPhone 图书里会卡，而且没有目录跳章
@@ -7359,11 +7405,11 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 warnings.append(f"未识别到章节标题，已按篇幅自动分成 {len(chapters)} 部分")
                 auto_chunked = True
             if len(chapters) > 1:
-                ret, err = write_epub_chapters(chapters, out, title or stem, cover=cover_img)
+                ret, err = write_epub_chapters(chapters, out, book_title, cover=cover_img)
                 if not auto_chunked:
                     warnings.append(f"正则识别章节 {len(chapters)} 个，已生成目录")
             else:
-                ret, err = write_epub(text, out, title or stem)
+                ret, err = write_epub(text, out, book_title)
     elif base_fmt == "pdf":
         out = out_dir / f"{safe}.pdf"
         all_els = []
@@ -7395,7 +7441,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     fixed_els.append((k, v))
             fixed_els, _n = text_fix_elements(fixed_els)
             fixed += _n
-            ret, err = write_pdf_elements(fixed_els, {}, out, title or stem, progress)
+            ret, err = write_pdf_elements(fixed_els, {}, out, book_title, progress)
         else:
             ret, err = write_pdf(text, out)
     elif base_fmt == "pdf_layout":
@@ -7436,7 +7482,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             # doc_elements 是原书图文元素，没走过 repair_text，需补一次校对
             elements, _n = text_fix_elements(elements)
             fixed += _n
-            ret, err = write_pdf_elements(elements, {}, out, title or stem, progress)
+            ret, err = write_pdf_elements(elements, {}, out, book_title, progress)
             warnings.append("源文件不是 PDF，无原版式可保留，已输出图文重排 PDF"
                             + ("（插图保留在原位置）" if doc_elements else ""))
     elif base_fmt == "docx_tpl":
@@ -7471,7 +7517,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         try:
             import moxiang_docx_tpl as dtpl
             ret, err = dtpl.write_docx_template(
-                text, out, title=title or stem, elements=els,
+                text, out, title=book_title, plain_body=plain, elements=els,
                 chapters=split_chapters(text), progress=progress)
         except Exception:
             # 运行库缺失/模板渲染异常一律转成中文可读原因，不抛英文异常给上层。

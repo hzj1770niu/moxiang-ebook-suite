@@ -792,7 +792,14 @@ function brUpdate(){
     var on=!!brChecked[r.dataset.p];
     r.classList.toggle('sel',on);
     var cb=r.querySelector('input[type=checkbox]');if(cb)cb.checked=on;
-    var nm=r.querySelector('.brname');if(nm)nm.setAttribute('aria-pressed',on?'true':'false');
+    // 选择态下文件名本身就是勾选控件：读屏直接念「已选中/未选中」，
+    // 不必再右滑到小勾选框；非选择态恢复成普通按钮（打开阅读）。
+    var nm=r.querySelector('.brname');
+    if(nm){
+      if(brMulti){nm.setAttribute('role','checkbox');
+        nm.setAttribute('aria-checked',on?'true':'false');}
+      else{nm.removeAttribute('role');nm.removeAttribute('aria-checked');}
+    }
   });
 }
 function brClearSel(){brChecked={};brUpdate();}
@@ -806,7 +813,6 @@ function brNm(item,isDir){
   var nm=document.createElement('button');nm.type='button';
   nm.className='brname'+(isDir?' dir':'');nm.textContent=item.name;
   nm.setAttribute('aria-label',item.name);
-  if(!isDir)nm.setAttribute('aria-pressed','false');
   nm.addEventListener('click',function(){
     if(isDir){browse(item.path);return;}
     if(brMulti){brToggle(item.path,!brChecked[item.path],item.name);return;}
@@ -829,12 +835,15 @@ function brRender(items,label){
     row.dataset.p=f.path;row.dataset.dir='';row.dataset.nm=f.name;
     var isImg=mxIsImg(f.name);row.dataset.img=isImg?'1':'';
     var cb=document.createElement('input');cb.type='checkbox';
-    cb.setAttribute('aria-label',f.name);
+    // 小勾选框只给鼠标看：读屏焦点只落在文件名上，避免同名控件重复、
+    // 滑一下还要再右滑一次才能选中。
+    cb.setAttribute('aria-hidden','true');cb.setAttribute('tabindex','-1');
     cb.addEventListener('change',function(){brToggle(f.path,cb.checked,f.name);});
     row.appendChild(cb);
     if(isImg){
       var th=document.createElement('img');th.className='mxthumb';th.loading='lazy';
-      th.src=mxPvUrl(f.path,true);th.alt=f.name+' 的预览图';row.appendChild(th);
+      th.src=mxPvUrl(f.path,true);th.alt='';th.setAttribute('aria-hidden','true');
+      row.appendChild(th);
     }else row.appendChild(brIco(f.kind==='book'?'📖':'📄'));
     row.appendChild(brNm(f,false));
     var sz=document.createElement('span');sz.className='brsize';sz.setAttribute('aria-hidden','true');
@@ -1207,7 +1216,13 @@ function syncRows(){
     var on=!!brChecked[r.dataset.p];
     r.classList.toggle('sel',on);
     var cb=r.querySelector('input[type=checkbox]');if(cb)cb.checked=on;
-    var nm=r.querySelector('.nm');if(nm)nm.setAttribute('aria-pressed',on?'true':'false');
+    // 选择态下文件名就是勾选控件，读屏播报「已选中/未选中」。
+    var nm=r.querySelector('.nm');
+    if(nm){
+      if(brMulti){nm.setAttribute('role','checkbox');
+        nm.setAttribute('aria-checked',on?'true':'false');}
+      else{nm.removeAttribute('role');nm.removeAttribute('aria-checked');}
+    }
   });
 }
 function updateTools(){
@@ -1228,17 +1243,18 @@ function addRow(item,isDir){
   var isImg=(!isDir)&&mxIsImg(item.name);row.dataset.img=isImg?'1':'';
   if(!isDir){
     var cb=document.createElement('input');cb.type='checkbox';
-    cb.setAttribute('aria-label',item.name);
+    // 小勾选框退出读屏焦点，只留文件名一个可聚焦控件。
+    cb.setAttribute('aria-hidden','true');cb.setAttribute('tabindex','-1');
     cb.addEventListener('change',function(){setChecked(item.path,cb.checked,item.name);});
     row.appendChild(cb);
   }
   if(isImg){
     var th=document.createElement('img');th.className='mxthumb';th.loading='lazy';
-    th.src=mxPvUrl(item.path,true);th.alt=item.name+' 的预览图';row.appendChild(th);
+    th.src=mxPvUrl(item.path,true);th.alt='';th.setAttribute('aria-hidden','true');
+    row.appendChild(th);
   }else row.appendChild(icon(isDir?'📁':(item.kind==='book'?'📖':'📄')));
   var nm=document.createElement('button');nm.type='button';nm.className='nm'+(isDir?' dir':'');
   nm.textContent=item.name;nm.setAttribute('aria-label',item.name);
-  if(!isDir)nm.setAttribute('aria-pressed','false');
   nm.addEventListener('click',function(){
     if(isDir){browse(item.path);return;}
     if(brMulti){setChecked(item.path,!brChecked[item.path],item.name);return;}
@@ -2452,6 +2468,11 @@ class _Handler(BaseHTTPRequestHandler):
                    "application/json; charset=utf-8", status)
 
     def _html(self, text, status=200):
+        try:
+            import moxiang_icons
+            text = moxiang_icons.inject(text)
+        except Exception:
+            pass
         self._send(text, "text/html; charset=utf-8", status)
 
     def _ok(self, q):

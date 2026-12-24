@@ -56,17 +56,45 @@ _NUM_MERGE_RE = re.compile(r"^\s*\d{1,6}\s*合并\s*$")
 
 
 def _is_filename_title(t):
-    """判断是不是「图片文件名式」的标题（而不是人起的书名/章名）。"""
-    s = str(t or "").strip()
-    if not s:
-        return False
-    if _IMG_EXT_RE.search(s) or _NUM_MERGE_RE.match(s):
+    """判断是不是「图片文件名式」的标题（而不是人起的书名/章名）。
+
+    判据统一放在 moxiang_core.is_filename_title，导出/模板/合并共用一份，
+    避免三处规则漂移后又在某一种格式里漏出图片文件名。
+    """
+    try:
+        import moxiang_core as core
+        return core.is_filename_title(t)
+    except Exception:
+        s = str(t or "").strip()
+        if not s:
+            return False
+        if _IMG_EXT_RE.search(s) or _NUM_MERGE_RE.match(s):
+            return True
+        body = re.sub(r"^\s*\d{1,4}\s+", "", s).strip()
+        if not body or re.search(r"[\u4e00-\u9fff]", body):
+            return False
+        return bool(re.fullmatch(r"[0-9A-Za-z_.\-]+", body))
+
+
+def _is_plain_source(title, elements=None, chapters=None):
+    """判断这次导出是不是「图片 / 多图批量」来源。
+
+    判据与 _is_filename_title 同源：书名是编号式文件名（001、001.jpg、
+    01 001）、或按文件分章后所有章名都为空/文件名式，都说明原稿里本来
+    没有书名、目录和章节标题。这类导出只能有识别出来的原文，封面书名、
+    「目　录」、TOC 域结果、页眉页码一律是原文不存在的内容，必须整体跳过。
+    普通书籍（有真实书名或真实章名）仍保留原有的封面、目录与页眉页码。
+    """
+    if _is_filename_title(title):
         return True
-    # 按文件分章的章名形如「01 001」：去掉前导序号后仍是纯编号/半角串
-    body = re.sub(r"^\s*\d{1,4}\s+", "", s).strip()
-    if not body or re.search(r"[\u4e00-\u9fff]", body):
-        return False
-    return bool(re.fullmatch(r"[0-9A-Za-z_.\-]+", body))
+    if chapters:
+        return all((not _clean(str(t or "")))
+                   or _clean(str(t or "")) == "正文"
+                   or _is_filename_title(t) for t, _b in chapters)
+    if elements:
+        heads = [_clean(str(v)) for k, v in elements if k in ("h", "heading")]
+        return (not heads) or all(_is_filename_title(h) for h in heads)
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -197,11 +225,11 @@ def _build_styles(doc, columns=1, body_pt=12):
     _set_columns(sec, columns)
 
 
-def _build_header_footer(doc, title):
+def _build_header_footer(doc, title, plain=False):
     sec = doc.sections[0]
     hp = sec.header.paragraphs[0]
     # 传空串表示「不要页眉文字」：批量图片场景不留任何每页重复文本。
-    hp.text = title or ""
+    hp.text = "" if plain else (title or "")
     hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     hp.style = doc.styles["Caption"]
     for r in hp.runs:
@@ -210,6 +238,10 @@ def _build_header_footer(doc, title):
     fp = sec.footer.paragraphs[0]
     fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     fp.style = doc.styles["Caption"]
+    # 纯正文（图片来源）连页码都不写：页脚「— 1 —」也是原稿没有的文字，
+    # 读屏会念出来，与「只留识别出来的原文」冲突。
+    if plain:
+        return
     r = fp.add_run("— ")
     r.font.size = Pt(9)
     _add_field(fp, "PAGE")
@@ -331,7 +363,9 @@ def _from_elements(elements):
         if kind == "h":
             for line in s.splitlines():
                 t = _clean(line)
-                if t:
+                # 图文元素里也可能混入「001.jpg / 01 001」这类文件名式
+                # 标题；Heading 1 每章另起一页会把文件名重复写到每一页。
+                if t and not _is_filename_title(t):
                     blocks.append(("h", t, 2 if _is_sub(line) else 1))
             continue
         for chunk in s.split("\n\n"):
@@ -363,7 +397,8 @@ def _pick_blocks(text, elements=None, chapters=None):
 # 主入口
 # ---------------------------------------------------------------------------
 def write_docx_template(text, out_path, title=None, elements=None,
-                        chapters=None, columns=1, progress=None):
+                        chapters=None, columns=1, progress=None,
+                        plain_body=None):
     """把识别结果写成带标准样式的 .docx，返回 (路径, 错误信息)。
 
     elements: 可选图文元素 [("text"/"p"/"h", 文本), ("img", (key, png_bytes))]；
@@ -385,28 +420,31 @@ def write_docx_template(text, out_path, title=None, elements=None,
 
         doc = Document()
         _build_styles(doc, columns=columns)
+        # 图片 / 多图批量来源：原稿里没有书名、目录、章节标题，导出只留
+        # 识别出来的原文；封面「转换结果」、「目　录」、TOC 域结果「1」、
+        # 页眉页码都是原文不存在的内容，全部不写。
+        plain = (_is_plain_source(title, elements=elements, chapters=chapters)
+                 if plain_body is None else bool(plain_body))
         # 页眉每页重复：图片文件名/编号式标题不作页眉，避免 001.jpg 每页出现。
         _build_header_footer(doc,
-                             "" if _is_filename_title(title) else title)
-        _set_update_fields(doc)
-
-        # 封面标题：图片文件名式标题换成中性书名，正文/封面都不再出现 001.jpg
-        cover_title = "转换结果" if _is_filename_title(title) else title
-        p = doc.add_paragraph(cover_title, style="Title")
-        p.paragraph_format.page_break_before = False
-
-        # 自动目录（TOC 域）
-        # 目录标题故意不用 Heading 样式：否则 TOC 域会把「目录」自己列进目录
-        toc_h = doc.add_paragraph("目　录", style="Title")
-        toc_h.paragraph_format.page_break_before = True
-        toc_h.paragraph_format.keep_with_next = True
-        toc_p = doc.add_paragraph()
-        toc_p.paragraph_format.first_line_indent = Pt(0)
-        _add_field(toc_p, r'TOC \o "1-3" \h \z \u')
-        tip = doc.add_paragraph(
-            "在 Microsoft Word 中按 Ctrl+A 后按 F9 可更新目录与页码。",
-            style="Caption")
-        tip.paragraph_format.page_break_before = False
+                             "" if _is_filename_title(title) else title,
+                             plain=plain)
+        if not plain:
+            _set_update_fields(doc)
+            cover_title = "" if _is_filename_title(title) else title
+            if cover_title:
+                p = doc.add_paragraph(cover_title, style="Title")
+                p.paragraph_format.page_break_before = False
+            # 自动目录（TOC 域）
+            # 目录标题故意不用 Heading 样式：否则 TOC 域会把「目录」自己列进目录
+            toc_h = doc.add_paragraph("目　录", style="Title")
+            toc_h.paragraph_format.page_break_before = True
+            toc_h.paragraph_format.keep_with_next = True
+            toc_p = doc.add_paragraph()
+            toc_p.paragraph_format.first_line_indent = Pt(0)
+            _add_field(toc_p, r'TOC \o "1-3" \h \z \u')
+        # 文稿里只能有原文内容：任何「在 Microsoft Word 中按…」之类的
+        # 使用说明、署名、模板提示都不写进导出的 Word 正文。
 
         blocks = _pick_blocks(text, elements=elements, chapters=chapters)
         total = max(1, len(blocks))

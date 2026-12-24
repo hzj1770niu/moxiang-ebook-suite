@@ -366,6 +366,15 @@ def _inject_page_extras(txt, pref="", code=""):
     add = ""
     if "mxTaskWin" not in txt:
         add += _task_window_html(pref, code)
+    # 桌面端与网页端统一的按钮图标形状（纯视觉，不动任何无障碍描述）。
+    # 与 moxiang_icons.inject 用同一幂等判据：页面已带图标脚本就不再叠加，
+    # 否则重复经过网关注入会把脚本插入两遍，破坏「重复注入不叠加」。
+    if "mx-ic" not in txt or "data-mx-ic" not in txt:
+        try:
+            import moxiang_icons
+            add += moxiang_icons.web_icons_script()
+        except Exception:
+            pass
     low = txt.lower()
     i = low.rfind("</body>")
     txt = txt[:i] + add + txt[i:]

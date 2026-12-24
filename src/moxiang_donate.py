@@ -244,10 +244,11 @@ class DonateDialog:
         self._button("关闭(&C)", 622, y, 138, CID_CLOSE)
         _annotate(self.hwnds[CID_TITLE], "打赏声明：免费与自愿",
                   DISCLAIMER + " 感谢支持。")
-        _annotate(self.hwnds[CID_INFO], "打赏状态",
-                  "当前收款码与扫码方法。")
-        _annotate(wx, "微信赞赏码", "微信『扫一扫』或长按识别。")
-        _annotate(zfb, "支付宝收款码", "支付宝『扫一扫』或『相册』识别。")
+        # 只读控件只留「微信赞赏码 / 支付宝收款码」按钮提示，
+        # 不再提示左右方向、扫码方法等多余解释。
+        _annotate(self.hwnds[CID_INFO], "打赏状态", "当前收款码。")
+        _annotate(wx, "微信赞赏码")
+        _annotate(zfb, "支付宝收款码")
         for cid, name, help_text in (
                 (CID_WECHAT, "微信赞赏入口", "在窗口内放大微信赞赏码。" + BRIEF),
                 (CID_ALIPAY, "支付宝打赏入口", "在窗口内放大支付宝收款码。" + BRIEF),
@@ -321,18 +322,16 @@ class DonateDialog:
         if mode == "wechat":
             win32gui.ShowWindow(self.hwnds[CID_QR_ZFB], win32con.SW_HIDE)
             ok = self._load_bitmap(CID_QR_WX, WX_LARGE, 160, 116, 440, 440)
-            text = ("已放大微信赞赏码：微信『扫一扫』或长按识别；"
-                    "点「两张并排」同时显示支付宝收款码。")
+            text = "微信赞赏码已放大。"
         elif mode == "alipay":
             win32gui.ShowWindow(self.hwnds[CID_QR_WX], win32con.SW_HIDE)
             ok = self._load_bitmap(CID_QR_ZFB, ZFB_LARGE, 160, 116, 440, 453)
-            text = ("已放大支付宝收款码：支付宝『扫一扫』或『相册』识别；"
-                    "点「两张并排」同时显示微信赞赏码。")
+            text = "支付宝收款码已放大。"
         else:
             ok1 = self._load_bitmap(CID_QR_WX, WX_SMALL, 40, 116, 300, 300)
             ok2 = self._load_bitmap(CID_QR_ZFB, ZFB_SMALL, 420, 116, 300, 309)
             ok = ok1 and ok2
-            text = "两张收款码并排：左微信赞赏码，右支付宝收款码。"
+            text = "两张收款码并排。"
         if not ok:
             text = ("收款码图片缺失，安装可能不完整；"
                     "可用「图片查看器打开」查看 data 目录下的图片。")
@@ -452,7 +451,7 @@ class DonateDialog:
                 parent=self.hwnd, caption=name, image_path=path,
                 speak=self._qr_speak,
                 return_focus=self.hwnds[cid],
-                tip_text="按 Esc 或点击二维码返回打赏窗口。",
+                tip_text="按 Esc 返回。",
                 open_text=(name + "已全屏放大。"),
                 back_text="已返回打赏窗口。",
             ).show()
@@ -466,8 +465,7 @@ class DonateDialog:
         try:
             ctypes.windll.shell32.ShellExecuteW(None, "open", str(p),
                                                 None, None, 1)
-            self._set_info("已用系统图片查看器打开当前收款码，"
-                           "可放大或另存到手机后用微信 / 支付宝的『相册』识别。")
+            self._set_info("已用系统图片查看器打开。")
         except Exception:
             self._set_info("打开图片查看器失败，收款码图片在程序目录的 data 文件夹里。")
 

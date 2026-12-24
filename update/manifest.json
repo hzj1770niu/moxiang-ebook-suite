@@ -1985,8 +1985,8 @@
         "patch": {
           "file": "suite-patch-3.5.zip",
           "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.5/moxiang-suite-patch-v3.5.zip",
-          "size": 994125,
-          "sha256": "c1b336dea37eab0fd2f812345e45aef5114457a06ed905f3a5290de00979c2ab",
+          "size": 1008740,
+          "sha256": "03b4ec42ff9b9e9b162b4f4490571bd3a71da9a7b7666e9a9f7387263b38dcb0",
           "pending": false
         }
       },

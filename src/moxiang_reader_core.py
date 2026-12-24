@@ -904,7 +904,10 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                     text, _nfix = core.fix_text_block(text)
             else:
                 err = ""
-            b.heading(Path(path).name)
+            # 图片一律不写文件名标题：Ctrl+O 多选、拖拽、Ctrl+V 粘贴、
+            # 单张打开、网页端打开全部汇到这里，正文只放识别文字。
+            # 用户 2026-12-24 明确要求「不管通过怎么样的方式进来的图片，
+            # 都不要带有图片的标题」，所以这里不能调用 b.heading(文件名)。
             if text:
                 b.text(text)
             meta["mode"] = "image-ocr"
