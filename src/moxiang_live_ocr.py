@@ -54,6 +54,8 @@ DEFAULT_PORT = 8766          # HTTP：连拍降级 / 状态 / 备用页面
 DEFAULT_TLS_PORT = 8767      # HTTPS：实时取景
 PORT_TRIES = 12
 MAX_FRAME = 20 * 1024 * 1024
+MAX_PDF = 200 * 1024 * 1024      # 扫描版 PDF 上传上限
+PDF_TEXT_THRESHOLD = 50          # 单页文字层字符数达此值即视为可用文字页
 CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 _HERE = Path(__file__).resolve().parent
@@ -296,6 +298,163 @@ def incremental(appended: str, frame_text: str, min_new: int = 3):
 
 
 # ---------------------------------------------------------------------------
+# 扫描层 PDF 逐页识别会话（网页端「逐页追加 + 编辑 + 增量导出」）
+# ---------------------------------------------------------------------------
+# 边界（用户 2026-12-24 明确收敛）：只有扫描层 PDF 才需要 OCR 才要编辑；
+# 规范文字层 PDF 与其他格式一律走原有转换/导出链路，不给编辑入口。
+# 乱码/不规范文字层 PDF 属另一回事，由专门 PDF 编辑工具负责，本链路不接。
+_PDF_JOBS = {}
+_PDF_JOBS_LOCK = threading.Lock()
+_PDF_JOBS_MAX = 8
+
+
+def _pdf_text_is_garbled(raw):
+    """复用内核的乱码文字层判定；内核不可用时退回本地简化判据。"""
+    try:
+        import moxiang_core as core
+        return bool(core.pdf_text_is_garbled(raw))
+    except Exception:
+        dense = (raw or "").replace(" ", "").replace("\n", "").replace("\r", "")
+        return bool(re.search(r"[!\"#$%&'()*+,\-./]{6,}", dense))
+
+
+def pdf_page_kind(doc, i):
+    """逐页判定：文字页（有可用文字层）/ 扫描页（需要 OCR）。
+
+    与转换工坊 convert() 的 repair_mode 同一套判据，保证网页端与转换端
+    对同一份 PDF 结论一致；混合型 PDF 由此自然逐页分流。
+    """
+    try:
+        raw = doc[i].get_text().strip()
+    except Exception:
+        raw = ""
+    if len(raw) >= PDF_TEXT_THRESHOLD and not _pdf_text_is_garbled(raw):
+        return "text", raw
+    return "scan", raw
+
+
+def pdf_is_text_layer(doc):
+    """整本判定：抽查页全是可用文字页 → 规范文字层 PDF，不进网页编辑链路。
+
+    只有「基本没有文字层」或「含扫描页 / 乱码页」的 PDF 才进入逐页识别；
+    大部头最多抽查约 24 页，避免打开一本几百页的书就卡住手机上传。
+    """
+    pages = len(doc)
+    if not pages:
+        return False
+    step = max(1, pages // 24)
+    idxs = list(range(0, pages, step))
+    if idxs[-1] != pages - 1:
+        idxs.append(pages - 1)
+    for i in idxs:
+        kind, _raw = pdf_page_kind(doc, i)
+        if kind != "text":
+            return False
+    return True
+
+
+def pdf_job_start(data, name, live):
+    """启动扫描层 PDF 逐页识别任务，返回 (jid, total, kind, error)。"""
+    if not data or not data.startswith(b"%PDF"):
+        return "", 0, "", "不是有效的 PDF 文件"
+    try:
+        import fitz
+        doc = fitz.open(stream=data, filetype="pdf")
+        total = len(doc)
+        if total <= 0:
+            return "", 0, "", "PDF 没有页面"
+        text_layer = pdf_is_text_layer(doc)
+        doc.close()
+    except Exception as e:
+        return "", 0, "", "PDF 打开失败：%s" % str(e)[:120]
+    if text_layer:
+        return "", total, "text", (
+            "这是规范文字层 PDF，无需重新识别，也没有编辑入口；"
+            "请用「选择文件」走原有转换/导出。")
+    with _PDF_JOBS_LOCK:
+        for k in [k for k, v in _PDF_JOBS.items() if not v["running"]]:
+            _PDF_JOBS.pop(k, None)
+        if len(_PDF_JOBS) >= _PDF_JOBS_MAX:
+            return "", 0, "", "同时处理的 PDF 太多，请稍后再试"
+        jid = secrets.token_hex(8)
+        _PDF_JOBS[jid] = {"id": jid, "name": name or "扫描版PDF",
+                          "total": total, "items": [], "running": True,
+                          "error": "", "kind": "scan", "started": time.time()}
+    threading.Thread(target=_pdf_job_run, args=(jid, data, live),
+                     daemon=True).start()
+    return jid, total, "scan", ""
+
+
+def _pdf_job_run(jid, data, live):
+    """后台逐页识别：扫描页 OCR 全文、文字页直接提取，整页追加到同一文字区。
+
+    每完成一页就写入会话 items，网页按识别速度轮询并逐页追加，不中断、
+    可随时编辑、可随时点导出；导出只复用已完成页，后续页继续自动追加。
+    """
+    with _PDF_JOBS_LOCK:
+        sess = _PDF_JOBS.get(jid)
+    if not sess:
+        return
+    try:
+        import fitz
+        # 后台线程自己重新打开文档，避免 PyMuPDF 文档对象跨线程共用。
+        doc = fitz.open(stream=data, filetype="pdf")
+        total = len(doc)
+        for i in range(total):
+            with _PDF_JOBS_LOCK:
+                if not sess["running"]:
+                    break
+            kind, raw = pdf_page_kind(doc, i)
+            text, err = "", ""
+            try:
+                if kind == "text":
+                    # 混合型 PDF 里的文字页：直接用文字层（带分栏排序），不 OCR
+                    try:
+                        import moxiang_core as core
+                        text = core.extract_pdf_text_layer(doc, doc[i])
+                    except Exception:
+                        text = raw
+                else:
+                    png = doc[i].get_pixmap(dpi=150).tobytes("png")
+                    text, err = live.ocr_frame_text(png)
+                if text:
+                    live.append_page_text(text)   # 整页全文追加，不走帧去重
+            except Exception as e:
+                err = "第 %d 页处理失败：%s" % (i + 1, str(e)[:100])
+            with _PDF_JOBS_LOCK:
+                sess["items"].append({"name": "第 %d 页" % (i + 1),
+                                     "kind": kind, "text": text or "",
+                                     "chars": len(text or ""), "error": err})
+        try:
+            doc.close()
+        except Exception:
+            pass
+    except Exception as e:
+        with _PDF_JOBS_LOCK:
+            sess["error"] = str(e)[:160]
+    finally:
+        with _PDF_JOBS_LOCK:
+            sess["running"] = False
+            sess["finished"] = time.time()
+
+
+def pdf_job_status(jid, since=0):
+    """增量状态：只返回 since 之后新完成的页，网页据此逐页追加文字。"""
+    with _PDF_JOBS_LOCK:
+        s = _PDF_JOBS.get(jid)
+        if not s:
+            return {"ok": False, "error": "任务不存在或已过期"}
+        try:
+            n = max(0, int(since))
+        except Exception:
+            n = 0
+        return {"ok": True, "id": jid, "kind": s["kind"], "name": s["name"],
+                "total": s["total"], "done": len(s["items"]),
+                "running": s["running"], "items": list(s["items"][n:]),
+                "error": s["error"]}
+
+
+# ---------------------------------------------------------------------------
 # 手机端网页
 # ---------------------------------------------------------------------------
 LIVE_PAGE = r"""<!doctype html>
@@ -343,9 +502,23 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
 #viewer{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px}
 #viewerImg{max-width:100%;max-height:78vh;border-radius:8px}
 #viewerBar{display:flex;gap:10px;margin-top:14px}
+/* 快捷操作条：无论文字区追加多少内容，关键控件始终在屏顶可见、Tab 第一站可达 */
+#quickBar{position:sticky;top:0;z-index:20;background:#fff;border:1px solid #d5dce8;border-radius:11px;padding:9px 10px;margin:0 0 12px;box-shadow:0 2px 8px rgba(0,0,0,.09)}
+#quickBar .qt{font-size:13px;color:#5c6270;margin:0 0 5px}
+.qbtn{display:inline-block;padding:9px 11px;margin:2px 5px 2px 0;border-radius:8px;border:0;background:#0b63c5;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.qbtn.sec{background:#eaf2fd;color:#0b63c5}
+.qbtn:focus{outline:3px solid #0b63c5;outline-offset:2px}
 </style>
 </head>
 <body>
+<nav id="quickBar" role="navigation" aria-label="快捷操作：无论屏幕上追加多少文字，都能一键定位编辑、发送、文字区与导出等控件">
+  <div class="qt">快捷操作（读屏可直接用 Alt+1 到 Alt+5 跳转）：</div>
+  <button class="qbtn" id="qEdit" aria-keyshortcuts="Alt+1" aria-label="Alt+1 跳到编辑文字">Alt+1 编辑文字</button>
+  <button class="qbtn" id="qSend" aria-keyshortcuts="Alt+2" aria-label="Alt+2 跳到发送照片">Alt+2 发送照片</button>
+  <button class="qbtn" id="qText" aria-keyshortcuts="Alt+3" aria-label="Alt+3 跳到已追加文字">Alt+3 已追加文字</button>
+  <button class="qbtn" id="qFrame" aria-keyshortcuts="Alt+4" aria-label="Alt+4 跳到本帧文字">Alt+4 本帧文字</button>
+  <button class="qbtn sec" id="qExport" aria-keyshortcuts="Alt+5" aria-label="Alt+5 跳到导出并下载">Alt+5 导出下载</button>
+</nav>
 <div class="card">
   <video id="v" autoplay playsinline muted></video>
   <div id="hint" aria-live="assertive">正在准备相机…</div>
@@ -353,6 +526,8 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
   <input id="cam" type="file" accept="image/*" capture="environment">
   <label class="btn sec" id="albumLabel" for="album">🖼️ 相册多选发送</label>
   <input id="album" type="file" accept="image/*" multiple>
+  <label class="btn sec" id="pdfLabel" for="pdf">📄 扫描版 PDF 逐页识别</label>
+  <input id="pdf" type="file" accept="application/pdf,.pdf" multiple>
   <button class="btn sec" id="speak">重听方向提示</button>
   <button class="btn ghost" id="stop">暂停 / 继续</button>
   <div id="stat">准备就绪。</div>
@@ -362,8 +537,11 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
   <div class="pickrow" style="margin-top:8px">
     <button class="btn mini" id="editBtn" aria-label="编辑已追加的识别文字，修改错字">✎ 编辑文字</button>
   </div>
-  <div id="text" role="region" tabindex="0" aria-live="polite"
-       aria-label="已追加的识别文字，可用 Tab 键聚焦后逐行阅读"></div>
+  <!-- 全文区不做 aria-live：追加再多文字也不会持续朗读抢占语音；
+       简短进度由 #frameStat / #pdfStat / #editStat / #expStat 播报，
+       全文由读屏用户 Alt+3 或 Tab 聚焦本 region 后自行逐行阅读。 -->
+  <div id="text" role="region" tabindex="0" aria-live="off"
+       aria-label="已追加的识别文字，可按 Alt+3 或 Tab 键聚焦后逐行阅读"></div>
   <textarea id="editArea" class="hide" aria-label="编辑已追加的识别文字，可修改错字"></textarea>
   <!-- 保存/取消放在编辑框之后，保证进入编辑态后按 Tab 就能到达，不必 Shift+Tab。 -->
   <div class="pickrow hide" id="editOps">
@@ -371,7 +549,8 @@ video{width:100%;border-radius:10px;background:#000;display:none;max-height:34vh
     <button class="btn mini" id="editCancel" aria-label="取消编辑，不保存修改">取消编辑</button>
   </div>
   <div id="editStat" aria-live="polite"></div>
-  <p class="tip" style="margin:8px 0 0">本页的编辑与导出只用于相机 / 相册照片；「选择文件」入口不进入本页。</p>
+  <div id="pdfStat" aria-live="polite" style="font-size:14px;color:#5c6270;white-space:pre-wrap;margin-top:6px"></div>
+  <p class="tip" style="margin:8px 0 0">本页的编辑与导出只用于相机 / 相册照片与扫描版 PDF（逐页识别追加）；文字层 PDF 及其他格式请用「选择文件」走转换导出，不进入本页编辑。</p>
 </div>
 <div class="card hide" id="pendingCard">
   <div id="pending" role="list" aria-label="待发送照片"></div>
@@ -430,7 +609,8 @@ var v=document.getElementById('v'), hintEl=document.getElementById('hint'),
     cam=document.getElementById('cam'), shoot=document.getElementById('shootLabel'),
     editBtn=document.getElementById('editBtn'), editSave=document.getElementById('editSave'),
     editCancel=document.getElementById('editCancel'), editArea=document.getElementById('editArea'),
-    editOps=document.getElementById('editOps'), editStat=document.getElementById('editStat');
+    editOps=document.getElementById('editOps'), editStat=document.getElementById('editStat'),
+    pdfStatEl=document.getElementById('pdfStat');
 var paused=false, busy=false, stream=null, timer=null, lastHint='', lastHintAt=0,
     frames=0, words=0, mode='init', lastFrameAt=0;
 function setHint(s,force){
@@ -785,6 +965,145 @@ document.getElementById('cancelPending').addEventListener('click',function(){
   pendingCard.classList.add('hide');
   sayNow('已取消发送');
 });
+// ---------- 满屏文字时的读屏快速定位（固定操作条 + 全局快捷键） ----------
+// 文字区可以追加几万字，但绝不抢焦点、不持续朗读全文；读屏用户随时用
+// Alt+1～5 直达编辑 / 发送 / 全文区 / 本帧文字 / 导出，不必在长文里翻找。
+function jumpTo(id,label){
+  var el=document.getElementById(id);
+  if(!el || el.classList.contains('hide')) return false;
+  // 父级容器被 hide 时元素自身没有 hide 类，focus 会静默失败：
+  // 读屏仍停在原焦点，快捷跳转形同虚设。用可见矩形判定后回退到可见入口。
+  if(!el.getClientRects().length) return false;
+  try{ el.focus(); }catch(e){}
+  try{ el.scrollIntoView({block:'center'}); }catch(e){}
+  if(label) sayNow('已跳到'+label);
+  return true;
+}
+function quickEdit(){
+  if(editing){ jumpTo('editArea','文字编辑框'); return; }
+  if(!jumpTo('editBtn','编辑文字按钮')) return;
+}
+function quickSend(){
+  if(!jumpTo('sendPending','按顺序发送到电脑按钮')){
+    jumpTo('albumLabel','相册多选发送');
+  }
+}
+document.getElementById('qEdit').addEventListener('click',quickEdit);
+document.getElementById('qSend').addEventListener('click',quickSend);
+document.getElementById('qText').addEventListener('click',function(){jumpTo('text','已追加文字区');});
+document.getElementById('qFrame').addEventListener('click',function(){jumpTo('frameText','本帧文字区');});
+document.getElementById('qExport').addEventListener('click',function(){jumpTo('expGo','导出并生成下载链接按钮');});
+// label 本身可聚焦后，回车/空格也要能触发文件选择，不能只靠鼠标。
+document.getElementById('albumLabel').setAttribute('tabindex','0');
+document.getElementById('pdfLabel').setAttribute('tabindex','0');
+document.getElementById('shootLabel').setAttribute('tabindex','0');
+['albumLabel','pdfLabel','shootLabel'].forEach(function(id){
+  var lb=document.getElementById(id);
+  lb.addEventListener('keydown',function(e){
+    if(e.key==='Enter'||e.key===' '){ e.preventDefault(); lb.click(); }
+  });
+});
+document.addEventListener('keydown',function(e){
+  if(!e.altKey) return;
+  var map={'1':'edit','2':'send','3':'text','4':'frame','5':'export'};
+  var k=map[e.key]; if(!k) return;
+  e.preventDefault();
+  if(k==='edit') quickEdit();
+  else if(k==='send') quickSend();
+  else if(k==='text') jumpTo('text','已追加文字区');
+  else if(k==='frame') jumpTo('frameText','本帧文字区');
+  else if(k==='export') jumpTo('expGo','导出并生成下载链接按钮');
+});
+
+// ---------- 扫描版 PDF：逐页识别 → 文字按识别速度逐页追加 ----------
+// 只有扫描层 PDF 进入本链路；规范文字层 PDF 与其他格式被 /pdf 直接挡回，
+// 不给编辑入口，仍走「选择文件」原有转换/导出。
+var pdfFiles=[], pdfJobId='', pdfSince=0, pdfActive=false,
+    pdfDone=0, pdfJobTotal=0, pdfTimer=null;
+function pdfSay(s){ pdfStatEl.textContent=s; }
+function pdfPendingCount(){
+  var n=pdfFiles.length;
+  if(pdfActive) n += Math.max(0, pdfJobTotal - pdfDone);
+  return n;
+}
+function startPdfNext(){
+  if(pdfActive || !pdfFiles.length) return false;
+  var f=pdfFiles.shift();
+  pdfActive=true; pdfSince=0; pdfDone=0; pdfJobTotal=0; pdfJobId='';
+  enterPageMode();
+  pdfSay('正在上传 '+f.name+'，准备逐页识别…');
+  fetch('/pdf?k='+encodeURIComponent(CODE)+'&name='+encodeURIComponent(f.name),
+        {method:'POST',headers:{'Content-Type':'application/pdf'},body:f})
+   .then(function(r){return r.json();})
+   .then(function(j){
+      if(!j || !j.ok){
+        pdfActive=false; pdfJobId='';
+        if(j && j.kind==='text'){
+          pdfSay(f.name+' 是规范文字层 PDF，无需识别与编辑，请用「选择文件」走转换导出。');
+          sayNow('文字层 PDF 无需识别，请用选择文件导出');
+        }else{
+          pdfSay('PDF 处理失败：'+((j&&j.error)||'未知错误'));
+          sayNow('PDF 处理失败');
+        }
+        startPdfNext(); return;
+      }
+      pdfJobId=j.id; pdfJobTotal=j.total||0;
+      pdfSay('已开始逐页识别 '+f.name+'，共 '+pdfJobTotal+' 页；文字按识别速度逐页追加，可随时编辑或直接导出。');
+      sayNow('开始逐页识别，共 '+pdfJobTotal+' 页');
+      pollPdf();
+   }).catch(function(e){
+      pdfActive=false; pdfJobId='';
+      pdfSay('PDF 上传失败：'+e); sayNow('PDF 上传失败');
+      startPdfNext();
+   });
+  return true;
+}
+function pollPdf(){
+  if(!pdfActive || !pdfJobId) return;
+  fetch('/pdf_status?k='+encodeURIComponent(CODE)+'&id='+encodeURIComponent(pdfJobId)+'&since='+pdfSince)
+   .then(function(r){return r.json();})
+   .then(function(j){
+      if(!j || !j.ok){
+        pdfActive=false; pdfJobId='';
+        pdfSay('识别状态获取失败：'+((j&&j.error)||''));
+        return;
+      }
+      pdfSince=j.done||0; pdfDone=pdfSince; pdfJobTotal=j.total||0;
+      (j.items||[]).forEach(function(it){
+        showFrameText(it.text);   // 本页全文立刻上屏，读屏可聚焦
+        appendText(it.text);      // 逐页慢慢增加文字；编辑态只追加不覆盖
+        if(it.error) pdfSay(it.name+'：'+it.error);
+      });
+      if(j.running){
+        pdfSay('已追加 '+pdfSince+' / '+pdfJobTotal+' 页'+
+               (pdfFiles.length?('，后面还有 '+pdfFiles.length+' 个 PDF'):'')+
+               '，可编辑或随时导出。');
+        pdfTimer=setTimeout(pollPdf,350);
+      }else{
+        pdfActive=false; pdfJobId='';
+        pdfSay((j.name||'PDF')+' 已全部识别追加（'+pdfSince+' 页），可再次导出获取完整文本。');
+        sayNow('PDF 已全部识别追加，可再次导出');
+        expSay('新识别的文字已自动追加，可再次导出获取完整文本。');
+        if(!startPdfNext()) nextQueued();
+      }
+   }).catch(function(e){ pdfTimer=setTimeout(pollPdf,700); });
+}
+document.getElementById('pdf').addEventListener('change',function(e){
+  var fs=Array.prototype.slice.call(e.target.files||[]);
+  e.target.value='';
+  if(!fs.length) return;
+  var bad=fs.filter(function(f){return !/\.pdf$/i.test(f.name||'');});
+  var pdfs=fs.filter(function(f){return /\.pdf$/i.test(f.name||'');});
+  if(bad.length){
+    pdfSay('已忽略 '+bad.length+' 个非 PDF：其他格式请用「选择文件」走转换导出，不进入本页编辑。');
+    sayNow('其他格式请用选择文件导出');
+  }
+  if(!pdfs.length) return;
+  resetDedup();
+  for(var i=0;i<pdfs.length;i++) pdfFiles.push(pdfs[i]);
+  pdfSay('已选择 '+pdfs.length+' 个 PDF，等待逐页识别…');
+  startPdfNext();
+});
 // ---------- 导出识别文字成书（手机全程闭环：选格式→导出→下载） ----------
 var expStat=document.getElementById('expStat'), expRes=document.getElementById('expResults'),
     expOnly=document.getElementById('expOnly'), expGo=document.getElementById('expGo');
@@ -792,9 +1111,9 @@ function expSay(s){expStat.textContent=s;}
 document.getElementById('expGo').addEventListener('click',function(){
   // 识别过程中点导出：先复用已完成的结果生成文档，不中断后台队列；
   // 队列里未开始/未识别完成的照片继续跑，新文字自动追加，可再次导出。
-  var left=pageQueue.length+(busy?1:0);
+  var left=pageQueue.length+(busy?1:0)+pdfPendingCount();
   expGo.disabled=true; expRes.innerHTML='';
-  expSay('正在电脑上导出（复用已识别的 '+words+' 字'+(left?('，还有 '+left+' 张照片在识别'):'')+'），请稍候…');
+  expSay('正在电脑上导出（复用已识别的 '+words+' 字'+(left?('，还有 '+left+' 项待识别'):'')+'），请稍候…');
   fetch('/export?k='+encodeURIComponent(CODE),{method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({fmt:document.getElementById('expFmt').value,
@@ -803,10 +1122,10 @@ document.getElementById('expGo').addEventListener('click',function(){
     .then(function(x){
       expGo.disabled=false;
       var j=x.j;
-      if(j&&j.no_text){expSay((j.msg||'还没有可识别文字，未生成空文档。')+(j.pending?('还有 '+j.pending+' 张照片在识别，完成后可再导出。'):''));return;}
+      if(j&&j.no_text){expSay((j.msg||'还没有可识别文字，未生成空文档。')+(j.pending?('还有 '+j.pending+' 项在识别，完成后可再导出。'):''));return;}
       if(!x.r.ok||!j.ok){expSay((j&&j.error)?('导出未完成：'+j.error):('HTTP '+x.r.status));return;}
       expSay('导出完成，共 '+j.chars+' 字（复用已识别结果）。'+
-             (j.pending?('还有 '+j.pending+' 张照片未识别完成，后台继续识别，新文字会自动追加，可再次导出获取完整文本。'):''));
+             (j.pending?('还有 '+j.pending+' 项未识别完成，后台继续识别，新文字会自动追加，可再次导出获取完整文本。'):''));
       (j.results||[]).forEach(function(it){
         var a=document.createElement('a');a.className='dl';
         a.href='/download/'+encodeURIComponent(it.name||'download')+'?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(it.token);
@@ -920,6 +1239,13 @@ class _Handler(BaseHTTPRequestHandler):
         if u.path == "/status":
             self._json({"ok": self._ok_code(q), "stats": self.server.live.stats()})
             return
+        if u.path == "/pdf_status":
+            if not self._ok_code(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(pdf_job_status(q.get("id", [""])[0],
+                                      q.get("since", ["0"])[0]))
+            return
         if u.path == "/download" or u.path.startswith("/download/"):
             if not self._ok_code(q):
                 self._json({"error": "配对码不正确"}, 403)
@@ -951,6 +1277,23 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.server.live.reset_dedup()
             self._json({"ok": True})
+            return
+        if u.path == "/pdf":
+            # 扫描层 PDF 逐页识别入口：规范文字层 PDF 与其他格式直接挡回，
+            # 不创建任务、不给编辑入口，仍走「选择文件」原有转换/导出。
+            if not self._ok_code(q):
+                self._drain_body()
+                self._json({"error": "配对码不正确，请重新复制地址"}, 403)
+                return
+            raw, n = self._read_body(MAX_PDF)
+            if raw is None:
+                self._json({"error": "PDF 为空或超过 200MB 上限"}, 413)
+                return
+            jid, total, kind, err = pdf_job_start(
+                raw, q.get("name", [""])[0], self.server.live)
+            self._json({"ok": bool(jid), "id": jid, "total": total,
+                        "kind": kind, "error": err or None},
+                       200 if (jid or kind == "text") else 400)
             return
         if u.path == "/set_text":
             # 网页端「编辑文字」保存：编辑后的全文成为新的去重/导出基线，
@@ -1096,13 +1439,17 @@ class LiveOcrService:
         with self._lock:
             self.dedup = bool(enabled)
 
-    def process_frame(self, data: bytes):
-        """识别一帧画面，返回提示与新增文字，并通过 notify 通知主线程。"""
+    def _ocr_lines(self, data: bytes):
+        """解码一帧/一页图像并识别，返回 (ordered, lines, w, h, score, error)。
+
+        相册照片与扫描版 PDF 页面共用同一套图像解码、曲面展平、行序修复
+        与 OCR 引擎，保证两种入口的识别质量完全一致。
+        """
         import numpy as np
         from PIL import Image, ImageOps
         eng = self._get_engine()
         if eng is None:
-            return {"ok": False, "error": self._engine_error or "OCR 引擎不可用"}
+            return [], [], 0, 0, 0.0, self._engine_error or "OCR 引擎不可用"
         import moxiang_core as core
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
         im = im.convert("RGB")
@@ -1125,7 +1472,7 @@ class LiveOcrService:
         try:
             res = core.run_ocr(eng, arr)
         except Exception as e:
-            return {"ok": False, "error": "识别出错：%s" % str(e)[:100]}
+            return [], [], w, h, 0.0, "识别出错：%s" % str(e)[:100]
         lines = core._ocr_result_to_lines(res, score_threshold=0.5)
         scores = []
         for it in res:
@@ -1142,6 +1489,39 @@ class LiveOcrService:
             ordered = core._order_image_ocr_lines(lines, w)
         except Exception:
             ordered = [l[4] for l in sorted(lines, key=lambda L: (L[1], L[0]))]
+        return ordered, lines, w, h, score, ""
+
+    def ocr_frame_text(self, data: bytes):
+        """把一张页面图像识别成全文；不写正文、不做帧去重（供 PDF 逐页用）。
+
+        返回 (frame_text, error)。PDF 每一页都是独立新内容，不能套用连续
+        取景的增量去重，否则相邻页重复的句子会被误杀。
+        """
+        ordered, _lines, _w, _h, _score, err = self._ocr_lines(data)
+        if err:
+            return "", err
+        return "\n".join(str(x).strip() for x in ordered if str(x).strip()), ""
+
+    def append_page_text(self, text):
+        """PDF 逐页识别：整页全文追加到正文与导出基线，不走帧去重。
+
+        网页「编辑文字」保存（set_text）后，后续页仍只追加到末尾，
+        不会覆盖用户改过的错字；识别中导出只复用已完成页。
+        """
+        t = str(text or "").strip()
+        if not t:
+            return 0
+        with self._lock:
+            self._appended = (self._appended + ("\n" if self._appended else "") + t)
+            self._export_all = (self._export_all + ("\n" if self._export_all else "") + t)
+            self.words += len(t)
+        return len(t)
+
+    def process_frame(self, data: bytes):
+        """识别一帧画面，返回提示与新增文字，并通过 notify 通知主线程。"""
+        ordered, lines, w, h, score, err = self._ocr_lines(data)
+        if err:
+            return {"ok": False, "error": err}
         frame_text = "\n".join(str(x).strip() for x in ordered if str(x).strip())
         hint, aligned = guide(lines, w, h, score)
         added = self._compute_added(frame_text)
