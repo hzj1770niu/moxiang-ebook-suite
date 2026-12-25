@@ -16,11 +16,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.5"
+APP_VERSION = "3.6"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.5"
+SUITE_VERSION = "3.6"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -547,6 +547,84 @@ def crop_image_region(img, box, max_px=1400):
     buf = io.BytesIO()
     im.convert("RGB").save(buf, format="PNG", optimize=True)
     return buf.getvalue()
+
+
+def _marker_variants(stems):
+    """图片 stem -> 可能混进导出文稿的「原文件名标记」全集。"""
+    out = set()
+    for s in (stems or []):
+        s = str(s or "").strip()
+        if not s:
+            continue
+        out.add(s.lower())
+        for ext in (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif",
+                    ".tiff", ".gif", ".heic", ".avif"):
+            out.add((s + ext).lower())
+        out.add((s + "合并").lower())
+    return out
+
+
+def strip_image_name_markers(text, stems=None):
+    """删掉图片来源导出文稿里孤立成行的原文件名标记。
+
+    用户 2026-12-25 明确要求：导入多张照片导出文字后不要再出现 001、002、
+    003、004 这类每张图片的原文件名。只删「整行恰好等于某个输入图片名」的
+    行（含 001.jpg、01 001、001合并 三种派生写法）；正文里其它数字、章节
+    编号与书名一律保留。stems 为空时原样返回，普通电子书完全不受影响。
+    """
+    variants = _marker_variants(stems)
+    if not variants:
+        return text
+    out = []
+    for line in str(text or "").split("\n"):
+        s = line.strip()
+        low = s.lower()
+        hit = low in variants
+        if not hit:
+            m = re.match(r"^\s*\d{1,4}\s+(.+?)\s*$", s)
+            if m and m.group(1).lower() in variants:
+                hit = True
+        if not hit:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _image_ocr_elements(text, lines, cboxes, img, key_prefix="img"):
+    """把 read_image 的文字与检测到的彩色插图按纵坐标交织成图文元素流。
+
+    文字逐行沿用识别原文（不换排序口径，斜拍书页行序修复等成果不受影响）；
+    插图用 crop_image_region 从**原图**裁出 PNG，按其 y 中心插到对应文字行
+    之前，因此导出文稿里插图回到原文位置。返回
+    [("text", 行文本), ("img", (key, png_bytes)), ...]，与 rtf_to_elements
+    的元素口径一致，可直接交给 export_text_to 写出带图版本。
+    """
+    rows = [l for l in str(text or "").split("\n") if l.strip()]
+    ys = []
+    for ln in sorted(lines or [], key=lambda L: ((float(L[1]) + float(L[3])) / 2.0,
+                                                 float(L[0]))):
+        ys.append((float(ln[1]) + float(ln[3])) / 2.0)
+    imgs = []
+    for i, box in enumerate(sorted(cboxes or [], key=lambda b: (float(b[1]), float(b[0])))):
+        try:
+            data = crop_image_region(img, box)
+        except Exception:
+            data = None
+        if data:
+            imgs.append(((float(box[1]) + float(box[3])) / 2.0,
+                         ("%s%d" % (key_prefix, i + 1), data)))
+    if not imgs:
+        return [("text", r) for r in rows]
+    out, k = [], 0
+    for idx, row in enumerate(rows):
+        y = ys[idx] if idx < len(ys) else (ys[-1] if ys else float("inf"))
+        while k < len(imgs) and imgs[k][0] <= y:
+            out.append(("img", imgs[k][1]))
+            k += 1
+        out.append(("text", row))
+    while k < len(imgs):
+        out.append(("img", imgs[k][1]))
+        k += 1
+    return out
 
 
 def _crop_figure_jpeg(img, box, max_w=680, quality=66):
@@ -2786,12 +2864,14 @@ def _drop_margin_fragments(lines, width):
     return [l for i, l in enumerate(lines) if i not in drop]
 
 
-def read_image(src, ocr_engine=None):
+def read_image(src, ocr_engine=None, with_elements=False):
     """把一张图片当作单页扫描件做本地 OCR，返回 (识别文本, 错误信息)。
 
     走 run_ocr_enhanced：清晰图只识别一次；手写 / 模糊 / 低对比图会自动
     灰度 + 自动对比度 + 轻度锐化后再识别，取有效行更多的结果，用户无感。
     版面用 layout_order_lines 排序，与 PDF 扫描页识别口径一致。
+    with_elements=True 时返回 (文本, 错误信息, 图文元素流)：书页里的彩色
+    插图从原图裁出、按原位置插在文字行之间，供导出文稿保留原图。
     """
     try:
         from PIL import Image
@@ -2927,15 +3007,26 @@ def read_image(src, ocr_engine=None):
         text = ""
     # 港台版唱片封面整页繁体时，混入的简体字（二次识别/模型字形不稳造成）
     # 读起来就是错字；按整页多数派统一回转，简繁本来就混排时不动。
-    if COV is not None:
+        if COV is not None:
+            try:
+                text = COV.refine_text(text)
+                # 唱片图片专用保守清理：图形噪声行、破折号冒充「一」、
+                # 被切开的 ISRC/ISBN 前缀。普通书页照片不会命中这些规则。
+                text = COV.clean_text(text)
+            except Exception:
+                pass
+    err = "" if text.strip() else "这张图片里没有识别到文字"
+    if with_elements:
         try:
-            text = COV.refine_text(text)
-            # 唱片图片专用保守清理：图形噪声行、破折号冒充「一」、
-            # 被切开的 ISRC/ISBN 前缀。普通书页照片不会命中这些规则。
-            text = COV.clean_text(text)
+            cboxes = detect_image_regions(img)
         except Exception:
-            pass
-    return text, ("" if text.strip() else "这张图片里没有识别到文字")
+            cboxes = []
+        try:
+            els = _image_ocr_elements(text, lines, cboxes, img)
+        except Exception:
+            els = [("text", l) for l in str(text or "").split("\n") if l.strip()]
+        return text, err, els
+    return text, err
 
 
 def ocr_pdf_page(page, ocr_engine, dpi=200):
@@ -6511,13 +6602,15 @@ def export_pdf_layout(text, src_path, out_path, progress=None):
 
 
 def export_text_to(text, out_path, fmt=None, title=None, progress=None,
-                   elements=None):
+                   elements=None, image_stems=None):
     """把纯文本导出为任一受支持格式，供电子书阅读器「导出为」复用。
 
     TXT/EPUB/PDF 由本程序直接写出；其余格式先写临时 EPUB，再用内置
     Calibre 转换，临时文件在返回前删除。返回 (输出路径, 错误信息)。
     elements: 可选 [("text", 文本), ("img", (key, png_bytes)), ...]，给出时
     按原阅读位置插入插图（阅读器从 RTF 里还原），否则只用 text。
+    image_stems: 图片来源的输入图片 stem 列表；给出时清掉文稿里孤立成行的
+    原文件名标记（001 / 001.jpg / 01 001），只影响图片来源导出。
     """
     out_path = Path(out_path)
     if fmt is None:
@@ -6531,6 +6624,17 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
     src_title = title if title is not None else out_path.stem
     book_title = doc_title(src_title)
     plain = is_filename_title(src_title)
+    # 图片名式标题本身就说明这是图片来源：自动把这个编号也纳入清洗范围，
+    # 免得某条调用链忘了传 image_stems 又漏出 001 这类标记。
+    stems = list(image_stems or [])
+    if plain:
+        stems.append(src_title)
+    if stems:
+        text = strip_image_name_markers(text, stems)
+        if elements:
+            elements = [(k, strip_image_name_markers(v, stems) if k == "text" else v)
+                        for k, v in elements]
+            elements = [(k, v) for k, v in elements if k != "text" or str(v).strip()]
     try:
         out_path.parent.mkdir(parents=True, exist_ok=True)
     except Exception as e:

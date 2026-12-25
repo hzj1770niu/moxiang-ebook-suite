@@ -1,9 +1,12 @@
-﻿; 电子书阅读器 3.5 - 合并版 Inno Setup 安装脚本
+﻿; 电子书阅读器 3.6 - 合并版 Inno Setup 安装脚本
 ; 阅读与批量转换合并为一个应用：单一 payload、单一托盘、单一更新入口
 ; 不播放任何安装引导音频；开始安装的文案为两款软件合并后的一份
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "3.5"
+#define MyAppVersion "3.6"
+; 用户 2026-12-25 要求：升级后桌面图标名改为「墨香电子书」。
+; 只改桌面快捷方式名，程序名 / 开始菜单组 / 文件关联中文名保持不变。
+#define MyShortcutName "墨香电子书"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 #define MyProgID "MoxiangReader.Assoc"
@@ -37,7 +40,7 @@ DirExistsWarning=no
 
 [Messages]
 ; 「开始安装」页文案：两款软件合并成一份，不再分别介绍阅读器与转换工坊
-ReadyLabel1=已准备好安装电子书阅读器 3.5
+ReadyLabel1=已准备好安装电子书阅读器 {#MyAppVersion}
 ReadyLabel2a=阅读与批量转换已合并为一个应用：一个图标启动、一个任务栏与通知区域图标、一个安装包、一个更新入口。点「安装」即刻开始。
 ReadyLabel2b=安装时会自动卸载并清理原来的「墨香电子书转换工坊」与「电子书阅读器」，你的书库、设置与局域网配对码保持不变。
 ButtonInstall=开始安装(&I)
@@ -77,8 +80,8 @@ Source: "D:\墨香电子书转换工坊工作区\installer\payload\lexicon\dict_
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\model_quantized.onnx"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\payload\models\zh_jiaodui\vocab.txt"; DestDir: "{app}\models\zh_jiaodui"; Components: csc; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_许可协议.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书转换工坊_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\墨香电子书转换工坊工作区\installer\墨香电子书_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_功能介绍与开源声明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "D:\墨香电子书转换工坊工作区\installer\电子书阅读器_帮助文档.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; 安装完成页「显示本次更新日志」复选框打开的文本，由 output/_gen_release_notes.py 按版本号生成
@@ -142,6 +145,7 @@ Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-1.32.
 Type: filesandordirs; Name: "{app}\Python313\Lib\site-packages\onnxruntime-*.dist-info"
 
 [UninstallDelete]
+Type: files; Name: "{autodesktop}\{#MyShortcutName}.lnk"
 Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"
 Type: files; Name: "{group}\{#MyAppName}.lnk"
 ; 历史版本曾使用「墨香电子书阅读器」作为快捷方式名，一并清理避免残留双图标
@@ -152,7 +156,7 @@ Type: dirifempty; Name: "{group}"
 [Run]
 ; 通过启动器运行：它先检查系统版本（低于 Windows 10 1809 给出中文提示并退出），
 ; 再拉起 pythonw；直接指向 pythonw 在老系统上只会弹系统的 DLL 缺失错误。
-Filename: "{app}\Python313\电子书阅读器.exe"; Parameters: """{app}\src\moxiang_boot.py"""; Description: "立即运行 {#MyAppName} 3.5（阅读 + 转换）"; Flags: postinstall skipifsilent nowait
+Filename: "{app}\Python313\电子书阅读器.exe"; Parameters: """{app}\src\moxiang_boot.py"""; Description: "立即运行 {#MyAppName} {#MyAppVersion}（阅读 + 转换）"; Flags: postinstall skipifsilent nowait
 ; 完成页复选框：勾选后点「完成」即显示本版本更新日志；默认不勾选，不打扰用户
 Filename: "{sys}\notepad.exe"; Parameters: """{app}\更新日志_v{#MyAppVersion}.txt"""; Description: "显示本次更新日志（v{#MyAppVersion}）"; Flags: postinstall skipifsilent nowait unchecked
 
@@ -196,8 +200,9 @@ begin
   IconPath := ExpandConstant('{app}\src\ebook_reader.ico');
   CreateShortcutSafe(ExpandConstant('{group}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
   if WizardIsTaskSelected('desktopicon') then
-    CreateShortcutSafe(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'), Target, Params, WorkDir, IconPath);
-  { 图标名统一为「电子书阅读器」：清除历史遗留的「墨香电子书阅读器」快捷方式 }
+    CreateShortcutSafe(ExpandConstant('{autodesktop}\{#MyShortcutName}.lnk'), Target, Params, WorkDir, IconPath);
+  { 桌面图标统一为「墨香电子书」：清掉旧名与历史遗留名，避免留下双图标 }
+  DeleteFile(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'));
   DeleteFile(ExpandConstant('{autodesktop}\墨香电子书阅读器.lnk'));
   DeleteFile(ExpandConstant('{group}\墨香电子书阅读器.lnk'));
   { 资源管理器文件关联：右键打开 / 转换，全部支持格式 }
@@ -421,6 +426,7 @@ begin
   { group 常量在 InitializeSetup 阶段尚未初始化，只能在安装完成后清理 }
   DeleteFile(ExpandConstant('{group}\墨香电子书转换工坊.lnk'));
   DeleteFile(ExpandConstant('{autodesktop}\墨香电子书转换工坊.lnk'));
+  DeleteFile(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'));
   DeleteFile(ExpandConstant('{autodesktop}\墨香电子书阅读器.lnk'));
   DeleteFile(ExpandConstant('{group}\墨香电子书阅读器.lnk'));
   RemoveDir(ExpandConstant('{group}\墨香电子书转换工坊'));

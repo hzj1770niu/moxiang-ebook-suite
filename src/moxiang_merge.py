@@ -395,6 +395,8 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
     total = len(sources)
     width = 2 if total < 100 else 3
     texts = []          # [(原列表序号, 路径, 文本)]
+    all_elements = []   # 多图原位置的图文元素流（含从原图裁出的插图）
+    stems = [p.stem for p in sources if p.stem]
 
     # 现有「一个一个」OCR 引擎：整批只加载一次，逐张复用，避免每张图都
     # 重新载入 ONNX 模型；设置里的线程数、GPU 加速与单张图片转换一致。
@@ -428,11 +430,13 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
                 progress("正在读取第 %d/%d 个文件：%s" % (i + 1, total, p.name),
                          0.55 * (float(i) / total))
             try:
+                els_for_file = None
                 # 图片：复用现有逐张 OCR 引擎（run_ocr_enhanced 自动增强
                 # 模糊/手写图），校对缓存优先，再与多 TXT 走完全相同的
                 # 合并/分章/导出流程。
                 if p.suffix.lower() in core.IMAGE_INPUT_EXTS:
-                    ocr_text, ocr_err = core.read_image(str(p), ocr_engine)
+                    ocr_text, ocr_err, img_els = core.read_image(
+                        str(p), ocr_engine, with_elements=True)
                     if ocr_err and not ocr_text.strip():
                         raise ValueError(ocr_err)
                     try:
@@ -440,10 +444,16 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
                         cached = _PR.load_cache(str(p))
                         if cached and cached.get(0):
                             ocr_text = str(cached[0])
+                            # 人工校对只改文字；插图按原图原位置保留。
+                            img_els = [(k, v) for k, v in (img_els or [])
+                                       if k == "img"] or None
+                            if img_els:
+                                img_els = [("text", ocr_text)] + img_els
                             res.warnings.append("已应用 %s 的识别文字校对结果" % p.name)
                     except Exception:
                         pass
                     text = ocr_text
+                    els_for_file = img_els or [("text", text)]
                     if progress:
                         progress("已识别并写出图片 %s：%d 字" % (p.name, len(text)),
                                  0.55 * (float(i + 1) / total))
@@ -466,6 +476,14 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
                 stream.write(clean)
                 stream.flush()
                 texts.append((i, p, clean))
+                # 与 stream 同序的图文元素流：图片来源带按原位置裁出的插图，
+                # 纯文本来源只带文字。有插图时用它整本导出，文字与图都不丢。
+                if all_elements:
+                    all_elements.append(("text", ""))
+                if els_for_file:
+                    all_elements.extend(els_for_file)
+                else:
+                    all_elements.append(("text", clean))
             except core.TaskStopped:
                 raise
             except Exception as e:
@@ -556,11 +574,23 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
         raise RuntimeError("无法创建输出目录：%s" % str(e)[:120])
 
     try:
-        if fmt == "txt":
+        has_figures = any(k == "img" for k, _ in all_elements)
+        if has_figures and fmt != "txt" and fmt in core.OUTPUT_KEYS:
+            # 拍的照片里书页带插图：走统一成书引擎，把从原图裁出的插图
+            # 按原位置内嵌到导出文稿；文字口径与阅读器「导出为」一致。
+            got, err = core.export_text_to(
+                full_text, out_path, fmt=fmt, title=title,
+                elements=all_elements, image_stems=stems, progress=progress)
+            if err or not got or not Path(got).is_file():
+                raise RuntimeError(err or "带插图导出失败")
+            res.warnings.append("已按原图原位置保留 %d 张插图" %
+                                sum(1 for k, _ in all_elements if k == "img"))
+        elif fmt == "txt":
             # 边识别时已流式写入原文；整本校对判定需要全书比例，这里用校对后的
             # 全文覆盖写回，确保合并 TXT 与其它格式同一口径。
             try:
-                out_path.write_text(full_text, encoding="utf-8")
+                out_path.write_text(core.strip_image_name_markers(full_text, stems),
+                                    encoding="utf-8")
             except Exception as e:
                 raise RuntimeError("写出合并 TXT 失败：%s" % str(e)[:120])
             if progress:

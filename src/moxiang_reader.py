@@ -2215,6 +2215,16 @@ class ReaderApp:
                 self._status("已追加第 %d/%d 张图片文字（%d 字）"
                              % (self._batch_done, self._batch_total,
                                 len(text.strip())))
+            elif kind == "elements":
+                # 逐张图片的原位置图文元素：导出为时用它们内嵌原图，
+                # 不改动 RichEdit 正文（读屏与编辑行为完全不变）。
+                if payload:
+                    cur = getattr(self, "_image_elements", None)
+                    if cur is None:
+                        cur = []
+                        self._image_elements = cur
+                    cur.append(("text", ""))
+                    cur.extend(payload)
             elif kind == "say":
                 self._say(payload or "")
             elif kind == "done":
@@ -2233,6 +2243,7 @@ class ReaderApp:
         if not paths:
             return
         self._cancel_batch()
+        self._image_batch_paths = list(paths)
         self._batch_lock = getattr(self, "_batch_lock", threading.Lock())
         with self._batch_lock:
             self._batch_events = []
@@ -2270,6 +2281,9 @@ class ReaderApp:
             self._say("只支持把图片拖到阅读器或粘贴图片。")
             return
         self._batch_lock = getattr(self, "_batch_lock", threading.Lock())
+        # 记住本批原图，供导出文稿清掉 001 / 002 这类孤立的文件名标记。
+        self._image_batch_paths = (list(getattr(self, "_image_batch_paths", []) or [])
+                                   + list(imgs))
         if not self._image_doc_active():
             # 空白页：第一张走 open_document 立刻识别出结果，同批其余逐张追加。
             self.open_image_batch(imgs)
@@ -2328,13 +2342,15 @@ class ReaderApp:
             if not getattr(self, "_batch_active", False):
                 return
             self._post_batch("image", p)
-            text, err = "", ""
+            text, err, els = "", "", []
             try:
-                text, err = core.read_image(p, ocr_engine=eng)
+                text, err, els = core.read_image(
+                    p, ocr_engine=eng, with_elements=True)
             except Exception as e:
                 err = str(e)[:80]
             if err and not text.strip():
                 text = ""
+            self._post_batch("elements", els or [])
             self._post_batch("text", text)
         if getattr(self, "_batch_active", False):
             self._post_batch("done", "已按顺序追加 %d 张图片及识别文字，共 %d 张。"
@@ -2428,13 +2444,26 @@ class ReaderApp:
         with self._text_lock:
             have = self._doc_text_len
             parts = list(self._doc_text_parts) if is_txt else []
+        # 图片来源（单张 / 多选批量）：记下这批原图的 stem，导出文稿时用来
+        # 清掉孤立成行的 001、002 这类原文件名标记；普通书不受影响。
+        img_paths = list(getattr(self, "_image_batch_paths", []) or [])
+        try:
+            if self.current_path and _is_image_path(self.current_path):
+                img_paths.append(self.current_path)
+        except Exception:
+            pass
+        stems = []
+        for p in img_paths:
+            s = Path(p).stem
+            if s and s not in stems:
+                stems.append(s)
         if is_txt:
             exp = {
                 "path": path, "fmt": "txt", "doc": self.current_path, "fh": None,
                 "written": 0, "initial": have, "writing": False, "dumping": True,
                 "load_done": not self.loading, "started": False, "done": False,
                 "error": "", "status": "正在导出已识别内容：0/%d 字" % have,
-                "progress": 0.02,
+                "progress": 0.02, "image_stems": stems,
             }
         else:
             exp = {
@@ -2442,6 +2471,7 @@ class ReaderApp:
                 "written": 0, "initial": 0, "dumping": False, "writing": False,
                 "load_done": not self.loading, "started": False, "done": False,
                 "error": "", "status": "正在导出为 %s…" % label, "progress": 0.05,
+                "image_stems": stems,
             }
         self._export = exp
         self._say_last = ""          # 新一次导出：同文案也要重新播报
@@ -2548,6 +2578,15 @@ class ReaderApp:
                     exp["images"] = sum(1 for k, _ in cand if k == "img")
         except Exception:
             els = None
+        # 图片来源（单张 / 多选批量）：优先用按原图原位置采集的图文元素流，
+        # 让书页里的插图连同识别文字一起进导出文稿。
+        try:
+            img_els = getattr(self, "_image_elements", None) or []
+            if any(k == "img" for k, _ in img_els):
+                els = list(img_els)
+                exp["images"] = sum(1 for k, _ in img_els if k == "img")
+        except Exception:
+            pass
         exp["started"] = True
         exp["partial"] = bool(partial)
         label = core.OUTPUT_LABEL.get(exp["fmt"], exp["fmt"].upper())
@@ -2579,7 +2618,8 @@ class ReaderApp:
                     ret, err = core.export_text_to(
                         text, exp["path"], fmt=exp["fmt"],
                         title=(Path(doc).stem if doc else None),
-                        elements=els, progress=report)
+                        elements=els, progress=report,
+                        image_stems=exp.get("image_stems") or None)
                 exp["error"] = err
                 if ret:
                     exp["written"] = len(text)
@@ -2665,6 +2705,22 @@ class ReaderApp:
         if not exp.get("dumping"):
             self._finish_export(exp)
 
+    def _clean_exported_txt_markers(self, exp):
+        """TXT 是流式写出的：收尾时统一去掉图片来源孤立成行的原文件名标记。"""
+        if exp.get("fmt") != "txt" or not exp.get("image_stems"):
+            return
+        try:
+            p = Path(exp["path"])
+            if not p.is_file():
+                return
+            s = p.read_text(encoding="utf-8", errors="ignore")
+            s2 = core.strip_image_name_markers(s, exp["image_stems"])
+            if s2 != s:
+                with open(p, "w", encoding="utf-8", newline="") as f:
+                    f.write(s2)
+        except Exception:
+            _log_exception("clean_export_txt_markers")
+
     def _finish_export(self, exp):
         if self._export is not exp or exp.get("done"):
             return
@@ -2676,6 +2732,7 @@ class ReaderApp:
                 exp["fh"].close()
         except Exception as e:
             exp["error"] = str(e)
+        self._clean_exported_txt_markers(exp)
         if exp.get("error"):
             text = "导出失败：%s（已写出 %d 字）" % (exp["error"], exp["written"])
             ratio = 0.0
@@ -3164,6 +3221,9 @@ class ReaderApp:
         # meta 里带着逐页/逐文件的字符位置，目录定位要用，必须先赋值
         if isinstance(meta, dict):
             self.meta = meta
+            # 图片来源的「原图原位置插图」元素流：导出为时交给成书引擎，
+            # 保证书页照片里的插图按原图、原位置一起输出。
+            self._image_elements = list(meta.get("image_elements") or [])
         # 正文就绪后再解析目录：目录要按正文的实际字符位置定位
         try:
             self._toc_reset()

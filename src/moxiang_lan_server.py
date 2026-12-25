@@ -878,6 +878,8 @@ class LanUploadService:
         import moxiang_core as core
         try:
             texts, errs = [], 0
+            elements = []
+            stems = []
             engine = None
             try:
                 loaded = core.load_ocr_engine(use_dml=bool(self.gpu_getter()))
@@ -889,13 +891,18 @@ class LanUploadService:
                 if self._stop_exp.is_set():
                     break
                 try:
-                    txt, err = core.read_image(p, ocr_engine=engine)
+                    txt, err, els = core.read_image(
+                        p, ocr_engine=engine, with_elements=True)
                 except Exception as e:
-                    txt, err = "", str(e)
+                    txt, err, els = "", str(e), []
                 if txt and txt.strip():
                     texts.append(txt.strip())
+                    if elements:
+                        elements.append(("text", ""))
+                    elements.extend(els or [("text", txt.strip())])
                 else:
                     errs += 1
+                stems.append(Path(p).stem)
                 with self._lock:
                     self._exp["msg"] = "正在识别第 %d / %d 张…（%d 张无文字）" % (
                         i + 1, total, errs)
@@ -931,7 +938,9 @@ class LanUploadService:
             while out.exists():
                 out = base / ("照片识别_%d%s" % (k, ext))
                 k += 1
-            path, e2 = core.export_text_to(joined, out, fmt)
+            path, e2 = core.export_text_to(
+                joined, out, fmt,
+                elements=elements or None, image_stems=stems)
             if e2 or not path or not Path(path).is_file():
                 with self._lock:
                     self._exp = {"state": "error",

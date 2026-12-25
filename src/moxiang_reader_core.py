@@ -897,8 +897,11 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             say("正在识别图片文字…", 0.05)
             import moxiang_reader_data as rdata
             text = rdata.ocr_edit_get_page(path, 0)
+            els = None
             if text is None:
-                text, err = core.read_image(path)
+                # 拍的书页照片里若有插图：从原图裁出、按原位置与文字一起
+                # 放进 RTF；「导出为」经 rtf_to_elements 原样带回导出文稿。
+                text, err, els = core.read_image(path, with_elements=True)
                 if text:
                     # 与扫描版 PDF 识别同一套成书校对（词库 + 繁体回转）
                     text, _nfix = core.fix_text_block(text)
@@ -908,8 +911,13 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             # 单张打开、网页端打开全部汇到这里，正文只放识别文字。
             # 用户 2026-12-24 明确要求「不管通过怎么样的方式进来的图片，
             # 都不要带有图片的标题」，所以这里不能调用 b.heading(文件名)。
+            fig_els = els if els and any(k == "img" for k, _ in els) else None
             if text:
                 b.text(text)
+            # 书页照片里的插图按原位置收进 meta：阅读器「导出为」把它交给
+            # 成书引擎内嵌原图；正文 RichEdit 只放文字，读屏与编辑不受影响。
+            meta["image_elements"] = list(fig_els or [])
+            meta["images"] = sum(1 for k, _ in (fig_els or []) if k == "img")
             meta["mode"] = "image-ocr"
             meta["chars"] = len(text or "")
             if err:
