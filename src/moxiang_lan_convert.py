@@ -18,6 +18,9 @@ APP 里挑任意本软件支持的格式（PDF / EPUB / TXT / Word / 图片等�
 """
 from __future__ import annotations
 
+import moxiang_net_common as _net
+from moxiang_net_common import _DOWNLOAD_MIME, _enhance_reset_js, download_mime, esc_html  # noqa: F401
+import moxiang_diag as _diag
 import hashlib
 import io
 import json
@@ -224,13 +227,13 @@ def source_image_bytes(path, thumb=False):
         try:
             import pillow_heif
             pillow_heif.register_heif_opener()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_convert.py:227")
         im = Image.open(str(p))
         try:
             im = ImageOps.exif_transpose(im)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_convert.py:232")
         if im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
         limit = 360 if thumb else 3600
@@ -253,48 +256,6 @@ def source_image_bytes(path, thumb=False):
 # 下载响应的真实 MIME。统一返回 application/octet-stream 时，Chrome 会把文件
 # 标成「不常见内容」（DOWNLOAD_DANGER_TYPE_UNCOMMON_CONTENT），弹出「继续/取消」
 # 且反复确认都落不了盘；Safari 也会在预览与下载之间来回跳。按扩展名给准确类型。
-_DOWNLOAD_MIME = {
-    ".pdf": "application/pdf",
-    ".epub": "application/epub+zip",
-    ".mobi": "application/x-mobipocket-ebook",
-    ".azw": "application/vnd.amazon.ebook",
-    ".azw3": "application/vnd.amazon.ebook",
-    ".txt": "text/plain; charset=utf-8",
-    ".md": "text/markdown; charset=utf-8",
-    ".csv": "text/csv; charset=utf-8",
-    ".html": "text/html; charset=utf-8",
-    ".htm": "text/html; charset=utf-8",
-    ".xml": "application/xml; charset=utf-8",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".doc": "application/msword",
-    ".wps": "application/msword",
-    ".rtf": "application/rtf",
-    ".odt": "application/vnd.oasis.opendocument.text",
-    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    ".zip": "application/zip",
-    ".cbz": "application/vnd.comicbook+zip",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".bmp": "image/bmp",
-    ".tif": "image/tiff",
-    ".tiff": "image/tiff",
-    ".heic": "image/heic",
-    ".mp3": "audio/mpeg",
-    ".wav": "audio/wav",
-    ".m4a": "audio/mp4",
-    ".mp4": "video/mp4",
-}
-
-
-def download_mime(name):
-    return _DOWNLOAD_MIME.get(Path(str(name or "")).suffix.lower(),
-                             "application/octet-stream")
-
-
 # 网页端「开始转换」之前可勾选的增强型识别/导出选项。与转换工坊「选项」
 # 对话框（moxiang_gui_dialogs.OptionsDialog）及 moxiang_queue.DEFAULT_SETTINGS
 # 一一对应：键、显示文案、默认值都保持一致。勾一个执行一个，可多选叠加；
@@ -342,24 +303,6 @@ def parse_enhance_opts(req):
         else:
             out[k] = bool(v)
     return out
-
-
-def _enhance_reset_js(field_id):
-    """网页勾选是一次性的：页面加载、表单状态恢复、bfcache 返回都复位为默认值。
-
-    浏览器（尤其 Chrome）会在刷新/后退时恢复 checkbox 的表单状态，若不复位，
-    上一次的勾选会连带生效到下一次转换；这里用 data-def 记录服务端默认值，
-    任何时候回到页面都强制以当时界面上的默认状态为准，且暴露 mxResetOpts
-    供「开始转换」提交后立即调用，保证下一次只看当时的选择。
-    """
-    return ("<script>(function(){"
-            "function reset(){document.querySelectorAll('#%s input[data-opt]')"
-            ".forEach(function(c){c.checked=c.getAttribute('data-def')==='1';});}"
-            "reset();"
-            "window.addEventListener('pageshow',function(e){if(e.persisted)reset();});"
-            "document.addEventListener('DOMContentLoaded',reset);"
-            "window.mxResetOpts=reset;"
-            "})();</script>" % field_id)
 
 
 def enhance_checkboxes(id_prefix):
@@ -1741,6 +1684,7 @@ var CODE="__CODE__", JID="", NEXT=0, TOTAL=0, TIMER=null, LAST="", CURP=null,
     SRC=RET,   // 有效进度来源：浏览磁盘命中书库时由 /read_start 提升为 lib
     STARTBI=(function(){var v=parseInt(qs('bi'),10);return isNaN(v)||v<0?-1:v;})(),
     READYBI=-1, HASBLOCKS=false, FOCUSED=false, WAITSHARED=false,
+    AUTOTRIED=false,
     READING=false, RTIMER=null, LASTSTATE='running', POSTM=0,
     INTERACTED=false, REFOCUS=null, PARA_MIN=60, PARA_MAX=140;
 var STS='/read_status?j=', IMG='/read_img?j=', START='/read_start', STOP='/read_stop',
@@ -1768,14 +1712,17 @@ function blocks(){return document.querySelectorAll('#body [data-bi]');}
 function elBi(el){return parseInt(el.getAttribute('data-bi'),10)||0;}
 // 打开即把焦点直接放到正文，并从书签/章节/上次位置定位开始读（无障碍阅读标准做法）。
 function focusAt(bi){
-  var els=blocks(), el=null, passed=false;
+  var auto=(STARTBI<0), els=blocks(), el=null, passed=false;
   for(var i=0;i<els.length;i++){if(elBi(els[i])<=bi)el=els[i];else{passed=true;break;}}
   if(!el)el=els[0];
   if(!el)return;
   // 目标段在后面还没取到（缓存命中后按批取回、或大书首次加载）：等下一批再定位，
   // 不要先停在前面的旧位置，否则上次进度或书签在后面的书打开会跳不到位。
   // 仍在识别、或缓存命中后还有后续批次未取完时，都等下一批再定位。
-  if(!passed&&(LASTSTATE==='running'||NEXT<TOTAL)&&elBi(el)<bi)return;
+  // 自动恢复：目标块没到就直接放弃，不等后续批次；越界时也不能落到最后一块。
+  // 显式书签/章节/目录跳转仍按原语义等后续批次到位后定位。
+  var wait=auto?true:(LASTSTATE==='running'||NEXT<TOTAL);
+  if(!passed&&wait&&elBi(el)<bi)return;
   FOCUSED=true;CURBI=elBi(el);
   try{el.scrollIntoView({block:'start'});}catch(e){}
   try{el.focus({preventScroll:true});}catch(e){}
@@ -1797,11 +1744,15 @@ function focusAt(bi){
 }
 function maybeFocus(){
   if(FOCUSED||!HASBLOCKS||READYBI<0||!JID)return;
+  // 自动恢复位置只在打开后第一批正文到位时尝试一次；用户已操作或已试过就不再移动视图，
+  // 避免识别/共用进度换算结果迟到时整页自己飘到很远。显式 bi 跳转不受此限制。
+  if(STARTBI<0&&(INTERACTED||AUTOTRIED))return;
+  if(STARTBI<0)AUTOTRIED=true;
   focusAt(STARTBI>=0?STARTBI:READYBI);
 }
 // 视图跟随：只由读屏「从当前焦点开始朗读」手势或 Ctrl+Alt+R 快捷键触发；页面无按钮、无功能标题、无长提示。
 function readFrom(el){
-  var bi=elBi(el);CURBI=bi;
+  var bi=elBi(el);CURBI=bi;FOCUSED=true;
   try{el.scrollIntoView({block:'center'});}catch(e){}
   try{el.focus({preventScroll:true});}catch(e){}
   savePos(bi);
@@ -1886,7 +1837,7 @@ function goTo(bi,label){
     }
   }
   if(!el){say('该位置还在识别中，请稍候再跳。');return;}
-  CURBI=bi;
+  CURBI=bi;FOCUSED=true;
   el.scrollIntoView({block:'start'});
   try{el.focus({preventScroll:true});}catch(e){}
   savePos(bi,true);
@@ -1989,6 +1940,9 @@ function loadBookmarks(retry){
       // 免得先落在开头再把共用进度写成 0。
       if(j.shared_pending&&!retry){WAITSHARED=true;return;}
       WAITSHARED=false;
+      // 迟到的共用进度只更新数据，绝不移动已经稳定下来的视图：
+      // 用户已经开始在第一页读，不能因为识别完成才算出上次位置就自己飘走。
+      if(retry){READYBI=Math.max(0,parseInt(j.last_bi,10)||0);return;}
       READYBI=(STARTBI>=0?0:Math.max(0,parseInt(j.last_bi,10)||0));maybeFocus();}
     else{setLib(false);WAITSHARED=false;READYBI=0;maybeFocus();}
   }).catch(function(){setLib(false);WAITSHARED=false;READYBI=0;maybeFocus();});
@@ -2278,12 +2232,12 @@ document.addEventListener('click',function(){
 // 离开/刷新前把最后阅读位置写回，下次打开直接定位。
 window.addEventListener('pagehide',function(){
   if(!JID)return;
-  savePos(curBi(),true);
+  if(FOCUSED)savePos(curBi(),true);
   // 离开阅读页后释放本次阅读会话（识别线程/内存/名额），下次打开可重新取用。
   try{if(navigator.sendBeacon)navigator.sendBeacon(STOP+'?k='+encodeURIComponent(CODE),new Blob([JSON.stringify({j:JID})],{type:'application/json'}));}catch(e){}
 });
 document.addEventListener('visibilitychange',function(){
-  if(document.visibilityState==='hidden'&&JID)savePos(curBi(),true);
+  if(document.visibilityState==='hidden'&&JID&&FOCUSED)savePos(curBi(),true);
 });
 begin();
 </script>
@@ -2556,8 +2510,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if not getattr(self, "head_only", False):
                 self.wfile.write(body)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_convert.py:2559")
 
     def _json(self, obj, status=200):
         self._send(json.dumps(obj, ensure_ascii=False),
@@ -2567,8 +2521,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             import moxiang_icons
             text = moxiang_icons.inject(text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_convert.py:2570")
         self._send(text, "text/html; charset=utf-8", status)
 
     def _ok(self, q):
@@ -2826,12 +2780,12 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 (self.server.svc.folder / "_mx_post_err.txt").write_text(
                     traceback.format_exc(), encoding="utf-8")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_convert.py:2829")
             try:
                 self._json({"error": "请求处理失败"}, 500)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_convert.py:2833")
 
     def _do_POST(self):
         u = urlparse(self.path)
@@ -2869,8 +2823,8 @@ class _Handler(BaseHTTPRequestHandler):
                                           "_mx_clear_err.txt"), "w",
                               encoding="utf-8") as f:
                         f.write(traceback.format_exc())
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_lan_convert.py:2872")
                 self._json({"ok": False, "error": "清空失败：" + str(e)[:120]})
             return
         if u.path == "/read_start":
@@ -3073,11 +3027,6 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": ok, "error": None if ok else info}, 200)
             return
         self._json({"error": "Not found"}, 404)
-
-
-def esc_html(s):
-    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace('"', "&quot;"))
 
 
 # ---------------------------------------------------------------------------
@@ -3356,69 +3305,10 @@ class LanConvertService:
         if not path or not Path(path).is_file():
             handler._json({"error": "下载链接已失效，请重新转换"}, 404)
             return
-        p = Path(path)
         try:
-            n = p.stat().st_size
-            name = p.name
-            # 精确 MIME：一律返回 application/octet-stream 会被 Chrome/Safari 判成
-            # 「不常见内容」并反复弹「继续/取消」确认，导致手机上永远下不了文件；
-            # PDF/EPUB/Word/TXT/图片等按真实类型返回才是正常下载体验。
-            ctype = download_mime(name)
-            # RFC5987 filename*，兼容中文名；同时给 ascii 回退名。
-            from urllib.parse import quote as _quote
-            fallback = re.sub(r"[^\x20-\x7e]", "_", name) or "download"
-            disp = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
-                fallback.replace('"', "_"), _quote(name))
-            # 手机浏览器下载管理器普遍用 Range 续传/分段取回；不回 206 会被取消。
-            start, end, status = 0, n - 1, 200
-            rng = handler.headers.get("Range") or ""
-            mt = re.match(r"bytes=(\d*)-(\d*)", rng.strip())
-            if mt:
-                a, b = mt.group(1), mt.group(2)
-                if a:
-                    start = int(a)
-                    end = int(b) if b else n - 1
-                elif b:
-                    start = max(0, n - int(b))
-                end = min(end, n - 1)
-                if start >= n or start > end:
-                    handler.send_response(416)
-                    handler.send_header("Content-Range", "bytes */%d" % n)
-                    handler.send_header("Content-Length", "0")
-                    handler.end_headers()
-                    return
-                # 请求整个文件（bytes=0-）时回 200：安卓下载管理器把它当首次
-                # 请求，回 206 会被当成续传已有分片，容易直接取消下载。
-                if not (start == 0 and end == n - 1):
-                    status = 206
-            length = max(0, end - start + 1)
-            handler.send_response(status)
-            handler.send_header("Content-Type", ctype)
-            handler.send_header("Content-Length", str(length))
-            handler.send_header("Content-Disposition", disp)
-            handler.send_header("Accept-Ranges", "bytes")
-            if status == 206:
-                handler.send_header("Content-Range",
-                                    "bytes %d-%d/%d" % (start, end, n))
-            # no-store 会让部分手机浏览器下载管理器取回内容失败，改用可缓存但不复用。
-            handler.send_header("Cache-Control", "private, max-age=0")
-            # 明确禁止 MIME 嗅探：配合上面的精确 Content-Type，避免 Chrome 把
-            # 成品当成「内容类型不明」而触发安全浏览深度扫描（继续/取消）。
-            handler.send_header("X-Content-Type-Options", "nosniff")
-            handler.end_headers()
-            if getattr(handler, "head_only", False):
-                return
-            with open(p, "rb") as f:
-                f.seek(start)
-                remain = length
-                while remain > 0:
-                    c = f.read(min(1024 * 256, remain))
-                    if not c:
-                        break
-                    handler.wfile.write(c)
-                    remain -= len(c)
-        except Exception:
-            pass
+            _net.serve_file_range(handler, Path(path))
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_convert.py:3420")
 
     def download_only(self, paths, want_zip=False):
         """「仅下载（不转换）」：把选中的原文件复制一份到应用自己的中转目录，
@@ -3469,8 +3359,8 @@ class LanConvertService:
                     out.insert(0, {"name": zpath.name,
                                    "size": zpath.stat().st_size,
                                    "token": tok, "zip": True})
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_convert.py:3472")
         return out
 
     def clear(self):
@@ -3767,13 +3657,13 @@ class LanConvertService:
                 try:
                     import shutil
                     shutil.rmtree(merge_tmp, ignore_errors=True)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_lan_convert.py:3770")
             if self.notify:
                 try:
                     self.notify()
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_lan_convert.py:3775")
 
     def status(self, jid):
         with self._lock:
@@ -4161,8 +4051,8 @@ class LanConvertService:
             import moxiang_reader_data as rd
             if rd.in_library(str(path)):
                 return "lib"
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_convert.py:4164")
         return s
 
     def start_read(self, path, src=""):
@@ -4191,8 +4081,8 @@ class LanConvertService:
                 st = rd.load_settings() or {}
                 if bool(st.get("ask_add_to_library", True)):
                     rd.add_library_path(str(p))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_convert.py:4194")
         eff = self.effective_src(str(p), src)
         return self.read_hub.start(str(p), use_dml=use_dml, src=eff)
 
@@ -4294,8 +4184,8 @@ class LanConvertService:
                         last = max(0, min(total - 1, int(round(ratio * total))))
                     else:
                         pending = True
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_convert.py:4297")
         return {"ok": True, "items": self.bookmarks.list(key),
                 "last_bi": last, "shared_pending": pending,
                 "in_library": in_lib}
@@ -4341,8 +4231,8 @@ class LanConvertService:
                         rd.set_shared_progress(s.path, v * 1.0 / total, "web",
                                                web_bi=v, web_total=total,
                                                session_ts=s.ts)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_convert.py:4344")
         return {"ok": True, "bi": v}
 
     def bookmark_add(self, jid, name, bi):
@@ -4402,14 +4292,7 @@ class LanConvertService:
 
     def stop(self):
         self._stop.set()
-        if self._httpd is not None:
-            try:
-                self._httpd.shutdown()
-                self._httpd.server_close()
-            except Exception:
-                pass
-            self._httpd = None
-        self._thread = None
+        _net.stop_http_server(self)
 
     @property
     def running(self):

@@ -14,6 +14,7 @@
 对外只暴露两个函数：``wps_kind()`` 判内核、``to_docx()`` 转成可读文档。
 两个软件（转换工坊 / 阅读器）都走这里，格式支持与排版因此保持一致。
 """
+import moxiang_diag as _diag
 import os
 import shutil
 import struct
@@ -108,8 +109,8 @@ def _save_as_docx_via_word(src, dst, progress=None):
         if app is not None:
             try:
                 app.Quit()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_wps.py:111")
             del app
 
 
@@ -253,8 +254,8 @@ def to_docx(src, out_dir, progress=None):
             return path, note, None
         try:
             os.remove(path)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_wps.py:256")
         errs.append(bad)
         return None
 

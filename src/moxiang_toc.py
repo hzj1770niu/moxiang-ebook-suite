@@ -19,6 +19,7 @@
   绝不按标题猜测伪造目录。
 - TXT 没有自带目录，按统一分章规则切分；规则只维护这一份。
 """
+import moxiang_diag as _diag
 import os
 import re
 import sys
@@ -55,6 +56,13 @@ TXT_RULE_TIP = (
 
 MAX_TITLE = 30
 VOLUME_HINT = re.compile(r"^(?:卷|上卷|中卷|下卷|第[0-9零一二三四五六七八九十百千两〇]+[卷部篇集])")
+
+# 默认分章规则所有可能开头的字（见 TXT_RULE）。normalize_line 只做
+# strip 空白、全角数字转半角、空白合一，不会改变首字符，所以「先看首字符」
+# 是安全的预筛：绝大多数正文行一次便宜的判断就能跳过，长篇小说分章从
+# 逐行正则降到只处理候选行，章数、标题、层级、pos 全部不变。
+_DEFAULT_RULE_HEADS = frozenset(
+    "第序自代前引楔尾终结后跋番卷上中下CcEePp")
 
 _FW_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
 _LINE_STRIP = " \t\u3000\u00a0\u2002\u2003"
@@ -99,10 +107,17 @@ def split_txt(text, rule=None, max_title=MAX_TITLE):
     """
     if not text:
         return []
-    pat, _ = compile_rule(rule)
+    pat, rule_src = compile_rule(rule)
+    # 默认规则才启用首字符预筛；用户自定义规则可能以任意字符开头，原样逐行处理。
+    fast = rule_src == TXT_RULE
     items = []
     offset = 0
     for raw in str(text).splitlines(True):
+        if fast:
+            head = raw.rstrip("\r\n").lstrip(_LINE_STRIP)
+            if not head or head[0] not in _DEFAULT_RULE_HEADS:
+                offset += len(raw)
+                continue
         norm = normalize_line(raw)
         if _rule_hits(norm, pat):
             title = norm if len(norm) <= max_title else norm[:max_title]
@@ -240,8 +255,8 @@ def _norm_href(href, base_dir=""):
     try:
         from urllib.parse import unquote
         h = unquote(h)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_toc.py:257")
     if base_dir and not h.startswith("/"):
         h = os.path.normpath(os.path.join(base_dir, h)).replace("\\", "/")
     return h.lstrip("./").lower()
@@ -429,8 +444,8 @@ def read(path, rule=None, meta=None):
                                                   if i < len(levels) else 1))})
             if len(items) >= 2:
                 return {"items": items, "source": "html-headings"}
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_toc.py:446")
         return {"items": [], "source": "none"}
     # 其它格式（doc 等）没有自带目录可读，靠转换后的 EPUB/HTML 结构化来源
     return {"items": [], "source": "none"}
@@ -481,10 +496,26 @@ def resolve(items, plain_text, page_offsets=None, spine_offsets=None):
 
     # 剩下的（TXT / FB2 / 锚点失配）按标题顺序在正文里找
     if total:
-        lines = []
+        # 性能：目录里只有几十到几千个标题，绝大多数正文行不可能命中。
+        # 先按标题首字符做便宜预筛，只对这些候选行跑 normalize_line（含正则），
+        # 其余行存空标记；同时用两个并行数组代替每行一个元组，省掉百万级
+        # 小对象。行序、cursor 语义、匹配口径全部不变，目录跳转位置一致。
+        heads = set()
+        for it in items:
+            if it.get("pos") is None:
+                w = normalize_line(it.get("title") or "")
+                if w:
+                    heads.add(w[0])
+        norms = []
+        offs = []
         off = 0
         for line in plain_text.splitlines(True):
-            lines.append((normalize_line(line), off))
+            head = line.rstrip("\r\n").lstrip(_LINE_STRIP)
+            if head and head[0] in heads:
+                norms.append(normalize_line(line))
+            else:
+                norms.append("")
+            offs.append(off)
             off += len(line)
         cursor = 0
         for it in items:
@@ -495,12 +526,12 @@ def resolve(items, plain_text, page_offsets=None, spine_offsets=None):
             if not want:
                 continue
             hit = None
-            for idx in range(cursor, len(lines)):
-                text, pos = lines[idx]
+            for idx in range(cursor, len(norms)):
+                text = norms[idx]
                 if not text:
                     continue
                 if text == want or text.startswith(want):
-                    hit = pos
+                    hit = offs[idx]
                     cursor = idx + 1
                     break
             if hit is not None:

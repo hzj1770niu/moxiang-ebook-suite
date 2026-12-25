@@ -25,6 +25,9 @@
   key 为稳定标识；label/prefix/port/proto/capacity/kind 由程序侧生成。
   网关渲染时仅用 label 显示、用 prefix 做路由、用 capacity 决定可否多选。
 """
+import moxiang_net_common as _net
+from moxiang_net_common import _enhance_reset_js  # noqa: F401
+import moxiang_diag as _diag
 import os
 import re
 import json
@@ -58,17 +61,6 @@ ENHANCE_OPTIONS = (
 # 刷新/后退/bfcache 时恢复 checkbox 表单状态会让上次勾选连带生效到下一次，
 # 因此页面加载、pageshow(persisted)、DOMContentLoaded 都按 data-def 复位，
 # 并暴露 mxResetOpts 供「开始转换」提交后立即调用。两处清单/脚本由回归脚本断言一致。
-def _enhance_reset_js(field_id):
-    return ("<script>(function(){"
-            "function reset(){document.querySelectorAll('#%s input[data-opt]')"
-            ".forEach(function(c){c.checked=c.getAttribute('data-def')==='1';});}"
-            "reset();"
-            "window.addEventListener('pageshow',function(e){if(e.persisted)reset();});"
-            "document.addEventListener('DOMContentLoaded',reset);"
-            "window.mxResetOpts=reset;"
-            "})();</script>" % field_id)
-
-
 ENHANCE_HTML = ("<style>"
                 ".mxopts{border:1px solid #dfe3ea;border-radius:10px;padding:8px 10px 10px;"
                 "margin:10px 0;font-size:14px;text-align:left}"
@@ -373,8 +365,8 @@ def _inject_page_extras(txt, pref="", code=""):
         try:
             import moxiang_icons
             add += moxiang_icons.web_icons_script()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway.py:376")
     low = txt.lower()
     i = low.rfind("</body>")
     txt = txt[:i] + add + txt[i:]
@@ -398,8 +390,8 @@ def registry_path():
     d = Path(base) / "墨香"
     try:
         d.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gateway.py:401")
     return d / "services.json"
 
 
@@ -426,8 +418,8 @@ def _write_registry(data):
     except Exception:
         try:
             tmp.unlink(missing_ok=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway.py:429")
         return False
 
 
@@ -452,16 +444,16 @@ def code_path():
     d = Path(base) / "墨香"
     try:
         d.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gateway.py:455")
     p = d / "pair_code.json"
     if not p.is_file():
         backup = Path(base) / "电子书阅读器" / "pair_code.json"
         try:
             if backup.is_file():
                 p.write_bytes(backup.read_bytes())
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway.py:463")
     return p
 
 
@@ -495,8 +487,8 @@ def _write_code_file(data):
         try:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway.py:498")
         return False
 
 
@@ -543,8 +535,8 @@ def _code_exclusive():
             if f is not None:
                 try:
                     f.close()
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gateway.py:546")
             f = None
         try:
             yield
@@ -553,8 +545,8 @@ def _code_exclusive():
                 try:
                     f.seek(0)
                     msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gateway.py:556")
                 f.close()
 
 
@@ -753,8 +745,8 @@ class _ExclusiveHTTPServer(ThreadingHTTPServer):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             try:
                 self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway.py:756")
         return super().server_bind()
 
 
@@ -784,8 +776,8 @@ class GatewayService:
             _dyn = moxiang_tls_cert.ensure_lan_cert(self.ip, key_pem=self.key)
             if _dyn and Path(_dyn).is_file():
                 self.cert = Path(_dyn)
-        except Exception:
-            pass  # 异常回退内置静态证书，绝不阻断启动
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway.py:787")
         try:
             httpd = _ExclusiveHTTPServer(("0.0.0.0", self.port), _GatewayHandler)
             httpd.daemon_threads = True
@@ -821,17 +813,10 @@ class GatewayService:
         if self.trust is not None:
             try:
                 self.trust.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway.py:824")
             self.trust = None
-        if self._httpd is not None:
-            try:
-                self._httpd.shutdown()
-                self._httpd.server_close()
-            except Exception:
-                pass
-            self._httpd = None
-        self._thread = None
+        _net.stop_http_server(self)
 
     # ---------- 首页 ----------
     def home_html(self, code_ok=True):
@@ -926,7 +911,13 @@ class GatewayService:
         else:
             body = banner + "".join(cards) + help_card
 
-        return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+        return self._HOME_HEAD_HTML + body + self._HOME_TAIL_HTML.replace(
+            "__CODE__", _esc(self.code)).replace(
+            "__SINGLE__", "false").replace(
+            "__CAPS__", caps_json)
+
+    # 首页 HTML 模板：原 home_html 内联字符串，内容逐字未改，仅提到类属性便于维护。
+    _HOME_HEAD_HTML = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>手机入口</title>
 <style>
@@ -944,7 +935,8 @@ select,input[type=file]{width:100%;padding:10px;margin-top:8px;border:1px solid 
 #prog{margin-top:10px;min-height:20px}
 .mx-help{display:block;width:100%;padding:13px;border-radius:10px;border:1px solid #c9ced8;background:#fff;color:#0b63c5;text-decoration:none;font-size:16px;font-weight:600;text-align:center;box-sizing:border-box}
 .mx-help:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
-</style></head><body>""" + body + """<script>
+</style></head><body>"""
+    _HOME_TAIL_HTML = """<script>
 var CODE="__CODE__", SINGLE=__SINGLE__;
 var CAPS=__CAPS__;
 var convRouting=CAPS.filter(function(c){return c.kind==='convert';});
@@ -1039,9 +1031,7 @@ if(filesEl)filesEl.addEventListener('change',function(){
   if(!n){pick.textContent='';return;}
   pick.textContent='已选 '+n+' 个文件';
 });
-</script></body></html>""".replace("__CODE__", _esc(self.code)).replace(
-            "__SINGLE__", "false").replace(
-            "__CAPS__", caps_json)
+</script></body></html>"""
 
     def handle(self, handler, method):
         u = urlparse(handler.path)
@@ -1252,8 +1242,8 @@ if(filesEl)filesEl.addEventListener('change',function(){
                                               str(cap.get("code") or self.code))
                     body = txt.encode("utf-8")
                     rewritten = True
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gateway.py:1255")
             handler.send_response(resp.status)
             # 下载相关响应头全部透传：精确 MIME、attachment 文件名、206 的
             # Content-Range 与 Accept-Ranges 缺一个都会让手机下载卡在确认框。
@@ -1280,13 +1270,13 @@ if(filesEl)filesEl.addEventListener('change',function(){
         except Exception as e:
             try:
                 handler._json({"error": "转发失败：%s" % str(e)[:120]}, 502)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway.py:1283")
         finally:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway.py:1288")
 
 
 class _GatewayHandler(BaseHTTPRequestHandler):
@@ -1412,14 +1402,7 @@ li{margin:9px 0}code{word-break:break-all;background:#eef1f5;padding:3px 6px;bor
         return True
 
     def stop(self):
-        if self._httpd is not None:
-            try:
-                self._httpd.shutdown()
-                self._httpd.server_close()
-            except Exception:
-                pass
-            self._httpd = None
-        self._thread = None
+        _net.stop_http_server(self)
 
 
 # ---------- 便捷入口 ----------

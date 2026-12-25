@@ -15,6 +15,7 @@
 
 对外只暴露 dewarp_page(img) 与 curve_report(img)。
 """
+import moxiang_diag as _diag
 import math
 
 try:
@@ -276,6 +277,6 @@ def curve_report(img):
             fg, _a, _b = _small_gray(flat)
             c0, c1 = _concentration(ink), _concentration(_ink(fg))
             out["gain"] = round(c1 / max(1.0, c0), 3)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_page_dewarp.py:279")
     return out

@@ -14,6 +14,7 @@
 需要按微软 Edge 新版算法更新 TOKEN / 版本号 / 令牌生成逻辑。
 """
 
+import moxiang_diag as _diag
 import base64
 import os
 import socket
@@ -92,8 +93,8 @@ def _read_cache():
         items = [(str(a), str(b)) for a, b in d.get("voices") or [] if a and b]
         if items:
             return ts, items
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_edge_tts.py:95")
     return 0.0, []
 
 
@@ -107,8 +108,8 @@ def _write_cache(items):
             json.dump({"ts": time.time(), "voices": [list(x) for x in items]},
                       f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_edge_tts.py:110")
 
 
 def _fetch_voices(timeout=3.5):
@@ -738,12 +739,12 @@ class _WS:
     def close(self):
         try:
             self.sock.sendall(b"\x88\x82\x00\x00\x00\x00\x03\xe8")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_edge_tts.py:741")
         try:
             self.sock.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_edge_tts.py:745")
 
 
 def _json_headers(ts):
@@ -789,8 +790,8 @@ def _open_conn(connect_timeout=8, receive_timeout=20):
     except Exception:
         try:
             ws.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_edge_tts.py:792")
         raise
     ws.idle_at = time.time()
     return ws
@@ -819,8 +820,8 @@ def _put_conn(ws):
     if not keep:
         try:
             ws.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_edge_tts.py:822")
     prewarm()
 
 
@@ -858,8 +859,8 @@ def prewarm(want=None):
                 return
         try:
             ws.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_edge_tts.py:861")
 
     for _ in range(need):
         threading.Thread(target=work, daemon=True).start()
@@ -920,8 +921,8 @@ def synthesize(text, voice="zh-CN-XiaoxiaoNeural", rate_pct=0,
         except Exception:
             try:
                 ws.close()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_edge_tts.py:923")
             raise
     else:
         try:
@@ -930,16 +931,16 @@ def synthesize(text, voice="zh-CN-XiaoxiaoNeural", rate_pct=0,
             # 热连接被服务端闲置关闭是正常现象：换新连接重试一次即可。
             try:
                 ws.close()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_edge_tts.py:933")
             ws = _open_conn(connect_timeout, receive_timeout)
             try:
                 audio = _synth_on(ws, text, voice, rate_pct)
             except Exception:
                 try:
                     ws.close()
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_edge_tts.py:941")
                 raise
     _put_conn(ws)
     return audio
@@ -1015,8 +1016,8 @@ class MciPlayer:
         if self.path:
             try:
                 os.unlink(self.path)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_edge_tts.py:1018")
             self.path = None
 
 
@@ -1043,8 +1044,8 @@ def play_with_mci(audio, on_start=None, should_stop=None):
             if on_start:
                 try:
                     on_start(length)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_edge_tts.py:1046")
             started = time.time()
             idle = 0
             while True:
@@ -1082,5 +1083,5 @@ def play_with_mci(audio, on_start=None, should_stop=None):
     finally:
         try:
             os.unlink(path)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_edge_tts.py:1085")

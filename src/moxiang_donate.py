@@ -17,6 +17,8 @@ show_donate_dialog(parent, app_name)。
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
+import moxiang_ui_common as _uic
 import ctypes
 import os
 import sys
@@ -62,18 +64,17 @@ W, H = 780, 680
 DATA = Path(__file__).resolve().parent / "data"
 
 # 打赏性质声明：两款软件的打赏窗口、入口按钮、关于窗口、帮助文档统一引用，
-# 避免各处措辞漂移；读屏用户打开打赏窗口时会整段主动播报一次。
+# 避免各处措辞漂移；读屏用户打开打赏窗口时只听关键信息。
 DISCLAIMER = ("本软件免费开放使用。赞赏纯属自愿，不解锁任何功能，"
-              "不提供服务承诺。您的支持，是持续维护更新的动力。")
-DISCLAIMER_LINES = ("本软件免费开放使用。赞赏纯属自愿，\r\n"
-                    "不解锁任何功能，不提供服务承诺。\r\n"
-                    "您的支持，是持续维护更新的动力。")
-BRIEF = "本软件免费开放使用，赞赏纯属自愿，不解锁任何功能，也不提供服务承诺。"
+              "不提供服务承诺。")
+DISCLAIMER_LINES = ("本软件免费开放使用。赞赏纯属自愿，不解锁任何功能，\r\n"
+                    "不提供服务承诺。")
+BRIEF = "本软件免费开放使用，赞赏纯属自愿，不解锁功能，不提供服务承诺。"
 # 可聚焦的声明文字：做成只读多行文字框，读屏焦点能落上去、方向键逐行逐字朗读，
 # 而不是只能靠一次性播报或对象导航去找的静态文本。措辞包含用户指定的
 # 「赞赏纯属自愿，不解锁任何功能」与「感谢支持。」。
 FOCUS_LINES = ("本软件免费开放使用。赞赏纯属自愿，不解锁任何功能，\r\n"
-               "不提供服务承诺。您的支持，是持续维护更新的动力。\r\n"
+               "不提供服务承诺。\r\n"
                "感谢支持。")
 FOCUS_TEXT = FOCUS_LINES.replace("\r\n", "")
 # 只读文字框的方向/翻页键必须直接派发，交给 IsDialogMessageW 会被当作
@@ -94,15 +95,15 @@ def _say(text):
         import moxiang_speech
         if moxiang_speech.nvda_say(text):
             return True
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_donate.py:97")
     try:
         d = _active_dialog()
         if d:
             u32.NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, d.hwnds[CID_INFO],
                                OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_donate.py:104")
     return False
 
 
@@ -112,30 +113,20 @@ def _notify_focus(hwnd):
         u32.NotifyWinEvent.argtypes = [wintypes.DWORD, wintypes.HWND,
                                        ctypes.c_long, ctypes.c_long]
         u32.NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd, OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_donate.py:115")
 
 
 def _annotate(hwnd, name, help_text=""):
     try:
         import moxiang_a11y as a11y
         a11y.annotate(hwnd, name=name, help_text=help_text)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_donate.py:123")
 
 
 def _active_dialog():
-    for d in list(_ACTIVE):
-        try:
-            if win32gui.IsWindow(d.hwnd):
-                return d
-        except Exception:
-            pass
-        try:
-            _ACTIVE.remove(d)
-        except Exception:
-            pass
-    return None
+    return _uic.active_dialog(_ACTIVE)
 
 
 def _wndproc(hwnd, msg, wparam, lparam):
@@ -148,8 +139,8 @@ def _wndproc(hwnd, msg, wparam, lparam):
                 with open(Path(tempfile.gettempdir()) / "moxiang_donate_err.log",
                           "a", encoding="utf-8") as f:
                     f.write(traceback.format_exc() + "\n")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_donate.py:151")
     return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
 
@@ -165,8 +156,8 @@ def _register_class():
         wc.hCursor = win32gui.LoadCursor(0, win32con.IDC_ARROW)
         wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
         win32gui.RegisterClass(wc)
-    except win32gui.error:
-        pass
+    except win32gui.error as _e:
+        _diag.swallow(_e, "moxiang_donate.py:168")
     _REGISTERED.append(True)
 
 
@@ -212,8 +203,8 @@ class DonateDialog:
                 lf.lfHeight = -13 * 96 // 72
                 self._font = win32gui.CreateFontIndirect(lf)
             win32gui.SendMessage(h, win32con.WM_SETFONT, int(self._font), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:215")
         return h
 
     def _button(self, text, x, y, w, cid, default=False):
@@ -242,19 +233,18 @@ class DonateDialog:
         self._button("两张并排(&B)", 306, y, 120, CID_BOTH)
         self._button("用图片查看器打开(&V)", 434, y, 180, CID_OPEN)
         self._button("关闭(&C)", 622, y, 138, CID_CLOSE)
-        _annotate(self.hwnds[CID_TITLE], "打赏声明：免费与自愿",
-                  DISCLAIMER + " 感谢支持。")
+        _annotate(self.hwnds[CID_TITLE], "打赏声明：免费与自愿")
         # 只读控件只留「微信赞赏码 / 支付宝收款码」按钮提示，
         # 不再提示左右方向、扫码方法等多余解释。
         _annotate(self.hwnds[CID_INFO], "打赏状态", "当前收款码。")
         _annotate(wx, "微信赞赏码")
         _annotate(zfb, "支付宝收款码")
         for cid, name, help_text in (
-                (CID_WECHAT, "微信赞赏入口", "在窗口内放大微信赞赏码。" + BRIEF),
-                (CID_ALIPAY, "支付宝打赏入口", "在窗口内放大支付宝收款码。" + BRIEF),
+                (CID_WECHAT, "微信赞赏入口", "在窗口内放大微信赞赏码。"),
+                (CID_ALIPAY, "支付宝打赏入口", "在窗口内放大支付宝收款码。"),
                 (CID_BOTH, "两张并排", "恢复默认视图，同时显示两张收款码。"),
                 (CID_OPEN, "用图片查看器打开",
-                 "用系统图片查看器打开当前收款码，便于放大或另存到手机。"),
+                 "用系统图片查看器打开当前收款码。"),
                 (CID_CLOSE, "关闭", "关闭打赏窗口，回到软件主界面。")):
             _annotate(self.hwnds[cid], name, help_text)
 
@@ -312,8 +302,8 @@ class DonateDialog:
         try:
             win32gui.SendMessage(self.hwnds[CID_INFO], win32con.WM_SETTEXT, 0,
                                  text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:315")
         if speak:
             _say(text)
 
@@ -333,8 +323,7 @@ class DonateDialog:
             ok = ok1 and ok2
             text = "两张收款码并排。"
         if not ok:
-            text = ("收款码图片缺失，安装可能不完整；"
-                    "可用「图片查看器打开」查看 data 目录下的图片。")
+            text = "收款码图片缺失，安装可能不完整。"
         self._set_info(text, speak=speak)
 
     # ------------------------------------------------------------ 焦点
@@ -382,8 +371,8 @@ class DonateDialog:
                                    u32.GetSysColor(win32con.COLOR_BTNFACE))
                     u32.GetSysColorBrush.restype = ctypes.c_void_p
                     return int(u32.GetSysColorBrush(win32con.COLOR_BTNFACE) or 0)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_donate.py:385")
         if msg == win32con.WM_COMMAND:
             cid = wparam & 0xFFFF
             if cid in (CID_QR_WX, CID_QR_ZFB):
@@ -418,8 +407,8 @@ class DonateDialog:
                     u32.PostThreadMessageW(
                         ctypes.windll.kernel32.GetCurrentThreadId(),
                         WM_APP_QUIT, 0, 0)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_donate.py:421")
             return 0
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
@@ -429,8 +418,8 @@ class DonateDialog:
             import moxiang_speech
             if moxiang_speech.nvda_say(text):
                 return
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:432")
         _say(text)
 
     def _open_full_qr(self, cid):
@@ -467,7 +456,7 @@ class DonateDialog:
                                                 None, None, 1)
             self._set_info("已用系统图片查看器打开。")
         except Exception:
-            self._set_info("打开图片查看器失败，收款码图片在程序目录的 data 文件夹里。")
+            self._set_info("打开图片查看器失败。")
 
     def close(self, result=None):
         if self.done:
@@ -476,18 +465,18 @@ class DonateDialog:
         self.result = result
         try:
             win32gui.PostMessage(self.hwnd, WM_APP_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:479")
         try:
             self._release_bitmaps()
             win32gui.DestroyWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:484")
         _DLGS.pop(self.hwnd, None)
         try:
             _ACTIVE.remove(self)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:489")
 
     def run(self):
         win32gui.EnableWindow(self.parent, False)
@@ -503,11 +492,11 @@ class DonateDialog:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
             try:
                 win32gui.SetForegroundWindow(self.hwnd)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_donate.py:506")
             # 打开即把焦点落在声明文字上，读屏朗读自愿打赏声明。
             self._focus_control(CID_TITLE)
-            _say(DISCLAIMER + " 感谢支持。打赏窗口已打开。")
+            _say("打赏窗口已打开。")
             u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                       wintypes.UINT, wintypes.UINT]
             u.GetMessageW.restype = wintypes.BOOL
@@ -567,17 +556,17 @@ class DonateDialog:
                 try:
                     self._release_bitmaps()
                     win32gui.DestroyWindow(self.hwnd)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_donate.py:570")
             _DLGS.pop(self.hwnd, None)
             try:
                 _ACTIVE.remove(self)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_donate.py:575")
             try:
                 win32gui.SetForegroundWindow(self.parent)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_donate.py:579")
         return self.result
 
 
@@ -588,8 +577,8 @@ def show_donate_dialog(parent, app_name="墨香系列软件"):
         try:
             win32gui.SetForegroundWindow(cur.hwnd)
             cur._focus_control(CID_TITLE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:591")
         return "already_open"
     d = DonateDialog(parent, app_name)
     _ACTIVE.append(d)
@@ -598,5 +587,5 @@ def show_donate_dialog(parent, app_name="墨香系列软件"):
     finally:
         try:
             _ACTIVE.remove(d)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_donate.py:601")

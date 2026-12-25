@@ -17,6 +17,8 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
+import moxiang_ui_common as _uic
 import os
 import ssl
 import json
@@ -38,7 +40,7 @@ import win32api
 # 两个界面的「检查更新」「启动时自动检查」都指向 APP_ID，只下载一份安装包/补丁。
 APP_ID = "suite"
 APP_NAME = "电子书阅读器"
-APP_VERSION = "3.6.1"
+APP_VERSION = "3.6.6"
 
 REPO = "hzj1770niu/moxiang-ebook-suite"
 REPO_URL = "https://github.com/" + REPO
@@ -149,8 +151,8 @@ def _manifest_rank(m, url=""):
             v = _parse_ver(((app or {}).get("latest_release") or {}).get("version", "0"))
             if v > best_ver:
                 best_ver = v
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:152")
     # 实时源得 1 分，CDN 得 0 分
     live = 1 if ("api.github.com" in url or "gh-proxy" in url
                  or "ghfast" in url or "raw.githubusercontent" in url) else 0
@@ -173,8 +175,8 @@ def _fetch_manifest_one(url, timeout):
     finally:
         try:
             r.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:176")
     data = json.loads(raw)
     if isinstance(data, dict) and data.get("apps"):
         return data
@@ -270,8 +272,8 @@ def app_release(manifest, app_id):
             for old in ("reader", "converter"):
                 if old in apps:
                     return apps[old].get("latest_release")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:273")
     return None
 
 
@@ -397,8 +399,8 @@ def _save_good_host(url):
         if host and host != _good_host():
             with open(_GOOD_SOURCE_FILE, "w", encoding="utf-8") as f:
                 f.write(host)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:400")
 
 
 def _prefer_good_source(urls):
@@ -421,8 +423,8 @@ def _fetch_once(url, part, base_total, progress=None, status=None, cancel=None):
         # 残留文件比清单还大，说明不是同一个文件，丢掉重下
         try:
             os.remove(part)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:424")
         done = 0
     headers = {"Range": "bytes=%d-" % done} if done > 0 else {}
     if status:
@@ -441,8 +443,8 @@ def _fetch_once(url, part, base_total, progress=None, status=None, cancel=None):
         if cr and "/" in cr:
             try:
                 total = int(cr.rsplit("/", 1)[1]) or total
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:444")
         if not total:
             try:
                 total = int(r.headers.get("Content-Length") or 0) + done
@@ -463,8 +465,8 @@ def _fetch_once(url, part, base_total, progress=None, status=None, cancel=None):
     finally:
         try:
             r.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:466")
     if done > start_done:
         _save_good_host(url)
     return done, total
@@ -502,8 +504,8 @@ def download(release, dest, progress=None, status=None, cancel=None):
                 if progress:
                     progress(os.path.getsize(dest), base_total or os.path.getsize(dest), 100)
                 return dest
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:505")
 
     for idx, url in enumerate(urls):
         if cancel is not None and cancel.is_set():
@@ -722,8 +724,8 @@ def apply_patch(zip_path, target_dir, progress=None):
                     os.remove(os.path.join(cache, f))
                 except Exception:
                     pass
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:725")
     # mtime 双保险：确保 .py 一定比任何旧 .pyc 新，避免秒级同时间戳误判。
     try:
         now = os.path.getmtime(os.path.join(base, files[0]["name"]))
@@ -731,30 +733,30 @@ def apply_patch(zip_path, target_dir, progress=None):
             p = os.path.join(base, str(item.get("name") or ""))
             if os.path.isfile(p):
                 os.utime(p, (now + 2, now + 2))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:734")
 
     # 更新已成功：删除本次备份，并清理历史遗留的备份目录。
     # 用户诉求：更新成功即正常，不该留旧文件/备份让用户自己删。
     # 失败回滚走上面的 except 分支，那时备份仍在，安全。
     try:
         shutil.rmtree(backup_dir, ignore_errors=True)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:742")
     try:
         for d in os.listdir(base):
             if d.startswith("_patch_backup_"):
                 shutil.rmtree(os.path.join(base, d), ignore_errors=True)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:748")
     # 程序目录不可写时的临时兜底备份也一并清理
     try:
         td = tempfile.gettempdir()
         for d in os.listdir(td):
             if d.startswith("moxiang_patch_backup_"):
                 shutil.rmtree(os.path.join(td, d), ignore_errors=True)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:756")
     return len(files)
 
 
@@ -802,8 +804,8 @@ def launch_installer(path):
         info.nShow = 1
         if ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
             return int(info.hProcess) if info.hProcess else None
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:805")
     return None
 
 
@@ -841,8 +843,8 @@ def cleanup_downloads(keep=None):
                 removed.append(name)
             except Exception:
                 pass
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:844")
     return removed
 
 
@@ -896,17 +898,7 @@ _ACTIVE = []
 
 
 def _active_dialog():
-    for d in list(_ACTIVE):
-        try:
-            if win32gui.IsWindow(d.hwnd):
-                return d
-        except Exception:
-            pass
-        try:
-            _ACTIVE.remove(d)
-        except Exception:
-            pass
-    return None
+    return _uic.active_dialog(_ACTIVE)
 
 
 def _send_timeout(hwnd, msg, wparam=0, timeout_ms=1500):
@@ -951,16 +943,16 @@ def _set_text_timeout(hwnd, s, timeout_ms=1500):
 def _notify_win(hwnd, event=EVENT_OBJECT_FOCUS):
     try:
         _notify(event, hwnd, OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:954")
 
 
 def _annotate(hwnd, name, help_text=""):
     try:
         import moxiang_a11y as a11y
         a11y.annotate(hwnd, name=name, help_text=help_text)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:962")
 
 
 def _say(text):
@@ -977,14 +969,14 @@ def _say(text):
         import moxiang_speech
         if moxiang_speech.nvda_say(text):
             return
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:980")
     try:
         d = _active_dialog()
         if d and d.hwnds.get(CID_STATE):
             _notify_win(d.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:986")
 
 
 def _wndproc(hwnd, msg, wparam, lparam):
@@ -998,8 +990,8 @@ def _wndproc(hwnd, msg, wparam, lparam):
                 p = os.path.join(tempfile.gettempdir(), "moxiang_update_err.log")
                 with open(p, "a", encoding="utf-8") as f:
                     f.write(traceback.format_exc() + "\n")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:1001")
     return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
 
@@ -1015,14 +1007,14 @@ def _register_class():
         wc.hCursor = win32gui.LoadCursor(0, win32con.IDC_ARROW)
         wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
         win32gui.RegisterClass(wc)
-    except win32gui.error:
-        pass
+    except win32gui.error as _e:
+        _diag.swallow(_e, "moxiang_updater.py:1018")
     _REGISTERED.append(True)
     try:
         # 进度条等公共控件
         ctypes.windll.comctl32.InitCommonControls()
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_updater.py:1024")
 
 
 class UpdateDialog:
@@ -1104,8 +1096,8 @@ class UpdateDialog:
         try:
             win32gui.SendMessage(hwnd, win32con.WM_SETFONT,
                                  int(self._font_handle()), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1107")
         return hwnd
 
     def _set(self, cid, text, speak=False):
@@ -1134,21 +1126,19 @@ class UpdateDialog:
                       win32con.ES_AUTOVSCROLL | win32con.WS_VSCROLL,
                       win32con.WS_EX_CLIENTEDGE)
         _annotate(h, "更新日志",
-                  "只读编辑框：列出每个版本的更新内容，使用方向键与翻页键阅读。")
+                  "只读编辑框：方向键与翻页键阅读更新内容。")
         # 状态文本
         h = self._ctl("Static", "正在检查更新：连接更新服务器…",
                       16, 292, 620, 24, CID_STATE,
                       win32con.SS_LEFT, tab=False)
-        _annotate(h, "下载状态", "显示当前进度与提示信息，状态变化会主动朗读。")
+        _annotate(h, "下载状态", "显示当前进度与结果。")
         # 原生进度条
         h = self._ctl("msctls_progress32", "", 16, 320, 620, 22, CID_BAR,
                       0, 0, tab=False)
         win32gui.SendMessage(h, PBM_SETRANGE, 0, 100 << 16)
         win32gui.SendMessage(h, PBM_SETPOS, 0, 0)
         _annotate(h, "检查进度",
-                  "进度条分两个阶段：先显示检查更新进度到 100%，点下载更新后"
-                  "归零重新显示下载百分比，这是正常的阶段切换，不是重新更新；"
-                  "数值变化会发标准事件，读屏会朗读百分比并发出随进度升高的提示音。")
+                  "进度条：检查与下载两个阶段分别到 100%。")
         # 进度条一开始就显示：检查阶段按「连接、读取清单、解析」分段推进，
         # 读屏能听到 20%、55%、90% 与逐渐升高的提示音，不至于面对 0% 干等。
         win32gui.ShowWindow(h, win32con.SW_SHOW)
@@ -1157,28 +1147,22 @@ class UpdateDialog:
         self._ctl("Button", "下载更新(&D)", 16, y, 140, 34, CID_UPDATE,
                   win32con.BS_DEFPUSHBUTTON)
         _annotate(self.hwnds[CID_UPDATE], "立即更新（下载更新）",
-                  "按钮：按回车立即开始更新，优先只下载补丁包（几百 KB），"
-                  "校验后自动替换程序文件；没有补丁包时才下载完整安装包。"
-                  "发现新版本后检查结束会自动把焦点放在这里；"
-                  "按 Tab 可到下载完整包、重新检查、取消更新、项目主页。")
+                  "按钮：按回车开始更新，优先下载补丁包。")
         self._ctl("Button", "下载完整包(&F)", 164, y, 140, 34, CID_RELEASE)
         _annotate(self.hwnds[CID_RELEASE], "下载完整包",
-                  "按钮：用浏览器打开发布页，由你自己点下载完整安装包；"
-                  "补丁下载或安装失败时走这条最稳。")
+                  "按钮：用浏览器打开发布页。")
         self._ctl("Button", "重新检查(&R)", 312, y, 110, 34, CID_RECHECK)
         _annotate(self.hwnds[CID_RECHECK], "重新检查",
-                  "按钮：立即重新联网查询最新版本，不需重启软件；"
-                  "刚才显示「已是最新」但你怀疑有新版本时点它。")
+                  "按钮：重新查询最新版本。")
         self._ctl("Button", "取消更新(&C)", 430, y, 100, 34, CID_CANCEL)
         _annotate(self.hwnds[CID_CANCEL], "取消更新",
-                  "按钮：不更新，关闭本窗口；下载过程中按它会中止下载。")
+                  "按钮：关闭窗口；下载中中止下载。")
         self._ctl("Button", "项目主页(&H)", 538, y, 98, 34, CID_HOME)
         _annotate(self.hwnds[CID_HOME], "项目主页",
                   "按钮：用浏览器打开 GitHub 项目主页。")
         # 说明
         h = self._ctl("Static",
-                      "提示：默认只下载补丁包（仅程序代码，几百 KB），不再下 400 多 MB 的完整包；"
-                      "补丁失败可点「下载完整包」到发布页手动下载。",
+                      "提示：默认下载补丁包；完整包请点「下载完整包」。",
                       16, 410, 620, 44, 2099, win32con.SS_LEFT, tab=False)
         _annotate(h, "更新说明", "说明更新通道与安装流程。")
 
@@ -1207,8 +1191,7 @@ class UpdateDialog:
             if cid == CID_RELEASE:
                 url = (self.release or {}).get("page") or RELEASES_URL
                 open_link(url)
-                self._set(CID_STATE,
-                          "已在浏览器中打开发布页，请点页面里的完整安装包下载。", True)
+                self._set(CID_STATE, "已在浏览器中打开发布页。", True)
                 return 0
             if cid == CID_RECHECK:
                 self.recheck()
@@ -1288,8 +1271,8 @@ class UpdateDialog:
                     u32.PostThreadMessageW(
                         ctypes.windll.kernel32.GetCurrentThreadId(),
                         WM_APP_DLGMODAL, 0, 0)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_updater.py:1291")
             return 0
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
@@ -1303,8 +1286,8 @@ class UpdateDialog:
                 return
             win32gui.SetFocus(h)
             _notify_win(h, EVENT_OBJECT_FOCUS)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1306")
 
     def _tab_target_from_notes(self, shift=False):
         """从更新日志按 Tab / Shift+Tab 时该聚焦的可用按钮。
@@ -1357,7 +1340,7 @@ class UpdateDialog:
             self._set(CID_STATE, "正在下载更新，暂时不能重新检查。", True)
             return
         if self._checking:
-            self._set(CID_STATE, "正在检查更新，请稍候…", True)
+            self._set(CID_STATE, "正在检查更新…", True)
             return
         self.manifest = None
         self.release = None
@@ -1371,8 +1354,8 @@ class UpdateDialog:
         self._set_enabled(CID_UPDATE, True)
         try:
             win32gui.SetWindowText(self.hwnds[CID_UPDATE], "下载更新(&D)")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1374")
         win32gui.SendMessage(
             self.hwnds[CID_INFO], win32con.WM_SETTEXT, 0,
             "当前版本：%s    正在重新检查是否有新版本…" % self.current_ver)
@@ -1418,11 +1401,9 @@ class UpdateDialog:
                     stale = ("suite" not in (m.get("apps") or {})
                              or "jsdelivr" in host.lower())
                     self._post_status(
-                        ("注意：本次读到的更新清单可能来自旧缓存，"
-                         "建议点「重新检查」再确认一次，也可访问项目主页查看最新版本。"
+                        ("清单可能来自旧缓存，建议点「重新检查」。"
                          if stale else "")
                         + "已是最新版本 %s，无需更新。（清单日期 %s%s）"
-                        "焦点已放在「取消更新」按钮，按回车关闭本窗口。"
                         % (self.current_ver, m.get("updated") or "未知",
                            ("，来源 %s" % host) if host else ""))
                     _set_text_timeout(
@@ -1433,8 +1414,7 @@ class UpdateDialog:
                     # 这种容易被误读成「没查到东西」的措辞。
                     _set_text_timeout(
                         self.hwnds[CID_NOTES],
-                        "当前已是最新版本 %s，无需更新。\r\n\r\n"
-                        "你安装的已是最新可用版本，没有新的更新内容。"
+                        "当前已是最新版本 %s，无需更新。"
                         % self.current_ver)
                     # 最新版本下「下载更新」根本不该出现，隐藏按钮而不只是禁用变灰。
                     self._set_visible(CID_UPDATE, False)
@@ -1465,8 +1445,7 @@ class UpdateDialog:
                 # 与自动检查用同一判定，避免「发现新版本」误导用户。
                 if not installable_release(rel, self.current_ver):
                     self._post_status(
-                        "当前已是最新可用版本 %s；%s 的安装包正在准备、暂未提供下载，"
-                        "无需更新。可点「发布页」查看下载进度。"
+                        "当前已是最新可用版本 %s；%s 安装包暂未提供下载。"
                         % (self.current_ver, latest))
                     _set_text_timeout(
                         self.hwnds[CID_INFO],
@@ -1475,8 +1454,7 @@ class UpdateDialog:
                     _set_text_timeout(
                         self.hwnds[CID_NOTES],
                         format_notes(self.notes) + "\r\n\r\n"
-                        "提示：%s 的安装包尚未上传，暂时不能在线安装；"
-                        "您现在使用的已是最新可用版本，无需操作。"
+                        "提示：%s 安装包尚未上传，暂不能在线安装。"
                         % latest)
                     self._set_enabled(CID_UPDATE, False)
                     _notify_win(self.hwnds[CID_INFO], EVENT_OBJECT_NAMECHANGE)
@@ -1491,23 +1469,19 @@ class UpdateDialog:
                     sz = ("，补丁包约 %.2f MB" % (psz / 1048576.0)) if psz else ""
                     self._post_status(
                         "发现新版本 %s，可用补丁包更新%s。"
-                        "焦点已放在「立即更新」按钮，按回车开始下载；"
-                        "完整包请点「下载完整包」到发布页。" % (latest, sz))
+                        % (latest, sz))
                 else:
                     size = int(rel.get("size") or 0)
                     sz = ("（约 %.1f MB）" % (size / 1048576.0)) if size else ""
                     self._post_status(
-                        "发现新版本 %s%s。焦点已放在「立即更新」按钮，"
-                        "按回车开始下载，按 Tab 可到其他按钮。"
-                        % (latest, sz))
+                        "发现新版本 %s%s。" % (latest, sz))
                 _notify_win(self.hwnds[CID_INFO], EVENT_OBJECT_NAMECHANGE)
             except Exception as e:
                 self._post_status("检查更新失败：%s" % str(e)[:160])
                 _set_text_timeout(
                     self.hwnds[CID_NOTES],
                     "无法获取更新清单，可能是网络暂时不可用。\r\n\r\n"
-                    "可点击「重新检查」再试一次，或点「项目主页」"
-                    "在浏览器中查看并手动下载最新版。\r\n\r\n"
+                    "可点「重新检查」再试，或点「项目主页」手动下载。\r\n\r\n"
                     "错误详情：%s" % str(e)[:500])
             finally:
                 self._checking = False
@@ -1519,22 +1493,22 @@ class UpdateDialog:
                 cid = CID_UPDATE if can_update else CID_CANCEL
                 try:
                     win32gui.PostMessage(self.hwnd, WM_APP_FOCUS, cid, 0)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_updater.py:1522")
         threading.Thread(target=worker, daemon=True).start()
 
     def _post_status(self, text):
         self._status_text = text
         try:
             win32gui.PostMessage(self.hwnd, WM_APP_STATUS, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1530")
 
     def _set_enabled(self, cid, on):
         try:
             win32gui.EnableWindow(self.hwnds[cid], bool(on))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1536")
 
     def _set_visible(self, cid, on):
         """显示/隐藏按钮。已是最新版本时「下载更新」应根本不出现，
@@ -1542,20 +1516,18 @@ class UpdateDialog:
         try:
             win32gui.ShowWindow(self.hwnds[cid],
                                 win32con.SW_SHOW if on else win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1545")
 
     _downloading = False
 
     def start_update(self):
         if not self.release or self._downloading:
             if not self.release:
-                self._set(CID_STATE, "尚未获取到更新信息，请稍候重试。", True)
+                self._set(CID_STATE, "尚未获取到更新信息，请重试。", True)
             return
         if not installable_release(self.release, self.current_ver):
-            self._set(CID_STATE,
-                      "本版本安装包尚未上传，暂时不能在线安装；"
-                      "请稍后再检查更新，或前往项目主页查看。", True)
+            self._set(CID_STATE, "本版本安装包尚未上传，暂不能在线安装。", True)
             return
         self._downloading = True
         self.cancel.clear()
@@ -1563,7 +1535,7 @@ class UpdateDialog:
         # 禁用按钮会让焦点掉到窗口本身（读屏只剩窗口标题，按 Tab/回车
         # 都没反应）。下载全程把焦点交给「取消更新」并主动说一句。
         self._focus_control(CID_CANCEL)
-        _say("开始下载更新，进度到 100% 后会自动继续校验和安装，请稍候。")
+        _say("开始下载更新。")
         pat = patch_of(self.release)
         self._use_patch = bool(pat)
         target = pat or self.release
@@ -1590,8 +1562,7 @@ class UpdateDialog:
             else:
                 # 镜像没给总长度时，历史上会一直报 0%，看起来像卡死。
                 # 这里改成只说已下载多少，并让进度条隐藏，不让读屏读 0%。
-                self._progress_text = ("正在下载：已下载 %.1f MB（"
-                                       "下载源没提供总大小，不显示百分比）" % mb)
+                self._progress_text = "正在下载：已下载 %.1f MB。" % mb
                 win32gui.PostMessage(self.hwnd, WM_APP_PROGRESS, 0xFFFF, 0)
 
         def status(text):
@@ -1621,16 +1592,12 @@ class UpdateDialog:
         self._bar(pct0, "下载进度", force=True)
         if pct0:
             self._set(CID_STATE,
-                      "检查已完成（100%%），现在从 %d%% 接着下载，已下好的部分不会丢失。"
+                      "检查已完成（100%%），现在从 %d%% 接着下载。"
                       % pct0, True)
         elif self._use_patch:
-            self._set(CID_STATE,
-                      "检查已完成（100%）。下面从 0% 开始的是补丁包下载进度，"
-                      "不是重新检查。", True)
+            self._set(CID_STATE, "检查已完成（100%），开始下载补丁包。", True)
         else:
-            self._set(CID_STATE,
-                      "检查已完成（100%）。下面从 0% 开始的是安装包下载进度，"
-                      "不是重新检查。", True)
+            self._set(CID_STATE, "检查已完成（100%），开始下载安装包。", True)
         threading.Thread(target=worker, daemon=True).start()
         self._start_watchdog()
 
@@ -1650,12 +1617,11 @@ class UpdateDialog:
                         # 否则用户听到「已下载 100% 仍在连接」更以为卡死。
                         self._post_status(
                             "下载已完成（100%%），正在校验并替换程序文件"
-                            "（已等待 %d 秒），请稍候，不要关闭窗口。" % int(idle))
-                        _say("正在替换程序文件，请稍候。")
+                            "（已等待 %d 秒）。" % int(idle))
+                        _say("正在替换程序文件。")
                     else:
                         self._post_status(
-                            "仍在连接下载源（已等待 %d 秒）：已下载 %d%%，"
-                            "正在自动续传或换备用源，已下载的部分不会丢失。"
+                            "正在续传（已等待 %d 秒）：已下载 %d%%。"
                             % (int(idle), pct))
         threading.Thread(target=watch, daemon=True).start()
 
@@ -1668,7 +1634,7 @@ class UpdateDialog:
         """
         self._patching = True
         self._last_progress_at = time.monotonic()
-        msg = "下载完成（100%），正在校验并替换程序文件，请稍候。"
+        msg = "下载完成（100%），正在校验并替换程序文件。"
         self._post_status(msg)
         _say(msg)
         try:
@@ -1685,17 +1651,15 @@ class UpdateDialog:
         self._set_enabled(CID_RELEASE, True)
         if not ok:
             err = getattr(self, "_err", "未知错误")
-            tip = "补丁更新失败：%s。请点「下载完整包」到发布页手动下载。" % err
+            tip = "补丁更新失败：%s。请点「下载完整包」。" % err
             self._set(CID_STATE, tip, True)
             _say(tip)
             self._focus_control(CID_RELEASE)
             _annotate(self.hwnds[CID_RELEASE], "下载完整包",
-                      "补丁更新没有完成，按回车打开发布页手动下载完整安装包。")
+                      "补丁更新未完成，按回车打开发布页。")
             self._set(CID_NOTES,
-                      "补丁更新没有完成，程序文件已保持原样（替换前都做了备份，"
-                      "失败会自动还原）。\r\n\r\n"
-                      "建议点「下载完整包」：会在浏览器里打开发布页，"
-                      "由你手动下载完整安装包，装上后一切照旧。\r\n\r\n"
+                      "补丁更新未完成，程序文件已保持原样。\r\n\r\n"
+                      "请点「下载完整包」手动下载安装包。\r\n\r\n"
                       "失败原因：%s" % err)
             return
         self._bar(100, "下载进度", force=True)
@@ -1705,23 +1669,19 @@ class UpdateDialog:
         # 更新已完成」，按回车直接关窗口，不会再触发一次补丁下载。
         try:
             win32gui.SetWindowText(self.hwnds[CID_UPDATE], "关闭(&X)")
-        except Exception:
-            pass
-        tip = ("更新完成：已替换 %d 个程序文件。请按回车关闭本窗口，"
-               "再重新打开软件即完成更新。" % count)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1708")
+        tip = "更新完成：已替换 %d 个程序文件。按回车关闭窗口。" % count
         self._set(CID_STATE,
-                  "补丁已替换 %d 个文件，下载的补丁包已自动清理。"
-                  "请关闭本窗口，再重新打开软件即完成更新。"
+                  "补丁已替换 %d 个文件。请关闭窗口并重新打开软件。"
                   % count, True)
         _say(tip)
         _annotate(self.hwnds[CID_UPDATE], "关闭，更新已完成",
                   tip)
         self._focus_control(CID_UPDATE)
         self._set(CID_NOTES,
-                  "更新完成：已替换 %d 个程序文件。旧文件、备份、下载的补丁包与"
-                  "断点缓存都已自动清理，电脑上不留残留，无需你手动删除。\r\n\r\n"
-                  "接下来请关闭本窗口，再重新打开软件即可使用新版本；"
-                  "重开后标题栏版本号应立即变为 %s，不会滞后。"
+                  "更新完成：已替换 %d 个程序文件，下载缓存已自动清理。\r\n\r\n"
+                  "请关闭窗口并重新打开软件，版本号为 %s。"
                   % (count, self.release.get("version", "")))
         # 补丁已经落盘：清理下载缓存，不让临时目录堆积 zip
         cleanup_downloads()
@@ -1741,34 +1701,32 @@ class UpdateDialog:
                     and _part_size(self.dest + ".part") > 0):
                 self._auto_retry = retry + 1
                 self._set(CID_STATE,
-                          "网络中断（已 %d%%），正在自动续传（第 %d 次），"
-                          "已下载部分不会丢失…" % (pct, self._auto_retry), True)
+                          "网络中断（已 %d%%），正在自动续传（第 %d 次）。"
+                          % (pct, self._auto_retry), True)
 
                 def later():
                     time.sleep(1.2)
                     if not self.done:
                         try:
                             win32gui.PostMessage(self.hwnd, WM_APP_RETRY, 0, 0)
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_updater.py:1752")
                 threading.Thread(target=later, daemon=True).start()
                 return
             # 进度条保持已下载的位置，不清零；重点是说清楚「不是死机，
             # 是网络中断，可以从断点接着下」，否则用户只看到 92% 不动。
             self._set(CID_STATE,
-                      "下载中断：%s。已收到 %d%%，点「继续下载」可从断点接着下。"
+                      "下载中断：%s。已收到 %d%%，点「继续下载」续传。"
                       % (err, pct), True)
-            _say("下载中断，已收到 %d%%，可点「继续下载」从断点接着下。" % pct)
+            _say("下载中断，已收到 %d%%，点「继续下载」续传。" % pct)
             self._set(CID_NOTES,
                       "下载中断：%s\r\n\r\n"
-                      "已经下载的部分保留着，点「继续下载」会从 %d%% 处接着下，"
-                      "不用从头再来。\r\n\r\n"
-                      "若多次中断，点「下载完整包」到发布页手动下载安装包。"
+                      "已下载部分保留，点「继续下载」从 %d%% 续传。"
                       % (err, pct))
             try:
                 win32gui.SetWindowText(self.hwnds[CID_UPDATE], "继续下载(&R)")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:1770")
             return
         self._auto_retry = 0
         bar = self.hwnds.get(CID_BAR)
@@ -1780,25 +1738,19 @@ class UpdateDialog:
         # 用户完全不知道发生了什么。改成下载完先把焦点交到「立即安装」，
         # 由用户主动按回车，且提前把即将发生的事说清楚。
         self._ready_install = True
-        _say("下载完成（100%）。已把焦点放在「立即安装」按钮，按回车打开安装向导。")
+        _say("下载完成（100%），按回车立即安装。")
         self._set(CID_STATE,
-                  "下载完成（100%）。已把焦点放在「立即安装」按钮，"
-                  "按回车打开安装向导；届时会弹出管理员确认、屏幕变暗、"
-                  "桌面暂时不能点击，确认后会自动恢复。", True)
+                  "下载完成（100%）。按回车立即安装；将弹出管理员确认。", True)
         self._set(CID_NOTES,
                   "下载已完成，安装包已校验。\r\n\r\n"
-                  "按「立即安装」后会出现管理员确认：屏幕变暗、"
-                  "桌面图标暂时点不动是正常现象，请按 Alt+Y 或按读屏提示确认，"
-                  "确认后桌面自动恢复，再在安装向导里点「下一步」。\r\n\r\n"
-                  "安装前建议先关闭本程序；安装完成后会自动清除本次下载的"
-                  "安装包与续传缓存，不会留下多个安装包。")
+                  "按「立即安装」后会出现管理员确认，"
+                  "确认后在向导里点「下一步」。")
         try:
             win32gui.SetWindowText(self.hwnds[CID_UPDATE], "立即安装(&I)")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1797")
         _annotate(self.hwnds[CID_UPDATE], "立即安装",
-                  "按钮：按回车打开安装向导。会出现管理员确认，"
-                  "屏幕变暗、桌面暂时不能点击，确认后自动恢复。")
+                  "按钮：按回车打开安装向导，将出现管理员确认。")
         self._focus_control(CID_UPDATE)
         _notify_win(self.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
         self.result = "downloaded"
@@ -1807,15 +1759,11 @@ class UpdateDialog:
         """用户确认后才在后台线程拉起安装向导，不阻塞界面消息循环。"""
         if self._install_launched:
             self._set(CID_STATE,
-                      "安装向导已经在启动，请按屏幕提示确认管理员权限；"
-                      "屏幕变暗、桌面暂时不能点击是正常的，确认后会自动恢复。",
-                      True)
+                      "安装向导正在启动，请确认管理员权限。", True)
             return
         self._install_launched = True
         self._set(CID_STATE,
-                  "正在打开安装向导：屏幕可能变暗并弹出管理员确认，"
-                  "桌面暂时不能点击；请按 Alt+Y 或按读屏提示确认，"
-                  "确认后桌面会自动恢复。", True)
+                  "正在打开安装向导，请确认管理员权限。", True)
         dest = self.dest
 
         def watch_installer():
@@ -1832,13 +1780,13 @@ class UpdateDialog:
                     k32.CloseHandle(h)
                 else:
                     time.sleep(5)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:1835")
             n = len(cleanup_downloads())
             try:
                 win32gui.PostMessage(self.hwnd, WM_APP_CLEANED, n, 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:1840")
 
         threading.Thread(target=watch_installer, daemon=True).start()
         self.result = "installed"
@@ -1853,17 +1801,17 @@ class UpdateDialog:
         # 残渣，被下一次打开的更新窗口当成退出信号（僵尸窗口的根因）。
         try:
             win32gui.PostMessage(self.hwnd, WM_APP_DLGMODAL, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1856")
         try:
             win32gui.DestroyWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1860")
         _DLGS.pop(self.hwnd, None)
         try:
             _ACTIVE.remove(self)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1865")
 
     def run(self):
         win32gui.EnableWindow(self.parent, False)
@@ -1880,8 +1828,8 @@ class UpdateDialog:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
             try:
                 win32gui.SetForegroundWindow(self.hwnd)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:1883")
             win32gui.SetFocus(self.hwnds[CID_CANCEL])
             u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                       wintypes.UINT, wintypes.UINT]
@@ -1936,17 +1884,17 @@ class UpdateDialog:
                 self.done = True
                 try:
                     win32gui.DestroyWindow(self.hwnd)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_updater.py:1939")
             _DLGS.pop(self.hwnd, None)
             try:
                 _ACTIVE.remove(self)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:1944")
             try:
                 win32gui.SetForegroundWindow(self.parent)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_updater.py:1948")
         return self.result
 
 
@@ -1969,8 +1917,8 @@ def show_update_dialog(parent, app_name, app_id, current_ver, auto=False,
             win32gui.SetForegroundWindow(cur.hwnd)
             cur._focus_control(CID_CANCEL)
             _notify_win(cur.hwnds[CID_CANCEL], EVENT_OBJECT_NAMECHANGE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1972")
         return "already_open"
     d = UpdateDialog(parent, app_name, app_id, current_ver, auto=auto)
     _ACTIVE.append(d)
@@ -1980,5 +1928,5 @@ def show_update_dialog(parent, app_name, app_id, current_ver, auto=False,
     finally:
         try:
             _ACTIVE.remove(d)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_updater.py:1983")

@@ -1,26 +1,82 @@
 {
   "schema": 1,
-  "updated": "2026-12-25",
+  "updated": "2026-12-26",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.1",
-        "date": "2026-12-25",
+        "version": "3.6.6",
+        "date": "2026-12-26",
         "file": "电子书阅读器_安装包_v3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
-        "size": 692254408,
-        "sha256": "6652b1f9364f6c7bd6857d687886f90c3cd51c479affa20c09e18dc46f8b5b42",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
+        "size": 656957749,
+        "sha256": "793366d3111da45e1a1766f755c826f6ab539d23dc6d95b308cda137c3467444",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.1"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6"
       },
       "releases": [
+        {
+          "version": "3.6.6",
+          "date": "2026-12-26",
+          "notes": [
+            "大幅提速：OCR 结果导出 TXT、EPUB、Word、PDF 时成书校对改为线性，300 万字长篇导出约 65 秒降到约 7 秒；连续导出多种格式复用校对结果。",
+            "电脑端与手机网页端打开百万字长篇 TXT 明显加快：277 万字网页端完整打开约 4.9 秒降到约 0.7 秒；GBK 等编码大文件只解码一次，分章规则、目录层级与跳转位置和旧版逐项一致。",
+            "修复老式 GBK 大书混入极少量非法字节时整本变乱码、目录归零的问题；G 盘真实藏书实测编码、正文与章节标题全部一致。",
+            "修复手机网页端阅读 PDF 等格式时视图自动飘到很远处、不从第一页开始的问题；显式书签与章节跳转照常生效。",
+            "打赏页说明与「检查更新」下载页提示精简，读屏只听到关键信息，不再朗读冗长解释。",
+            "两个主窗口标题简化为「阅读窗口」与「转换窗口」，不带版本号；版本号只在「关于软件」与安装包属性可见。",
+            "代码零影响整理：静默吞异常改为可追踪诊断点、跨文件重复片段集中到共享模块，新增中文《代码结构说明》与代码质量护栏；G 盘真实藏书逐本比对与全量回归均未引入新问题。",
+            "安装包不再打入测试、调试与历史产物：打包前护栏与覆盖安装清理规则长期生效。",
+            "读屏朗读、键盘焦点操作、章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
+        {
+          "version": "3.6.5",
+          "date": "2026-12-25",
+          "notes": [
+            "代码整理（零影响）：663 处静默吞异常改为可追踪诊断点，默认完全静默；出问题时设环境变量即可看到被忽略的异常，正常功能与速度不变。",
+            "把 3 组跨文件重复片段集中到 3 个共享小模块，重复代码显著减少；新增中文《代码结构说明》与可复用的代码质量护栏，以后维护有据可依。",
+            "安装包增加打包前护栏与覆盖安装清理规则：字节码缓存、第三方自带测试、历史备份等 258 项约 46 MB 产物一律不再编译进包，也不再留在覆盖安装后的旧目录。",
+            "G 盘真实藏书逐本对比：整理前后编码、正文字节、章节标题/层级/位置与目录完全一致；全量回归、网页端与读屏无障碍均未引入新问题。"
+          ]
+        },
+        {
+          "version": "3.6.4",
+          "date": "2026-12-25",
+          "notes": [
+            "修复老式 GBK 大书里混入极少量非法字节时整本被退回 UTF-8 替换符、几千万字变乱码且目录归零的问题：采样判定可信时改用同一编码容错解码，只替换坏字节，正文与分章规则照常。",
+            "G 盘真实藏书实测：97 MB 科幻合集正确读出 5276 万字、12092 章目录；其余五本长篇的编码、正文、章节标题与层级与旧版逐项一致。",
+            "安装包不再打入测试与调试产物：Python 标准库测试套件、Qt DevTools 调试资源、Calibre 调试/测试模块、新闻订阅源、源码历史备份与字节码缓存等共 59 项约 50 MB（未压缩）。",
+            "安装脚本补充排除规则作为长期保险；运行功能、章节规则、无障碍与网页端行为均未改动，回归测试全部通过。"
+          ]
+        },
+        {
+          "version": "3.6.3",
+          "date": "2026-12-25",
+          "notes": [
+            "手机网页端打开百万字以上的长篇 TXT 明显提速：上万段落时自动放大每批取回的段落数，277 万字长篇完整打开从约 4.9 秒降到约 0.7 秒，真实网页端到端约 1 秒。",
+            "网页端目录只在正文或会话状态变化时重算，长篇取完所有段落不再每次全量匹配 1200 章目录；章节标题、层级、跳转位置与电脑端逐项一致。",
+            "普通书和边识别边读的扫描版仍按原来的每批 400 块渐进显示，小书行为完全不变；章节规则、正文、书签、查找与阅读位置坐标口径均未改。",
+            "网页阅读页无障碍元素（读屏状态区、aria-live、正文可聚焦段落、目录按钮名称）与前端取完所有批次的逻辑保持不变。"
+          ]
+        },
+        {
+          "version": "3.6.2",
+          "date": "2026-12-25",
+          "notes": [
+            "大幅提速：OCR 识别结果导出 TXT、EPUB、Word、PDF 等格式时，成书校对由近似二次复杂度改为线性，300 万字长篇的导出耗时从约 65 秒降到约 7 秒。",
+            "同一本书连续导出多种格式会复用成书校对结果，第二次起几乎瞬间完成；修正字数提示与导出内容都不变。",
+            "打开百万字以上的长篇 TXT（含 GBK、GB18030 编码的网络小说）不再生成几十 MB 的排版文件，改用纯文本直接灌入，打开明显更快。",
+            "GBK 等编码的大文件只解码一次；分章规则与目录定位先跳过不可能匹配的正文行，章数、标题、层级与跳转位置和旧版逐项一致。",
+            "形近字纠错、繁体回转与成书校对的判定规则一字未改，识别与导出效果保持原样。"
+          ]
+        },
         {
           "version": "3.6.1",
           "date": "2026-12-25",
@@ -1066,20 +1122,76 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.1",
-        "date": "2026-12-25",
+        "version": "3.6.6",
+        "date": "2026-12-26",
         "file": "电子书阅读器_安装包_v3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
-        "size": 692254408,
-        "sha256": "6652b1f9364f6c7bd6857d687886f90c3cd51c479affa20c09e18dc46f8b5b42",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
+        "size": 656957749,
+        "sha256": "793366d3111da45e1a1766f755c826f6ab539d23dc6d95b308cda137c3467444",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.1"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6"
       },
       "releases": [
+        {
+          "version": "3.6.6",
+          "date": "2026-12-26",
+          "notes": [
+            "大幅提速：OCR 结果导出 TXT、EPUB、Word、PDF 时成书校对改为线性，300 万字长篇导出约 65 秒降到约 7 秒；连续导出多种格式复用校对结果。",
+            "电脑端与手机网页端打开百万字长篇 TXT 明显加快：277 万字网页端完整打开约 4.9 秒降到约 0.7 秒；GBK 等编码大文件只解码一次，分章规则、目录层级与跳转位置和旧版逐项一致。",
+            "修复老式 GBK 大书混入极少量非法字节时整本变乱码、目录归零的问题；G 盘真实藏书实测编码、正文与章节标题全部一致。",
+            "修复手机网页端阅读 PDF 等格式时视图自动飘到很远处、不从第一页开始的问题；显式书签与章节跳转照常生效。",
+            "打赏页说明与「检查更新」下载页提示精简，读屏只听到关键信息，不再朗读冗长解释。",
+            "两个主窗口标题简化为「阅读窗口」与「转换窗口」，不带版本号；版本号只在「关于软件」与安装包属性可见。",
+            "代码零影响整理：静默吞异常改为可追踪诊断点、跨文件重复片段集中到共享模块，新增中文《代码结构说明》与代码质量护栏；G 盘真实藏书逐本比对与全量回归均未引入新问题。",
+            "安装包不再打入测试、调试与历史产物：打包前护栏与覆盖安装清理规则长期生效。",
+            "读屏朗读、键盘焦点操作、章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
+        {
+          "version": "3.6.5",
+          "date": "2026-12-25",
+          "notes": [
+            "代码整理（零影响）：663 处静默吞异常改为可追踪诊断点，默认完全静默；出问题时设环境变量即可看到被忽略的异常，正常功能与速度不变。",
+            "把 3 组跨文件重复片段集中到 3 个共享小模块，重复代码显著减少；新增中文《代码结构说明》与可复用的代码质量护栏，以后维护有据可依。",
+            "安装包增加打包前护栏与覆盖安装清理规则：字节码缓存、第三方自带测试、历史备份等 258 项约 46 MB 产物一律不再编译进包，也不再留在覆盖安装后的旧目录。",
+            "G 盘真实藏书逐本对比：整理前后编码、正文字节、章节标题/层级/位置与目录完全一致；全量回归、网页端与读屏无障碍均未引入新问题。"
+          ]
+        },
+        {
+          "version": "3.6.4",
+          "date": "2026-12-25",
+          "notes": [
+            "修复老式 GBK 大书里混入极少量非法字节时整本被退回 UTF-8 替换符、几千万字变乱码且目录归零的问题：采样判定可信时改用同一编码容错解码，只替换坏字节，正文与分章规则照常。",
+            "G 盘真实藏书实测：97 MB 科幻合集正确读出 5276 万字、12092 章目录；其余五本长篇的编码、正文、章节标题与层级与旧版逐项一致。",
+            "安装包不再打入测试与调试产物：Python 标准库测试套件、Qt DevTools 调试资源、Calibre 调试/测试模块、新闻订阅源、源码历史备份与字节码缓存等共 59 项约 50 MB（未压缩）。",
+            "安装脚本补充排除规则作为长期保险；运行功能、章节规则、无障碍与网页端行为均未改动，回归测试全部通过。"
+          ]
+        },
+        {
+          "version": "3.6.3",
+          "date": "2026-12-25",
+          "notes": [
+            "手机网页端打开百万字以上的长篇 TXT 明显提速：上万段落时自动放大每批取回的段落数，277 万字长篇完整打开从约 4.9 秒降到约 0.7 秒，真实网页端到端约 1 秒。",
+            "网页端目录只在正文或会话状态变化时重算，长篇取完所有段落不再每次全量匹配 1200 章目录；章节标题、层级、跳转位置与电脑端逐项一致。",
+            "普通书和边识别边读的扫描版仍按原来的每批 400 块渐进显示，小书行为完全不变；章节规则、正文、书签、查找与阅读位置坐标口径均未改。",
+            "网页阅读页无障碍元素（读屏状态区、aria-live、正文可聚焦段落、目录按钮名称）与前端取完所有批次的逻辑保持不变。"
+          ]
+        },
+        {
+          "version": "3.6.2",
+          "date": "2026-12-25",
+          "notes": [
+            "大幅提速：OCR 识别结果导出 TXT、EPUB、Word、PDF 等格式时，成书校对由近似二次复杂度改为线性，300 万字长篇的导出耗时从约 65 秒降到约 7 秒。",
+            "同一本书连续导出多种格式会复用成书校对结果，第二次起几乎瞬间完成；修正字数提示与导出内容都不变。",
+            "打开百万字以上的长篇 TXT（含 GBK、GB18030 编码的网络小说）不再生成几十 MB 的排版文件，改用纯文本直接灌入，打开明显更快。",
+            "GBK 等编码的大文件只解码一次；分章规则与目录定位先跳过不可能匹配的正文行，章数、标题、层级与跳转位置和旧版逐项一致。",
+            "形近字纠错、繁体回转与成书校对的判定规则一字未改，识别与导出效果保持原样。"
+          ]
+        },
         {
           "version": "3.6.1",
           "date": "2026-12-25",
@@ -2010,27 +2122,83 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.1",
-        "date": "2026-12-25",
-        "file": "电子书阅读器_安装包_v3.6.1.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
-        "size": 692254408,
-        "sha256": "6652b1f9364f6c7bd6857d687886f90c3cd51c479affa20c09e18dc46f8b5b42",
+        "version": "3.6.6",
+        "date": "2026-12-26",
+        "file": "电子书阅读器_安装包_v3.6.6.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
+        "size": 656957749,
+        "sha256": "793366d3111da45e1a1766f755c826f6ab539d23dc6d95b308cda137c3467444",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.1",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6",
         "patch": {
-          "file": "suite-patch-3.6.1.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-patch-v3.6.1.zip",
-          "size": 1014827,
-          "sha256": "b76a31001b06167ab794b6154557b315cccd416daa30113344b06c350c6d2559",
+          "file": "suite-patch-3.6.6.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-patch-v3.6.6.zip",
+          "size": 1020528,
+          "sha256": "0e4993a0c303d47c1e952f7dbc6d278e2a2e0c786ba79fe828055227f290c94d",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.6",
+          "date": "2026-12-26",
+          "notes": [
+            "大幅提速：OCR 结果导出 TXT、EPUB、Word、PDF 时成书校对改为线性，300 万字长篇导出约 65 秒降到约 7 秒；连续导出多种格式复用校对结果。",
+            "电脑端与手机网页端打开百万字长篇 TXT 明显加快：277 万字网页端完整打开约 4.9 秒降到约 0.7 秒；GBK 等编码大文件只解码一次，分章规则、目录层级与跳转位置和旧版逐项一致。",
+            "修复老式 GBK 大书混入极少量非法字节时整本变乱码、目录归零的问题；G 盘真实藏书实测编码、正文与章节标题全部一致。",
+            "修复手机网页端阅读 PDF 等格式时视图自动飘到很远处、不从第一页开始的问题；显式书签与章节跳转照常生效。",
+            "打赏页说明与「检查更新」下载页提示精简，读屏只听到关键信息，不再朗读冗长解释。",
+            "两个主窗口标题简化为「阅读窗口」与「转换窗口」，不带版本号；版本号只在「关于软件」与安装包属性可见。",
+            "代码零影响整理：静默吞异常改为可追踪诊断点、跨文件重复片段集中到共享模块，新增中文《代码结构说明》与代码质量护栏；G 盘真实藏书逐本比对与全量回归均未引入新问题。",
+            "安装包不再打入测试、调试与历史产物：打包前护栏与覆盖安装清理规则长期生效。",
+            "读屏朗读、键盘焦点操作、章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
+        {
+          "version": "3.6.5",
+          "date": "2026-12-25",
+          "notes": [
+            "代码整理（零影响）：663 处静默吞异常改为可追踪诊断点，默认完全静默；出问题时设环境变量即可看到被忽略的异常，正常功能与速度不变。",
+            "把 3 组跨文件重复片段集中到 3 个共享小模块，重复代码显著减少；新增中文《代码结构说明》与可复用的代码质量护栏，以后维护有据可依。",
+            "安装包增加打包前护栏与覆盖安装清理规则：字节码缓存、第三方自带测试、历史备份等 258 项约 46 MB 产物一律不再编译进包，也不再留在覆盖安装后的旧目录。",
+            "G 盘真实藏书逐本对比：整理前后编码、正文字节、章节标题/层级/位置与目录完全一致；全量回归、网页端与读屏无障碍均未引入新问题。"
+          ]
+        },
+        {
+          "version": "3.6.4",
+          "date": "2026-12-25",
+          "notes": [
+            "修复老式 GBK 大书里混入极少量非法字节时整本被退回 UTF-8 替换符、几千万字变乱码且目录归零的问题：采样判定可信时改用同一编码容错解码，只替换坏字节，正文与分章规则照常。",
+            "G 盘真实藏书实测：97 MB 科幻合集正确读出 5276 万字、12092 章目录；其余五本长篇的编码、正文、章节标题与层级与旧版逐项一致。",
+            "安装包不再打入测试与调试产物：Python 标准库测试套件、Qt DevTools 调试资源、Calibre 调试/测试模块、新闻订阅源、源码历史备份与字节码缓存等共 59 项约 50 MB（未压缩）。",
+            "安装脚本补充排除规则作为长期保险；运行功能、章节规则、无障碍与网页端行为均未改动，回归测试全部通过。"
+          ]
+        },
+        {
+          "version": "3.6.3",
+          "date": "2026-12-25",
+          "notes": [
+            "手机网页端打开百万字以上的长篇 TXT 明显提速：上万段落时自动放大每批取回的段落数，277 万字长篇完整打开从约 4.9 秒降到约 0.7 秒，真实网页端到端约 1 秒。",
+            "网页端目录只在正文或会话状态变化时重算，长篇取完所有段落不再每次全量匹配 1200 章目录；章节标题、层级、跳转位置与电脑端逐项一致。",
+            "普通书和边识别边读的扫描版仍按原来的每批 400 块渐进显示，小书行为完全不变；章节规则、正文、书签、查找与阅读位置坐标口径均未改。",
+            "网页阅读页无障碍元素（读屏状态区、aria-live、正文可聚焦段落、目录按钮名称）与前端取完所有批次的逻辑保持不变。"
+          ]
+        },
+        {
+          "version": "3.6.2",
+          "date": "2026-12-25",
+          "notes": [
+            "大幅提速：OCR 识别结果导出 TXT、EPUB、Word、PDF 等格式时，成书校对由近似二次复杂度改为线性，300 万字长篇的导出耗时从约 65 秒降到约 7 秒。",
+            "同一本书连续导出多种格式会复用成书校对结果，第二次起几乎瞬间完成；修正字数提示与导出内容都不变。",
+            "打开百万字以上的长篇 TXT（含 GBK、GB18030 编码的网络小说）不再生成几十 MB 的排版文件，改用纯文本直接灌入，打开明显更快。",
+            "GBK 等编码的大文件只解码一次；分章规则与目录定位先跳过不可能匹配的正文行，章数、标题、层级与跳转位置和旧版逐项一致。",
+            "形近字纠错、繁体回转与成书校对的判定规则一字未改，识别与导出效果保持原样。"
+          ]
+        },
         {
           "version": "3.6.1",
           "date": "2026-12-25",

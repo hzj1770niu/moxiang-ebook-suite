@@ -11,6 +11,8 @@
 服务与配对保持、手机可随时重连；只有退出软件或关机才结束监听。转换进度与下载都在网页上，本窗口只
 负责展示连接信息与接收状态，不在服务线程碰任何 Win32 控件。
 """
+import moxiang_ui_common as _uic
+import moxiang_diag as _diag
 import ctypes
 import os
 from ctypes import wintypes
@@ -131,14 +133,14 @@ class ReaderPhoneConvertDialog(ModalDialog):
             a11y.annotate(self.hwnds[self.CID_CLOSE], name="关闭窗口，服务继续",
                           help_text="只关闭本窗口，局域网服务继续运行、手机可随时重连；"
                                     "只有退出软件或关机才停止服务，已上传文件与转换结果不受影响")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:134")
 
     def _enable(self, cid, on):
         try:
             win32gui.EnableWindow(self.hwnds[cid], 1 if on else 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:140")
 
     def _show_qr(self, url):
         p = Path(os.environ.get("TEMP", ".")) / ("moxiang_reader_convert_qr_%d.bmp" % os.getpid())
@@ -156,19 +158,11 @@ class ReaderPhoneConvertDialog(ModalDialog):
                 if old:
                     ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
                 self._qr_bmp = hbmp
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:159")
 
     def _release_qr_bmp(self):
-        try:
-            if getattr(self, "_qr_bmp", 0):
-                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
-                                       ctypes.c_void_p(0))
-                if old:
-                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-                self._qr_bmp = 0
-        except Exception:
-            pass
+        _uic.release_qr_bmp(self, u32)
 
     def _open_full_qr(self):
         if self.done or self._hidden:
@@ -192,27 +186,11 @@ class ReaderPhoneConvertDialog(ModalDialog):
             fn = getattr(self.app, "_say", None)
             if fn:
                 fn(text, force=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:195")
 
     def _refresh_stat(self, force=False):
-        if self._hidden:
-            return
-        s = dict(getattr(self.svc, "_uploads", {}))
-        text = ("接收服务：%s\r\n"
-                "访问地址：%s\r\n"
-                "已上传文件：%d 个\r\n"
-                "保存文件夹：%s\r\n"
-                "结果文件夹：%s\r\n"
-                "端口：%d" % (
-                    "已开启" if self.svc.running else "已停止",
-                    self._display_url() or "（未开启）",
-                    len(s), self.folder,
-                    getattr(self.svc, "results", ""), self.svc.port))
-        if force or text != self._last_stat:
-            self._last_stat = text
-            self.set_text(self.CID_STAT, text)
-            notify_a11y(self.hwnds[self.CID_STAT], 0x800C)
+        _uic.refresh_upload_stat(self, force, notify_a11y)
 
     # ---- 消息 ----
     def on_msg(self, hwnd, msg, wparam, lparam):
@@ -241,15 +219,15 @@ class ReaderPhoneConvertDialog(ModalDialog):
         self.done = True
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:244")
         self._say("连接引导页已隐藏，手机传文件转换仍在继续。"
                   "从「文件 → 手机传文件转换」或按 F9 可重新唤醒。", True)
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:251")
 
     def resume(self):
         if not self._hidden or not win32gui.IsWindow(self.hwnd):
@@ -258,8 +236,8 @@ class ReaderPhoneConvertDialog(ModalDialog):
         self._hidden = False
         try:
             self._refresh_stat(force=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:261")
         self._say("连接引导页已重新显示，手机与电脑仍处于配对状态，"
                   "地址与配对码没有变化。", True)
         return True
@@ -280,13 +258,7 @@ class ReaderPhoneConvertDialog(ModalDialog):
                 self._say("服务未开启，没有可复制的地址。", True)
                 return
             try:
-                import win32clipboard
-                win32clipboard.OpenClipboard(None)
-                try:
-                    win32clipboard.EmptyClipboard()
-                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, url)
-                finally:
-                    win32clipboard.CloseClipboard()
+                _uic.copy_text_to_clipboard(url)
                 self._say("地址已复制到剪贴板：" + url, True)
                 notify_a11y(self.hwnds[self.CID_COPY], 0x800C)
             except Exception as e:
@@ -307,18 +279,18 @@ class ReaderPhoneConvertDialog(ModalDialog):
     def close(self, result=None):
         try:
             u32.KillTimer(self.hwnd, self.WM_TIMER_ID)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:310")
         self._release_qr_bmp()
         if not getattr(self, "_external_svc", False):
             try:
                 self.svc.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_phone.py:316")
         try:
             self.app._convert_dlg = None
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:320")
         super().close(result)
 
 
@@ -353,13 +325,13 @@ class ReaderPhoneConnectDialog(ModalDialog):
                     stat = "当前可用功能：\r\n" + "\r\n".join("· " + n for n in names)
             else:
                 stat = "手机网关尚未就绪，请稍候或重新启动程序。"
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:356")
         self._build(stat)
         try:
             self._show_qr(self._url)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:361")
         self._say("连接手机：%s；复制到手机浏览器或扫二维码访问，一个地址涵盖全部功能。" % self._url, True)
 
     def _build(self, stat=""):
@@ -407,8 +379,8 @@ class ReaderPhoneConnectDialog(ModalDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(self.hwnds[cid], name=name, help_text=help_text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:410")
 
     def _say(self, text, announce=False):
         """播报：同样补齐本类缺失的方法（此前 __init__ 末尾调用会抛异常）。"""
@@ -420,8 +392,8 @@ class ReaderPhoneConnectDialog(ModalDialog):
                 fn2 = getattr(self.app, "set_status", None)
                 if fn2:
                     fn2(text, announce=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:423")
 
     def _first_focus(self):
         return self.hwnds[self.CID_COPY]
@@ -443,19 +415,11 @@ class ReaderPhoneConnectDialog(ModalDialog):
                 if old:
                     ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
                 self._qr_bmp = hbmp
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_phone.py:446")
 
     def _release_qr_bmp(self):
-        try:
-            if getattr(self, "_qr_bmp", 0):
-                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
-                                       ctypes.c_void_p(0))
-                if old:
-                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-                self._qr_bmp = 0
-        except Exception:
-            pass
+        _uic.release_qr_bmp(self, u32)
 
     def _display_url(self):
         return self._url

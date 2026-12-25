@@ -12,6 +12,7 @@ OCR、EPUB / HTML / Calibre 系列 / 图片 / WPS），通过 on_block 按原文
 EPUB 用自带 nav/NCX、PDF 用书签大纲、TXT 用统一分章规则，HTML/DOCX 用
 解析链路给出的 h1~h6 标题层级；识别不出目录时返回空，前端不显示该区域。
 """
+import moxiang_diag as _diag
 import bisect
 import hashlib
 import json
@@ -83,7 +84,9 @@ MAX_SESSIONS = 8          # 同时保留的会话数
 MAX_IMAGES = 2000
 MAX_IMAGE_BYTES = 96 * 1024 * 1024
 MAX_BLOCKS = 200000
-BATCH = 400               # 单次轮询最多返回的块数
+BATCH = 400               # 单次轮询最多返回的块数（普通书）
+LARGE_BATCH = 2500        # 长篇 TXT：块数上万时每批多给一些，减少轮询往返
+LARGE_BATCH_MIN = 4000    # 超过这个块数才启用大批次；小书与 OCR 渐进阅读口径不变
 TOC_REFRESH = 1.5         # 目录重算节流（秒），避免大书每次轮询都全量匹配
 
 
@@ -120,6 +123,7 @@ class WebReadSession:
         self.toc_source = "none"
         self.toc_cache = []
         self.toc_at = 0.0
+        self._toc_sig = None      # (块数, 状态)：两者都没变时目录结果必然相同
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True,
@@ -296,10 +300,18 @@ class WebReadSession:
     def toc(self):
         with self.lock:
             now = time.time()
+            # 块数与状态都没变时，_toc_items() 的输入（正文、目录原始项、
+            # 块起点）完全相同，重算只会得到同一份结果；大书打开后前端还要
+            # 连续轮询取完所有块，这里直接复用，省掉每次全量拼接正文 +
+            # 逐行匹配 1200 章目录。running 期间仍保留 1.5 秒节流口径。
+            sig = (len(self.blocks), self.state)
+            if self._toc_sig == sig:
+                return list(self.toc_cache)
             if now - self.toc_at < TOC_REFRESH and self.state == "running":
                 return list(self.toc_cache)
             self.toc_cache = self._toc_items()
             self.toc_at = now
+            self._toc_sig = sig
             return list(self.toc_cache)
 
     def search(self, term, limit=200):
@@ -334,7 +346,10 @@ class WebReadSession:
     def status(self, from_idx=0):
         with self.lock:
             i = max(0, int(from_idx or 0))
-            batch = self.blocks[i:i + BATCH]
+            # 长篇 TXT 有上万块，固定 400 一批会让前端来回轮询几十次，
+            # 每次 60ms 节流累积好几秒；块数与正文完全不变，只放大批次。
+            cap = LARGE_BATCH if len(self.blocks) >= LARGE_BATCH_MIN else BATCH
+            batch = self.blocks[i:i + cap]
             msg = self.msg
             if self.state == "running":
                 if self._progress_seen and self.pages:
@@ -428,8 +443,8 @@ class BookmarkStore:
             d = json.loads(self._file(key).read_text(encoding="utf-8"))
             if isinstance(d, dict) and isinstance(d.get("items"), list):
                 return d
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_web_read.py:445")
         return {"items": []}
 
     def list(self, key):

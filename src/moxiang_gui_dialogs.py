@@ -6,6 +6,8 @@ Esc 的标准键盘行为；任何遵循微软 UI Automation 规范的读屏软�
 """
 from __future__ import annotations
 
+import moxiang_ui_common as _uic
+import moxiang_diag as _diag
 import ctypes
 import queue
 import re
@@ -51,8 +53,8 @@ _notify_win.restype = None
 def notify_a11y(hwnd, event=EVENT_OBJECT_FOCUS):
     try:
         _notify_win(event, int(hwnd), OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gui_dialogs.py:54")
 _TOOLTIPS_CLASS = "tooltips_class32"
 TTS_ALWAYSTIP = 0x01
 TTS_NOPREFIX = 0x02
@@ -91,8 +93,7 @@ _AUTO_ID = [9000]
 
 
 def _auto_id():
-    _AUTO_ID[0] += 1
-    return _AUTO_ID[0]
+    return _uic.next_auto_id(_AUTO_ID)
 
 
 def _dlg_wndproc(hwnd, msg, wparam, lparam):
@@ -118,8 +119,8 @@ def _register_class():
     wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
     try:
         win32gui.RegisterClass(wc)
-    except win32gui.error:
-        pass
+    except win32gui.error as _e:
+        _diag.swallow(_e, "moxiang_gui_dialogs.py:121")
     _CLASS_REGISTERED.append(True)
 
 
@@ -161,8 +162,8 @@ class ModalDialog:
         try:
             win32gui.SendMessage(hwnd, win32con.WM_SETFONT,
                                  int(font or getattr(self.app, "f_base", 0)), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:164")
         return hwnd
 
     def label(self, text, x, y, w, h=22, cid=None):
@@ -197,21 +198,7 @@ class ModalDialog:
 
     # ---------- 无障碍属性 ----------
     def _ensure_tip(self):
-        if self.hwnd_tip:
-            return self.hwnd_tip
-        try:
-            h = win32gui.CreateWindowEx(
-                0, _TOOLTIPS_CLASS, "",
-                win32con.WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                0, 0, 0, 0, self.hwnd, 0,
-                win32gui.GetModuleHandle(None), None)
-            if h:
-                u32.SendMessageW(h, TTM_ACTIVATE, 1, 0)
-                u32.SendMessageW(h, TTM_SETMAXTIPWIDTH, 0, 320)
-            self.hwnd_tip = h
-        except Exception:
-            self.hwnd_tip = 0
-        return self.hwnd_tip
+        return _uic.ensure_tooltip(self, u32)
 
     def _annotate(self, hwnd, name, help_text, shortcut):
         """微软动态注解：通过 IAccPropServices 暴露帮助文本等自动化属性。"""
@@ -232,8 +219,8 @@ class ModalDialog:
                 if val:
                     self._acc_svc.SetHwndPropStr(int(hwnd), 0xFFFFFFFC, 0,
                                                 GUID("{%s}" % g), str(val))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:235")
 
     def set_acc(self, hwnd, name=None, help_text=None, shortcut=None):
         self._annotate(hwnd, name, help_text, shortcut)
@@ -243,21 +230,9 @@ class ModalDialog:
                 buf = ctypes.create_unicode_buffer(str(val))
                 self._acc_bufs.append(buf)
                 u32.SetPropW(hwnd, key, ctypes.cast(buf, ctypes.c_void_p))
-        if help_text and self._ensure_tip():
-            try:
-                buf = ctypes.create_unicode_buffer(str(help_text))
-                self._acc_bufs.append(buf)
-                ti = TOOLINFOW()
-                ti.cbSize = ctypes.sizeof(TOOLINFOW)
-                ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS
-                ti.hwnd = self.hwnd
-                ti.uId = hwnd
-                ti.lpszText = ctypes.cast(buf, wintypes.LPWSTR)
-                u32.SendMessageW(self.hwnd_tip, TTM_ADDTOOLW, 0,
-                                 ctypes.cast(ctypes.pointer(ti),
-                                             ctypes.c_void_p).value)
-            except Exception:
-                pass
+        _uic.add_tooltip(self, hwnd, help_text, u32, TOOLINFOW,
+                         TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW,
+                         "moxiang_gui_dialogs.py:259")
 
     # ---------- 消息 ----------
     def on_msg(self, hwnd, msg, wparam, lparam):
@@ -287,45 +262,27 @@ class ModalDialog:
         self.result = result
         try:
             win32gui.DestroyWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:290")
         _DLG_BY_HWND.pop(self.hwnd, None)
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:296")
 
     def _first_focus(self):
         return None
 
     def _is_multiline_edit(self, hwnd):
         """判断消息目标是否多行 Edit 控件（用于放行其内部导航键）。"""
-        try:
-            if not hwnd or not win32gui.IsWindow(hwnd):
-                return False
-            if win32gui.GetClassName(hwnd).lower() != "edit":
-                return False
-            st = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
-            return bool(st & win32con.ES_MULTILINE)
-        except Exception:
-            return False
+        return _uic.is_multiline_edit(hwnd)
 
     def run(self):
         parent = self.app.hwnd
         # 上一轮 close()/hide() 用 PostThreadMessage 投递的退出消息可能还留在
         # 线程队列里；先按消息号精确清掉，避免唤醒隐藏的引导页时一打开就退。
-        try:
-            _pu = ctypes.windll.user32
-            _pu.PeekMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
-                                         wintypes.UINT, wintypes.UINT,
-                                         wintypes.UINT]
-            _m = MSGSTRUCT()
-            while _pu.PeekMessageW(ctypes.byref(_m), None,
-                                   WM_APP_QUIT, WM_APP_QUIT, 1):
-                pass
-        except Exception:
-            pass
+        _uic.drain_dialog_quit_messages(MSGSTRUCT, WM_APP_QUIT, "moxiang_gui_dialogs.py:327")
         # 记录打开对话框前的焦点控件，关闭后原位归还；统一丢给父窗口
         # 会让读屏用户失去位置感（主窗口 hwnd 不在 hwnds 里，不会被朗读）。
         prev_focus = win32gui.GetFocus()
@@ -336,16 +293,7 @@ class ModalDialog:
             if first:
                 win32gui.SetFocus(first)
             u = ctypes.windll.user32
-            u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
-                                      wintypes.UINT, wintypes.UINT]
-            u.GetMessageW.restype = wintypes.BOOL
-            u.IsDialogMessageW.argtypes = [wintypes.HWND, ctypes.c_void_p]
-            u.IsDialogMessageW.restype = wintypes.BOOL
-            u.GetNextDlgTabItem.argtypes = [wintypes.HWND, wintypes.HWND,
-                                            wintypes.BOOL]
-            u.GetNextDlgTabItem.restype = wintypes.HWND
-            u.GetKeyState.argtypes = [wintypes.INT]
-            u.GetKeyState.restype = ctypes.c_short
+            _uic.setup_dialog_msg_prototypes(u)
             msg = MSGSTRUCT()
             # 双保险：done 由 close()/hide() 可靠置位；_hidden 是引导页隐藏
             # 时的额外标志。任一成立即退出模态循环、走 finally 恢复主窗口，
@@ -393,8 +341,8 @@ class ModalDialog:
                                          and win32gui.IsWindowVisible(prev_focus))
                           else parent)
                 u32.SetFocus(target)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_dialogs.py:396")
         return self.result
 
 
@@ -532,16 +480,16 @@ class OcrProofreadDialog(ModalDialog):
         self._enable_edit(not self._busy)
         try:
             win32gui.EnableWindow(self.hwnds[self.CID_PROOF_CANCEL], self._busy)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:535")
         self.set_text(self.CID_PAGE, "校对当前页")
 
     def _first_focus(self):
         try:
             if win32gui.IsWindowEnabled(self.hwnds[self.CID_TEXT]):
                 return self.hwnds[self.CID_TEXT]
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:543")
         return self.hwnds[self.CID_CLOSE]
 
     def _focus_edit(self):
@@ -551,8 +499,8 @@ class OcrProofreadDialog(ModalDialog):
             if win32gui.IsWindowEnabled(t):
                 win32gui.SetFocus(t)
                 notify_a11y(t, EVENT_OBJECT_FOCUS)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:554")
 
     def _announce(self, text):
         """主动播报校对状态：主窗口 announce 优先走 NVDA 控制器接口。"""
@@ -564,8 +512,8 @@ class OcrProofreadDialog(ModalDialog):
         except Exception:
             try:
                 self.app.announce(text)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_dialogs.py:567")
 
     def on_msg(self, hwnd, msg, wparam, lparam):
         if msg == self.WM_APP_PROOF:
@@ -582,8 +530,8 @@ class OcrProofreadDialog(ModalDialog):
         self._q.put((kind, payload))
         try:
             win32gui.PostMessage(self.hwnd, self.WM_APP_PROOF, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:585")
 
     def _load_pages(self):
         def work():
@@ -698,8 +646,8 @@ class OcrProofreadDialog(ModalDialog):
             if win32gui.IsWindowEnabled(cancel_btn):
                 win32gui.SetFocus(cancel_btn)
                 notify_a11y(cancel_btn, EVENT_OBJECT_FOCUS)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:701")
 
         def work():
             try:
@@ -932,8 +880,8 @@ class OptionsDialog(ModalDialog):
                 if sp is not None and not getattr(sp, "external_reader", False):
                     sp.say("%s，%s" % (names[cid],
                                       "已勾选" if self.is_checked(cid) else "未勾选"))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_dialogs.py:935")
             return 0
         if cid == self.CID_OK:
             self.close({"fmt": self.combo_index(self.CID_FMT),
@@ -1090,8 +1038,8 @@ class PhoneUploadDialog(ModalDialog):
     def _enable(self, cid, on):
         try:
             win32gui.EnableWindow(self.hwnds[cid], 1 if on else 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1093")
 
     def _show_qr(self, url):
         import os
@@ -1115,19 +1063,11 @@ class PhoneUploadDialog(ModalDialog):
                 if old:
                     ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
                 self._qr_bmp = hbmp
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1118")
 
     def _release_qr_bmp(self):
-        try:
-            if getattr(self, "_qr_bmp", 0):
-                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
-                                       ctypes.c_void_p(0))
-                if old:
-                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-                self._qr_bmp = 0
-        except Exception:
-            pass
+        _uic.release_qr_bmp(self, u32)
 
     def _open_full_qr(self):
         """读屏聚焦二维码后按回车 / 空格，或鼠标点击二维码 / 全屏按钮。"""
@@ -1159,8 +1099,8 @@ class PhoneUploadDialog(ModalDialog):
                 mid = moxiang_gui_native.WM_APP_LAN_FILES
             if mid:
                 win32gui.PostMessage(self.app.hwnd, mid, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1162")
 
     def set_status(self, text, announce=False):
         """借用主窗口的状态播报通道（对话框自己没有状态栏）。"""
@@ -1168,16 +1108,16 @@ class PhoneUploadDialog(ModalDialog):
             fn = getattr(self.app, "set_status", None)
             if fn:
                 fn(text, announce=announce)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1171")
 
     def _refresh_stat(self, force=False):
         # 定时器兜底：通知消息被任何消息循环吞掉时，这里仍把新照片取出来
         # 交给主线程加入列表；隐藏引导页期间这是主路径。
         try:
             self.app._on_lan_files()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1179")
         if self._hidden:
             # 隐藏时不刷隐藏控件、不发读屏事件，安静地继续接收照片。
             return
@@ -1235,15 +1175,15 @@ class PhoneUploadDialog(ModalDialog):
         # _refresh_stat 在隐藏态只负责把新照片 drain 进列表，作为兜底。
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1238")
         self.set_status("连接引导页已隐藏，手机拍照上传仍在继续，收到的照片会自动加入列表。"
                         "想重新查看引导页，从「手机上传」入口进入即可。", announce=True)
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1245")
 
     def resume(self):
         """从原入口重新唤醒隐藏的引导页：服务、地址与配对码都不变。"""
@@ -1255,8 +1195,8 @@ class PhoneUploadDialog(ModalDialog):
         self._hidden = False
         try:
             self._refresh_stat(force=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1258")
         self.set_status("连接引导页已重新显示，手机与电脑仍处于配对状态，"
                         "地址与配对码没有变化。", announce=True)
         return True
@@ -1278,13 +1218,7 @@ class PhoneUploadDialog(ModalDialog):
                 self.set_status("服务未开启，没有可复制的地址。", announce=True)
                 return
             try:
-                import win32clipboard
-                win32clipboard.OpenClipboard(None)
-                try:
-                    win32clipboard.EmptyClipboard()
-                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, url)
-                finally:
-                    win32clipboard.CloseClipboard()
+                _uic.copy_text_to_clipboard(url)
                 self.set_status("地址已复制到剪贴板：" + url, announce=True)
                 notify_a11y(self.hwnds[self.CID_COPY], 0x800C)
             except Exception as e:
@@ -1306,15 +1240,15 @@ class PhoneUploadDialog(ModalDialog):
     def close(self, result=None):
         try:
             u32.KillTimer(self.hwnd, self.WM_TIMER_ID)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1309")
         self._release_qr_bmp()
         # 外部服务由网关接入管理器统一随程序真退出停止，这里不重复 stop。
         if not getattr(self, "_external_svc", False):
             try:
                 self.svc.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_dialogs.py:1316")
         super().close(result)
 
 
@@ -1421,8 +1355,8 @@ class PhoneConvertDialog(ModalDialog):
     def _enable(self, cid, on):
         try:
             win32gui.EnableWindow(self.hwnds[cid], 1 if on else 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1424")
 
     def _show_qr(self, url):
         import os
@@ -1442,19 +1376,11 @@ class PhoneConvertDialog(ModalDialog):
                 if old:
                     ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
                 self._qr_bmp = hbmp
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1445")
 
     def _release_qr_bmp(self):
-        try:
-            if getattr(self, "_qr_bmp", 0):
-                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
-                                       ctypes.c_void_p(0))
-                if old:
-                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-                self._qr_bmp = 0
-        except Exception:
-            pass
+        _uic.release_qr_bmp(self, u32)
 
     def _open_full_qr(self):
         if self.done or self._hidden:
@@ -1478,27 +1404,11 @@ class PhoneConvertDialog(ModalDialog):
             fn = getattr(self.app, "set_status", None)
             if fn:
                 fn(text, announce=announce)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1481")
 
     def _refresh_stat(self, force=False):
-        if self._hidden:
-            return
-        s = dict(getattr(self.svc, "_uploads", {}))
-        text = ("接收服务：%s\r\n"
-                "访问地址：%s\r\n"
-                "已上传文件：%d 个\r\n"
-                "保存文件夹：%s\r\n"
-                "结果文件夹：%s\r\n"
-                "端口：%d" % (
-                    "已开启" if self.svc.running else "已停止",
-                    self._display_url() or "（未开启）",
-                    len(s), self.folder,
-                    getattr(self.svc, "results", ""), self.svc.port))
-        if force or text != self._last_stat:
-            self._last_stat = text
-            self.set_text(self.CID_STAT, text)
-            notify_a11y(self.hwnds[self.CID_STAT], 0x800C)
+        _uic.refresh_upload_stat(self, force, notify_a11y)
 
     def on_msg(self, hwnd, msg, wparam, lparam):
         if msg == win32con.WM_TIMER and wparam == self.WM_TIMER_ID:
@@ -1526,15 +1436,15 @@ class PhoneConvertDialog(ModalDialog):
         self.done = True
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1529")
         self.set_status("连接引导页已隐藏，手机传文件转换仍在继续。"
                         "从「手机传文件」入口可重新唤醒。", announce=True)
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1536")
 
     def resume(self):
         if not self._hidden or not win32gui.IsWindow(self.hwnd):
@@ -1543,8 +1453,8 @@ class PhoneConvertDialog(ModalDialog):
         self._hidden = False
         try:
             self._refresh_stat(force=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1546")
         self.set_status("连接引导页已重新显示，手机与电脑仍处于配对状态，"
                         "地址与配对码没有变化。", announce=True)
         return True
@@ -1566,13 +1476,7 @@ class PhoneConvertDialog(ModalDialog):
                 self.set_status("服务未开启，没有可复制的地址。", announce=True)
                 return
             try:
-                import win32clipboard
-                win32clipboard.OpenClipboard(None)
-                try:
-                    win32clipboard.EmptyClipboard()
-                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, url)
-                finally:
-                    win32clipboard.CloseClipboard()
+                _uic.copy_text_to_clipboard(url)
                 self.set_status("地址已复制到剪贴板：" + url, announce=True)
                 notify_a11y(self.hwnds[self.CID_COPY], 0x800C)
             except Exception as e:
@@ -1593,14 +1497,14 @@ class PhoneConvertDialog(ModalDialog):
     def close(self, result=None):
         try:
             u32.KillTimer(self.hwnd, self.WM_TIMER_ID)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1596")
         self._release_qr_bmp()
         if not getattr(self, "_external_svc", False):
             try:
                 self.svc.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_dialogs.py:1602")
         super().close(result)
 
 
@@ -1637,18 +1541,18 @@ class PhoneConnectDialog(ModalDialog):
                     stat = "当前可用功能：\r\n" + "\r\n".join("· " + n for n in names)
             else:
                 stat = "手机网关尚未就绪，请稍候或重新启动程序。"
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1640")
         self._build(stat)
         try:
             self._show_qr(self._url)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1645")
         try:
             self.app.set_status("连接手机：%s；复制到手机浏览器或扫二维码访问，"
                                 "一个地址涵盖全部功能。" % self._url, announce=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1650")
 
     def _build(self, stat=""):
         self.label("用手机扫下方二维码，或复制地址到手机浏览器打开：",
@@ -1700,19 +1604,11 @@ class PhoneConnectDialog(ModalDialog):
                 if old:
                     ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
                 self._qr_bmp = hbmp
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_dialogs.py:1703")
 
     def _release_qr_bmp(self):
-        try:
-            if getattr(self, "_qr_bmp", 0):
-                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
-                                       ctypes.c_void_p(0))
-                if old:
-                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-                self._qr_bmp = 0
-        except Exception:
-            pass
+        _uic.release_qr_bmp(self, u32)
 
     def _display_url(self):
         return self._url

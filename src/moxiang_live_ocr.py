@@ -23,7 +23,10 @@
 自签证书私钥不含任何用户数据，配对码才是访问控制。
 """
 from __future__ import annotations
+from moxiang_net_common import esc_html, make_code  # noqa: F401
+import moxiang_net_common as _net
 
+import moxiang_diag as _diag
 import hashlib
 import io
 import json
@@ -70,10 +73,6 @@ _MAGIC_JPEG = b"\xff\xd8\xff"
 _MAGIC_PNG = b"\x89PNG\r\n\x1a\n"
 
 
-def make_code(n=6):
-    return "".join(secrets.choice(CODE_CHARS) for _ in range(n))
-
-
 def local_ipv4():
     """取本机在局域网里真正可被手机访问的地址。"""
     import socket
@@ -83,8 +82,8 @@ def local_ipv4():
         s.connect(("223.5.5.5", 80))
         best = s.getsockname()[0]
         s.close()
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_live_ocr.py:86")
     if best and not best.startswith("127."):
         return best
     try:
@@ -92,14 +91,9 @@ def local_ipv4():
             ip = x[4][0]
             if not ip.startswith("127.") and not ip.startswith("169.254."):
                 return ip
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_live_ocr.py:95")
     return best or "127.0.0.1"
-
-
-def esc_html(s):
-    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace('"', "&quot;"))
 
 
 def sniff_frame(head: bytes):
@@ -445,8 +439,8 @@ def _pdf_job_run(jid, data, live):
         with _FITZ_LOCK:
             try:
                 doc.close()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_live_ocr.py:448")
     except Exception as e:
         with _PDF_JOBS_LOCK:
             sess["error"] = str(e)[:160]
@@ -1368,29 +1362,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _json(self, obj, status=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        if not getattr(self, "head_only", False):
-            self.wfile.write(body)
+        _net.send_json_response(self, obj, status)
 
     def _html(self, text, status=200):
         try:
             import moxiang_icons
             text = moxiang_icons.inject(text)
-        except Exception:
-            pass
-        body = text.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        if not getattr(self, "head_only", False):
-            self.wfile.write(body)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ocr.py:1384")
+        _net.send_html_response(self, text, status)
 
     def _ok_code(self, q):
         return q.get("k", [""])[0] == self.server.lan_code
@@ -1484,13 +1464,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._drain_body()
                 self._json({"error": "配对码不正确"}, 403)
                 return
-            if u.path == "/shutdown":
-                ok, info = remote_shutdown(60)
-                self._json({"ok": ok, "seconds": info} if ok
-                           else {"ok": False, "error": info}, 200)
-            else:
-                ok, info = cancel_shutdown()
-                self._json({"ok": ok, "error": None if ok else info}, 200)
+            _net.handle_shutdown_route(self, u.path, remote_shutdown, cancel_shutdown)
             return
         if u.path == "/scheme":
             if not self._ok_code(q):
@@ -1716,8 +1690,8 @@ class LiveOcrService:
             flat = DEW.dewarp_page(arr)
             if flat is not None:
                 arr = flat
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ocr.py:1719")
         try:
             # 同一个 ONNX Runtime 会话不能被两个线程同时推理：PDF 逐页后台
             # 线程与实时取景 /frame 并发时会段错误，推理全程用引擎锁串行。
@@ -1735,8 +1709,8 @@ class LiveOcrService:
         score = sum(scores) / len(scores) if scores else 0.0
         try:
             lines = core._drop_margin_fragments(lines, w)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ocr.py:1738")
         try:
             ordered = core._order_image_ocr_lines(lines, w)
         except Exception:
@@ -1793,8 +1767,8 @@ class LiveOcrService:
                 t, _n, _ = LX.context_repair(t)
             # 与转换工坊一致：繁体书回转总是执行，简体书零改动。
             t, _n2, _ = LX.restore_traditional(t)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ocr.py:1796")
         if o.get("deep_fix"):
             try:
                 import moxiang_csc
@@ -1802,8 +1776,8 @@ class LiveOcrService:
                     t2, _n3, _ = moxiang_csc.correct(t, use_dml=bool(self.gpu_getter()))
                     if t2:
                         t = t2
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_live_ocr.py:1805")
         return t
 
     def _cache_frame(self, data):
@@ -1820,8 +1794,8 @@ class LiveOcrService:
                 p = d / ("%06d.jpg" % (len(self._frame_cache) + 1))
                 p.write_bytes(data)
                 self._frame_cache.append(str(p))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ocr.py:1823")
 
     def set_scheme(self, req):
         """切换识别方案：清空旧文字与去重基线，用缓存原图按新方案从头重跑。"""
@@ -1892,8 +1866,8 @@ class LiveOcrService:
                     self._export_all = final
                     self.words = len(final)
                     self._rescan["items"].append({"reset": final})
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_live_ocr.py:1895")
         with self._lock:
             self._rescan["running"] = False
             self._rescan["finished"] = True
@@ -1943,8 +1917,8 @@ class LiveOcrService:
             if self.notify:
                 try:
                     self.notify()
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_live_ocr.py:1946")
         return out
 
     # ---- 连接状态 ----
@@ -1958,8 +1932,8 @@ class LiveOcrService:
         if first and self.on_connect:
             try:
                 self.on_connect()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_live_ocr.py:1961")
 
     # ---- 供主线程调用 ----
     def drain(self):
@@ -2116,8 +2090,8 @@ class LiveOcrService:
             _dyn = moxiang_tls_cert.ensure_lan_cert(self.ip, key_pem=self.key)
             if _dyn and Path(_dyn).is_file():
                 self.cert = Path(_dyn)
-        except Exception:
-            pass  # 异常回退内置静态证书，绝不阻断启动
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ocr.py:2119")
         p = self._make(self.port, tls=False)
         if p is None:
             self.error = self.error or "端口被占用，无法启动服务"

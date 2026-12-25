@@ -10,6 +10,7 @@
 
 用法：pythonw moxiang_export_progress.py <状态文件路径>
 """
+import moxiang_diag as _diag
 import json
 import os
 import sys
@@ -65,8 +66,8 @@ class ProgressWindow:
         root.configure(bg="#ffffff")
         try:
             root.attributes("-topmost", False)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_export_progress.py:68")
 
         self.v_title = tk.StringVar(value="正在准备导出…")
         self.v_fmt = tk.StringVar(value="")
@@ -169,8 +170,8 @@ class ProgressWindow:
         self.v_status.set(status or "正在导出…")
         try:
             self.root.title("导出进度 %d%% - %s" % (int(round(pct)), title))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_export_progress.py:172")
 
     def close(self):
         if self.closed:
@@ -178,12 +179,12 @@ class ProgressWindow:
         self.closed = True
         try:
             self.root.after_cancel(self.after_id)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_export_progress.py:181")
         try:
             self.root.destroy()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_export_progress.py:185")
 
 
 def main():
@@ -193,14 +194,14 @@ def main():
     root = tk.Tk()
     try:
         ttk.Style().theme_use("vista")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_export_progress.py:196")
     win = ProgressWindow(root, path)
     try:
         root.lift()
         root.focus_force()
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_export_progress.py:202")
     try:
         root.mainloop()
     finally:

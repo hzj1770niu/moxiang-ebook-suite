@@ -12,6 +12,7 @@
 网关不认识本模块里的具体功能；能力标识、文案、容量、端口都由本模块
 依据程序角色生成，网关只按注册结果渲染与转发。
 """
+import moxiang_diag as _diag
 import os
 import time
 import threading
@@ -80,13 +81,13 @@ class _KeepAwake:
             # 每分钟刷新，防止某些电源策略/其它程序重置执行状态
             while not self._stop.wait(60):
                 k32.SetThreadExecutionState(flags)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway_binding.py:83")
         finally:
             try:
                 k32.SetThreadExecutionState(self.ES_CONTINUOUS)  # 清除，恢复默认
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway_binding.py:88")
             self.ok = False
 
     def stop(self):
@@ -205,8 +206,8 @@ class GatewayBinding:
             # 导出目录注入：复用 live 的默认导出逻辑
             try:
                 self.live.set_export_folder(str(self._live_folder))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway_binding.py:208")
             for svc, name in ((self.live, "相机实时识别"), (self.read_conv, "单文件转换")):
                 info = svc.start()
                 started.append((name, info))
@@ -215,8 +216,8 @@ class GatewayBinding:
         # （不阻止关屏/锁屏本身，只挡睡眠；程序真退出时自动清除）
         try:
             self._keepawake.start()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway_binding.py:218")
 
         # 注册 + 心跳（服务起来后再注册，保证判活时端口已可连）
         gw.register(self.role, self.pid, self.caps())
@@ -235,19 +236,19 @@ class GatewayBinding:
         # 真退出：停心跳、注销、停服务、停网关、恢复系统睡眠策略
         try:
             self._keepawake.stop()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway_binding.py:238")
         if self.heartbeat:
             try:
                 self.heartbeat.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway_binding.py:243")
         gw.unregister(self.role)
         if self.gateway:
             try:
                 self.gateway.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway_binding.py:249")
         for svc in (self.photo, self.conv, self.live, self.read_conv):
             if svc is not None:
                 try:

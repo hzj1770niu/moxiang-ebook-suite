@@ -19,6 +19,7 @@ Word 公开的标准样式机制写成一份**可继续编辑、排版稳定、�
 不调用未公开的 Office 排版 / PDF Reflow 引擎、不下载任何模型、不联网。
 原书逐页画面保真不归本模块管，那是「PDF 原版式·可朗读」的职责。
 """
+import moxiang_diag as _diag
 import re
 from io import BytesIO
 from pathlib import Path
@@ -409,8 +410,8 @@ def write_docx_template(text, out_path, title=None, elements=None,
         if progress:
             try:
                 progress(msg, ratio)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_docx_tpl.py:412")
 
     try:
         out_path = Path(out_path)

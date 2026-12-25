@@ -12,6 +12,8 @@
 RichEdit 是 Windows 原生控件，MSAA/UIA 无障碍树由系统自动生成，
 任何读屏（NVDA/争渡/讲述人/阳光/JAWS）均可朗读、光标可移动、文本可选中。
 """
+import moxiang_diag as _diag
+from moxiang_core import pdf_text_is_garbled  # noqa: F401
 import os
 import sys
 import io
@@ -35,6 +37,9 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # RTF 体积达到这个量（字节）就改用纯文本灌入 RichEdit，避免解析几百万元素
 # 的 \uNNNN 转义把主线程堵死。8MB 约合 100 万字，正常单本书远达不到。
 PLAIN_TEXT_RTF_LIMIT = 8 * 1024 * 1024
+# 超过这个字数的 TXT 直接走纯文本通道：不再逐行生成几十 MB 的 RTF
+# （反正阅读器会改用 plain_text 灌 RichEdit），省掉百万次 rtf_escape 逐字循环。
+PLAIN_TEXT_TXT_LIMIT = 1_000_000
 
 
 def rtf_escape(text):
@@ -85,15 +90,15 @@ def _image_size(data):
         from PIL import Image
         im = Image.open(io.BytesIO(bytes(data)))
         return int(im.size[0]), int(im.size[1])
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:91")
     try:
         b = bytes(data)
         if b[:8] == PNG_MAGIC and len(b) >= 24:
             w, h = struct.unpack(">II", b[16:24])
             return int(w), int(h)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:98")
     return 480, 320
 
 
@@ -208,6 +213,8 @@ class RtfBuilder:
         # 主线程被占满、窗口像卡死），改用这里的纯文本直接灌进去，字符位置与
         # RTF 渲染结果完全一致，书签/目录/朗读都对得上。
         self.text_chunks = []
+        # 超大 TXT：只累积纯文本，不再累积每行一个 RTF 段落
+        self.rtf_skipped = False
 
     def mark(self, name, value):
         """记下当前插入点对应的「位置标记」（如页号、文件序号）。"""
@@ -240,9 +247,10 @@ class RtfBuilder:
         # 页界：一条带下边框（横线）的居中页码行，视觉上就是翻页线。
         # 只计入字符偏移（书签/目录定位仍准），**不进 on_text 流**，
         # 因此导出文本、字数统计、增量朗读里都不会混进页码。
-        self.parts.append(
-            "{\\pard\\qc\\sb240\\brdrb\\brdrs\\brdrw6\\brsp80\\sa240\\fs%d %s\\par}"
-            % (max(16, self.font_size - 4), rtf_escape(label)))
+        if not self.rtf_skipped:
+            self.parts.append(
+                "{\\pard\\qc\\sb240\\brdrb\\brdrs\\brdrw6\\brsp80\\sa240\\fs%d %s\\par}"
+                % (max(16, self.font_size - 4), rtf_escape(label)))
         self.plain_len += len(label) + 1
         self.text_chunks.append(label + "\n")
         self.page_marks.append((self.page_no, self.plain_len))
@@ -255,16 +263,17 @@ class RtfBuilder:
         if self.on_text and s:
             try:
                 self.on_text(s)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:264")
         if self.on_block and s and not self._suppress_block_text:
             try:
                 self.on_block("text", s, "")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:269")
 
     def heading(self, text):
-        self._place(self._rows_of(text, self.font_size + 6) + 1)
+        if self.page_mode:
+            self._place(self._rows_of(text, self.font_size + 6) + 1)
         self._emit(str(text) + "\n")
         self.parts.append(
             "{\\pard\\qc\\b\\fs%d\\sa240 %s\\par}" % (self.font_size + 6, rtf_escape(text)))
@@ -278,23 +287,31 @@ class RtfBuilder:
             return
         # 按行拆分，每行一个首行缩进段落；连续空行只保留一个，
         # 避免读屏用户要按很多次方向键才到正文。
+        # 非书页模式下 _place() 只是算行数就丢掉，没必要为每行做逐字符
+        # 宽度统计；超大文档也不再逐行攒 RTF 段落与 rtf_escape 转义。
+        measure = self.page_mode
+        emit_rtf = not self.rtf_skipped
         for line in str(text).split("\n"):
             if line.strip() == "":
                 if self._blank_run >= 1:
                     continue
                 self._blank_run += 1
-                self._place(1)
+                if measure:
+                    self._place(1)
                 self._emit("\n")
-                self.parts.append("{\\pard\\fi0\\sa60 \\par}")
+                if emit_rtf:
+                    self.parts.append("{\\pard\\fi0\\sa60 \\par}")
             else:
                 self._blank_run = 0
-                self._place(self._rows_of(line, self.font_size))
+                if measure:
+                    self._place(self._rows_of(line, self.font_size))
                 self._emit(line + "\n")
-                pad = ("\\li%d\\ri%d" % (self.page_pad, self.page_pad)
-                       if self.page_mode else "")
-                self.parts.append(
-                    "{\\pard%s\\sa80\\fs%d %s\\par}"
-                    % (pad, self.font_size, rtf_escape(line)))
+                if emit_rtf:
+                    pad = ("\\li%d\\ri%d" % (self.page_pad, self.page_pad)
+                           if self.page_mode else "")
+                    self.parts.append(
+                        "{\\pard%s\\sa80\\fs%d %s\\par}"
+                        % (pad, self.font_size, rtf_escape(line)))
 
     def styled(self, runs, align="left", indent=0.0, first=0.0,
                size=None, bold=False, italic=False):
@@ -315,7 +332,8 @@ class RtfBuilder:
             self.parts.append("{\\pard\\fi0\\sa60 \\par}")
             return
         self._blank_run = 0
-        self._place(self._rows_of(plain, fs))
+        if self.page_mode:
+            self._place(self._rows_of(plain, fs))
         pad = ""
         # 居中 / 靠右的段落不缩进：前置空格会被算进居中计算，文字整体偏右
         if first and self.space_indent and align not in ("center", "right"):
@@ -382,8 +400,8 @@ class RtfBuilder:
         if self.on_block:
             try:
                 self.on_block("img", data, tag or "")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:401")
         self.parts.append(
             "{\\pard\\qc\\sa160 %s\\par}" % _pict(hexdata, width_px, height_px, tag))
 
@@ -721,8 +739,8 @@ def _load_epub(path, builder, meta, faithful=False):
             try:
                 if any(str(p).lower() == "nav" for p in (it.properties or [])):
                     return True
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:740")
             nm = (it.get_name() or "").lstrip("./").lower()
             return nm.endswith(("nav.xhtml", "nav.html", "nav.htm"))
 
@@ -739,8 +757,8 @@ def _load_epub(path, builder, meta, faithful=False):
                     if isinstance(_raw, bytes):
                         _raw = _raw.decode("utf-8", "ignore")
                     _css_chunks.append(_raw)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_core.py:758")
         css_text = "\n".join(_css_chunks)
 
         counter = [0]
@@ -820,8 +838,8 @@ def probe_format_error(path, ext):
             try:
                 with open(path, "rb") as f:
                     ok = b"MOBI" in f.read(4096)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:839")
     else:
         return None                      # 其它格式交给原解析器判断
     if ok:
@@ -871,8 +889,8 @@ def load_document(path, progress=None, font_size=24, on_text=None,
         if progress:
             try:
                 progress(msg, ratio)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:890")
 
     try:
         if ext == ".pdf":
@@ -888,6 +906,10 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             if text is None:
                 return None, err or "TXT 读取失败"
             b.heading(Path(path).name)
+            # 百万字级的网络小说：直接产出与 RTF 逐字一致的纯文本，
+            # 不再构造几十 MB、最终根本不会灌进 RichEdit 的 RTF 段落。
+            if len(text) >= PLAIN_TEXT_TXT_LIMIT:
+                b.rtf_skipped = True
             b.text(text)
             meta["mode"] = "text"
             meta["chars"] = len(text)
@@ -1008,7 +1030,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
         # 超大文档（RTF 超过 8MB，约 100 万字以上）附带纯文本：阅读器改用它直接
         # 灌进 RichEdit。RichEdit 解析这种体量的 \uNNNN 转义要几分钟，主线程被
         # 占满就成了「打开电子书卡死」。普通书不附带，省内存、保留排版和插图。
-        if len(rtf) >= PLAIN_TEXT_RTF_LIMIT:
+        if len(rtf) >= PLAIN_TEXT_RTF_LIMIT or b.rtf_skipped:
             meta["plain_text"] = b.plain_text()
         return rtf, meta
     except Exception as e:
@@ -1106,8 +1128,8 @@ def _update_book_trad(state, text):
         _t, _n, is_trad = LX.restore_traditional(state.get("sample", ""))
         if is_trad:
             state["is_trad"] = True
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:1129")
 
 
 def _replay_page(b, recs, meta, force_trad=False, fix=True):
@@ -1167,38 +1189,6 @@ def _apply_ocr_edit(recs, edit_text):
 # 抽出的是一串 !"#$%&'() 之类的符号 —— 文字层的 Unicode 映射已永久丢失，
 # PDF 内部没有任何信息可以还原，只能按页面图像重新 OCR 识别。
 # 这类文件的页面图像本身是清晰的，PP-OCRv6 识别质量接近原文。
-_PDF_GARBLED_PAT = re.compile(r"""[!"#$%&'()*+,\-./]{6,}""")
-
-
-def pdf_text_is_garbled(text):
-    """判断 PDF 单页文字层是否为损坏的自定义编码（中文乱码）。
-
-    判据互不依赖，任一命中即认为该页文字层不可信：
-    1) 连续 6 个以上从 ! 开始排布的符号 —— PDFWriter 子集编码的特异特征，
-       正常中英文正文几乎不可能出现；
-    2) 符号占比异常高；
-    3) 几乎没有汉字，却大量出现拉丁扩展区的乱码字符（子集字体无 Unicode 映射）。
-    纯英文 PDF 是正常文字层，不会被判为乱码（英文书仍走快速文字提取）。
-    对正常中英文 PDF 实测零误伤。
-    """
-    if not text:
-        return False
-    dense = text.replace(" ", "").replace("\n", "").replace("\r", "")
-    if _PDF_GARBLED_PAT.search(dense):
-        return True
-    t = re.sub(r"\s+", "", text)
-    n = len(t)
-    if n < 30:
-        return False
-    han = sum(1 for c in t if 0x4E00 <= ord(c) <= 0x9FFF)
-    weird = sum(1 for c in t if 0x80 <= ord(c) <= 0x024F)
-    sus = sum(1 for c in t if (0x21 <= ord(c) <= 0x2F or 0x3A <= ord(c) <= 0x40
-                               or 0x5B <= ord(c) <= 0x60 or 0x7B <= ord(c) <= 0x7E))
-    if sus / float(n) > 0.12:
-        return True
-    return han / float(n) < 0.05 and weird / float(n) > 0.30
-
-
 # ---------------------------------------------------------------------------
 # PDF 文字层页：文字 + 插图一起按原版面位置输出
 # ---------------------------------------------------------------------------
@@ -1226,8 +1216,8 @@ def _pdf_xref_to_bytes(doc, xref):
                     im = im.convert("RGB")
                 im.save(out, "PNG")
                 return out.getvalue()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:1249")
     try:
         import fitz
         pix = fitz.Pixmap(doc, int(xref))
@@ -1613,8 +1603,8 @@ def _load_pdf(path, b, meta, say, font_size,
                 rdata.ocr_cache_save_index(
                     cache_dir, path, pages, repair_garbled, final_done,
                     meta["mode"], meta["chars"], meta["images"])
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:1636")
             if cache_restored and ocr_done == 0 and not stopped and not limited:
                 meta["mode"] += "（全部来自识别缓存）"
         meta["page_offsets"] = b.marks.get("page") or []

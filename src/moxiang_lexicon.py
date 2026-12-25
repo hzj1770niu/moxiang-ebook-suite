@@ -20,6 +20,7 @@
 
 对外只有一个入口：context_repair(text) -> (新文本, 改动数, 改动明细)
 """
+import moxiang_diag as _diag
 import os
 import re
 import ctypes
@@ -105,6 +106,47 @@ def restore_traditional(text, min_trad=30, ratio=1.5, force=False):
 
     if not text:
         return text, 0, False
+    try:
+        cn = re.findall(r"[\u4e00-\u9fff]", text)
+        if not cn:
+            return text, 0, False
+        # 性能：LCMapStringEx 是逐字映射，整串一次调用与逐字调用结果相同。
+        # 以前每个汉字都要两次 ctypes/Win32 调用，百万字长文要几百万次，
+        # 是导出校对里最重的一段；这里改成「汉字串批量映射 + 纯 Python 比对」，
+        # 判定与回转规则一字未改。映射长度异常时回退到原来的逐字实现。
+        joined = "".join(cn)
+        s2t_all = _s2t(joined)
+        t2s_all = _t2s(joined)
+        if len(s2t_all) != len(joined) or len(t2s_all) != len(joined):
+            raise ValueError("LCMapStringEx 改变了字符串长度")
+        simp_chars = [c for c, m in zip(joined, s2t_all) if m != c]
+        trad_chars = [c for c, m, r in zip(joined, t2s_all, s2t_all)
+                      if m != c and r == c]
+        is_trad = (len(trad_chars) >= min_trad
+                   and len(trad_chars) >= len(simp_chars) * ratio)
+        if force and trad_chars:
+            is_trad = True
+        if not is_trad or not simp_chars:
+            return text, 0, is_trad
+        whole = _s2t(text)
+        if len(whole) != len(text):
+            raise ValueError("LCMapStringEx 改变了字符串长度")
+        changed = 0
+        out = []
+        for ch, f in zip(text, whole):
+            if ("\u4e00" <= ch <= "\u9fff" and ch not in _AMBIGUOUS_S2T
+                    and f != ch):
+                out.append(f)
+                changed += 1
+            else:
+                out.append(ch)
+        return "".join(out), changed, True
+    except Exception:
+        return _restore_traditional_slow(text, min_trad, ratio, force)
+
+
+def _restore_traditional_slow(text, min_trad, ratio, force):
+    """逐字映射的兜底实现（仅在系统映射结果异常时使用），规则与快速路径一致。"""
     try:
         cn = re.findall(r"[\u4e00-\u9fff]", text)
         if not cn:
@@ -296,8 +338,8 @@ def load_terms_extra():
     try:
         BUILTIN |= {t for t in (_s2t(w) for w in BUILTIN)
                    if 2 <= len(t) <= 8}
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_lexicon.py:340")
     return BUILTIN
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")
@@ -323,8 +365,11 @@ def learn_terms(text):
                 if 2 <= len(a) <= 12:
                     terms.add(a)
     # 方剂名：X汤 / X散 / X丸 之类，出现两次以上才算本书词汇
-    for m in re.finditer(r"[\u4e00-\u9fff]{2,6}(?:汤|散|丸|饮|煎|丹|膏)", text):
-        s = m.group(0)
+    # 性能：原来「每匹配一次就 text.count 扫一遍全书」是 O(匹配次数 × 全文长度)，
+    # 长篇小说/大部头会退化成近似二次复杂度。候选去重后每个词只扫一次全文，
+    # 判定口径（全书出现 ≥2 次）与结果完全不变。
+    for s in {m.group(0) for m in re.finditer(
+            r"[\u4e00-\u9fff]{2,6}(?:汤|散|丸|饮|煎|丹|膏)", text)}:
         if text.count(s) >= 2:
             terms.add(s)
     # 药名：以药材常用尾字收尾的三字内短词，出现三次以上
@@ -355,7 +400,7 @@ def _ngram_votes(text):
                 if j < 0 or j + L > n:
                     continue
                 w = text[j:j + L]
-                if L == 4 and not all(_CJK.match(c) for c in w):
+                if L == 4 and not all("\u4e00" <= c <= "\u9fff" for c in w):
                     continue
                 cnt[w] += 1
     return cnt
@@ -397,7 +442,7 @@ def _pair_evidence(cnt, text, i, cur, alt):
                 continue
             wa = text[j:j + off] + alt + text[j + off + 1:j + L]
             wc = text[j:j + off] + cur + text[j + off + 1:j + L]
-            if not all(_CJK.match(c) for c in wa):
+            if not all("\u4e00" <= c <= "\u9fff" for c in wa):
                 continue
             a, c = cnt.get(wa, 0), cnt.get(wc, 0)
             if a > best[0] or (a == best[0] and c < best[1]):
@@ -430,8 +475,8 @@ def load_biglex(extra_paths=None):
     try:
         import jieba  # 装了就有，没装就算了
         cands.append(os.path.join(os.path.dirname(jieba.__file__), "dict.txt"))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_lexicon.py:477")
     for p in cands:
         try:
             if not p or not os.path.exists(p):
@@ -501,11 +546,13 @@ def context_repair(text, max_ratio=0.005, log=None, use_lex=True, reference=None
     返回 (新文本, 改动数, 明细列表)；明细 [(原, 改, 前后文)] 供核对。
     """
     text = str(text or "")
-    if not text or not any(c in CONFUSABLE for c in text):
+    if not text:
         return text, 0, []
+    # 合并「有没有易混字」与「位置列表」两次全文字符扫描为一次
     hits = [i for i, c in enumerate(text) if c in CONFUSABLE]
     if not hits:
         return text, 0, []
+    n = len(text)
 
     # 当前页校对可传入整本书作为参考：词频、重复专业词都从整本学习，
     # 实际改动仍只落在当前页，避免「单页没有重复证据就一个字也改不了」。
@@ -522,7 +569,7 @@ def context_repair(text, max_ratio=0.005, log=None, use_lex=True, reference=None
         这一条挡住了最难的一类误改：方歌里「蒌根蛎芩」的 2 字片段
         「苓甘」碰巧常见，会把正确的「黄芩」改成「茯苓」。
         """
-        if len(w) < 2 or not all(_CJK.match(c) for c in w):
+        if len(w) < 2 or not all("\u4e00" <= c <= "\u9fff" for c in w):
             return 0
         f = _LEX.get(w, 0) if have_lex else 0
         if f >= 20:
@@ -540,7 +587,6 @@ def context_repair(text, max_ratio=0.005, log=None, use_lex=True, reference=None
         for alt in _ALT[cur]:
             if safe_pairs_only and (cur, alt) not in _SAFE_PAIRS:
                 continue
-            n = len(text)
             best = (0, 0, "")
             for L in (4, 3, 2):
                 for off in range(L):
@@ -630,7 +676,7 @@ def context_repair_conservative(text, reference=None, min_support=2, ratio=2):
                         continue
                     wa = text[j:j + off] + alt + text[j + off + 1:j + L]
                     wc = text[j:j + off] + cur + text[j + off + 1:j + L]
-                    if not all(_CJK.match(c) for c in wa):
+                    if not all("\u4e00" <= c <= "\u9fff" for c in wa):
                         continue
                     a, c = cnt.get(wa, 0), cnt.get(wc, 0)
                     if a > best[0] or (a == best[0] and c < best[1]):

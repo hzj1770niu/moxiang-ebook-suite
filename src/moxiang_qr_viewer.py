@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 import ctypes
 import os
 from ctypes import wintypes
@@ -75,8 +76,8 @@ def _register_class():
     wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
     try:
         win32gui.RegisterClass(wc)
-    except win32gui.error:
-        pass
+    except win32gui.error as _e:
+        _diag.swallow(_e, "moxiang_qr_viewer.py:78")
     _REGISTERED.append(True)
 
 
@@ -102,8 +103,8 @@ def _set_font(hwnd, hfont):
     if hfont:
         try:
             win32gui.SendMessage(hwnd, win32con.WM_SETFONT, int(hfont), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:105")
 
 
 def _notify_focus(hwnd):
@@ -113,8 +114,8 @@ def _notify_focus(hwnd):
         ctypes.windll.user32.NotifyWinEvent.restype = None
         ctypes.windll.user32.NotifyWinEvent(
             EVENT_OBJECT_FOCUS, int(hwnd), OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_qr_viewer.py:116")
 
 
 def _annotate(hwnd, name=None, help_text=None, shortcut=None):
@@ -124,8 +125,8 @@ def _annotate(hwnd, name=None, help_text=None, shortcut=None):
         a11y.annotate(hwnd, name=name, help_text=help_text,
                       shortcut=shortcut)
         return
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_qr_viewer.py:127")
     try:
         from comtypes import GUID
         from comtypes.client import GetModule, CreateObject
@@ -142,8 +143,8 @@ def _annotate(hwnd, name=None, help_text=None, shortcut=None):
             if val:
                 svc.SetHwndPropStr(int(hwnd), OBJID_CLIENT, 0,
                                    GUID("{%s}" % g), str(val))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_qr_viewer.py:145")
 
 
 class QrFullscreenViewer:
@@ -205,8 +206,8 @@ class QrFullscreenViewer:
             st = win32gui.GetWindowLong(qr, win32con.GWL_STYLE)
             win32gui.SetWindowLong(qr, win32con.GWL_STYLE,
                                    st | win32con.WS_TABSTOP)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:208")
 
         self._ctl("Static", self.caption + " · 全屏二维码",
                   24, 16, sw - 48, 52, CID_TITLE, win32con.SS_LEFT,
@@ -273,8 +274,8 @@ class QrFullscreenViewer:
         try:
             if self.speak:
                 self.speak(text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:276")
 
     # ---------- 消息 ----------
     def on_msg(self, hwnd, msg, wparam, lparam):
@@ -298,8 +299,8 @@ class QrFullscreenViewer:
                 g32.SetTextColor(ctypes.c_void_p(wparam), 0x000000)
                 g32.SetBkColor(ctypes.c_void_p(wparam), 0xFFFFFF)
                 return int(g32.GetStockObject(win32con.WHITE_BRUSH) or 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_qr_viewer.py:301")
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
     def _copy_url(self):
@@ -349,8 +350,8 @@ class QrFullscreenViewer:
                                  IMAGE_BITMAP, 0)
                 ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(self._hbmp))
                 self._hbmp = 0
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:352")
         for hf in self._fonts:
             try:
                 if hf:
@@ -360,24 +361,24 @@ class QrFullscreenViewer:
         self._fonts = []
         try:
             win32gui.DestroyWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:363")
         _VIEWERS.pop(self.hwnd, None)
         try:
             win32gui.EnableWindow(self.parent, True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:368")
         try:
             if self.return_focus and win32gui.IsWindow(self.return_focus):
                 win32gui.SetFocus(self.return_focus)
                 _notify_focus(self.return_focus)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:374")
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT_QR, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:379")
         self._say("已返回引导页，二维码恢复原大小，连接与配对码不变。")
 
     def show(self):
@@ -393,8 +394,8 @@ class QrFullscreenViewer:
             while u32.PeekMessageW(ctypes.byref(m), None,
                                    WM_APP_QUIT_QR, WM_APP_QUIT_QR, 1):
                 pass
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:396")
         x = u32.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN)
         y = u32.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN)
         sw = u32.GetSystemMetrics(win32con.SM_CXVIRTUALSCREEN)
@@ -413,8 +414,8 @@ class QrFullscreenViewer:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
             win32gui.SetFocus(first)
             _notify_focus(first)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:416")
         self._say("二维码已全屏放大。按 Esc 返回。")
 
         u32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
@@ -550,8 +551,8 @@ class ImageFullscreenViewer:
             st = win32gui.GetWindowLong(qr, win32con.GWL_STYLE)
             win32gui.SetWindowLong(qr, win32con.GWL_STYLE,
                                    st | win32con.WS_TABSTOP)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:553")
         self._ctl("Static", self.caption + " · 全屏放大",
                   24, 16, sw - 48, 52, CID_IMG_TITLE, win32con.SS_LEFT,
                   tabstop=False, font=f_title)
@@ -598,8 +599,8 @@ class ImageFullscreenViewer:
         try:
             if self.speak:
                 self.speak(text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:601")
 
     # ---------- 消息 ----------
     def on_msg(self, hwnd, msg, wparam, lparam):
@@ -623,8 +624,8 @@ class ImageFullscreenViewer:
                 g32.SetTextColor(ctypes.c_void_p(wparam), 0x000000)
                 g32.SetBkColor(ctypes.c_void_p(wparam), 0xFFFFFF)
                 return int(g32.GetStockObject(win32con.WHITE_BRUSH) or 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_qr_viewer.py:626")
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
     def close(self):
@@ -637,8 +638,8 @@ class ImageFullscreenViewer:
                                  IMAGE_BITMAP, 0)
                 ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(self._hbmp))
                 self._hbmp = 0
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:640")
         for hf in self._fonts:
             try:
                 if hf:
@@ -648,24 +649,24 @@ class ImageFullscreenViewer:
         self._fonts = []
         try:
             win32gui.DestroyWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:651")
         _VIEWERS.pop(self.hwnd, None)
         try:
             win32gui.EnableWindow(self.parent, True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:656")
         try:
             if self.return_focus and win32gui.IsWindow(self.return_focus):
                 win32gui.SetFocus(self.return_focus)
                 _notify_focus(self.return_focus)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:662")
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT_QR, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:667")
         self._say(self.back_text)
 
     def show(self):
@@ -680,8 +681,8 @@ class ImageFullscreenViewer:
             while u32.PeekMessageW(ctypes.byref(m), None,
                                    WM_APP_QUIT_QR, WM_APP_QUIT_QR, 1):
                 pass
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:683")
         x = u32.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN)
         y = u32.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN)
         sw = u32.GetSystemMetrics(win32con.SM_CXVIRTUALSCREEN)
@@ -700,8 +701,8 @@ class ImageFullscreenViewer:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
             win32gui.SetFocus(first)
             _notify_focus(first)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_qr_viewer.py:703")
         self._say(self.open_text)
 
         u32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,

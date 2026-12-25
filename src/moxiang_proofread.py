@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 import hashlib
 import json
 import os
@@ -66,8 +67,8 @@ def proofread_pages(page_texts, target=None, deep=False, gpu=False,
         if progress:
             try:
                 progress(msg, ratio)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_proofread.py:69")
 
     evidence_counts = LX._ngram_votes(reference)
 
@@ -165,8 +166,8 @@ def read_ocr_pages(path, gpu=False, progress=None, should_stop=None):
         if progress:
             try:
                 progress(msg, ratio)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_proofread.py:168")
 
     if ext in getattr(core, "IMAGE_INPUT_EXTS", ()):
         say("正在识别图片文字", 0.0)

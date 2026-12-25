@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 import ctypes
 import os
 import queue
@@ -53,8 +54,8 @@ def _nvda_test_if_running() -> bool:
         # 无论探测成功失败，都必须释放；否则 DLL 会一直锁住文件。
         try:
             k32.FreeLibrary(h)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_speech.py:56")
 
 
 def nvda_say(text: str) -> bool:
@@ -98,8 +99,8 @@ def nvda_say(text: str) -> bool:
     finally:
         try:
             k32.FreeLibrary(h)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_speech.py:101")
 
 
 def screen_reader_running() -> bool:
@@ -140,8 +141,8 @@ class SpeechEngine:
         try:
             while True:
                 self.q.get_nowait()
-        except queue.Empty:
-            pass
+        except queue.Empty as _e:
+            _diag.swallow(_e, "moxiang_speech.py:143")
 
     def say(self, text: str) -> bool:
         """把一句话交给内置语音；真的排进朗读队列时返回 True。"""
@@ -174,8 +175,8 @@ class SpeechEngine:
                             or "Kangkang" in desc):
                         voice.Voice = v
                         break
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_speech.py:177")
         except Exception:
             voice = None
         while True:

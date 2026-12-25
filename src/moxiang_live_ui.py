@@ -6,6 +6,8 @@
 从「视图 → 手机相机实时识别」原入口可重新唤醒。只有退出软件或关机才结束服务。手机端每帧识别结果
 由服务线程通过窗口消息通知阅读器主线程，不在服务线程里碰任何 Win32 控件。
 """
+import moxiang_ui_common as _uic
+import moxiang_diag as _diag
 import ctypes
 import os
 import time
@@ -119,14 +121,14 @@ class LiveOcrDialog(ModalDialog):
                           help_text="全屏显示二维码与访问地址，配对状态不变。")
             a11y.annotate(hstat, name="实时状态",
                           help_text="服务状态、方向提示、已识别帧数与已追加字数。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:122")
 
     def _enable(self, cid, on):
         try:
             win32gui.EnableWindow(self.hwnds[cid], 1 if on else 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:128")
 
     def _show_qr(self, url):
         # 用带 PID 的唯一文件名：多开/残留进程时各写各的，
@@ -147,19 +149,11 @@ class LiveOcrDialog(ModalDialog):
                 if old:
                     ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
                 self._qr_bmp = hbmp
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:150")
 
     def _release_qr_bmp(self):
-        try:
-            if getattr(self, "_qr_bmp", 0):
-                old = u32.SendMessageW(self.hwnds[self.CID_QR], 0x00F7, 0,
-                                       ctypes.c_void_p(0))
-                if old:
-                    ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-                self._qr_bmp = 0
-        except Exception:
-            pass
+        _uic.release_qr_bmp(self, u32)
 
     def _qr_speak(self, text):
         """放大页播报：优先 NVDA 官方控制器（读屏主通道），失败回退 UIA 通知。
@@ -171,8 +165,8 @@ class LiveOcrDialog(ModalDialog):
             import moxiang_speech
             if moxiang_speech.nvda_say(text):
                 return
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:174")
         self._say(text, True)
 
     def _open_full_qr(self):
@@ -203,16 +197,16 @@ class LiveOcrDialog(ModalDialog):
                 mid = moxiang_reader.WM_APP_LIVE_TEXT
             if mid:
                 win32gui.PostMessage(self.app.hwnd, mid, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:206")
 
     def _on_connected(self):
         """手机浏览器首次打开页面：服务线程只投递消息给引导窗口，不碰控件。"""
         try:
             if win32gui.IsWindow(self.hwnd):
                 win32gui.PostMessage(self.hwnd, self.WM_APP_LIVE_CONNECT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:214")
 
     def _screenreader_say(self, text):
         """走读屏主通道朗读提示：优先 NVDA 官方控制器，失败回退 UIA 通知。
@@ -224,8 +218,8 @@ class LiveOcrDialog(ModalDialog):
             import moxiang_speech
             if moxiang_speech.nvda_say(text):
                 return
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:227")
         self._say(text, True)
 
     def _say(self, text, announce=False):
@@ -236,8 +230,8 @@ class LiveOcrDialog(ModalDialog):
             elif announce and self.app.hwnd:
                 from moxiang_reader import uia_notify
                 uia_notify(self.app.hwnd, text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:239")
 
     def _refresh_stat(self, force=False):
         # 主路径：对话框定时器在本线程（主线程）里 drain 服务结果。
@@ -246,8 +240,8 @@ class LiveOcrDialog(ModalDialog):
         try:
             self.app._drain_live_text()
             self.app._flush_live_say()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:249")
         if self._hidden:
             # 引导页隐藏时只做 drain：不刷隐藏控件、不发读屏事件，
             # 让用户安静地在正文里用光标浏览与编辑追加的文字。
@@ -324,16 +318,16 @@ class LiveOcrDialog(ModalDialog):
         # 保证识别文字一定追加到正文，不依赖 PostMessage 是否送达。
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:327")
         if announce:
             self._say("连接引导页已隐藏，实时识别仍在继续，认出的文字会继续追加到阅读器正文并播报。"
                       "想重新查看引导页，按 F8 键，或从「视图 → 手机相机实时识别」进入。", True)
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:335")
 
     def resume(self):
         """从原入口重新唤醒隐藏的引导页：服务、地址与配对码都不变。"""
@@ -345,8 +339,8 @@ class LiveOcrDialog(ModalDialog):
         self._hidden = False
         try:
             self._refresh_stat(force=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:348")
         self._say("连接引导页已重新显示，手机与电脑仍处于配对状态，地址与配对码没有变化。"
                   "再次隐藏可按 F8 键。", True)
         return True
@@ -367,13 +361,7 @@ class LiveOcrDialog(ModalDialog):
                 self._say("服务未开启，没有可复制的地址。", True)
                 return
             try:
-                import win32clipboard
-                win32clipboard.OpenClipboard(None)
-                try:
-                    win32clipboard.EmptyClipboard()
-                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, url)
-                finally:
-                    win32clipboard.CloseClipboard()
+                _uic.copy_text_to_clipboard(url)
                 self._say("地址已复制到剪贴板：" + url, True)
                 notify_a11y(self.hwnds[self.CID_COPY], 0x800C)
             except Exception as e:
@@ -396,8 +384,8 @@ class LiveOcrDialog(ModalDialog):
             self.svc.clear_text()
             try:
                 self.app._clear_live_text()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_live_ui.py:399")
             self._say("已清空本次实时识别的文字，正文恢复原样。", True)
             self._refresh_stat(force=True)
         elif cid == self.CID_CLOSE:
@@ -407,17 +395,17 @@ class LiveOcrDialog(ModalDialog):
     def close(self, result=None):
         try:
             u32.KillTimer(self.hwnd, self.WM_TIMER_ID)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:410")
         self._release_qr_bmp()
         # 外部服务由网关接入管理器随程序真退出统一停止，这里不重复 stop。
         if not getattr(self, "_external_svc", False):
             try:
                 self.svc.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_live_ui.py:417")
         try:
             self.app._live_dlg = None
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_live_ui.py:421")
         super().close(result)

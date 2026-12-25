@@ -1,9 +1,11 @@
 ﻿# -*- coding: utf-8 -*-
+# 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
 """
 墨香电子书转换工坊 - 核心转换引擎
 功能：多格式电子书转换、文字层提取、扫描版 OCR、排版优化、缺字漏字弥补
 设计原则：全部本地处理，页面不外传，断网可用
 """
+import moxiang_diag as _diag
 import os
 import re
 import sys
@@ -12,15 +14,16 @@ import time
 import shutil
 import codecs
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.1"
+APP_VERSION = "3.6.6"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.1"
+SUITE_VERSION = "3.6.6"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -1252,8 +1255,8 @@ def detect_page_tables(page, scale=1.0, img=None):
             out.append({"bbox": (x0, y0, x1, y1), "cells": cells,
                         "rows": rows, "cols": cols, "extract": extract,
                         "words": tw})
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:1256")
     if img is not None:
         for x0, y0, x1, y1, rows, cols in _raster_table_regions(img):
             # 与 PyMuPDF 已识别表格重叠则跳过，避免重复输出
@@ -1390,6 +1393,38 @@ def _split_horizontal_bands(lines, width, med_h, h):
         return []
     return bands
 
+
+
+# 版面排序/输出辅助：原 layout_order_lines 内的嵌套函数，闭包依赖改为显式参数。
+def _sort_layout_column(col, med_h, y_tol):
+    col = sorted(col, key=lambda l: (l[1], l[0]))
+    out, buf, last_y = [], [], None
+    x_gap = max(12.0, med_h * 1.35)
+    for ln in col:
+        cy = (ln[1] + ln[3]) / 2
+        # 同一视觉行还要求 X 上紧邻，避免把并排的多个信息块
+        # （如页脚几个办事处的电话）硬拼成一长串。
+        near = bool(buf) and ln[0] - buf[-1][2] <= x_gap
+        if last_y is not None and abs(cy - last_y) <= y_tol and near:
+            buf.append(ln)
+        else:
+            if buf:
+                buf.sort(key=lambda l: l[0])
+                out.append({"y": last_y, "text": _join_fragments([b[4] for b in buf])})
+            buf, last_y = [ln], cy
+    if buf:
+        buf.sort(key=lambda l: l[0])
+        out.append({"y": last_y, "text": _join_fragments([b[4] for b in buf])})
+    return out
+
+def _emit_layout_item(it, out, return_elements):
+    if "img" in it:
+        if return_elements:
+            out.append(("img", it["img"]))
+    else:
+        t = it["text"].strip()
+        if t:
+            out.append(("text", t) if return_elements else t)
 
 def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ratio=0.62,
                        images=None, return_elements=False, tables=None, _banded=False,
@@ -1619,28 +1654,7 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
             columns[idx].append(part)
 
     # --- 4. 栏内按 Y 排序，同一视觉行碎片按 X 拼接，处理跨栏标题插入 ---
-    def sort_column(col):
-        col = sorted(col, key=lambda l: (l[1], l[0]))
-        out, buf, last_y = [], [], None
-        x_gap = max(12.0, med_h * 1.35)
-        for ln in col:
-            cy = (ln[1] + ln[3]) / 2
-            # 同一视觉行还要求 X 上紧邻，避免把并排的多个信息块
-            # （如页脚几个办事处的电话）硬拼成一长串。
-            near = bool(buf) and ln[0] - buf[-1][2] <= x_gap
-            if last_y is not None and abs(cy - last_y) <= y_tol and near:
-                buf.append(ln)
-            else:
-                if buf:
-                    buf.sort(key=lambda l: l[0])
-                    out.append({"y": last_y, "text": _join_fragments([b[4] for b in buf])})
-                buf, last_y = [ln], cy
-        if buf:
-            buf.sort(key=lambda l: l[0])
-            out.append({"y": last_y, "text": _join_fragments([b[4] for b in buf])})
-        return out
-
-    col_items = [sort_column(c) for c in columns]
+    col_items = [_sort_layout_column(c, med_h, y_tol) for c in columns]
 
     # 跨栏标题：按 Y 插入到 "该 Y 之上最后一行" 所在的栏序列里
     for sp in spanning:
@@ -1698,23 +1712,14 @@ def layout_order_lines(lines, width=None, y_tolerance_ratio=0.012, full_width_ra
         top_images.sort(key=lambda it: it["y"])
         bottom_images.sort(key=lambda it: it["y"])
 
-    def emit(it, out):
-        if "img" in it:
-            if return_elements:
-                out.append(("img", it["img"]))
-        else:
-            t = it["text"].strip()
-            if t:
-                out.append(("text", t) if return_elements else t)
-
     result = []
     for it in top_images:
-        emit(it, result)
+        _emit_layout_item(it, result, return_elements)
     for items in col_items:
         for it in items:
-            emit(it, result)
+            _emit_layout_item(it, result, return_elements)
     for it in bottom_images:
-        emit(it, result)
+        _emit_layout_item(it, result, return_elements)
     return result
 
 
@@ -2203,8 +2208,8 @@ def _span_is_light(sp):
         # alpha 在 PyMuPDF 里是 0~255，255 为完全不透明
         if float(sp.get("alpha", 255) or 0) < 140:
             return True
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:2207")
     try:
         c = int(sp.get("color") or 0)
     except Exception:
@@ -2881,15 +2886,15 @@ def read_image(src, ocr_engine=None, with_elements=False):
         try:
             import pillow_heif
             pillow_heif.register_heif_opener()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:2885")
         im = Image.open(str(src))
         # 手机照片常带 EXIF 旋转，先按方向摆正再识别
         try:
             from PIL import ImageOps
             im = ImageOps.exif_transpose(im)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:2892")
         if im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
         # 超高像素照片（扫描件 / 单反翻拍）先等比缩到安全边长：
@@ -2902,8 +2907,8 @@ def read_image(src, ocr_engine=None, with_elements=False):
                 s = 3600.0 / max(W, H)
                 im = im.resize((max(1, int(W * s)), max(1, int(H * s))),
                                Image.Resampling.LANCZOS)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:2906")
         img = np.asarray(im)
     except Exception as e:
         return "", "图片打不开：%s" % e
@@ -2944,8 +2949,8 @@ def read_image(src, ocr_engine=None, with_elements=False):
             alt = run_ocr_enhanced(ocr_engine, flat_img)
             if _ocr_result_score(alt) > _ocr_result_score(result) + 0.05:
                 result, img = alt, flat_img
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:2948")
     # 唱片封面 / CD 内页：大字被拆成的单字母、半截词、低置信碎片先剔除，
     # 否则混进正文就像「大量错字」。只在单张图片输入这一条路径生效。
     try:
@@ -2954,8 +2959,8 @@ def read_image(src, ocr_engine=None, with_elements=False):
         # 否则排序再准也拆不开框内已经串在一起的左右半句。
         try:
             result = COV.split_wide_boxes(ocr_engine, img, result)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:2958")
         result = [x for x in result
                   if not COV.is_fragment(x[1], float(x[2]) if len(x) > 2 else 1.0)]
         # 低置信行单独放大重识别（只换明显更可信的），修繁体/艺术字形近错字
@@ -2969,8 +2974,8 @@ def read_image(src, ocr_engine=None, with_elements=False):
     if COV is not None and lines:
         try:
             lines = COV.attach_track_numbers(lines, w)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:2973")
     # 拍摊开的书页时，画面边缘的相邻页碎片会被版面排序当成一栏，
     # 与正文同一行横向拼接，看起来像「错字很多」。先剔除这类边缘碎片栏。
     lines = _drop_margin_fragments(lines, w)
@@ -3013,8 +3018,8 @@ def read_image(src, ocr_engine=None, with_elements=False):
                 # 唱片图片专用保守清理：图形噪声行、破折号冒充「一」、
                 # 被切开的 ISRC/ISBN 前缀。普通书页照片不会命中这些规则。
                 text = COV.clean_text(text)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:3017")
     err = "" if text.strip() else "这张图片里没有识别到文字"
     if with_elements:
         try:
@@ -3057,8 +3062,8 @@ def _v6_candidate_dirs():
     try:
         app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         dirs.append(os.path.join(app_root, "rapidocr_v6"))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:3061")
     dirs.append(V6_ENV)
     return [d for d in dirs if os.path.isdir(d)]
 
@@ -3084,8 +3089,8 @@ def _dml_probe_load(factory, params):
         sess = orig(*args, **kwargs)
         try:
             created.append(list(sess.get_providers()))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:3088")
         return sess
 
     ort.InferenceSession = spy
@@ -3128,8 +3133,8 @@ def _engine_providers(eng):
                 for p in (getter() or []):
                     if p not in provs:
                         provs.append(p)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:3132")
     return provs
 
 
@@ -3251,8 +3256,8 @@ def _patch_mp_no_console():
             with open(_d / "mp_patch_error.log", "a", encoding="utf-8") as _f:
                 _f.write("[%s] %s\n" % (
                     _time.strftime("%Y-%m-%d %H:%M:%S"), _MP_PATCH_ERROR))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:3255")
 
 
 def _ensure_mp_executable():
@@ -3269,8 +3274,8 @@ def _ensure_mp_executable():
             cand = os.path.join(os.path.dirname(exe), "python.exe")
             if os.path.exists(cand):
                 _mp.set_executable(cand)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:3273")
 
 
 _OCR_WORKER = None   # 每个子进程内缓存一个引擎实例
@@ -3723,8 +3728,8 @@ def fetch_image(url, timeout=15, max_bytes=IMG_HTTP_MAX_BYTES):
     finally:
         try:
             resp.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:3727")
 
 
 def _normalize_img_src(src):
@@ -4017,8 +4022,8 @@ def _calibre_run(exe, args, timeout=600, retries=1, progress=None,
                                  base + span * pct / 100.0)
                     except Exception:
                         pass
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:4021")
 
         th = threading.Thread(target=_read, daemon=True)
         th.start()
@@ -4028,8 +4033,8 @@ def _calibre_run(exe, args, timeout=600, retries=1, progress=None,
             p.kill()
             try:
                 p.wait(10)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:4032")
             lines.append("转换超时（%d 秒）" % timeout)
             rc = -1
         th.join(1.0)
@@ -4207,8 +4212,8 @@ def word_to_html(src, dst_html, progress=None, timeout=None):
         try:
             import pythoncom
             pythoncom.CoInitialize()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:4211")
         app = None
         last_err = ""
         try:
@@ -4267,8 +4272,8 @@ def word_to_html(src, dst_html, progress=None, timeout=None):
             try:
                 import pythoncom
                 pythoncom.CoUninitialize()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:4271")
 
     if not timeout or timeout <= 0:
         _work()
@@ -4328,10 +4333,10 @@ def detect_encoding(path, sample_size=262144):
                 # 纯英文书 CJK 比例低也正常，只要没有大量替换符即可
                 if text.count("\ufffd") < len(text) * 0.01:
                     return enc, "auto"
-            except (LookupError, UnicodeDecodeError):
-                pass
-    except Exception:
-        pass
+            except (LookupError, UnicodeDecodeError) as _e:
+                _diag.swallow(_e, "moxiang_core.py:4332")
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:4334")
 
     # 回退：按优先级尝试，选中文得分最高的
     best_enc, best_score = None, -1e9
@@ -4395,36 +4400,58 @@ def decode_bytes(raw, sample_limit=20000):
         text = raw.decode("utf-8")
         if text.count("\ufffd") == 0:
             return text, "utf-8"
-    except UnicodeDecodeError:
-        pass
+    except UnicodeDecodeError as _e:
+        _diag.swallow(_e, "moxiang_core.py:4399")
 
-    candidates = []
+    # 性能：打分只看前 sample_limit 个字符，所以用 256KB 采样片段判编码即可，
+    # 不必像以前那样把整本大 TXT 按 5 种候选各全量解码一遍（GBK 长篇小说
+    # 会白白解码五份几百万字的字符串）。选定编码后再全量解码一次，编码
+    # 判定口径、打分、回退规则与结果完全一致。
+    sample = raw[:262144]
+    candidates = []       # (得分, 编码, 是否宽松解码)
 
     # 智能检测
     try:
         from charset_normalizer import from_bytes
-        best = from_bytes(raw[:262144]).best()
+        best = from_bytes(sample).best()
         if best and best.encoding:
             enc = best.encoding.replace("utf_8", "utf-8")
-            text = raw.decode(enc, errors="replace")
-            candidates.append((_text_quality(text[:sample_limit]), text, enc))
-    except Exception:
-        pass
+            text = sample.decode(enc, errors="replace")
+            candidates.append((_text_quality(text[:sample_limit]), enc, True))
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:4417")
 
     # 固定候选：GB18030 覆盖 GBK/GB2312，Big5 繁体，Shift-JIS 日文
     for enc in ("gb18030", "big5", "shift_jis", "cp1252"):
         try:
-            text = raw.decode(enc)
+            text = sample.decode(enc, errors="replace")
         except (UnicodeDecodeError, LookupError):
             continue
-        candidates.append((_text_quality(text[:sample_limit]), text, enc))
+        candidates.append((_text_quality(text[:sample_limit]), enc, False))
 
     if candidates:
         candidates.sort(key=lambda x: x[0], reverse=True)
-        score, text, enc = candidates[0]
-        # 得分过低说明 detections 都不可信，退回 UTF-8 替换符，避免输出乱码
-        if score > -50:
-            return text, enc
+        # 得分过低说明 detections 都不可信，退回 UTF-8 替换符，避免输出乱码；
+        # 某个编码整本严格解码失败时按得分顺序试下一个（与原实现跳过该候选等价）。
+        fallback = None
+        for score, enc, relaxed in candidates:
+            if score <= -50:
+                break
+            try:
+                return raw.decode(enc, errors="replace" if relaxed else "strict"), enc
+            except (UnicodeDecodeError, LookupError):
+                if fallback is None and not relaxed:
+                    fallback = enc
+                continue
+        # 采样判定明显可信、但整本严格解码被极少量非法字节卡住时（老式 GBK
+        # 大书里常见的 0xFFFF 分隔符 / 坏扇区残留），用得分最高的候选宽松解码。
+        # 只替换那几个字节，正文与分章规则照常；否则整本退回 UTF-8 替换符，
+        # 几千万字全变问号、目录归零。正常文件走不到这里，判定口径不变。
+        if fallback:
+            try:
+                return raw.decode(fallback, errors="replace"), fallback + "(容错)"
+            except LookupError as _e:
+                _diag.swallow(_e, "moxiang_core.py:4449")
 
     return raw.decode("utf-8", errors="replace"), "utf-8(替换解码)"
 
@@ -5097,16 +5124,16 @@ def apple_safe_image(data, ext):
         buf = _io.BytesIO()
         im.save(buf, "PNG", optimize=True)
         return buf.getvalue(), "png"
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:5123")
     try:
         import fitz
         pix = fitz.Pixmap(data)
         if pix.colorspace is not None and pix.colorspace.n not in (1, 3):
             pix = fitz.Pixmap(fitz.csRGB, pix)
         return pix.tobytes("png"), "png"
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:5131")
     # 实在解不开就退回 PNG 声明（宁可一张图出错，不让整本损坏）
     return data, "png"
 
@@ -5483,8 +5510,8 @@ def _page_mode_toc(chapters, items, heads):
             item.content = re.sub(r"<title>.*?</title>",
                                   "<title>%s</title>" % title,
                                   str(item.content), count=1, flags=re.S)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:5509")
         return item
 
     if len(groups) < 3:
@@ -5867,8 +5894,8 @@ def text_fix_elements(elements, force_trad=False):
                         should_stop=TEXT_FIX.get("deep_stop"))
                     if n2:
                         blob, total = blob2, total + n2
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:5893")
     except Exception:
         return elements, 0
 
@@ -5880,6 +5907,10 @@ def text_fix_elements(elements, force_trad=False):
     return elements, total
 
 
+_TEXT_FIX_CACHE = OrderedDict()
+_TEXT_FIX_CACHE_MAX = 3
+
+
 def fix_text_block(text, force_trad=False):
     """对一段最终正文应用与 EPUB 同一套成书校对（形近字纠错 + 繁体回转）。
 
@@ -5889,9 +5920,29 @@ def fix_text_block(text, force_trad=False):
     force_trad=True 用于整本已判定繁体书后的分页处理（阅读器边识别边读），
     短页不再单独做比例判定；简体书不传 True。
     返回 (新文本, 改动字数)。
+
+    性能：同一份 OCR 结果连续导出 TXT/EPUB/Word/PDF 等多种格式时，成书校对
+    只算一次；缓存连「改动字数」一起保存，提示里的修正字数不会少报。深度
+    神经校对（带进度/停止回调）不缓存，短文本不值得缓存。
     """
-    els, n = text_fix_elements([("text", str(text or ""))], force_trad=force_trad)
-    return els[0][1], n
+    text = str(text or "")
+    cfg = (bool(TEXT_FIX.get("lex", True)), bool(TEXT_FIX.get("trad", True)),
+           bool(TEXT_FIX.get("deep")), bool(TEXT_FIX.get("gpu", False)),
+           bool(force_trad))
+    cacheable = (not cfg[2]) and len(text) >= 20000
+    key = (text, cfg)
+    if cacheable:
+        hit = _TEXT_FIX_CACHE.get(key)
+        if hit is not None:
+            _TEXT_FIX_CACHE.move_to_end(key)
+            return hit
+    els, n = text_fix_elements([("text", text)], force_trad=force_trad)
+    out = els[0][1]
+    if cacheable:
+        _TEXT_FIX_CACHE[key] = (out, n)
+        while len(_TEXT_FIX_CACHE) > _TEXT_FIX_CACHE_MAX:
+            _TEXT_FIX_CACHE.popitem(last=False)
+    return out, n
 
 
 def write_epub_elements(elements, images, out_path, title="转换结果", cover=None):
@@ -6040,8 +6091,8 @@ def _pdf_outline(c, title, seq):
         key = "mxch%04d" % seq
         c.bookmarkPage(key)
         c.addOutlineEntry(str(title).strip()[:80], key, 0, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:6090")
 
 
 def write_pdf(text, out_path):
@@ -6361,15 +6412,15 @@ def write_pdf_layout(src_pdf, out_path, page_items, dpi=200, progress=None,
     finally:
         try:
             doc.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:6411")
     if not written:
         # 一页都没写进文字层（例如全部页都已有文字层）时，退回原件交付
         import shutil
         try:
             shutil.copyfile(src, str(out_path))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:6418")
     return str(out_path), None
 
 
@@ -6398,8 +6449,8 @@ def pdf_scanned_pages(src_pdf, min_chars=8):
     finally:
         try:
             doc.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:6448")
     return out
 
 
@@ -6464,8 +6515,8 @@ def ensure_pdf_text_layer(src_pdf, out_path, dpi=200, progress=None):
     finally:
         try:
             doc.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:6514")
     if not page_items:
         import shutil
         try:
@@ -6654,8 +6705,8 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
             try:
                 if tmp.exists():
                     tmp.unlink()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:6704")
             return None, err
         try:
             return calibre_convert(str(tmp), str(out_path), progress)
@@ -6663,8 +6714,8 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
             try:
                 if tmp.exists():
                     tmp.unlink()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:6713")
 
     if fmt == "txt":
         # 统一返回 (路径, 错误信息)：write_txt 只回路径，调用方按元组解包会崩。
@@ -6748,14 +6799,63 @@ def probe_drm_or_corrupt(path):
             try:
                 with open(path, "rb") as f:
                     ok = b"MOBI" in f.read(4096)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:6798")
     if ok:
         return None
     return ("文件可能已损坏或带有 DRM 加密，无法转换。"
             "DRM 加密的电子书（Kindle 商店 AZW3/MOBI、Adobe 加密 EPUB/PDF、"
             "借阅平台加密书）本软件不支持，请提供未加密副本。")
 
+
+
+# OCR 主流程辅助：原 convert 内的嵌套函数，闭包依赖改为显式参数（行为不变）。
+def _store_ocr_page(i, r, parts, layout_pages, page_elements, vertical_pages, want_layout, want_imgs):
+    """统一落库：三种 OCR worker 的返回值分别存入对应结构。
+
+                worker 统一在返回值尾部附带竖排标记（bool）：竖排页单独记账，
+                供 PDF 文字层跳过「短标题归页尾」重排；横排页标记为 False，
+                走原有逻辑，一行不变。
+                """
+    vflag = False
+    if isinstance(r, tuple):
+        if len(r) == 2 and isinstance(r[1], bool):
+            r, vflag = r[0], r[1]
+        elif len(r) == 3 and isinstance(r[2], bool):
+            r, vflag = (r[0], r[1]), r[2]
+    if vflag:
+        vertical_pages.add(i)
+    if want_layout:
+        text_i, items = r
+        parts[i] = text_i
+        layout_pages[i] = items
+    elif want_imgs:
+        page_elements[i] = r
+        txt_parts = []
+        for k, v in r:
+            if k in ("text", "p", "h"):
+                txt_parts.append(str(v))
+            elif k == "table":
+                txt_parts.extend(str(x) for x in v)
+        parts[i] = "\n".join(txt_parts)
+    else:
+        parts[i] = r
+
+def _report_ocr_progress(done, progress, n, total):
+    """OCR 阶段统一上报：进度只增不倒退，并带已完成页数供读屏播报。"""
+    if not progress:
+        return
+    # OCR 阶段占 2%~96%，剩余区间留给后处理；不能从 2% 倒退到 0。
+    ratio = 0.02 + 0.94 * (max(0, done) / float(total))
+    progress(f"本地识别 第 {done}/{total} 页（{n} 进程）", ratio)
+
+def _abbyy_line_keep(i, ln, wm_norms):
+    s = str(ln).strip()
+    if s in LAST_ABBYY_PROTECT.get(i, ()):
+        return s                      # 目录点线：明确保护
+    if s in LAST_ABBYY_DROP.get(i, ()) and not _wm_protected(s):
+        return ""                     # 按页精确删除
+    return strip_watermark_line(s, wm_norms)
 
 def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=None,
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
@@ -6812,8 +6912,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         if calibre_epub and os.path.exists(str(calibre_epub)):
             try:
                 os.remove(str(calibre_epub))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:6862")
 
     def checkpoint():
         """转换各阶段的暂停点；返回 False 表示任务被请求停止。"""
@@ -6905,14 +7005,14 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         # 图片字节已在 read_html 里读进内存，这里连同目录一起清掉
                         try:
                             os.remove(tmp_html)
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_core.py:6955")
                         try:
                             side = Path(str(tmp_html)[:-5] + ".files")
                             if side.is_dir():
                                 shutil.rmtree(side, ignore_errors=True)
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_core.py:6961")
                     else:
                         return ConvertResult(src, "", 0, "unsupported", 0, 0, 0, 0,
                                              time.time()-start, [herr or "HTML 解析失败"])
@@ -7059,45 +7159,6 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             if progress:
                 progress(f"并行OCR：{n} 个进程处理 {total} 页", 0.02)
 
-            def store_page(i, r):
-                """统一落库：三种 OCR worker 的返回值分别存入对应结构。
-
-                worker 统一在返回值尾部附带竖排标记（bool）：竖排页单独记账，
-                供 PDF 文字层跳过「短标题归页尾」重排；横排页标记为 False，
-                走原有逻辑，一行不变。
-                """
-                vflag = False
-                if isinstance(r, tuple):
-                    if len(r) == 2 and isinstance(r[1], bool):
-                        r, vflag = r[0], r[1]
-                    elif len(r) == 3 and isinstance(r[2], bool):
-                        r, vflag = (r[0], r[1]), r[2]
-                if vflag:
-                    vertical_pages.add(i)
-                if want_layout:
-                    text_i, items = r
-                    parts[i] = text_i
-                    layout_pages[i] = items
-                elif want_imgs:
-                    page_elements[i] = r
-                    txt_parts = []
-                    for k, v in r:
-                        if k in ("text", "p", "h"):
-                            txt_parts.append(str(v))
-                        elif k == "table":
-                            txt_parts.extend(str(x) for x in v)
-                    parts[i] = "\n".join(txt_parts)
-                else:
-                    parts[i] = r
-
-            def report_ocr_progress(done):
-                """OCR 阶段统一上报：进度只增不倒退，并带已完成页数供读屏播报。"""
-                if not progress:
-                    return
-                # OCR 阶段占 2%~96%，剩余区间留给后处理；不能从 2% 倒退到 0。
-                ratio = 0.02 + 0.94 * (max(0, done) / float(total))
-                progress(f"本地识别 第 {done}/{total} 页（{n} 进程）", ratio)
-
             try:
                 _ensure_mp_executable()
                 with ProcessPoolExecutor(
@@ -7129,10 +7190,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                 continue
                             i = futs.pop(fut)
                             try:
-                                store_page(i, fut.result())
+                                _store_ocr_page(i, fut.result(), parts, layout_pages, page_elements, vertical_pages, want_layout, want_imgs)
                             except Exception as e:
                                 warnings.append(f"第{i+1}页OCR失败: {e}")
-                            report_ocr_progress(submitted - len(futs))
+                            _report_ocr_progress(submitted - len(futs), progress, n, total)
                         if pause_ctrl is not None and pause_ctrl.paused:
                             # 等待已提交任务完成期间保持暂停，不投递新页
                             while futs and pause_ctrl.paused:
@@ -7145,10 +7206,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                     if fut.done():
                                         i = futs.pop(fut)
                                         try:
-                                            store_page(i, fut.result())
+                                            _store_ocr_page(i, fut.result(), parts, layout_pages, page_elements, vertical_pages, want_layout, want_imgs)
                                         except Exception as e:
                                             warnings.append(f"第{i+1}页OCR失败: {e}")
-                                        report_ocr_progress(submitted - len(futs))
+                                        _report_ocr_progress(submitted - len(futs), progress, n, total)
                     if futs:
                         # 全部页面已提交，剩下的页在这里完成。必须逐页上报进度，
                         # 否则大部头扫描书在这一段会长时间停在 2% 且没有页数播报。
@@ -7160,11 +7221,11 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                                      time.time()-start, ["任务已停止"])
                             i = futs.pop(fut)
                             try:
-                                store_page(i, fut.result())
+                                _store_ocr_page(i, fut.result(), parts, layout_pages, page_elements, vertical_pages, want_layout, want_imgs)
                             except Exception as e:
                                 warnings.append(f"第{i+1}页OCR失败: {e}")
                             done += 1
-                            report_ocr_progress(done)
+                            _report_ocr_progress(done, progress, n, total)
             except Exception as e:
                 # 多进程不可用时回退单进程
                 warnings.append(f"并行失败，回退单进程：{e}")
@@ -7255,14 +7316,6 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         # ABBYY 按页精确删除的结构行，在图文/原版式路径也要一致剔除。
         # 页码每页不同，只按「页号 + 原文」精确匹配，绝不做全书泛化，
         # 否则正文编号（如「1」「2012」）会被误删。
-        def _abbyy_line_keep(i, ln):
-            s = str(ln).strip()
-            if s in LAST_ABBYY_PROTECT.get(i, ()):
-                return s                      # 目录点线：明确保护
-            if s in LAST_ABBYY_DROP.get(i, ()) and not _wm_protected(s):
-                return ""                     # 按页精确删除
-            return strip_watermark_line(s, wm_norms)
-
         has_abbyy = bool(LAST_ABBYY_DROP)
         if wm_count or has_abbyy:
             if wm_count:
@@ -7277,7 +7330,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     kept_els = []
                     for kind, val in page_elements[i]:
                         if kind in ("text", "p", "h"):
-                            lines = [c for c in (_abbyy_line_keep(i, ln)
+                            lines = [c for c in (_abbyy_line_keep(i, ln, wm_norms)
                                      for ln in str(val).splitlines()) if c]
                             if lines:
                                 kept_els.append((kind, "\n".join(lines)))
@@ -7289,7 +7342,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                 for i in list(layout_pages):
                     layout_pages[i] = [
                         it for it in layout_pages[i]
-                        if _abbyy_line_keep(i, str(it[0]).split("\n")[0])
+                        if _abbyy_line_keep(i, str(it[0]).split("\n")[0], wm_norms)
                     ]
 
         raw = "\n".join(parts)
@@ -7374,8 +7427,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                             layout_pages[_i] = [(ln,) + tuple(it[1:])
                                                 for ln, it in zip(_lines, _items)]
                 warnings.append("已应用识别文字校对结果（%d 页）" % len(_proof_pages))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:7424")
     text, fixed, suspicious = repair_text(raw)
     text = merge_cut_text(text)
     # 统一成书前校对：形近字纠错 + 繁体书误认简体回转。与 EPUB 同一套规则，
@@ -7438,8 +7491,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             ret, err = str(out), None
             try:
                 os.remove(calibre_epub)   # 清理临时文件
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:7488")
         elif orig_ext == ".epub" and str(fmt).lower() == "epub" and repair_epub:
             # 清洗重建：去掉第三方工具留下的页脚套话与「返回目录」死链，
             # 按原文章边界重新分文件，图片逐张搬运
@@ -7648,8 +7701,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             try:
                 if Path(tmp_epub) != final and Path(tmp_epub).exists():
                     Path(tmp_epub).unlink()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:7698")
         if c_err:
             warnings.append(c_err)
 

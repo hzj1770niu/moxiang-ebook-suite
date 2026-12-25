@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 from comtypes import GUID
 from comtypes.client import GetModule, CreateObject
 
@@ -91,8 +92,8 @@ def set_progress(hwnd, percent):
         import ctypes
         ctypes.windll.user32.NotifyWinEvent(
             EVENT_OBJECT_VALUECHANGE, key, _OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_a11y.py:94")
     return pct
 
 

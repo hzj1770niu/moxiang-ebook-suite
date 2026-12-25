@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 import os
 import re
 import json
@@ -54,8 +55,8 @@ def _stable_settings_dirs():
         ad = os.environ.get("APPDATA")
         if ad:
             dirs.append(Path(ad) / "墨香电子书转换工坊")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_queue.py:57")
     return dirs
 
 
@@ -69,8 +70,8 @@ def _settings_candidates():
         lap = os.environ.get("LOCALAPPDATA")
         if lap and not _PD:
             paths.append(Path(lap) / "墨香电子书转换工坊" / "output" / "应用数据" / "settings.json")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_queue.py:72")
     seen, out = set(), []
     for p in paths:
         try:
@@ -94,8 +95,8 @@ def _pick_default_out_dir() -> Path:
     try:
         if Path("D:\\").is_dir():
             return Path("D:\\墨香电子书转换工坊转换完成的文件")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_queue.py:97")
     return WORKSPACE / "output" / "转换输出"
 
 
@@ -111,8 +112,8 @@ try:
         _old_ws = Path(_lap) / "墨香电子书转换工坊"
         LEGACY_DEFAULT_OUT_DIRS.add(str(_old_ws / "output" / "转换输出"))
         LEGACY_DEFAULT_OUT_DIRS.add(str(_old_ws / "output"))
-except Exception:
-    pass
+except Exception as _e:
+    _diag.swallow(_e, "moxiang_queue.py:114")
 
 STATUS_TEXT = {
     "pending": "待处理",
@@ -163,8 +164,8 @@ def _read_settings_file(path):
             raw = json.loads(path.read_text(encoding="utf-8")) or {}
             if isinstance(raw, dict):
                 return raw, path.stat().st_mtime
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_queue.py:166")
     return None, 0.0
 
 
@@ -206,8 +207,8 @@ def load_settings():
     if raw and src is not None and src != SETTINGS_FILE:
         try:
             save_settings(s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_queue.py:209")
     # ---- 升级迁移：旧版默认「启动时自动检查更新」是开启的 ----
     # 新版默认关闭。旧设置文件里仍为 True 且用户没亲手改过这项时，
     # 一次性改成 False 并写回主位置与所有镜像，避免升级后仍被更新提示打扰；
@@ -216,8 +217,8 @@ def load_settings():
         s["auto_check_update"] = False
         try:
             save_settings(s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_queue.py:219")
     # ---- 强制 GPU 加速 ----
     # 不论旧设置/镜像里存过什么（包括用户曾经取消勾选、覆盖安装遗留的
     # settings.json），一律按开启处理，并立刻写回，保证新安装与升级后的
@@ -227,8 +228,8 @@ def load_settings():
         s["gpu"] = True
         try:
             save_settings(s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_queue.py:230")
     return s
 
 
@@ -236,14 +237,14 @@ def save_settings(s):
     # 写盘时同样强制：任何路径保存设置都不会把 GPU 关掉。
     try:
         s["gpu"] = True
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_queue.py:239")
     ok = False
     try:
         _atomic_json(SETTINGS_FILE, s)
         ok = True
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_queue.py:245")
     for d in _stable_settings_dirs():
         try:
             _atomic_json(d / "settings.json", s)
@@ -404,8 +405,8 @@ class QueueManager:
                     "batch_mode": self.batch_mode, "seq": self._seq}
         try:
             _atomic_json(QUEUE_FILE, data)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_queue.py:407")
 
     def set_batch_mode(self, mode: str):
         with self.lock:
@@ -620,8 +621,8 @@ class QueueManager:
         p = Path(raw) if raw else DEFAULT_OUT_DIR
         try:
             p.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_queue.py:623")
         return p
 
     # ---------- 输出目标 ----------
@@ -768,8 +769,8 @@ class QueueExecutor:
                 _workers, _threads = (self.perf_provider()
                                       if self.perf_provider else (None, None))
                 settings["threads"] = _threads
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_queue.py:771")
             settings["use_dml"] = True  # 强制 GPU：合并与单文件一律 DirectML
             res = merge.merge_books(
                 job.get("sources") or [], job.get("out_path") or "",

@@ -4,6 +4,7 @@
 所有用户数据放在 %APPDATA%\\电子书阅读器\\ 下，纯 JSON，无数据库、无网络。
 文件关联只写 HKCU，不需要管理员权限，随时可一键撤销。
 """
+import moxiang_diag as _diag
 import os
 import sys
 import json
@@ -13,7 +14,7 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "3.6.1"
+APP_VER = "3.6.6"
 EXE_NAME = "电子书阅读器.exe"
 # 与安装脚本 setup_suite.iss 的 AssocProgID 保持一致，只写一套注册项；
 # 旧版用过的 EbookReader.Document 已废弃，注册时自动清理。
@@ -32,8 +33,8 @@ if PORTABLE:
     DATA_DIR = _HERE.parent / PORTABLE_DATA_NAME
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        pass
+    except OSError as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:35")
     os.environ.setdefault("MOXIANG_PORTABLE_DATA", str(DATA_DIR))
 else:
     DATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
@@ -173,8 +174,8 @@ def normalize_hotkey(spec):
 def _ensure_dir():
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:176")
 
 
 def load_json(path, default):
@@ -184,8 +185,8 @@ def load_json(path, default):
             v = json.load(f)
         if isinstance(v, type(default)):
             return v
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:187")
     if isinstance(default, dict):
         return dict(default)
     return type(default)()
@@ -224,8 +225,8 @@ def save_json(path, data):
         if tmp:
             try:
                 os.remove(tmp)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_data.py:227")
 
 
 # ---------------- 设置 ----------------
@@ -239,8 +240,8 @@ def load_settings():
         s["auto_check_update"] = False
         try:
             save_settings(s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_data.py:242")
     # ---- 强制 GPU 加速 ----
     # 旧设置文件里哪怕存过 gpu=false，加载后一律按开启处理并写回，
     # 保证新安装和以后每次启动的初始设置都是 GPU 加速。
@@ -248,8 +249,8 @@ def load_settings():
         s["gpu"] = True
         try:
             save_settings(s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_data.py:251")
     return s
 
 
@@ -257,8 +258,8 @@ def save_settings(s):
     # 写盘时同样强制：任何路径保存设置都不会把 GPU 关掉。
     try:
         s["gpu"] = True
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:260")
     return save_json(SETTINGS_FILE, s)
 
 
@@ -812,8 +813,8 @@ def set_shared_progress(path, ratio, src="web", web_bi=None, web_total=None,
         elif src == "pc" and wt:
             try:
                 it["web_bi"] = max(0, int(round(r * int(wt))))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_data.py:815")
         it["progress"] = round(r, 6)
         it["progress_ts"] = time.time()
         it["progress_session_ts"] = float(session_ts or time.time())
@@ -977,8 +978,8 @@ def ocr_cache_load_page(d, i):
         recs = v.get("recs")
         if isinstance(recs, list):
             return recs
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:980")
     return None
 
 
@@ -1016,8 +1017,8 @@ def ocr_edit_load(path):
             v = json.load(f)
         if isinstance(v.get("pages"), dict):
             return v
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:1019")
     return {"pages": {}}
 
 
@@ -1065,8 +1066,8 @@ def ocr_cache_save_index(d, path, pages, repair, done, mode, chars, images):
                            for j in range(int(done or 0), old_done))
                 if have:
                     done = old_done
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:1068")
     return _write_json_atomic(d / "index.json", {
         "path": str(path), "pages": int(pages), "repair": bool(repair),
         "done": int(done), "complete": int(done) >= int(pages),
@@ -1106,8 +1107,8 @@ def ocr_cache_stats():
                     pending += 1
             except Exception:
                 pending += 1
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:1109")
     return {"books": books, "mb": total / 1048576.0, "pending": pending}
 
 
@@ -1369,8 +1370,8 @@ def _unregister_capabilities():
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications",
                             0, winreg.KEY_SET_VALUE) as k:
             winreg.DeleteValue(k, APP_NAME)
-    except OSError:
-        pass
+    except OSError as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:1372")
     _delete_key_tree(winreg.HKEY_CURRENT_USER, r"Software\%s" % APP_NAME)
 
 
@@ -1434,8 +1435,8 @@ def register_assoc():
         try:
             import ctypes
             ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_data.py:1437")
         return True, "已注册 %d 种格式到「打开方式」。右键电子书 → 打开方式 → %s。" % (len(ASSOC_EXTS), APP_NAME)
     except Exception as e:
         return False, "注册失败：%s" % e
@@ -1515,8 +1516,8 @@ def unregister_assoc():
         try:
             import ctypes
             ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_data.py:1518")
         return True, "已取消文件关联注册。"
     except Exception as e:
         return False, "取消失败：%s" % e
@@ -1536,8 +1537,8 @@ def _delete_key_tree(root, sub):
         return
     try:
         winreg.DeleteKey(root, sub)
-    except OSError:
-        pass
+    except OSError as _e:
+        _diag.swallow(_e, "moxiang_reader_data.py:1539")
 
 
 # ---------------- 资源管理器右键菜单样式 ----------------
@@ -1580,8 +1581,8 @@ def set_classic_menu(on):
                 _delete_key_tree(winreg.HKEY_CURRENT_USER, path)
         try:
             ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_data.py:1583")
         return True, ("已开启：右键菜单将直接显示全部项目。" if on
                       else "已关闭：恢复 Windows 11 新式右键菜单。")
     except Exception as e:

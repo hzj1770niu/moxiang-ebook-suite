@@ -25,6 +25,7 @@ JSON 状态。支持的指令：
 内部按比例换算：档位 n → SAPI Rate=n，WinRT SSML rate=(n*10)%。
 """
 
+import moxiang_diag as _diag
 import asyncio
 import ctypes
 import json
@@ -118,8 +119,8 @@ def sapi_voices():
                             "_key": key})
             except Exception:
                 pass
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_speech.py:121")
     return out
 
 
@@ -141,8 +142,8 @@ def winrt_voices():
                             "_key": key})
             except Exception:
                 pass
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_speech.py:144")
     return out
 
 
@@ -273,8 +274,8 @@ def _zdsr_dll_path():
                             return p
                 except Exception:
                     continue
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_speech.py:276")
     return None
 
 
@@ -404,8 +405,8 @@ def _zdsr_dll_probe():
                 k32.FreeLibrary.argtypes = [ctypes.c_void_p]
                 k32.FreeLibrary.restype = ctypes.c_int
                 k32.FreeLibrary(ctypes.c_void_p(dll._handle))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_speech.py:407")
 
 
 def _zdsr_probe():
@@ -603,8 +604,8 @@ class ZdsrEngine:
                 _zdsr_web("stop", channel=1, timeout=1.0)
             elif self.dll is not None:
                 self.dll.StopSpeak()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_speech.py:606")
 
     def status(self):
         """给「语音库试听」窗口用的只读状态，不发声。"""
@@ -758,8 +759,8 @@ class SpeechEngine:
             import pythoncom
             pythoncom.CoInitialize()
             inited = True
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_speech.py:761")
         v = _client.Dispatch("SAPI.SpVoice")
         self.sapi_voice = v          # stop() 用 SVSFPurgeBeforeSpeak 即时打断
         try:
@@ -767,12 +768,12 @@ class SpeechEngine:
                 if "sapi:" + t.GetDescription() == voice_id:
                     v.Voice = t
                     break
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_speech.py:770")
         try:
             v.Rate = rate_to_sapi(rate_level)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_speech.py:774")
         # 接管 SpVoice：先清空上一个任务残留在队列里的语音。旧实现用同步
         # Speak 且不能中断，连按加速键时每一档都留下半句慢速语音在队列里，
         # 听到的声音要好几秒才追上当前档位，主观上就是「语速反弹、往下减」。
@@ -781,8 +782,8 @@ class SpeechEngine:
         with self._sapi_lock:
             try:
                 v.Speak("", 2)          # SVSFPurgeBeforeSpeak
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_speech.py:784")
         # 分句压到 25 字，异步朗读 + 40 毫秒轮询：被新任务取代时能立刻
         # 收手，不再把当前这句慢速念完。
         off = self._job_resume
@@ -816,8 +817,8 @@ class SpeechEngine:
             try:
                 import pythoncom
                 pythoncom.CoUninitialize()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_speech.py:819")
 
     # ---------- 争渡读屏独立通道 ----------
     def _speak_zdsr(self, text, rate_level, gen):
@@ -1251,8 +1252,8 @@ class SpeechEngine:
                 try:
                     loop.run_until_complete(
                         self._speak_winrt(text, vid, rate_level, gen))
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader_speech.py:1254")
                 finally:
                     loop.close()
                     if self.loop is loop:
@@ -1353,8 +1354,8 @@ class SpeechEngine:
         if _edge is not None:
             try:
                 _edge.prewarm()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_speech.py:1356")
         pos = self._current_pos()
         with self._job_lock:
             text = self._job_text
@@ -1379,8 +1380,8 @@ class SpeechEngine:
         if getattr(self, "current_kind", None) == "zdsr":
             try:
                 _ZDSR.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_speech.py:1382")
         self.stop_flag.set()
         # 递增代号使当前任务的 finish() 失效：被主动停止的任务不应再发
         # done（done 表示「自然读完」），否则主程序会误以为朗读结束。
@@ -1393,8 +1394,8 @@ class SpeechEngine:
         if self.player is not None:
             try:
                 self.player.pause()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_speech.py:1396")
         # 注意：绝不能在这里跨线程调用 self.sapi_voice.Speak("", 2)。
         # 该 COM 对象由朗读线程创建，主线程（stdin 指令循环）跨套间调用会
         # 与正在同步朗读的 SpVoice 争用，实测会把整个子进程挂住，导致后续
@@ -1417,8 +1418,8 @@ def emit(obj):
         try:
             sys.stdout.write(json.dumps(obj, ensure_ascii=True) + "\n")
             sys.stdout.flush()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_speech.py:1420")
 
 
 _SENT_END = "。！？!?…\n"
@@ -1521,8 +1522,8 @@ def main():
     if _edge is not None:
         try:
             _edge.prewarm()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_speech.py:1524")
     engine = SpeechEngine()
     for line in sys.stdin:
         line = line.strip()
@@ -1583,8 +1584,8 @@ def main():
             break
     try:
         sys.exit(0)
-    except SystemExit:
-        pass
+    except SystemExit as _e:
+        _diag.swallow(_e, "moxiang_reader_speech.py:1586")
 
 
 if __name__ == "__main__":

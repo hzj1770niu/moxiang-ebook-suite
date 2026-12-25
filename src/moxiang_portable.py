@@ -16,6 +16,7 @@
     folder_name(version)      便携版文件夹名
     build_portable(...)       创建便携版（可选同时打 ZIP）
 """
+import moxiang_diag as _diag
 import json
 import os
 import re
@@ -65,8 +66,8 @@ def _src_version(root):
         m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', s, re.M)
         if m:
             return m.group(1)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_portable.py:68")
     return ""
 
 
@@ -77,8 +78,8 @@ def _app_name(root):
         m = re.search(r'^APP_NAME\s*=\s*"([^"]+)"', s, re.M)
         if m:
             return m.group(1)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_portable.py:80")
     return "电子书阅读器"
 
 
@@ -169,8 +170,8 @@ def _write_launcher(out_dir):
     )
     try:
         (Path(out_dir) / BAT_NAME).write_bytes(bat.encode("gbk", errors="replace"))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_portable.py:172")
 
 
 def build_portable(dest_parent, root=None, version=None, make_zip=True,
@@ -250,8 +251,8 @@ def build_portable(dest_parent, root=None, version=None, make_zip=True,
         try:
             if zpath.exists():
                 zpath.unlink()
-        except OSError:
-            pass
+        except OSError as _e:
+            _diag.swallow(_e, "moxiang_portable.py:253")
         raise
 
 
@@ -370,8 +371,8 @@ def migrate_portable_data(root=None, appdata=None, progress=None):
             res["copied"] += 1
             try:
                 res["bytes"] += dp.stat().st_size
-            except OSError:
-                pass
+            except OSError as _e:
+                _diag.swallow(_e, "moxiang_portable.py:373")
             if progress:
                 progress(res["copied"], sp.name)
         except OSError:

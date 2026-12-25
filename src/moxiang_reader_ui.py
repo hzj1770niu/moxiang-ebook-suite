@@ -5,6 +5,8 @@
 由 IsDialogMessageW 处理 Tab 轮转与默认按钮，MSAA/UIA 无障碍树天然可读，
 任何读屏软件都能逐项朗读。设置页用真正的「选项卡」形式切换。
 """
+import moxiang_diag as _diag
+import moxiang_ui_common as _uic
 import os
 import sys
 import re
@@ -46,8 +48,8 @@ OBJID_CLIENT = 0xFFFFFFFC
 def notify_a11y(hwnd, event=EVENT_OBJECT_SELECTION, child=0):
     try:
         _notify(event, hwnd, OBJID_CLIENT, child)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_ui.py:49")
 
 WM_NOTIFY = 0x004E
 # 对话框模态循环的退出信号。绝不能用 WM_APP+1（0x8001）：主窗口用它投递
@@ -140,8 +142,8 @@ def _dlg_wndproc(hwnd, msg, wparam, lparam):
                 with open(r"D:\墨香电子书转换工坊工作区\output\_reader_crash.log",
                           "a", encoding="utf-8") as f:
                     f.write("[dlg] " + traceback.format_exc() + "\n")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:143")
     return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
 
@@ -157,8 +159,8 @@ def _register_class():
     wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
     try:
         win32gui.RegisterClass(wc)
-    except win32gui.error:
-        pass
+    except win32gui.error as _e:
+        _diag.swallow(_e, "moxiang_reader_ui.py:160")
     _CLASS_REGISTERED.append(True)
 
 
@@ -205,15 +207,15 @@ class ModalDialog:
         self.hwnds[cid] = hwnd
         try:
             win32gui.SendMessage(hwnd, win32con.WM_SETFONT, int(self.app.f_base), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:208")
         # 标准自动化属性：名称、帮助文本由系统动态注解提供
         try:
             import moxiang_a11y as a11y
             nm, hp = a11y.auto_props(cls, text, style)
             a11y.annotate(hwnd, name=nm, help_text=hp)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:215")
         return hwnd
 
     def label(self, text, x, y, w, h=22, cid=None):
@@ -297,8 +299,8 @@ class ModalDialog:
                     cur = u32.SendMessageW(self._tab, TCM_GETCURSEL, 0, 0)
                     self.show_page(cur)
                     return 0
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:300")
         if msg == win32con.WM_CLOSE:
             self.close(False)
             return 0
@@ -313,8 +315,8 @@ class ModalDialog:
             try:
                 if self._activate_allowed():
                     self._activate_dialog()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:316")
             return 0
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
@@ -341,15 +343,7 @@ class ModalDialog:
 
     def _is_multiline_edit(self, hwnd):
         """判断消息目标是否多行 Edit 控件（用于放行其内部导航键）。"""
-        try:
-            if not hwnd or not win32gui.IsWindow(hwnd):
-                return False
-            if win32gui.GetClassName(hwnd).lower() != "edit":
-                return False
-            st = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
-            return bool(st & win32con.ES_MULTILINE)
-        except Exception:
-            return False
+        return _uic.is_multiline_edit(hwnd)
 
     def on_context_menu(self, hwnd, lparam):
         """上下文菜单钩子；返回 True 表示消息已处理。"""
@@ -361,14 +355,14 @@ class ModalDialog:
         self.done = True
         try:
             win32gui.DestroyWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:364")
         _DLG_BY_HWND.pop(self.hwnd, None)
         try:
             u32.PostThreadMessageW(ctypes.windll.kernel32.GetCurrentThreadId(),
                                    WM_APP_QUIT, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:370")
 
     def _child_dialog_open(self):
         """本对话框上是否压着一个模态子弹窗（MessageBox / 子对话框）。"""
@@ -378,8 +372,8 @@ class ModalDialog:
             # owner=本窗口的 MessageBox 会让 Windows 禁用父窗口
             if not win32gui.IsWindowEnabled(self.hwnd):
                 return True
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:381")
         return False
 
     def _activate_allowed(self):
@@ -405,8 +399,8 @@ class ModalDialog:
                 u.GetWindowThreadProcessId(fg, ctypes.byref(pid))
                 if pid.value == ctypes.windll.kernel32.GetCurrentProcessId():
                     return False
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:408")
         return True
 
     def message_box(self, text, title, flags=0):
@@ -483,17 +477,7 @@ class ModalDialog:
         """模态循环：父窗口禁用，自身用 IsDialogMessageW 保证键盘可达。"""
         # 上一个对话框 close() 用 PostThreadMessage 投递退出消息，模态循环
         # 退出后可能仍留在线程队列里；先按消息号精确清掉，避免本窗口一开就退。
-        try:
-            _pu = ctypes.windll.user32
-            _pu.PeekMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
-                                         wintypes.UINT, wintypes.UINT,
-                                         wintypes.UINT]
-            _m = MSGSTRUCT()
-            while _pu.PeekMessageW(ctypes.byref(_m), None,
-                                   WM_APP_QUIT, WM_APP_QUIT, 1):
-                pass
-        except Exception:
-            pass
+        _uic.drain_dialog_quit_messages(MSGSTRUCT, WM_APP_QUIT, "moxiang_reader_ui.py:495")
         global modal_dialog_open
         parent = self.app.hwnd
         win32gui.EnableWindow(parent, False)
@@ -503,23 +487,14 @@ class ModalDialog:
             self._activate_dialog()
             try:
                 u32.SetTimer(self.hwnd, _ACTIVATE_TIMER_ID, 1200, None)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:506")
             first = self._first_focus()
             if first:
                 win32gui.SetFocus(first)
                 notify_a11y(first, EVENT_OBJECT_FOCUS)
             u = ctypes.windll.user32
-            u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
-                                      wintypes.UINT, wintypes.UINT]
-            u.GetMessageW.restype = wintypes.BOOL
-            u.IsDialogMessageW.argtypes = [wintypes.HWND, ctypes.c_void_p]
-            u.IsDialogMessageW.restype = wintypes.BOOL
-            u.GetNextDlgTabItem.argtypes = [wintypes.HWND, wintypes.HWND,
-                                            wintypes.BOOL]
-            u.GetNextDlgTabItem.restype = wintypes.HWND
-            u.GetKeyState.argtypes = [wintypes.INT]
-            u.GetKeyState.restype = ctypes.c_short
+            _uic.setup_dialog_msg_prototypes(u)
             msg = MSGSTRUCT()
             # 双保险：done 由 close()/hide() 可靠置位；_hidden 是引导页隐藏时
             # 的额外标志。两条任一成立就退出模态循环，走 finally 恢复主窗口
@@ -586,8 +561,8 @@ class ModalDialog:
         finally:
             try:
                 u32.KillTimer(self.hwnd, _ACTIVATE_TIMER_ID)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:589")
             modal_dialog_open = False
             win32gui.EnableWindow(parent, True)
             # 只把键盘焦点交回正文区，不用 SetForegroundWindow：
@@ -600,8 +575,8 @@ class ModalDialog:
                 target = (rich if focus_body else None) or parent
                 u32.SetFocus(target)
                 notify_a11y(target, EVENT_OBJECT_FOCUS)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:603")
             # 【修复：关闭对话框后读屏焦点丢失】同步 SetFocus 在窗口尚未激活时
             # 只是线程内局部焦点，系统随后会把焦点重新分配，读屏就停在已关闭的
             # 对话框上（表现为「能听到朗读但读不到正文/窗口消失」）。再投递一条
@@ -610,8 +585,8 @@ class ModalDialog:
             # modal_dialog_open 判断，此处 modal_dialog_open 刚置 False，不会抢焦点。
             try:
                 u32.PostMessageW(parent, WM_APP_FOCUS_BODY, 0, 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:613")
         return self.done
 
     def _first_focus(self):
@@ -622,8 +597,7 @@ _AUTO_ID = [8000]
 
 
 def _auto_id():
-    _AUTO_ID[0] += 1
-    return _AUTO_ID[0]
+    return _uic.next_auto_id(_AUTO_ID)
 
 
 # ==================== 设置（选项卡） ====================
@@ -810,8 +784,8 @@ class SettingsDialog(ModalDialog):
             a11y.annotate(combo, name="识别性能档",
                           help_text="下拉列表：边阅读边识别时使用的并行线程数。"
                                     "使用上下方向键选择，按 Tab 移到下一个控件。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:813")
         self.page_ctl(1, "Button",
                       "GPU 加速：调用显卡识别文字，不联网（默认开启）",
                       X, 382, W, 24, self.CID_GPU, win32con.BS_AUTOCHECKBOX)
@@ -960,8 +934,8 @@ class SettingsDialog(ModalDialog):
         try:
             self.set_text(self.CID_CONV_OUTINFO,
                           "转换保存文件夹：" + str(self.cs.get("out_dir") or ""))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:963")
 
     def collect_conv(self):
         """读取「转换」选项卡，返回要写入工坊 settings.json 的键值。"""
@@ -1092,12 +1066,12 @@ class SettingsDialog(ModalDialog):
             if conv is not None:
                 try:
                     conv.manager.settings = cs
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader_ui.py:1095")
                 try:
                     conv._sync_controls()
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader_ui.py:1099")
         except Exception as exc:
             self.result_message = "转换设置保存失败：%s" % (exc,)
         # 立即应用到正在运行的实时识别会话：改完开关不用重开服务。
@@ -1258,8 +1232,8 @@ class ListDialog(ModalDialog):
                           help_text="上下方向键浏览，Shift+方向键连选，"
                                     "Ctrl+A 全选，Delete 删除选中项，"
                                     "Shift+F10 或右键打开操作菜单。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:1261")
         self._fill()
         self.button("打开", 366, 376, 100, self.CID_OPEN, default=True)
         if self.kind in ("bookmark", "favorite", "library"):
@@ -1367,8 +1341,8 @@ class ListDialog(ModalDialog):
                 self.app._status("%s 已选中。共选中 %d 项。" % (name, selcount))
             else:
                 self.app._status("%s 已选中。" % name)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:1370")
 
     def copy_paths(self):
         idxs = self._selected_indices()
@@ -1589,8 +1563,8 @@ class ListDialog(ModalDialog):
                 win32gui.SendMessage(lb, LB_SETSEL, 1, pos)
                 win32gui.SendMessage(lb, LB_SETCURSEL, pos, 0)
                 win32gui.SendMessage(lb, LB_SETTOPINDEX, max(0, pos - 3), 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:1592")
             finally:
                 self._quiet_sel = False
         # 只说结果：删了哪个（序号+名称）、还剩多少或已空。与转换工坊
@@ -1663,8 +1637,8 @@ class IntroDialog(ModalDialog):
             a11y.annotate(h, name="文档正文",
                           help_text="文档正文：使用方向键、PageUp、"
                                     "PageDown 滚动，Esc 关闭。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:1666")
         # 放开 Edit 默认文本长度上限，保证长文档完整可读
         win32gui.SendMessage(h, 0x00C5, 0, 200000)   # EM_LIMITTEXT
         self.set_text(self.CID_TEXT, self.text)
@@ -1739,8 +1713,8 @@ class NoteEditDialog(ModalDialog):
             import moxiang_a11y as a11y
             a11y.annotate(q, name="选中的原文（只读）",
                           help_text="选中的原文，只读；按 Tab 键进入笔记内容输入框。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:1742")
         win32gui.SendMessage(q, 0x00C5, 0, 200000)   # EM_LIMITTEXT
         self.set_text(self.CID_QUOTE, self.quote or "（没有选中文字）")
         win32gui.SendMessage(q, 0x00B1, 0, 0)        # EM_SETSEL 光标在开头
@@ -1756,8 +1730,8 @@ class NoteEditDialog(ModalDialog):
             a11y.annotate(t, name="笔记内容",
                           help_text="在这里输入笔记；Ctrl 加回车保存，Esc 取消。"
                                     "可用方向键、PageUp、PageDown 浏览已输入的内容。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:1759")
         win32gui.SendMessage(t, 0x00C5, 0, 200000)
         self.set_text(self.CID_TEXT, self.result_text)
         win32gui.SendMessage(t, 0x00B1, 0, 0)
@@ -1895,8 +1869,8 @@ class NotesDialog(ListDialog):
                 win32gui.SendMessage(lb, LB_SETSEL, 1, pos)
                 win32gui.SendMessage(lb, LB_SETCURSEL, pos, 0)
                 win32gui.SendMessage(lb, LB_SETTOPINDEX, max(0, pos - 3), 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:1898")
             finally:
                 self._quiet_sel = False
         # 只说结果：单条念「已删除第N项：标题」，多条只念数量，与工坊口径一致。
@@ -1930,8 +1904,8 @@ class NotesDialog(ListDialog):
                       (len(items), out))
         try:
             os.startfile(str(out))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:1933")
 
     def copy_paths(self):
         # 重写为复制笔记内容，避免基类把 dict 当 4 元组解包。
@@ -2092,8 +2066,8 @@ def _extract_cover_bytes(path, timeout=8):
         tmp = Path(tempfile.gettempdir()) / ("moxiang_cover_%s.jpg" % key)
         try:
             tmp.unlink()
-        except OSError:
-            pass
+        except OSError as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2095")
         subprocess.run([meta, str(path), "--get-cover", str(tmp)],
                        timeout=timeout,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -2101,8 +2075,8 @@ def _extract_cover_bytes(path, timeout=8):
                                              0x08000000))
         if tmp.exists() and tmp.stat().st_size > 1024:
             return tmp.read_bytes()
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_ui.py:2104")
     return None
 
 
@@ -2195,8 +2169,8 @@ class CoverListDialog(ListDialog):
             a11y.annotate(self.search, name="搜索书库",
                           help_text="按书名或文件名过滤书库；输入即筛选，"
                                     "按 Tab 移到分类下拉。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2198")
         # 分类：下拉列出「全部 / 已读 / 未读」+ 各收藏夹
         self.ctl("Static", "分类：", 276, 56, 52, 22, _auto_id(), tabstop=False)
         self.cat = self.ctl("ComboBox", "", 328, 52, 200, 200, self.CID_CAT,
@@ -2225,8 +2199,8 @@ class CoverListDialog(ListDialog):
                                     "用上下方向键选择。")
             a11y.annotate(self.hwnds[self.CID_CLEAR], name="清除分类",
                           help_text="清除当前分类筛选，回到显示全部书籍。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2228")
 
     def _filtered_items(self):
         """按当前分类 + 搜索 + 排序返回要显示的条目 (path, pos, label, time)。"""
@@ -2315,8 +2289,8 @@ class CoverListDialog(ListDialog):
             CoverListDialog._cache[path] = b
             try:
                 win32gui.PostMessage(self.hwnd, WM_APP_COVER_READY, seq, 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:2318")
 
         import threading
         threading.Thread(target=work, daemon=True).start()
@@ -2325,8 +2299,8 @@ class CoverListDialog(ListDialog):
         x0, y0, x1, y1 = self.COVER_RECT
         try:
             win32gui.InvalidateRect(self.hwnd, (x0, y0, x1, y1), True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2328")
 
     def on_msg(self, hwnd, msg, wparam, lparam):
         if msg == WM_APP_COVER_READY:
@@ -2339,8 +2313,8 @@ class CoverListDialog(ListDialog):
             hdc, ps = win32gui.BeginPaint(hwnd)
             try:
                 self._paint_cover(hdc)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:2342")
             win32gui.EndPaint(hwnd, ps)
             return 0
         return super().on_msg(hwnd, msg, wparam, lparam)
@@ -2384,8 +2358,8 @@ class CoverListDialog(ListDialog):
             try:
                 win32gui.SendMessage(self.hwnds[self.CID_CAT], CB_SETCURSEL, 0, 0)
                 self.set_text(self.CID_SEARCH, "")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:2387")
             self._rebuild_library()
             self.app._status("已清除分类与搜索，显示全部书籍。")
         elif cid == self.CID_MENU_READ:
@@ -2526,8 +2500,8 @@ class CoverListDialog(ListDialog):
         # 分类下拉里去掉这一项
         try:
             win32gui.SendMessage(self.hwnds[self.CID_CAT], 0x0145, 0, name)  # CB_DELETESTRING
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2529")
         self._cat = self.CAT_ALL
         win32gui.SendMessage(self.hwnds[self.CID_CAT], CB_SETCURSEL, 0, 0)
         self._rebuild_library()
@@ -2596,14 +2570,14 @@ class CoverListDialog(ListDialog):
                     g.DeleteDC(mem)
                     g.DeleteObject(hbmp)
                     return
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_ui.py:2599")
             finally:
                 if tmp:
                     try:
                         tmp.unlink()
-                    except OSError:
-                        pass
+                    except OSError as _e:
+                        _diag.swallow(_e, "moxiang_reader_ui.py:2605")
 
         # 文字封面：无封面 / TXT / 提取失败时，画书名与说明（装饰性，
         # 不进 UIA 树；读屏仍只朗读左侧列表里的书名条目）。
@@ -2727,8 +2701,8 @@ class PortableDialog(ModalDialog):
             a11y.annotate(e1, name="版本号", help_text="要创建便携版的版本号，默认当前版本 v%s。" % cur)
             a11y.annotate(e2, name="保存到文件夹",
                           help_text="便携版文件夹与压缩包保存到哪个文件夹；可直接输入路径。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2730")
 
     def _first_focus(self):
         return self.hwnds[self.CID_VER]
@@ -2845,8 +2819,8 @@ class CollectNameDialog(ModalDialog):
             a11y.annotate(e, name=self._label_name(),
                           help_text="输入%s；按回车确认，Esc 取消。"
                                     % self._label_name())
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2848")
         self.button("确定(&O)", 200, 92, 100, self.CID_OK, default=True)
         self.button("取消(&C)", 310, 92, 90, self.CID_CANCEL)
 
@@ -2897,8 +2871,8 @@ def uia_say(hwnd, text):
                 wintypes.LPCWSTR, wintypes.LPCWSTR]
             # NotificationKind_ActionCompleted=2, Processing_All=2
             uia.UiaRaiseNotificationEvent(p, 2, 2, str(text), "")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_ui.py:2900")
 
 
 CB_ADDSTRING = 0x0143
@@ -2952,8 +2926,8 @@ class VoiceTestDialog(ModalDialog):
                 help_text="下拉列表：全部可用语音库，含微软在线语音、系统语音库"
                           "和争渡读屏语音库；未检测到争渡读屏时会自动跳过争渡条目。"
                           "用上下方向键选择，按 Tab 移到试听文本。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2955")
 
         self.label("试听文本(&X)：", 16, 76, 688, 22)
         st = (win32con.ES_MULTILINE | win32con.ES_WANTRETURN |
@@ -2965,8 +2939,8 @@ class VoiceTestDialog(ModalDialog):
             a11y.annotate(e, name="试听文本",
                           help_text="可编辑多行文本框：输入要用选中语音库朗读的文字。"
                                     "按 Ctrl 加回车立即试听，按 Tab 移到状态框。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2968")
         self.set_text(self.CID_TEXT, self.DEFAULT_TEXT)
 
         self.label("状态(&S)：", 16, 200, 688, 22)
@@ -2979,8 +2953,8 @@ class VoiceTestDialog(ModalDialog):
             a11y.annotate(s, name="状态",
                           help_text="只读文本框：显示争渡接口检测结果、已安装语音库"
                                     "与朗读状态。按 Tab 可到达，用方向键浏览内容。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:2982")
 
         self.button("试听(&T)", 16, 338, 108, self.CID_PLAY, default=True)
         self.button("停止(&P)", 132, 338, 108, self.CID_STOP)
@@ -3119,8 +3093,8 @@ class VoiceTestDialog(ModalDialog):
     def _stop(self):
         try:
             self.app.speech.stop()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3122")
         self._status("已停止试听。", "已停止试听。")
 
     def on_command(self, cid, code, lparam):
@@ -3149,8 +3123,8 @@ class VoiceTestDialog(ModalDialog):
         # 关窗时停掉本次试听，避免窗口消失后声音还在念。
         try:
             self.app.speech.stop()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3152")
         super().close(ok)
 
 
@@ -3233,8 +3207,8 @@ class OcrEditDialog(ModalDialog):
             a11y.annotate(t, name="识别文字内容",
                           help_text="识别出的文字，可修改；Ctrl 加 S 保存，Esc 退出。"
                                     "每页之间用第N页标记分隔。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3236")
         win32gui.SendMessage(t, 0x00C5, 0, 2000000)   # EM_LIMITTEXT
         # 组装整本文本：页间插分隔标记
         lines = []
@@ -3292,8 +3266,8 @@ class OcrEditDialog(ModalDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(self.hwnds[cid], name=name, help_text=help_text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3295")
 
     def _proof_status(self, text):
         """播报校对状态：NVDA 优先走控制器接口，其余走程序自己的播报通道。"""
@@ -3302,14 +3276,14 @@ class OcrEditDialog(ModalDialog):
             return
         try:
             self.app._status(text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3305")
         try:
             import moxiang_speech as speech
             if speech.nvda_say(text):
                 return
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3311")
         say = getattr(self.app, "_say", None)
         if callable(say):
             say(text)
@@ -3321,8 +3295,8 @@ class OcrEditDialog(ModalDialog):
             if win32gui.IsWindowEnabled(t):
                 u32.SetFocus(t)
                 notify_a11y(t, EVENT_OBJECT_FOCUS)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3324")
 
     def _set_edit_text(self, text):
         """写入多行编辑框：Windows Edit 只把 CRLF 当换行，仅 LF 会被当成
@@ -3437,8 +3411,8 @@ class OcrEditDialog(ModalDialog):
         try:
             win32gui.EnableWindow(self.hwnds[self.CID_PROOF_CANCEL],
                                   self._proof_busy)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3440")
         self.set_text(self.CID_PROOF_PAGE, "校对当前页(&P)")
         if not busy:
             self._proof_cancel = None
@@ -3454,8 +3428,8 @@ class OcrEditDialog(ModalDialog):
         self._proof_q.put((kind, payload))
         try:
             win32gui.PostMessage(self.hwnd, self.WM_APP_PROOF, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3457")
 
     def start_proof(self, whole=False):
         if self._proof_busy:
@@ -3479,8 +3453,8 @@ class OcrEditDialog(ModalDialog):
             if win32gui.IsWindowEnabled(cancel_btn):
                 u32.SetFocus(cancel_btn)
                 notify_a11y(cancel_btn, EVENT_OBJECT_FOCUS)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_ui.py:3482")
 
         def work():
             try:

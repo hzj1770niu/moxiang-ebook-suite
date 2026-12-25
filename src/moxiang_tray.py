@@ -13,6 +13,7 @@
 
 纯 Win32 + pywin32，不引入新依赖。
 """
+import moxiang_diag as _diag
 import ctypes
 import os
 from ctypes import wintypes
@@ -157,8 +158,8 @@ def _load_icon(path):
                                    win32con.LR_LOADFROMFILE)
             if h:
                 return h
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:160")
     try:
         return win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
     except Exception:
@@ -254,8 +255,8 @@ class Tray:
         try:
             n = self._nid(NIF_TIP | NIF_SHOWTIP)
             shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(n))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:257")
 
     def balloon(self, text, title=None):
         """系统气泡 / 操作中心通知：读屏也会朗读，用于隐藏与任务节点播报。"""
@@ -265,8 +266,8 @@ class Tray:
             n = self._nid(NIF_INFO | NIF_SHOWTIP, info=text,
                           title=title or self.base_tip, balloon=True)
             shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(n))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:268")
 
     def remove(self):
         if not self.added:
@@ -274,14 +275,14 @@ class Tray:
         try:
             n = self._nid(0)
             shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(n))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:277")
         self.added = False
         if self._host:
             try:
                 win32gui.DestroyWindow(self._host)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_tray.py:283")
             self._host = 0
 
     # ---- 隐藏 / 恢复 ----
@@ -296,12 +297,12 @@ class Tray:
         # （例如后台任务完成）由调用方显式 balloon()。
         try:
             self.notify(msg)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:299")
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:303")
         self.hidden = True
         self.set_tip(self.base_tip + "（已隐藏到通知区域，后台继续运行）")
         if balloon:
@@ -309,28 +310,28 @@ class Tray:
         if self.on_hide:
             try:
                 self.on_hide()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_tray.py:312")
 
     def restore(self, announce=True):
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_RESTORE)
             win32gui.SetForegroundWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:319")
         was_hidden = self.hidden
         self.hidden = False
         self.set_tip(self.tip.replace("（已隐藏到通知区域，后台继续运行）", ""))
         if was_hidden and announce:
             try:
                 self.notify("窗口已恢复。")
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_tray.py:327")
         if was_hidden and self.on_restore:
             try:
                 self.on_restore()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_tray.py:332")
 
     def toggle(self):
         if self.hidden:
@@ -389,8 +390,8 @@ class Tray:
         hmenu = 0
         try:
             hmenu = win32gui.GetMenu(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_tray.py:392")
         if hmenu:
             n = u32.GetMenuItemCount(hmenu)
             for i in range(max(0, n)):
@@ -412,8 +413,8 @@ class Tray:
             win32gui.ShowWindow(host, win32con.SW_SHOWNOACTIVATE)
             try:
                 win32gui.SetForegroundWindow(host)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_tray.py:415")
             pt = win32gui.GetCursorPos()
             cmd = u32.TrackPopupMenuEx(
                 m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN,
@@ -423,15 +424,15 @@ class Tray:
         finally:
             try:
                 win32gui.DestroyMenu(m)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_tray.py:426")
             # 宿主窗口只在弹菜单的瞬间短暂显示，无论主窗口是否隐藏，
             # 用完都收起来，避免留下一个不可见窗口挂在桌面线程里。
             if self._host:
                 try:
                     win32gui.ShowWindow(self._host, win32con.SW_HIDE)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_tray.py:433")
         self._dispatch(cmd)
 
     def _dispatch(self, cmd):
@@ -479,11 +480,11 @@ def forward_to_existing(class_name, restore_msg=WM_TRAY_RESTORE):
         return False
     try:
         win32gui.PostMessage(h, restore_msg, 0, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_tray.py:482")
     try:
         win32gui.ShowWindow(h, win32con.SW_RESTORE)
         win32gui.SetForegroundWindow(h)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_tray.py:487")
     return True

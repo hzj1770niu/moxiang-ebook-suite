@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 import ctypes
 import os
 from ctypes import wintypes
@@ -49,8 +50,8 @@ def _work_area():
         if ctypes.windll.user32.SystemParametersInfoW(
                 SPI_GETWORKAREA, 0, ctypes.byref(r), 0):
             return (int(r.left), int(r.top), int(r.right), int(r.bottom))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_image_view.py:52")
     import win32api
     return (0, 0, win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1))
 
@@ -146,8 +147,8 @@ class ImageViewer:
         if self.hwnd and win32gui.IsWindow(self.hwnd):
             try:
                 win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_image_view.py:149")
         self.visible = False
         if announce:
             self._announce("已关闭原图窗口，正文阅读不受影响。")
@@ -170,8 +171,8 @@ class ImageViewer:
         if self.hwnd and win32gui.IsWindow(self.hwnd):
             try:
                 win32gui.DestroyWindow(self.hwnd)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_image_view.py:173")
         self.hwnd = 0
         self.img = self.dib = None
         _LIVE.pop(id(self), None)
@@ -180,8 +181,8 @@ class ImageViewer:
     def _announce(self, text):
         try:
             self.owner._say(text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:183")
 
     # ---------------- 全屏（F11 / 全屏按钮 / 读屏对象浏览） ----------------
     def toggle_fullscreen(self):
@@ -253,8 +254,8 @@ class ImageViewer:
             x, y = (8, 8) if self.fullscreen else (max(0, r - w - 8), 8)
             win32gui.SetWindowPos(self.btn_hwnd, 0, x, y, w, h,
                                   win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:256")
 
     def _sync_button(self):
         """按钮文字与 UIA 动态注解随全屏状态同步，NVDA 对象导航能读到。"""
@@ -263,8 +264,8 @@ class ImageViewer:
         name = "退出全屏" if self.fullscreen else "全屏"
         try:
             win32gui.SetWindowText(self.btn_hwnd, name)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:266")
         try:
             import moxiang_a11y as a11y
             a11y.annotate(
@@ -272,8 +273,8 @@ class ImageViewer:
                 help_text=("退出全屏，回到并排原图窗口。" if self.fullscreen else
                            "把原图放大到整个屏幕显示；按 F11 也可全屏。"),
                 shortcut="F11")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:275")
 
     @staticmethod
     def _open_image(path):
@@ -281,13 +282,13 @@ class ImageViewer:
         try:
             import pillow_heif
             pillow_heif.register_heif_opener()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:284")
         im = Image.open(str(path))
         try:
             im = ImageOps.exif_transpose(im)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:289")
         if im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
         # 超大图（扫描图 6000×8000）先按显示上限缩小，避免 DIB 占几百 MB；
@@ -298,8 +299,8 @@ class ImageViewer:
                 k = 2400.0 / max(w, h)
                 im = im.resize((max(1, int(w * k)), max(1, int(h * k))),
                                Image.LANCZOS)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:301")
         return im.copy()
 
     def _create(self):
@@ -313,8 +314,8 @@ class ImageViewer:
         wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
         try:
             win32gui.RegisterClass(wc)
-        except win32gui.error:
-            pass
+        except win32gui.error as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:316")
         self._registered = True
         parent = getattr(self.owner, "hwnd", 0)
         self.hwnd = win32gui.CreateWindowEx(
@@ -331,8 +332,8 @@ class ImageViewer:
                                     "PageUp 上一张、PageDown 下一张、"
                                     "F11 全屏、Esc 关闭窗口。",
                           shortcut="F7")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:334")
         # 真实按钮控件：读屏对象浏览 / Tab 可直接到达「全屏」「退出全屏」，
         # 不依赖只能靠快捷键的操作，满足读屏无障碍要求。
         try:
@@ -388,8 +389,8 @@ class ImageViewer:
             try:
                 win32gui.FillRect(hdc, (0, 0, cw, ch),
                                   win32gui.GetSysColorBrush(win32con.COLOR_WINDOW))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_image_view.py:391")
             if self.dib is not None and self.img is not None:
                 iw, ih = self.img.size
                 scale = min(cw / float(iw), ch / float(ih)) * self.zoom
@@ -400,8 +401,8 @@ class ImageViewer:
         finally:
             try:
                 win32gui.EndPaint(hwnd, ps)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_image_view.py:403")
         return 0
 
     def handle_key(self, vk):
@@ -446,8 +447,8 @@ class ImageViewer:
             return False
         try:
             win32gui.InvalidateRect(self.hwnd, None, True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:449")
         return True
 
     def wnd_proc(self, hwnd, msg, wparam, lparam):
@@ -468,6 +469,6 @@ class ImageViewer:
                 self.visible = False
                 _LIVE.pop(id(self), None)
                 return 0
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_image_view.py:471")
         return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)

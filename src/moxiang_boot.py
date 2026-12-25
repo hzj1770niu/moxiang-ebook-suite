@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 import os
 import subprocess
 import sys
@@ -31,8 +32,8 @@ def _msg(title, text, icon=0x30):
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, str(text), str(title), 0x40000 | icon)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_boot.py:34")
 
 
 def _reg(root, path, name):

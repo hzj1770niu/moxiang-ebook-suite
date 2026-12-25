@@ -19,6 +19,7 @@
 当前章除选中高亮外，标题文字后附加「（当前章）」，读屏按项文字朗读，
 不依赖颜色或粗细。
 """
+import moxiang_diag as _diag
 import ctypes
 import os
 import threading
@@ -216,8 +217,8 @@ def _toc_open_panel(self):
     try:
         win32gui.SetFocus(self.hwnds[self._ID["toc"]])
         notify_a11y(self.hwnds[self._ID["toc"]], EVENT_OBJECT_FOCUS)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_toc.py:219")
     total = len(self._toc_items)
     self._say("目录：共 %d 章。当前第 %d 章，%s。上下键选择，输入一个字可跳到以它"
               "开头的章节，Ctrl 加上下键切换上一章下一章，F6 回到当前章。"
@@ -240,8 +241,8 @@ def _toc_close(self):
         rich = self.hwnds[self._ID["rich"]]
         win32gui.SetFocus(rich)
         notify_a11y(rich, EVENT_OBJECT_FOCUS)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_toc.py:243")
     self._status("已关闭目录，焦点回到正文。")
 
 
@@ -252,8 +253,8 @@ def _dbg(text):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
             f.write(str(text) + "\n")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_toc.py:255")
 
 
 # ---------------------------------------------------------------------------
@@ -520,8 +521,8 @@ def _toc_jump(self, idx, pos):
     try:
         # 记住本次阅读位置：下次打开同一本书，目录选中项与正文一致
         rdata.save_position(self.current_path, pos)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_toc.py:523")
     self._say("已跳转到第 %d 章，%s"
               % (idx + 1, self._toc_label(idx, True)))
 
@@ -564,8 +565,8 @@ def _toc_step(self, step, close=False):
         self._toc_select(vp, announce=False)
     try:
         rdata.save_position(self.current_path, p)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_toc.py:567")
     self._say("第 %d 章，共 %d 章：%s"
               % (target + 1, len(self._toc_items), self._toc_label(target, True)))
 
@@ -596,8 +597,8 @@ def _toc_goto_current(self):
         tree = self.hwnds[self._ID["toc"]]
         win32gui.SetFocus(tree)
         notify_a11y(tree, EVENT_OBJECT_FOCUS)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_toc.py:599")
     self._say("第 %d 章，共 %d 章：%s"
               % (idx + 1, len(self._toc_items), self._toc_label(idx, True)))
 
@@ -758,8 +759,8 @@ def _toc_reset(self):
                 tocm.resolve(items, text,
                              page_offsets=meta.get("page_offsets"),
                              spine_offsets=meta.get("spine_offsets"))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_toc.py:761")
         self._toc_pending = (seq, items, res.get("source") or "")
 
     threading.Thread(target=work, daemon=True).start()

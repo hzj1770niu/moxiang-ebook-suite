@@ -1,4 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
+# 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
 """墨香电子书转换工坊 - Windows 原生控件界面（菜单栏 + 选项卡 + 任务队列）。
 
 全部控件均为 Windows 原生控件（SysTabControl32 / ListBox / Button / ComboBox /
@@ -12,6 +13,8 @@ UiaRaiseNotificationEvent 标准事件通知；不依赖任何特定读屏软件
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
+import moxiang_ui_common as _uic
 import os
 import re
 import sys
@@ -39,6 +42,9 @@ from moxiang_gui_dialogs import (ConflictDialog, TextDialog, FormatDialog,
                                  OptionsDialog, OcrProofreadDialog,
                                  PhoneUploadDialog, PhoneConvertDialog,
                                  PhoneConnectDialog)
+
+# 2026-12-25 用户要求：两个主窗口标题简洁化。
+CONVERTER_WINDOW_TITLE = "转换窗口"
 
 
 class _ICC(ctypes.Structure):
@@ -331,8 +337,8 @@ _notify.argtypes = [wintypes.DWORD, wintypes.HWND, ctypes.c_long, ctypes.c_long]
 def notify_a11y(hwnd, event=EVENT_OBJECT_NAMECHANGE):
     try:
         _notify(event, hwnd, OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gui_native.py:334")
 
 
 def make_font(size, bold=False, face="Microsoft YaHei UI"):
@@ -383,16 +389,16 @@ def system_dpi():
         d = ctypes.windll.user32.GetDpiForSystem()
         if 72 <= d <= 480:
             return int(d)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gui_native.py:386")
     try:
         dc = ctypes.windll.user32.GetDC(0)
         d = ctypes.windll.gdi32.GetDeviceCaps(dc, 88)      # LOGPIXELSX
         ctypes.windll.user32.ReleaseDC(0, dc)
         if 72 <= d <= 480:
             return int(d)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gui_native.py:394")
     return 96
 
 # ---- 现代浅色外观：整窗白底、单线边框。高对比度开启时全部交还系统绘制。
@@ -411,8 +417,8 @@ WM_CTLCOLORBTN_MSG = 0x0139
 def set_text(hwnd, text):
     try:
         win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, str(text))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gui_native.py:414")
 
 
 def get_text(hwnd):
@@ -428,8 +434,8 @@ def get_text(hwnd):
             u32.SendMessageW(hwnd, win32con.WM_GETTEXT, n + 1,
                              ctypes.addressof(buf))
             return buf.value
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gui_native.py:431")
     try:
         return win32gui.GetWindowText(hwnd)
     except Exception:
@@ -528,8 +534,7 @@ _AUTO_ID = [3000]
 
 
 def _auto_id():
-    _AUTO_ID[0] += 1
-    return _AUTO_ID[0]
+    return _uic.next_auto_id(_AUTO_ID)
 
 
 class _SuiteTrayProxy:
@@ -560,8 +565,8 @@ class _SuiteTrayProxy:
         if self.main:
             try:
                 self.main.set_tip(self._last_text, status_line)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:563")
         self._notify_toolbar()
 
     def set_state(self, running, paused=False):
@@ -570,8 +575,8 @@ class _SuiteTrayProxy:
         if self.main:
             try:
                 self.main.set_state(self.running, self.paused)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:573")
         self._notify_toolbar()
 
     def set_shutdown_after(self, on):
@@ -579,23 +584,23 @@ class _SuiteTrayProxy:
         if self.main:
             try:
                 self.main.set_shutdown_after(self.shutdown_after)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:582")
 
     def set_shutdown_pending(self, on):
         self.shutdown_pending = bool(on)
         if self.main:
             try:
                 self.main.set_shutdown_pending(self.shutdown_pending)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:590")
 
     def balloon(self, text, title=None):
         if self.main:
             try:
                 self.main.balloon(text, title)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:597")
 
     def _notify_toolbar(self):
         cb = getattr(self.app, "_suite_progress", None)
@@ -603,8 +608,8 @@ class _SuiteTrayProxy:
             try:
                 cb(self.running, self.paused,
                    self._last_line or self._last_text)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:606")
 
     def remove(self):
         # 唯一托盘由主窗口销毁时移除；转换界面退出不能把它一起删掉。
@@ -614,14 +619,14 @@ class _SuiteTrayProxy:
         try:
             win32gui.ShowWindow(self.app.hwnd, win32con.SW_RESTORE)
             win32gui.SetForegroundWindow(self.app.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:617")
 
     def hide(self, text=None, balloon=False):
         try:
             self.app._suite_hide()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:623")
 
     def handle(self, wparam, lparam):
         if self.main:
@@ -781,28 +786,28 @@ class NativeApp:
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
             win32gui.SetForegroundWindow(self.hwnd)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:784")
         h = getattr(self, "_suite_reader_hwnd", 0)
         if h:
             try:
                 win32gui.ShowWindow(h, win32con.SW_HIDE)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:790")
 
     def _suite_hide(self):
         """转换界面按 Esc / Alt+F4 / 「返回阅读器主界面」：回到主界面。"""
         try:
             win32gui.ShowWindow(self.hwnd, win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:797")
         h = getattr(self, "_suite_reader_hwnd", 0)
         if h:
             try:
                 win32gui.ShowWindow(h, win32con.SW_RESTORE)
                 win32gui.SetForegroundWindow(h)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:804")
 
     def _suite_exit_app(self):
         """转换界面的「退出应用」与主界面、托盘的退出是同一条路径。"""
@@ -810,16 +815,16 @@ class NativeApp:
         if h:
             try:
                 win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:813")
 
     def _lan_notify(self):
         """局域网照片服务线程 → 主线程：只投递消息，不碰控件。"""
         try:
             mid = getattr(self, "WM_APP_LAN_FILES", None) or WM_APP_LAN_FILES
             win32gui.PostMessage(self.hwnd, mid, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:821")
 
     # ---------------- 窗口 ----------------
     def _build_window(self):
@@ -833,8 +838,8 @@ class NativeApp:
         wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
         try:
             win32gui.RegisterClass(wc)
-        except win32gui.error:
-            pass
+        except win32gui.error as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:836")
         w = self._s(self.WIN_W)
         h = self._s(self.WIN_H)
         x, y = self._s(100), self._s(50)
@@ -849,8 +854,8 @@ class NativeApp:
                         and sw >= self._s(self.WIN_W) * 0.95
                         and sh >= self._s(self.WIN_H) * 0.95):
                     x, y = sx, sy
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:852")
         # 屏幕比设计尺寸小时不能整窗超出去，否则底部按钮与状态栏会被切掉
         wa = self._work_area()
         limit = None
@@ -863,7 +868,7 @@ class NativeApp:
                 limit = (cx, cy, cw, chh)
         self.hwnd = win32gui.CreateWindowEx(
             win32con.WS_EX_CONTROLPARENT, "MoxiangToolNativeGUI",
-            "%s - 转换界面" % core.SUITE_NAME,
+            CONVERTER_WINDOW_TITLE,
             win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VSCROLL |
             (0 if getattr(self, "_suite_mode", False) else win32con.WS_VISIBLE),
             x, y, w, h, 0, 0, hInst, None)
@@ -871,8 +876,8 @@ class NativeApp:
         # 交还系统配色（尊重无障碍设置）。纯视觉、不改控件/焦点/Tab/读屏树。
         try:
             apply_titlebar_brand(self.hwnd, self._hc)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:874")
         # 记录「设计尺寸」下的客户区，之后窗口怎么缩放都以它为基准算增量。
         # 必须先取基准再缩小窗口，否则小屏幕上增量永远是 0，底部会被切掉。
         cr = win32gui.GetClientRect(self.hwnd)
@@ -897,8 +902,8 @@ class NativeApp:
             if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0,
                                                           ctypes.byref(r), 0):
                 return (r.l, r.t, r.r - r.l, r.b - r.t)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:900")
         try:
             return (0, 0, u32.GetSystemMetrics(0), u32.GetSystemMetrics(1))
         except Exception:
@@ -929,8 +934,8 @@ class NativeApp:
                     self.f_big if cid in (ID["go"], ID["pause"], ID["resume"],
                                           ID["stop"]) else self.f_base)
                 win32gui.SendMessage(h, win32con.WM_SETFONT, int(f), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:932")
         self._reflow()
 
     def _apply_font_all(self):
@@ -961,8 +966,8 @@ class NativeApp:
         try:
             win32gui.SendMessage(hwnd, win32con.WM_SETFONT,
                                  int(font or self.f_base), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:964")
         if page is not None:
             self.pages[page].append(hwnd)
             if page != self._cur_page:
@@ -1051,28 +1056,14 @@ class NativeApp:
             win32gui.SendMessage(self.hwnds[cid], BM_SETCHECK, 1 if on else 0, 0)
             if on:
                 notify_a11y(self.hwnds[cid], EVENT_OBJECT_STATECHANGE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1054")
 
     def is_checked(self, cid):
         return win32gui.SendMessage(self.hwnds[cid], BM_GETCHECK, 0, 0) == 1
 
     def _ensure_tip(self):
-        if self.hwnd_tip:
-            return self.hwnd_tip
-        try:
-            h = win32gui.CreateWindowEx(
-                0, _TOOLTIPS_CLASS, "",
-                win32con.WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                0, 0, 0, 0, self.hwnd, 0,
-                win32gui.GetModuleHandle(None), None)
-            if h:
-                u32.SendMessageW(h, TTM_ACTIVATE, 1, 0)
-                u32.SendMessageW(h, TTM_SETMAXTIPWIDTH, 0, 320)
-            self.hwnd_tip = h
-        except Exception:
-            self.hwnd_tip = 0
-        return self.hwnd_tip
+        return _uic.ensure_tooltip(self, u32)
 
     def _annotate(self, hwnd, name, help_text, shortcut):
         """微软动态注解：通过 IAccPropServices 暴露 MSAA 帮助文本等属性。"""
@@ -1093,8 +1084,8 @@ class NativeApp:
                 if val:
                     self._acc_svc.SetHwndPropStr(int(hwnd), 0xFFFFFFFC, 0,
                                                 GUID("{%s}" % g), str(val))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1096")
 
     def set_acc(self, cid, name=None, help_text=None, shortcut=None):
         hwnd = self.hwnds[cid]
@@ -1106,21 +1097,9 @@ class NativeApp:
                 self._acc_bufs.append(buf)
                 u32.SetPropW(hwnd, key, ctypes.cast(buf, ctypes.c_void_p))
         # 标准 tooltip：UI Automation 的 HelpText 属性由此提供，读屏软件可读取
-        if help_text and self._ensure_tip():
-            try:
-                buf = ctypes.create_unicode_buffer(str(help_text))
-                self._acc_bufs.append(buf)
-                ti = TOOLINFOW()
-                ti.cbSize = ctypes.sizeof(TOOLINFOW)
-                ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS
-                ti.hwnd = self.hwnd
-                ti.uId = hwnd
-                ti.lpszText = ctypes.cast(buf, wintypes.LPWSTR)
-                u32.SendMessageW(self.hwnd_tip, TTM_ADDTOOLW, 0,
-                                 ctypes.cast(ctypes.pointer(ti),
-                                             ctypes.c_void_p).value)
-            except Exception:
-                pass
+        _uic.add_tooltip(self, hwnd, help_text, u32, TOOLINFOW,
+                         TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW,
+                         "moxiang_gui_native.py:1122")
 
     def uia_notify(self, text, msaa=True):
         """标准 UI Automation 通知事件；读屏软件据此播报状态变化。
@@ -1140,8 +1119,8 @@ class NativeApp:
                     wintypes.LPCWSTR, wintypes.LPCWSTR]
                 # NotificationKind_ActionCompleted=2, Processing_All=2
                 uia.UiaRaiseNotificationEvent(p, 2, 2, str(text), "")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1143")
         # 单独调用（如进度播报）仍需要 MSAA 事件兜底；
         # set_status 调用时会传 msaa=False，避免重复朗读。
         if msaa:
@@ -1191,8 +1170,8 @@ class NativeApp:
                     try:
                         ctypes.windll.gdi32.SelectObject(
                             ctypes.c_void_p(hdc), ctypes.c_void_p(self.f_tab_bold))
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_gui_native.py:1194")
                     return CDRF_NEWFONT | CDRF_NOTIFYPOSTPAINT
                 return CDRF_DODEFAULT
             if stage == CDDS_ITEMPOSTPAINT and int(cdr.iItem) == cur:
@@ -1205,11 +1184,11 @@ class NativeApp:
                                             ctypes.c_void_p]
                     _u.FillRect(ctypes.c_void_p(hdc), ctypes.byref(bar),
                                 ctypes.c_void_p(self._br_accent))
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gui_native.py:1208")
                 return CDRF_DODEFAULT
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1211")
         return CDRF_DODEFAULT
 
     def _apply_page(self, idx, keep_tab_focus=None):
@@ -1244,8 +1223,8 @@ class NativeApp:
         # （例如任务页那行「任务列表…」的半个字），整窗重画一次最稳。
         try:
             win32gui.InvalidateRect(self.hwnd, None, True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1247")
         if keep_tab_focus:
             # 焦点本来就在选项卡标题上，保持不动，允许左右键连续切换标签。
             self._focus(ID["tab"])
@@ -1318,8 +1297,8 @@ class NativeApp:
                 cw2 = win32gui.GetClientRect(self.hwnd)[2]
                 win32gui.InvalidateRect(
                     self.hwnd, (0, 0, cw2, top + self._s(38)), True)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:1321")
         finally:
             self._syncing = False
 
@@ -1330,8 +1309,8 @@ class NativeApp:
                 h = self.hwnds.get(cid)
                 if h and win32gui.IsWindowVisible(h):
                     win32gui.InvalidateRect(h, None, True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1333")
 
     def _sync_scrollbar(self, view_h):
         """内容比可视区高就出现纵向滚动条，够高就隐藏。"""
@@ -1349,8 +1328,8 @@ class NativeApp:
         try:
             u32.SetScrollInfo(self.hwnd, SB_VERT, ctypes.byref(si), True)
             win32gui.ShowScrollBar(self.hwnd, SB_VERT, need)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1352")
 
     def _scroll_to(self, pos):
         """滚动到指定位置（自动夹在合法范围），并重排可见控件。"""
@@ -1364,8 +1343,8 @@ class NativeApp:
         self._reflow()
         try:
             win32gui.InvalidateRect(self.hwnd, None, True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1367")
 
     def _ensure_focus_visible(self):
         """焦点控件被滚出视野时自动滚回来，键盘操作不会「看不见焦点」。"""
@@ -1384,8 +1363,8 @@ class NativeApp:
                 self._scroll_to(self._scroll_y + y0 - self._s(6))
             elif y0 + h > view_h:
                 self._scroll_to(self._scroll_y + (y0 + h - view_h) + self._s(6))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1387")
 
     # ---------------- 键盘焦点导航（Tab 与单选组） ----------------
     def _radio_group_first(self, h):
@@ -1408,8 +1387,8 @@ class NativeApp:
                     break
                 first = prev
                 prev = win32gui.GetWindow(prev, win32con.GW_HWNDPREV)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1411")
         return first
 
     @staticmethod
@@ -1489,8 +1468,8 @@ class NativeApp:
                 if pst & win32con.WS_GROUP:
                     return prev
                 cur = prev
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1492")
         return focus
 
     def tab_move(self, delta):
@@ -1529,8 +1508,8 @@ class NativeApp:
                     cap = int(g.hwndCapture)
                     if cap != self.hwnd and not win32gui.IsChild(self.hwnd, cap):
                         u32.ReleaseCapture()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:1532")
 
             # 沿 Tab 链逐步找落点：跳过置灰/隐藏项，也跳过映射回自身的项。
             # seen 记录停靠点防止绕圈，步数上限防极端情况下的空转。
@@ -1629,8 +1608,8 @@ class NativeApp:
         target = members[new_idx]
         try:
             win32gui.SetFocus(target)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1632")
         win32gui.SendMessage(target, win32con.BM_CLICK, 0, 0)
         self._focus_cid = win32gui.GetDlgCtrlID(target)
         return True
@@ -1641,8 +1620,8 @@ class NativeApp:
         try:
             r = win32gui.GetWindowRect(self.hwnd)
             self.manager.settings["window_rect"] = list(r)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1644")
 
     def _place_tab_bar(self, idx):
         """把强调条移到选中标签下方。纯装饰，失败不影响功能。"""
@@ -1664,8 +1643,8 @@ class NativeApp:
             y = top + r.b - 3
             win32gui.MoveWindow(bar, x, y, w, 3, True)
             win32gui.ShowWindow(bar, win32con.SW_SHOW)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1667")
 
     # ---------------- 控件布局 ----------------
     def _build_controls(self):
@@ -1850,8 +1829,8 @@ class NativeApp:
         try:
             import commctrl as _cc
             u32.SendMessageW(self.hwnds[I["progress"]], _cc.PBM_SETRANGE32, 0, 100)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1853")
         self._label("0%", 834, 656, 80, page=P, cid=I["pct"])
         self._label("总计 -- 页｜已用 --:--｜剩余 --:--", 24, 684, 980,
                     page=P, cid=I["detail"])
@@ -1902,8 +1881,8 @@ class NativeApp:
                 h = self.hwnds.get(cid)
                 if h:
                     win32gui.SetWindowPos(h, win32con.HWND_TOP, 0, 0, 0, 0, s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1905")
 
     def _restore_merge_ui(self):
         """恢复上次的输出方式与合并参数（队列与界面保持一致）。"""
@@ -1978,14 +1957,14 @@ class NativeApp:
             win32gui.MoveWindow(self.hwnd, max(0, (sw - self.WIN_W) // 2),
                                 max(0, (sh - self.WIN_H) // 2),
                                 self.WIN_W, self.WIN_H, True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:1981")
         # 3.0 合并版：转换界面由 Alt 菜单按需打开，构造期间不能自己显示。
         if not getattr(self, "_suite_mode", False):
             try:
                 win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWNORMAL)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:1987")
 
     # ---------------- 标准菜单栏 ----------------
     def _refresh_menus(self):
@@ -1993,8 +1972,8 @@ class NativeApp:
             try:
                 win32gui.SetMenu(self.hwnd, 0)
                 win32gui.DestroyMenu(self.hmenu)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:1996")
             self.hmenu = None
 
         def pop():
@@ -2220,8 +2199,8 @@ class NativeApp:
                         self._apply_page(cur, keep_tab_focus=True)
                         self.set_status("当前选项卡：" + PAGE_NAMES[cur])
                         return 0
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gui_native.py:2223")
             if msg == WM_ENTERMENULOOP:
                 # 菜单激活期间，方向键、回车、Esc 必须交给系统菜单管理器，
                 # 不能让 IsDialogMessageW 当作对话框焦点导航消费掉。
@@ -2301,8 +2280,8 @@ class NativeApp:
                     mmi[3] = mw                    # ptMinTrackSize.x
                     mmi[4] = mh                    # ptMinTrackSize.y
                     return 0
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gui_native.py:2304")
             if msg == WM_DPICHANGED:
                 # 拖到另一块不同缩放比例的显示器：按系统建议的矩形重建布局
                 try:
@@ -2339,8 +2318,8 @@ class NativeApp:
             p.parent.mkdir(parents=True, exist_ok=True)
             with open(p, "a", encoding="utf-8") as f:
                 f.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), text))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2342")
 
     def _on_close(self):
         if self.executor.running:
@@ -2354,8 +2333,8 @@ class NativeApp:
         try:
             self.manager.settings["window_rect"] = list(
                 win32gui.GetWindowRect(self.hwnd))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2357")
         self._save_merge_settings()
         self.manager.save()
         # 真退出才停止手机局域网服务；隐藏窗口/托盘时服务常驻、随时可连。
@@ -2364,8 +2343,8 @@ class NativeApp:
         if binding:
             try:
                 binding.stop()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:2367")
         for _d in (getattr(self, "_lan_dlg", None),
                    getattr(self, "_convert_dlg", None)):
             try:
@@ -2474,8 +2453,8 @@ class NativeApp:
                 if h == f:
                     self._focus_cid = k
                     break
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2477")
 
     def _focus(self, cid):
         h = self.hwnds.get(cid)
@@ -2485,8 +2464,8 @@ class NativeApp:
                 self._focus_cid = cid
                 # 焦点落在被滚出视野的控件上时自动滚回来
                 self._ensure_focus_visible()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:2488")
 
     def _restore_after_tab(self):
         """Tab 导航结束后恢复单选勾选与焦点。
@@ -2572,15 +2551,15 @@ class NativeApp:
         try:
             if speech.nvda_say(text):
                 return
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2575")
         sp = getattr(self, "speech", None)
         if builtin and sp is not None:
             try:
                 if sp.say(text):
                     return
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:2582")
         self.uia_notify(text, msaa=False)
 
     def log_msg(self, msg):
@@ -2606,8 +2585,8 @@ class NativeApp:
             else:
                 win32gui.SendMessage(h, win32con.EM_SCROLLCARET, 0, 0)
             notify_a11y(h, EVENT_OBJECT_VALUECHANGE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2609")
 
     # ---------------- 任务列表 ----------------
     def _subclass_queue(self, hwnd):
@@ -2713,8 +2692,8 @@ class NativeApp:
         """拖拽结束后把状态栏恢复成队列概况，别停在一句拖拽提示上。"""
         try:
             self._refresh_status_idle()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2716")
 
     def _refresh_status_idle(self):
         n = self.manager.count()
@@ -2777,8 +2756,8 @@ class NativeApp:
         try:
             a11y.annotate(h, name=text,
                           help_text="任务详情：总页数、总时长、已用时间与剩余时间。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2780")
         notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
     def _refresh_timing(self, ratio=None, stats=None):
@@ -2925,8 +2904,8 @@ class NativeApp:
             if bool(win32gui.IsWindowEnabled(h)) != bool(on):
                 win32gui.EnableWindow(h, 1 if on else 0)
                 notify_a11y(h, EVENT_OBJECT_STATECHANGE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:2928")
 
     def _merge_checked(self):
         return self._radio_checked(ID["mode_merge"])
@@ -3023,8 +3002,8 @@ class NativeApp:
         if t is not None:
             try:
                 t.set_state(running, self.executor.paused)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:3026")
 
     def _record_shift_rows(self):
         """登记「整行上移」涉及的控件。位置由 _reflow 统一按设计坐标算。"""
@@ -3139,8 +3118,8 @@ class NativeApp:
         try:
             if win32gui.GetFocus() in hidden_hwnds:
                 self._focus(ID["fmt"])
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:3142")
         # 封面组整块不存在时，把下面的行整体上移，避免大片空白。
         # 不只 TXT：PDF 等不支持封面的格式同样要上移。
         shift = self.TXT_HIDE_SHIFT if no_cover else 0
@@ -3292,8 +3271,8 @@ class NativeApp:
             old = u32.SendMessageW(h, STM_SETIMAGE, 0, 0)
             if old:
                 ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(old))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:3295")
 
     def _update_cover_preview(self, path, announce=True):
         """校验封面并显示缩略图；不合格时说明原因并按无封面处理。"""
@@ -3372,8 +3351,8 @@ class NativeApp:
                     else:
                         break
                 self._toast_cv.notify()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:3375")
 
     def _toast_worker(self):
         import subprocess
@@ -3443,8 +3422,8 @@ class NativeApp:
                     return [str(p) for p in data] if data else []
             finally:
                 win32clipboard.CloseClipboard()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:3446")
         return []
 
     def _insert_at(self):
@@ -3688,8 +3667,8 @@ class NativeApp:
                 win32gui.SendMessage(h, LB_SETSEL, 1, pos)
                 win32gui.SendMessage(h, LB_SETCARETINDEX, pos, 0)
                 win32gui.SendMessage(h, LB_SETTOPINDEX, max(0, pos - 3), 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:3691")
             finally:
                 self._quiet_sel = False
         # 只说结果：删了哪个（序号+文件名）、还剩多少或已空。
@@ -3875,8 +3854,8 @@ class NativeApp:
         self._set_detail("总计 -- 页｜总时长 --:--｜已用 00:00｜剩余 --:--")
         try:
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:3878")
         if self.executor.start(retry_only=retry_only):
             self.set_status("已开始逐个转换，共 %d 个文件。" % self.manager.count(),
                             announce=True)
@@ -4020,8 +3999,8 @@ class NativeApp:
         set_text(self.hwnds[ID["detail"]], "总计 -- 页｜已用 --:--｜剩余 --:--")
         try:
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:4023")
         self._begin_timing()
         self._set_detail("总计 -- 页｜总时长 --:--｜已用 00:00｜剩余 --:--")
         if self.executor.start_merge(spec):
@@ -4227,8 +4206,8 @@ class NativeApp:
         try:
             if not out.is_dir():
                 out.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:4230")
         msg = ""
         try:
             if target is not None and self._select_in_explorer(target):
@@ -4414,8 +4393,8 @@ class NativeApp:
         try:
             from moxiang_donate import DISCLAIMER
             text += "\n\n" + DISCLAIMER
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:4417")
         win32gui.MessageBox(self.hwnd, text,
                             "关于 " + core.SUITE_NAME,
                             win32con.MB_OK | win32con.MB_ICONINFORMATION)
@@ -4564,8 +4543,8 @@ class NativeApp:
                 self._update_hit = hit
                 try:
                     win32gui.PostMessage(self.hwnd, WM_APP_UPDATE, 0, 0)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gui_native.py:4567")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4682,15 +4661,15 @@ class NativeApp:
             tip = line + tpart
         try:
             self.tray.set_tip("电子书阅读器｜" + tip, line)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:4685")
 
     def _tray_idle(self, text="就绪"):
         self._tray_name = ""
         try:
             self.tray.set_tip("电子书阅读器｜" + text, text)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:4692")
 
     def _handle_msg(self, kind, p):
         if kind == "log":
@@ -4854,8 +4833,8 @@ class NativeApp:
         if not self.speech.external_reader:
             try:
                 self.uia_notify("%s：%s" % (title, body), msaa=False)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gui_native.py:4857")
 
     def _handle_merge_done(self, p):
         """合并结束：播报输出路径、章节数、封面情况与失败文件。"""
@@ -4980,8 +4959,8 @@ class NativeApp:
         self._sync_controls()
         try:
             a11y.set_progress(self.hwnds[ID["progress"]], 100)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:4983")
         set_text(self.hwnds[ID["pct"]], "100%")
         msg = speech.compose_summary_speech(p["success"], p["failed"], p["out_dir"])
         if self.manager.count() > 1:
@@ -5033,8 +5012,8 @@ def _handle_hotkey(app, msg):
             if focus and win32gui.GetClassName(focus) == "ComboBox":
                 if win32gui.SendMessage(focus, 0x0147, 0, 0):  # CB_GETDROPPEDSTATE
                     return False
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:5036")
         app.tray.hide()
         return True
     if ctrl:
@@ -5108,27 +5087,7 @@ def _check_os_support():
     启动器 moxiang_gui_launcher.vbs 已在前一步拦截；这里兜住直接运行脚本、
     旧快捷方式指向 pythonw 的情况，避免出现系统级 DLL 缺失错误。
     """
-    try:
-        v = sys.getwindowsversion()
-        major, minor, build = int(v.major), int(v.minor), int(v.build)
-    except Exception:
-        return True
-    if major > 10 or (major == 10 and build >= 17763):
-        return True
-    try:
-        ctypes.windll.user32.MessageBoxW(
-            None,
-            "本程序最低需要 Windows 10 1809（内部版本 17763）或更高版本。\n\n"
-            "当前系统版本：%d.%d（内部版本 %d）。\n\n"
-            "Windows 7、Windows 8、Windows 8.1 以及 Windows 10 的早期版本\n"
-            "缺少本程序运行所需的系统组件，无法启动。\n\n"
-            "请升级到 Windows 10 1809 或 Windows 11 后再打开本程序。"
-            % (major, minor, build),
-            "电子书阅读器 - 系统版本不支持",
-            0x00000000 | 0x00000030)
-    except Exception:
-        pass
-    return False
+    return _uic.check_os_support()
 
 
 def pump_message(app, msg):

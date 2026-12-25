@@ -13,6 +13,7 @@
 调用关系：工坊队列（moxiang_queue）→ free_books()；旧命令行合并参数也映射到
 这里的合并输出方式，保持老用户结果不变。
 """
+import moxiang_diag as _diag
 import io
 import math
 import os
@@ -495,8 +496,8 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
     finally:
         try:
             stream.close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_merge.py:498")
     if not texts:
         detail = "；".join("%s（%s）" % (n, r) for n, r in res.failed[:5])
         raise RuntimeError("所有文件都读取失败：%s" % detail)
@@ -652,14 +653,14 @@ def merge_books(paths, out_path, fmt="epub", title=DEFAULT_TITLE, author="",
                 try:
                     if tmp.exists():
                         tmp.unlink()
-                except OSError:
-                    pass
+                except OSError as _e:
+                    _diag.swallow(_e, "moxiang_merge.py:655")
     finally:
         if stream_path != out_path:
             try:
                 stream_path.unlink()
-            except OSError:
-                pass
+            except OSError as _e:
+                _diag.swallow(_e, "moxiang_merge.py:661")
 
     res.output = str(out_path)
     res.chapters = len(chapters)

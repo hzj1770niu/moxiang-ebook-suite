@@ -1,4 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
+# 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
 """电子书阅读器（独立应用）- Windows 原生控件 + 完全原生无障碍
 
 - 阅读区使用 RichEdit50W（msftedit.dll）只读富文本控件：
@@ -19,6 +20,8 @@
   如需另存，可用「文件 → 导出为」：支持 TXT/EPUB/PDF/MOBI/AZW3 等全部格式。
   TXT 已识别内容先写出、未识别完的后续自动追加；其它格式识别完成后一次写出。
 """
+import moxiang_diag as _diag
+import moxiang_ui_common as _uic
 import os
 import re
 import sys
@@ -43,6 +46,9 @@ import moxiang_reader_ui as ui
 import moxiang_reader_toc as reader_toc
 import moxiang_tray as tray
 import moxiang_blanknav as blanknav
+
+# 2026-12-25 用户要求：两个主窗口标题简洁化；版本号只在「关于软件」与安装包属性可见。
+READER_WINDOW_TITLE = "阅读窗口"
 
 # pythonw 启动时 sys.stdout / sys.stderr 为 None。pywin32 的窗口过程回调
 # 一旦抛出 Python 异常，会尝试写 sys.stderr，此时会在 C 层直接崩溃（进程静默退出）。
@@ -79,16 +85,16 @@ try:
     if "--debug" in sys.argv:
         import faulthandler
         faulthandler.enable(file=_fh, all_threads=True)
-except Exception:
-    pass
+except Exception as _e:
+    _diag.swallow(_e, "moxiang_reader.py:82")
 
 def _log_exception(tag):
     """把窗口过程里的 Python 异常写进诊断日志（pythonw 下没有控制台）。"""
     try:
         _fh.write("[%s] %s\n" % (tag, traceback.format_exc()))
         _fh.flush()
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader.py:90")
 
 
 def _apply_titlebar_brand(hwnd):
@@ -130,8 +136,8 @@ def notify_a11y(hwnd, event=EVENT_OBJECT_NAMECHANGE):
     """通知无障碍客户端（读屏）对象焦点/名称变化。"""
     try:
         _notify(event, hwnd, OBJID_CLIENT, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader.py:133")
 
 
 def uia_notify(hwnd, text):
@@ -155,8 +161,8 @@ def uia_notify(hwnd, text):
                 wintypes.LPCWSTR, wintypes.LPCWSTR]
             # NotificationKind_ActionCompleted=2, Processing_All=2
             uia.UiaRaiseNotificationEvent(p, 2, 2, str(text), "")
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader.py:158")
 
 # RichEdit 消息
 # 注意：EM_SETSEL / EM_SCROLLCARET / EM_SETREADONLY 是标准编辑控件消息
@@ -263,8 +269,8 @@ def rich_append_text(hwnd, s):
     pt = POINT()
     try:
         _user32.SendMessageW(hwnd, EM_GETSCROLLPOS, 0, ctypes.addressof(pt))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader.py:266")
     n = _user32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0)
     rich_set_sel(hwnd, n, n)
     buf = ctypes.create_unicode_buffer(s)
@@ -272,8 +278,8 @@ def rich_append_text(hwnd, s):
     try:
         rich_set_sel(hwnd, start, end)
         _user32.SendMessageW(hwnd, EM_SETSCROLLPOS, 0, ctypes.addressof(pt))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader.py:275")
 
 CP_UTF8 = 65001
 
@@ -521,6 +527,21 @@ MF_SEPARATOR = 0x00000800
 MF_STRING = 0x00000000
 MF_GRAYED = 0x00000001
 MF_CHECKED = 0x00000008   # 菜单项前的勾选标记，读屏会念「已勾选」
+
+# 菜单构建辅助：原 _refresh_menus 内的嵌套函数，无闭包依赖，提到模块级。
+def _menu_pop():
+        return win32gui.CreatePopupMenu()
+
+def _menu_item(menu, mid, text, grayed=False, checked=False):
+        flags = MF_STRING | (MF_GRAYED if grayed else 0) | (MF_CHECKED if checked else 0)
+        win32gui.AppendMenu(menu, flags, mid, text)
+
+def _menu_sep(menu):
+        win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
+
+def _menu_submenu(parent, handle, text):
+        win32gui.AppendMenu(parent, MF_POPUP, int(handle), text)
+
 
 INPUT_EXTS = core.INPUT_EXTS
 # 打开对话框的过滤器与转换工坊共用同一份，新增格式只改 core.INPUT_EXTS 一处，
@@ -786,8 +807,8 @@ class SpeechClient:
                               if e.get("event") != "voices"][-80:]
                     self._events[:] = (keep_voices[-1:] if keep_voices
                                        else []) + recent
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:789")
 
     def _handle_done(self, ev):
         """朗读自然结束：复位 speaking 并执行该次朗读的收尾回调。
@@ -803,8 +824,8 @@ class SpeechClient:
         if cb:
             try:
                 cb()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:806")
 
     def _send(self, obj):
         """发指令给朗读进程（主线程绝不因「重启进程」卡住）。
@@ -884,8 +905,8 @@ class SpeechClient:
         if any(v.get("kind") == "edge" for v in self.voices):
             try:
                 self.prewarm()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:887")
         # 持久化里保存的语音库若已被卸载（包括上次在有争渡的机器上选过
         # 争渡、这次没检测到争渡），或首次运行尚未选择，自动指向第一个
         # 可用语音库，避免朗读时落到「默认语音」或停在没声音的条目上。
@@ -984,8 +1005,8 @@ class SpeechClient:
     def shutdown(self):
         try:
             self._send({"cmd": "quit"})
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:987")
         p = self.proc
         self.proc = None
         if p is not None:
@@ -994,8 +1015,8 @@ class SpeechClient:
             except Exception:
                 try:
                     p.kill()
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader.py:997")
 
     def voices_by_id(self):
         """当前可切换的语音库：争渡未检测到时跳过争渡条目。
@@ -1079,13 +1100,13 @@ class ExportMonitor:
         if p is not None:
             try:
                 p.terminate()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:1082")
         if self.path:
             try:
                 os.unlink(self.path)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:1087")
         self.path = ""
 
     # ---------------- 状态 ----------------
@@ -1096,8 +1117,8 @@ class ExportMonitor:
         if ratio is not None:
             try:
                 self.ratio = max(self.ratio, min(0.999, float(ratio)))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as _e:
+                _diag.swallow(_e, "moxiang_reader.py:1099")
         if pages_total is not None and int(pages_total or 0) > 0:
             self.pages_total = int(pages_total)
         if pages_done is not None:
@@ -1158,8 +1179,8 @@ class ExportMonitor:
             try:
                 with open(self.path, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:1161")
 
 
 class ReaderApp:
@@ -1278,13 +1299,13 @@ class ReaderApp:
         wc.style = win32con.CS_HREDRAW | win32con.CS_VREDRAW
         try:
             win32gui.RegisterClass(wc)
-        except win32gui.error:
-            pass
+        except win32gui.error as _e:
+            _diag.swallow(_e, "moxiang_reader.py:1281")
 
         self.hwnd = win32gui.CreateWindowEx(
             win32con.WS_EX_CONTROLPARENT, "MoxiangReader",
-            # 窗口标题不带版本号：版本号只在「关于软件」与安装包属性可见。
-            data.APP_NAME,
+            # 主窗口标题简洁为「阅读窗口」，不带版本号与品牌名。
+            READER_WINDOW_TITLE,
             win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VISIBLE,
             80, 60, self.WIN_W, self.WIN_H, 0, 0, hInst, None)
         if icon:
@@ -1295,8 +1316,8 @@ class ReaderApp:
             _daf = ctypes.windll.shell32.DragAcceptFiles
             _daf.argtypes = [ctypes.c_void_p, ctypes.c_int]
             _daf(self.hwnd, 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:1298")
         # 品牌化标题栏（纯视觉：不改控件/焦点/读屏树；高对比度交还系统）
         _apply_titlebar_brand(self.hwnd)
         self._build_menu()
@@ -1345,8 +1366,8 @@ class ReaderApp:
             # 的情况，确保打开即位于可阅读的正文区，无需按 Tab 切换。
             self._focus_body_pending = True
             win32gui.PostMessage(self.hwnd, WM_APP_FOCUS_BODY, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:1348")
 
     def _ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0, font=None, tabstop=True):
         base = win32con.WS_CHILD | win32con.WS_VISIBLE
@@ -1359,8 +1380,8 @@ class ReaderApp:
         self.hwnds[cid] = hwnd
         try:
             win32gui.SendMessage(hwnd, win32con.WM_SETFONT, int(font or self.f_base), 1)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:1362")
         return hwnd
 
     def _build_controls(self):
@@ -1504,199 +1525,186 @@ class ReaderApp:
             try:
                 win32gui.SetMenu(self.hwnd, 0)
                 win32gui.DestroyMenu(self.hmenu)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:1507")
             self.hmenu = None
-
-        def pop():
-            return win32gui.CreatePopupMenu()
-
-        def item(menu, mid, text, grayed=False, checked=False):
-            flags = MF_STRING | (MF_GRAYED if grayed else 0) | (MF_CHECKED if checked else 0)
-            win32gui.AppendMenu(menu, flags, mid, text)
-
-        def sep(menu):
-            win32gui.AppendMenu(menu, MF_SEPARATOR, 0, "")
-
-        def submenu(parent, handle, text):
-            win32gui.AppendMenu(parent, MF_POPUP, int(handle), text)
 
         m = win32gui.CreateMenu()
 
         # 文件(&F)
-        fm = pop()
-        item(fm, MID_FILE_OPEN, "打开电子书(&O)...\tCtrl+O")
-        item(fm, MID_FILE_PASTE_IMAGE, "粘贴图片(&V)\tCtrl+V")
+        fm = _menu_pop()
+        _menu_item(fm, MID_FILE_OPEN, "打开电子书(&O)...\tCtrl+O")
+        _menu_item(fm, MID_FILE_PASTE_IMAGE, "粘贴图片(&V)\tCtrl+V")
         if self.settings.get("show_recent", True):
-            recent = pop()
+            recent = _menu_pop()
             if self._recent_paths:
                 for i, p in enumerate(self._recent_paths):
-                    item(recent, MID_RECENT_BASE + i, "&%d %s" % (i + 1, Path(p).name))
+                    _menu_item(recent, MID_RECENT_BASE + i, "&%d %s" % (i + 1, Path(p).name))
             else:
-                item(recent, 0, "（暂无最近打开的书）", grayed=True)
-            submenu(fm, recent, "最近打开(&R)")
-        sep(fm)
-        item(fm, MID_LIB_ADD, "把当前书加入收藏夹(&A)")
-        sep(fm)
+                _menu_item(recent, 0, "（暂无最近打开的书）", grayed=True)
+            _menu_submenu(fm, recent, "最近打开(&R)")
+        _menu_sep(fm)
+        _menu_item(fm, MID_LIB_ADD, "把当前书加入收藏夹(&A)")
+        _menu_sep(fm)
         # 导出：一个「另存为」对话框，保存类型下拉里列出全部 13 种格式。
         # 旧版是 13 项子菜单，既啰嗦又因命令编号与「最近打开」重叠而跳到别的书。
-        item(fm, MID_EXPORT_AS, "导出为(&E)...")
-        item(fm, MID_PHONE_CONNECT, "连接手机(&M)...\tF9")
-        sep(fm)
-        item(fm, MID_FILE_EXIT, "退出(&X)\tAlt+F4")
-        submenu(m, fm, "文件(&F)")
+        _menu_item(fm, MID_EXPORT_AS, "导出为(&E)...")
+        _menu_item(fm, MID_PHONE_CONNECT, "连接手机(&M)...\tF9")
+        _menu_sep(fm)
+        _menu_item(fm, MID_FILE_EXIT, "退出(&X)\tAlt+F4")
+        _menu_submenu(m, fm, "文件(&F)")
 
         # 视图(&V)
-        vm = pop()
-        item(vm, MID_VIEW_FONTUP, "增大字号(&I)\tCtrl+=")
-        item(vm, MID_VIEW_FONTDOWN, "减小字号(&D)\tCtrl+-")
+        vm = _menu_pop()
+        _menu_item(vm, MID_VIEW_FONTUP, "增大字号(&I)\tCtrl+=")
+        _menu_item(vm, MID_VIEW_FONTDOWN, "减小字号(&D)\tCtrl+-")
         # 显示方式两项互斥单选：页内连续（默认，读屏一路连读）／书页翻页。
         # 旧的「纯文本流」显示已移除，页内连续就是它的替代，只是多了原书排版。
         _paged = str(self.settings.get("page_view", "flow")) == "page"
-        item(vm, MID_VIEW_FAITHFUL, "页内连续(&C)", checked=not _paged)
-        item(vm, MID_VIEW_PAGED, "书页翻页(&P)", checked=_paged)
-        sep(vm)
-        item(vm, MID_VIEW_TOP, "跳到开头(&T)\tCtrl+Home")
-        item(vm, MID_VIEW_BOTTOM, "跳到结尾(&E)\tCtrl+End")
-        sep(vm)
-        item(vm, MID_VIEW_FIND, "查找(&F)...\tCtrl+F")
-        item(vm, MID_VIEW_FINDNEXT, "查找下一个(&N)\tF3")
-        sep(vm)
+        _menu_item(vm, MID_VIEW_FAITHFUL, "页内连续(&C)", checked=not _paged)
+        _menu_item(vm, MID_VIEW_PAGED, "书页翻页(&P)", checked=_paged)
+        _menu_sep(vm)
+        _menu_item(vm, MID_VIEW_TOP, "跳到开头(&T)\tCtrl+Home")
+        _menu_item(vm, MID_VIEW_BOTTOM, "跳到结尾(&E)\tCtrl+End")
+        _menu_sep(vm)
+        _menu_item(vm, MID_VIEW_FIND, "查找(&F)...\tCtrl+F")
+        _menu_item(vm, MID_VIEW_FINDNEXT, "查找下一个(&N)\tF3")
+        _menu_sep(vm)
         # 图片输入：识别文字的同时在屏幕上显示原图，F7 随时呼出/关闭。
         _img_doc = bool(getattr(self, "current_path", None)) and (
             str(self.current_path).lower().endswith(
                 tuple(getattr(core, "IMAGE_INPUT_EXTS", ()))))
-        item(vm, MID_VIEW_IMAGE, "显示原图(&G)...\tF7",
+        _menu_item(vm, MID_VIEW_IMAGE, "显示原图(&G)...\tF7",
              checked=bool(getattr(self, "_image_viewer", None)
                           and self._image_viewer.visible),
              grayed=not _img_doc)
         _iv_full = getattr(self, "_image_viewer", None)
-        item(vm, MID_VIEW_IMAGE_FULL, "原图全屏(&Q)...\tF11",
+        _menu_item(vm, MID_VIEW_IMAGE_FULL, "原图全屏(&Q)...\tF11",
              checked=bool(_iv_full and _iv_full.fullscreen),
              grayed=not (_img_doc and _iv_full and _iv_full.visible))
-        sep(vm)
-        item(vm, MID_VIEW_TOC, "目录(&C)...\tF5",
+        _menu_sep(vm)
+        _menu_item(vm, MID_VIEW_TOC, "目录(&C)...\tF5",
              grayed=not getattr(self, "_toc_items", None))
-        item(vm, MID_VIEW_TOC_CUR, "回到当前章(&U)\tF6",
+        _menu_item(vm, MID_VIEW_TOC_CUR, "回到当前章(&U)\tF6",
              grayed=not getattr(self, "_toc_items", None))
-        sep(vm)
+        _menu_sep(vm)
         # 编辑识别文字：扫描版 PDF 与单张图片可编辑，结果写入 OCR 编辑覆盖缓存。
         _ocr_editable = bool(getattr(self, "_ocr_editable", False))
-        item(vm, MID_EDIT_TEXT, "编辑识别文字(&E)...\tCtrl+E",
+        _menu_item(vm, MID_EDIT_TEXT, "编辑识别文字(&E)...\tCtrl+E",
              grayed=not _ocr_editable)
-        item(vm, MID_PHONE_CONNECT, "连接手机(&K)...\tF8")
-        item(vm, MID_VIEW_STOP, "停止后台识别(&S)\tCtrl+Q",
+        _menu_item(vm, MID_PHONE_CONNECT, "连接手机(&K)...\tF8")
+        _menu_item(vm, MID_VIEW_STOP, "停止后台识别(&S)\tCtrl+Q",
              grayed=not getattr(self, "loading", False))
-        submenu(m, vm, "视图(&V)")
+        _menu_submenu(m, vm, "视图(&V)")
 
         # 朗读(&P)：内置语音朗读，快捷键可在设置中自定义
-        pm = pop()
+        pm = _menu_pop()
         toggle_key = self.hotkeys.get("toggle", "Ctrl+P")
-        item(pm, MID_SPEECH_TOGGLE,
+        _menu_item(pm, MID_SPEECH_TOGGLE,
              ("停止朗读(&S)\t" if self.speech.speaking else "朗读正文(&R)\t")
              + toggle_key)
         rateup_key = self.hotkeys.get("rate_up", "Ctrl+Shift+Up")
         ratedn_key = self.hotkeys.get("rate_down", "Ctrl+Shift+Down")
-        item(pm, MID_SPEECH_RATEUP, "语速加快(&U)\t" + rateup_key)
-        item(pm, MID_SPEECH_RATEDN, "语速减慢(&D)\t" + ratedn_key)
+        _menu_item(pm, MID_SPEECH_RATEUP, "语速加快(&U)\t" + rateup_key)
+        _menu_item(pm, MID_SPEECH_RATEDN, "语速减慢(&D)\t" + ratedn_key)
         voicen_key = self.hotkeys.get("voice_next", "Ctrl+Shift+Right")
         voicep_key = self.hotkeys.get("voice_prev", "Ctrl+Shift+Left")
-        item(pm, MID_SPEECH_VOICEN, "下一个语音库(&N)\t" + voicen_key)
-        item(pm, MID_SPEECH_VOICEP, "上一个语音库(&V)\t" + voicep_key)
-        sep(pm)
+        _menu_item(pm, MID_SPEECH_VOICEN, "下一个语音库(&N)\t" + voicen_key)
+        _menu_item(pm, MID_SPEECH_VOICEP, "上一个语音库(&V)\t" + voicep_key)
+        _menu_sep(pm)
         # 语音库动态列表（全部已安装语音，含 SAPI 与 OneCore）
         voices = self.speech.voices_by_id()
         if voices:
             for i, v in enumerate(voices):
                 mark = "● " if v.get("id") == self.speech.voice_id else "   "
-                item(pm, MID_SPEECH_VOICE_BASE + i,
+                _menu_item(pm, MID_SPEECH_VOICE_BASE + i,
                      mark + v.get("name", "语音"))
         else:
-            item(pm, 0, "（未检测到语音库）", grayed=True)
-        sep(pm)
-        item(pm, MID_SPEECH_RELOAD, "重新扫描语音库(&S)")
-        item(pm, MID_SPEECH_VOICETEST, "语音库试听(&T)…")
-        submenu(m, pm, "朗读(&P)")
+            _menu_item(pm, 0, "（未检测到语音库）", grayed=True)
+        _menu_sep(pm)
+        _menu_item(pm, MID_SPEECH_RELOAD, "重新扫描语音库(&S)")
+        _menu_item(pm, MID_SPEECH_VOICETEST, "语音库试听(&T)…")
+        _menu_submenu(m, pm, "朗读(&P)")
 
         # 书签(&K)
-        bm = pop()
-        item(bm, MID_BM_ADD, "在此处添加书签(&A)\tCtrl+D")
-        item(bm, MID_BM_MANAGE, "管理书签(&M)...\tCtrl+B")
-        sep(bm)
+        bm = _menu_pop()
+        _menu_item(bm, MID_BM_ADD, "在此处添加书签(&A)\tCtrl+D")
+        _menu_item(bm, MID_BM_MANAGE, "管理书签(&M)...\tCtrl+B")
+        _menu_sep(bm)
         if self._menu_bookmarks:
             for i, (p, pos, label, tm) in enumerate(self._menu_bookmarks):
-                item(bm, MID_BOOKMARK_BASE + i,
+                _menu_item(bm, MID_BOOKMARK_BASE + i,
                      "%s ｜ %d ｜ %s" % (Path(p).name, pos, label[:16]))
         else:
-            item(bm, 0, "（还没有书签）", grayed=True)
-        submenu(m, bm, "书签(&K)")
+            _menu_item(bm, 0, "（还没有书签）", grayed=True)
+        _menu_submenu(m, bm, "书签(&K)")
 
         # 笔记(&N)：全部走原生菜单 + 助记符 + 快捷键，读屏可逐项朗读。
         # 不新增任何自绘控件，也不改动正文 RichEdit 的焦点与选区模型。
-        nm = pop()
-        item(nm, MID_NOTE_ADD, "为选中文本写笔记(&W)...\tCtrl+N")
-        item(nm, MID_NOTE_EXCERPT, "摘录选中文本(&X)\tCtrl+J")
-        sep(nm)
-        item(nm, MID_NOTE_MANAGE, "管理笔记与摘录(&M)...\tCtrl+M")
-        item(nm, MID_NOTE_EXPORT, "导出笔记与摘录(&E)...")
-        sep(nm)
-        item(nm, MID_NOTE_STATS, "阅读统计(&S)...")
-        submenu(m, nm, "笔记(&N)")
+        nm = _menu_pop()
+        _menu_item(nm, MID_NOTE_ADD, "为选中文本写笔记(&W)...\tCtrl+N")
+        _menu_item(nm, MID_NOTE_EXCERPT, "摘录选中文本(&X)\tCtrl+J")
+        _menu_sep(nm)
+        _menu_item(nm, MID_NOTE_MANAGE, "管理笔记与摘录(&M)...\tCtrl+M")
+        _menu_item(nm, MID_NOTE_EXPORT, "导出笔记与摘录(&E)...")
+        _menu_sep(nm)
+        _menu_item(nm, MID_NOTE_STATS, "阅读统计(&S)...")
+        _menu_submenu(m, nm, "笔记(&N)")
 
         # 书库(&L)
-        lm = pop()
-        item(lm, MID_LIB_OPEN, "打开书库(&L)...\tCtrl+L")
-        item(lm, MID_LIB_FAVORITES, "收藏夹(&F)...")
-        item(lm, MID_LIB_FOLDER, "打开书库文件夹(&D)")
-        sep(lm)
+        lm = _menu_pop()
+        _menu_item(lm, MID_LIB_OPEN, "打开书库(&L)...\tCtrl+L")
+        _menu_item(lm, MID_LIB_FAVORITES, "收藏夹(&F)...")
+        _menu_item(lm, MID_LIB_FOLDER, "打开书库文件夹(&D)")
+        _menu_sep(lm)
         # 书库与最近打开是两个独立列表：当前书无论是否在书库，都能在这里
         # 手动加入 / 移除，无需改动设置。类似微信读书/苹果图书的收藏语义。
         if self.current_path and data.in_library(self.current_path):
-            item(lm, MID_LIB_UNLIB, "从书库中移除(&M)")
+            _menu_item(lm, MID_LIB_UNLIB, "从书库中移除(&M)")
         else:
-            item(lm, MID_LIB_TO_LIB, "加入书库(&I)")
-        submenu(m, lm, "书库(&L)")
+            _menu_item(lm, MID_LIB_TO_LIB, "加入书库(&I)")
+        _menu_submenu(m, lm, "书库(&L)")
 
         # 3.0 合并版：转换界面入口只放在 Alt 菜单栏上，主界面不放入口按钮。
         # 菜单项同时是工具栏上转换进度控制按钮的键盘等价操作。
         if getattr(self, "_suite_mode", False):
-            cm = pop()
-            item(cm, MID_SUITE_CONVERTER, "打开转换界面(&O)...")
-            sep(cm)
-            item(cm, MID_SUITE_PAUSE, "暂停转换(&P)")
-            item(cm, MID_SUITE_RESUME, "继续转换(&R)")
-            item(cm, MID_SUITE_STOP, "停止转换(&T)")
-            submenu(m, cm, "转换(&C)")
+            cm = _menu_pop()
+            _menu_item(cm, MID_SUITE_CONVERTER, "打开转换界面(&O)...")
+            _menu_sep(cm)
+            _menu_item(cm, MID_SUITE_PAUSE, "暂停转换(&P)")
+            _menu_item(cm, MID_SUITE_RESUME, "继续转换(&R)")
+            _menu_item(cm, MID_SUITE_STOP, "停止转换(&T)")
+            _menu_submenu(m, cm, "转换(&C)")
 
         # 设置(&S)
-        sm = pop()
-        item(sm, MID_SET_OPTIONS, "选项(&O)...（选项卡）")
-        sep(sm)
-        item(sm, MID_SET_ASSOC, "注册文件关联(&R)")
-        item(sm, MID_SET_UNASSOC, "取消文件关联(&U)")
-        item(sm, MID_SET_RMENU, "右键菜单直接显示（经典样式）：%s"
+        sm = _menu_pop()
+        _menu_item(sm, MID_SET_OPTIONS, "选项(&O)...（选项卡）")
+        _menu_sep(sm)
+        _menu_item(sm, MID_SET_ASSOC, "注册文件关联(&R)")
+        _menu_item(sm, MID_SET_UNASSOC, "取消文件关联(&U)")
+        _menu_item(sm, MID_SET_RMENU, "右键菜单直接显示（经典样式）：%s"
              % ("已开启" if data.classic_menu_enabled() else "已关闭"))
-        sep(sm)
-        item(sm, MID_SET_REOPEN, "启动时自动打开上次的书(&L)",
+        _menu_sep(sm)
+        _menu_item(sm, MID_SET_REOPEN, "启动时自动打开上次的书(&L)",
              checked=bool(self.settings.get("reopen_last_book", False)))
-        sep(sm)
-        item(sm, MID_SET_PORTABLE, "创建绿色便携版(&P)...")
+        _menu_sep(sm)
+        _menu_item(sm, MID_SET_PORTABLE, "创建绿色便携版(&P)...")
         if getattr(data, "PORTABLE", False):
-            item(sm, MID_SET_INSTALL, "安装到本机(&I)...")
-        submenu(m, sm, "设置(&S)")
+            _menu_item(sm, MID_SET_INSTALL, "安装到本机(&I)...")
+        _menu_submenu(m, sm, "设置(&S)")
 
         # 帮助(&H)
-        hm = pop()
-        item(hm, MID_HELP_DOC, "帮助文档(&D)...\tF1")
-        item(hm, MID_HELP_KEYS, "快捷键说明(&K)")
-        item(hm, MID_HELP_INTRO, "功能介绍与开源声明(&I)...")
-        item(hm, MID_HELP_ABOUT, "关于%s(&A)..." % data.APP_NAME)
-        sep(hm)
-        item(hm, MID_HELP_UPDATE, "检查更新(&U)...")
-        item(hm, MID_HELP_HOME, "项目主页与下载(&G)...")
-        sep(hm)
-        item(hm, MID_HELP_DONATE, "打赏作者(&T)...（自愿赞赏 · 微信 / 支付宝收款码）")
-        submenu(m, hm, "帮助(&H)")
+        hm = _menu_pop()
+        _menu_item(hm, MID_HELP_DOC, "帮助文档(&D)...\tF1")
+        _menu_item(hm, MID_HELP_KEYS, "快捷键说明(&K)")
+        _menu_item(hm, MID_HELP_INTRO, "功能介绍与开源声明(&I)...")
+        _menu_item(hm, MID_HELP_ABOUT, "关于%s(&A)..." % data.APP_NAME)
+        _menu_sep(hm)
+        _menu_item(hm, MID_HELP_UPDATE, "检查更新(&U)...")
+        _menu_item(hm, MID_HELP_HOME, "项目主页与下载(&G)...")
+        _menu_sep(hm)
+        _menu_item(hm, MID_HELP_DONATE, "打赏作者(&T)...（自愿赞赏 · 微信 / 支付宝收款码）")
+        _menu_submenu(m, hm, "帮助(&H)")
 
         win32gui.SetMenu(self.hwnd, m)
         win32gui.DrawMenuBar(self.hwnd)
@@ -1709,8 +1717,8 @@ class ReaderApp:
             _, _, w, h = win32gui.GetWindowRect(self.hwnd)
             win32gui.SetWindowPos(self.hwnd, 0, (sw - w) // 2, (sh - h) // 2,
                                   w, h, win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:1712")
 
     # ---------------- 全局朗读热键 ----------------
     def _register_speech_hotkeys(self):
@@ -1762,8 +1770,8 @@ class ReaderApp:
                 self._hotkey_retries = getattr(self, "_hotkey_retries", 0) + 1
                 try:
                     ctypes.windll.user32.SetTimer(self.hwnd, 3, 6000, None)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader.py:1765")
             if not getattr(self, "_hotkey_warned", False):
                 self._hotkey_warned = True
                 self._status("朗读快捷键暂时不可用：%s。已在窗口内保留 Ctrl+P。"
@@ -1877,8 +1885,8 @@ class ReaderApp:
                             raw = f.read().strip()
                         try:
                             os.unlink(hp)
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_reader.py:1880")
                         # 首行是动作（OPEN/EXPORT）；旧版只有一行路径。
                         head, _, rest = raw.partition("\n")
                         if head.strip().upper() in ("OPEN", "EXPORT"):
@@ -1973,14 +1981,14 @@ class ReaderApp:
                     if self.speech.speaking:
                         try:
                             self.speech.query_pos()
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_reader.py:1976")
                     self._save_speech_pos()
                     self._close_export()
                     try:
                         self._monitor.close()
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_reader.py:1982")
                     self._cancel_switch_timer()
                     # 真退出才停止手机局域网服务（隐藏窗口/托盘时服务一直在）。
                     # 网关接入管理器统一停止常驻服务 + 注销注册 + 停网关。
@@ -1988,8 +1996,8 @@ class ReaderApp:
                     if _gb:
                         try:
                             _gb.stop()
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_reader.py:1991")
                     for _d in (getattr(self, "_live_dlg", None),
                                getattr(self, "_convert_dlg", None)):
                         try:
@@ -2003,14 +2011,14 @@ class ReaderApp:
                         _iv = getattr(self, "_image_viewer", None)
                         if _iv:
                             _iv.close()
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_reader.py:2006")
                     self.tray.remove()   # 真退出时移除托盘图标
                     self._unregister_speech_hotkeys()
                     try:
                         self.speech.shutdown()
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_reader.py:2012")
                 except Exception:
                     _log_exception("wnd_proc_destroy")
                 win32gui.PostQuitMessage(0)
@@ -2126,8 +2134,8 @@ class ReaderApp:
         except Exception:
             try:
                 win32gui.SendMessage(h, 0x0400 + 2, int(pct), 0)  # PBM_SETPOS
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:2129")
 
     # ---------------- 功能 ----------------
     def pick_file(self):
@@ -2157,8 +2165,8 @@ class ReaderApp:
             try:
                 ctypes.windll.user32.MessageBoxW(
                     self.hwnd, msg, data.APP_NAME, 0x00000010)  # MB_ICONERROR
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:2160")
 
     def _get_open_file_name(self):
         """用原生 OPENFILENAMEW 对话框，标准控件，读屏可读；支持多选。
@@ -2451,8 +2459,8 @@ class ReaderApp:
         try:
             if self.current_path and _is_image_path(self.current_path):
                 img_paths.append(self.current_path)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:2454")
         stems = []
         for p in img_paths:
             s = Path(p).stem
@@ -2550,8 +2558,8 @@ class ReaderApp:
             mon.update(ratio=r, pages_done=pages_done, pages_total=pages_total,
                        status=status or (exp or {}).get("status") or "",
                        chars=int((exp or {}).get("written") or 0))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:2553")
 
     def _start_other_export(self, exp, partial=False):
         """非 TXT 格式：以当前已识别全文为源，后台写出，不阻塞读屏。
@@ -2586,8 +2594,8 @@ class ReaderApp:
             if any(k == "img" for k, _ in img_els):
                 els = list(img_els)
                 exp["images"] = sum(1 for k, _ in img_els if k == "img")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:2589")
         exp["started"] = True
         exp["partial"] = bool(partial)
         label = core.OUTPUT_LABEL.get(exp["fmt"], exp["fmt"].upper())
@@ -2614,8 +2622,8 @@ class ReaderApp:
                                 exp["progress"] = max(
                                     float(exp.get("progress") or 0.0),
                                     min(0.99, float(ratio)))
-                            except (TypeError, ValueError):
-                                pass
+                            except (TypeError, ValueError) as _e:
+                                _diag.swallow(_e, "moxiang_reader.py:2617")
                     ret, err = core.export_text_to(
                         text, exp["path"], fmt=exp["fmt"],
                         title=(Path(doc).stem if doc else None),
@@ -2684,8 +2692,8 @@ class ReaderApp:
             try:
                 if fh is not None:
                     fh.close()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:2687")
             self._export_done = (exp, "导出失败：" + str(e), 0.0)
             return
         if exp["load_done"]:
@@ -2752,8 +2760,8 @@ class ReaderApp:
             if exp["fh"]:
                 exp["fh"].flush()
                 exp["fh"].close()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:2755")
         self._export = None
         if not exp.get("_monitor_done"):
             try:
@@ -2761,8 +2769,8 @@ class ReaderApp:
                                      ("（%s）" % reason if reason else ""),
                                      chars=exp.get("written"))
                 exp["_monitor_done"] = True
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:2764")
         if reason:
             self._status("导出已结束（%s），共写出 %d 字。" % (reason, exp["written"]))
 
@@ -2882,8 +2890,8 @@ class ReaderApp:
         if self.speech.speaking:
             try:
                 self.speech.query_pos()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:2885")
         self._save_speech_pos()
         # 换书时若实时识别会话仍归属别的书：服务继续收手机字、但已不再写入
         # 新书（_drain_live_text 会丢弃），并把换书前堆积的旧书文字立即取走，
@@ -2901,12 +2909,12 @@ class ReaderApp:
             self.settings["last_book"] = str(path)
             try:
                 data.save_settings(self.settings)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:2904")
         self._jump_to = jump
         self._status("正在打开：" + Path(path).name)
         self._progress(0.02)
-        win32gui.SetWindowText(self.hwnd, "%s - %s" % (Path(path).name, data.APP_NAME))
+        win32gui.SetWindowText(self.hwnd, "%s - %s" % (Path(path).name, READER_WINDOW_TITLE))
         if self.settings.get("remember_recent", True):
             # 书库与最近打开是两个独立列表：打开始终记到「最近打开」；
             # 是否同时进书库由设置 ask_add_to_library 决定（默认进书库）。
@@ -2982,8 +2990,8 @@ class ReaderApp:
                 # 读屏/注入式 DLL 的 COM 调用排队打进本线程，在文件读取等
                 # 不可重入位置触发 0x8001010d；MTA 把回调交给 RPC 线程池。
                 co_init = ctypes.windll.ole32.CoInitializeEx(None, 0x0)  # MULTITHREADED
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:2985")
 
             def progress(msg, ratio):
                 # 后台线程只写字段，主线程定时器轮询刷新 UI
@@ -3011,8 +3019,8 @@ class ReaderApp:
                 if co_init in (0, 1):  # S_OK / S_FALSE，成对反初始化
                     try:
                         ctypes.windll.ole32.CoUninitialize()
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_reader.py:3014")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -3063,8 +3071,8 @@ class ReaderApp:
                     exp["_monitor_done"] = True
                     self._monitor.finish(not str(text).startswith("导出失败"),
                                          text, chars=exp.get("written"))
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader.py:3066")
         s = getattr(self, "_pending_status", None)
         if s:
             self._pending_status = None
@@ -3144,8 +3152,8 @@ class ReaderApp:
         # 会设好线程内焦点，等用户切过来时自然落在正文区。
         try:
             win32gui.PostMessage(self.hwnd, WM_APP_FOCUS_BODY, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3147")
 
     def _deliver_body_focus(self):
         """把键盘焦点真正交给正文区，并通知读屏软件。
@@ -3164,8 +3172,8 @@ class ReaderApp:
         try:
             if ui.modal_dialog_open:
                 return
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3167")
         rich = self.hwnds.get(ID["rich"])
         if not rich:
             return
@@ -3179,8 +3187,8 @@ class ReaderApp:
                 notify_a11y(rich, EVENT_OBJECT_FOCUS)
                 self._focus_body_pending = False
             # 仍未生效（窗口未激活）时保留 pending，等激活后再试
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3182")
 
     def _apply_document(self, rtf, meta):
         self.loading = False
@@ -3189,8 +3197,8 @@ class ReaderApp:
         # 文档处理完毕，「视图 → 停止后台识别」应恢复为不可用
         try:
             self._refresh_menus()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3192")
         rich = self.hwnds[ID["rich"]]
         if rtf is None:
             self._plain_text = None
@@ -3236,8 +3244,8 @@ class ReaderApp:
         if getattr(self, "_stream_used", False):
             try:
                 stream_pos = rich_get_sel(rich)[0]
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:3239")
         # 超大文档：core 会给一段与 RTF 逐字相同的纯文本，直接灌进去。
         # 走 RTF 的话 RichEdit 要解析几十 MB 的 \uNNNN 转义，主线程被堵几分钟。
         plain = meta.get("plain_text") if isinstance(meta, dict) else None
@@ -3249,8 +3257,8 @@ class ReaderApp:
             try:
                 win32gui.UpdateWindow(rich)
                 win32gui.UpdateWindow(self.hwnds[ID["status"]])
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:3252")
             stream_in_text(rich, plain)
         else:
             stream_in_rtf(rich, rtf)
@@ -3271,8 +3279,8 @@ class ReaderApp:
                     n = self._text_len()
                     if n > 0:
                         pos = max(0, min(int(round(ratio * n)), n))
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:3274")
         if pos:
             n = self._text_len()
             pos = max(0, min(int(pos), n))
@@ -3435,8 +3443,8 @@ class ReaderApp:
         try:
             mid = getattr(self, "WM_APP_LIVE_TEXT", 0) or WM_APP_LIVE_TEXT
             win32gui.PostMessage(self.hwnd, mid, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3438")
 
     def _live_connected(self):
         """手机浏览器首次打开实时识别页：只投递消息，会话建立交给主线程。
@@ -3448,8 +3456,8 @@ class ReaderApp:
         """
         try:
             win32gui.PostMessage(self.hwnd, WM_APP_LIVE_SESSION, 1, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3451")
 
     def _ensure_live_session(self):
         """把网关常驻 live 服务绑定为主线程的实时识别会话（幂等，仅主线程调用）。
@@ -3478,8 +3486,8 @@ class ReaderApp:
         self._start_live_session(svc, external=True)
         try:
             _user32.SendMessageW(self.hwnds[ID["rich"]], EM_SETREADONLY, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3481")
         self._say("手机已连接实时识别，识别文字会追加到当前正文。", force=True)
         return True
 
@@ -3550,8 +3558,8 @@ class ReaderApp:
         self._live_body_editable = True
         try:
             _user32.SendMessageW(self.hwnds[ID["rich"]], EM_SETREADONLY, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3553")
         binding = getattr(self, "_gw_binding", None)
         dlg = LiveOcrDialog(self, svc=(binding.live if binding else None))
         self._live_dlg = dlg
@@ -3591,8 +3599,8 @@ class ReaderApp:
         self._live_body_editable = False
         try:
             _user32.SendMessageW(self.hwnds[ID["rich"]], EM_SETREADONLY, 1, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3594")
         self._flush_live_say(force=True)
         self._status("手机相机实时识别已停止，识别到的文字保留在正文中。")
 
@@ -3654,8 +3662,8 @@ class ReaderApp:
             n = _user32.SendMessageW(rich, win32con.WM_GETTEXTLENGTH, 0, 0)
             if n:
                 prefix = "\r\n"
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3657")
         # 正文平时是只读的：临时解除再恢复，追加后光标不动。
         # 但手机实时识别会话期间要保持可编辑，让用户能删除误扫/不需要的文字，
         # 所以这种场景下追加后不锁回只读。
@@ -3670,8 +3678,8 @@ class ReaderApp:
             with self._text_lock:
                 self._doc_text_parts.append(prefix + s)
                 self._doc_text_len += len(prefix + s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3673")
 
     def _say_live_text(self, text):
         """电脑上立刻播报识别到的文字；短片段合并，避免逐帧念成结巴。"""
@@ -3703,8 +3711,8 @@ class ReaderApp:
             import moxiang_speech
             if moxiang_speech.nvda_say(text):
                 return
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3706")
         # 没有 NVDA 时退到标准 UIA 通知，读屏一样会把这句话念出来。
         uia_notify(self.hwnd, text)
 
@@ -3722,13 +3730,13 @@ class ReaderApp:
             return
         try:
             svc.drain()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3725")
         if external:
             try:
                 svc.clear_text()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:3730")
 
     def _on_live_book_changed(self, new_path):
         """换书：常驻服务继续收手机字，但旧书文字立即丢弃并只提示一次。"""
@@ -3739,12 +3747,12 @@ class ReaderApp:
                 return
             try:
                 svc.drain()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:3742")
             self._status("已换书；正在进行的实时识别仍属于原来那本书，"
                          "识别文字不会写入这本新书。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3746")
 
     def _end_live_session_queue(self):
         """真正关闭会话（常驻服务不停）：丢弃关闭期间堆积的识别文字。"""
@@ -3753,8 +3761,8 @@ class ReaderApp:
             return
         try:
             svc.drain()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3756")
 
     def _drain_live_text(self):
         svc = getattr(self, "_live_svc", None)
@@ -3801,14 +3809,14 @@ class ReaderApp:
         base = getattr(self, "_live_base_text", "") or ""
         try:
             stream_in_text(self.hwnds[ID["rich"]], base)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3804")
         try:
             with self._text_lock:
                 self._doc_text_parts = [base] if base else []
                 self._doc_text_len = len(base)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:3810")
 
     # ---------------- 3.0 合并版：转换界面入口与当前任务进度 ----------------
     def suite_show_converter(self):
@@ -3852,8 +3860,8 @@ class ReaderApp:
             if h:
                 try:
                     win32gui.ShowWindow(h, win32con.SW_SHOW if on else win32con.SW_HIDE)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader.py:3855")
         show(901, not running)
         show(I["tasktext"], running)
         show(I["btn_pause"], bool(running and not paused))
@@ -3864,8 +3872,8 @@ class ReaderApp:
                 set_text(self.hwnds[I["tasktext"]],
                          "转换进度：" + (text or "准备中")[:40])
                 notify_a11y(self.hwnds[I["tasktext"]], EVENT_OBJECT_NAMECHANGE)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:3867")
             m = re.search(r"(\d+)%", text)
             if m:
                 self._progress(int(m.group(1)) / 100.0)
@@ -4069,8 +4077,8 @@ class ReaderApp:
         self._speech_notice = message
         try:
             win32gui.PostMessage(self.hwnd, WM_APP_SPEECH_NOTICE, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4072")
 
     def _on_speech_seg(self, off):
         """朗读服务在后台线程报「念到全书第几个字」：只投递，不碰控件。"""
@@ -4162,8 +4170,8 @@ class ReaderApp:
                 idx = _user32.SendMessageW(rich, EM_LINEINDEX, int(line), 0)
                 if idx and idx > 0:
                     visible = int(idx)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4165")
         off = max(0, max(caret, visible) - title_len)
         if off < 20:                  # 还在书名标题或开头几行，视为从头
             return 0
@@ -4183,8 +4191,8 @@ class ReaderApp:
             fixed, _n, _d = LX.context_repair(text)
             if fixed and len(fixed) == len(text):
                 plain = fixed
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4186")
         deep = getattr(self, "_polish_deep", None)
         if deep and deep[0] == key and deep[1]:
             plain = deep[1]
@@ -4217,8 +4225,8 @@ class ReaderApp:
                     fixed, _n, _d = CSC.correct(text)
                     if fixed and len(fixed) == len(text):
                         self._polish_deep = (key, fixed)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4220")
             finally:
                 self._polish_busy = False
 
@@ -4291,8 +4299,8 @@ class ReaderApp:
         if self._speech_pos_count % 20 == 0:      # 定时器 100ms → 约 2 秒
             try:
                 self.speech.query_pos()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4294")
             self._save_speech_pos()
 
     def _skip_book_title(self, text):
@@ -4381,8 +4389,8 @@ class ReaderApp:
             try:
                 self.speech.query_pos()
                 self._save_speech_pos()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4384")
             self.speech.stop()
             self._speech_is_body = False
             self._announce_speech("朗读已停止。")
@@ -4411,8 +4419,8 @@ class ReaderApp:
             try:
                 caret = self._speech_caret_for(start)
                 rich_set_sel(self.hwnds[ID["rich"]], caret, caret)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4414")
             start_note = "从上次位置第 %d 字继续朗读，" % start
         elif start:
             start_note = "从当前位置第 %d 字开始朗读，" % start
@@ -4516,8 +4524,8 @@ class ReaderApp:
             try:
                 win32gui.PostMessage(self.hwnd, WM_APP_SPEECH_NOTICE, 0, 0)
                 win32gui.PostMessage(self.hwnd, win32con.WM_APP + 1, 0, 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4519")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4559,8 +4567,8 @@ class ReaderApp:
         ver = hit.get("latest") or ""
         try:
             self._status("发现新版本 %s，正在打开更新窗口。" % ver)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4562")
         try:
             upd.show_update_dialog(self.hwnd, data.APP_NAME, upd.APP_ID,
                                    data.APP_VER, auto=True,
@@ -4635,8 +4643,8 @@ class ReaderApp:
                 self._portable_result = ("err", str(e))
             try:
                 win32gui.PostMessage(self.hwnd, WM_APP_PORTABLE, 0, 0)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4638")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4649,8 +4657,8 @@ class ReaderApp:
         try:
             pct = int(done * 100 / max(1, total))
             self._status("正在创建便携版：%d%%  %s" % (pct, str(name)[-40:]))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4652")
 
     def _portable_finish(self):
         self._portable_busy = False
@@ -4668,16 +4676,16 @@ class ReaderApp:
             try:
                 win32gui.MessageBox(self.hwnd, msg, "创建绿色便携版 - 完成",
                                     win32con.MB_OK | win32con.MB_ICONINFORMATION)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4671")
         else:
             self._say("创建绿色便携版失败。")
             self._status("创建绿色便携版失败：" + str(payload)[:120])
             try:
                 win32gui.MessageBox(self.hwnd, "创建绿色便携版失败：\n\n%s" % payload,
                                     "创建绿色便携版", win32con.MB_OK | win32con.MB_ICONWARNING)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:4679")
 
     # ---------------- 设置 → 安装到本机（便携版） ----------------
     def install_to_local_dialog(self):
@@ -4745,8 +4753,8 @@ class ReaderApp:
                         try:
                             self._status("正在下载官方安装包：%d%%（%.0f / %.0f MB）" % (
                                 pct, done / 1048576.0, (total or 0) / 1048576.0))
-                        except Exception:
-                            pass
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_reader.py:4748")
 
                     upd.download(rel, tmp, progress=progress,
                                  status=lambda t: self._status("安装包下载：" + str(t)[:60]))
@@ -4769,12 +4777,12 @@ class ReaderApp:
                 if tmp:
                     try:
                         os.remove(tmp)
-                    except OSError:
-                        pass
+                    except OSError as _e:
+                        _diag.swallow(_e, "moxiang_reader.py:4772")
                 try:
                     win32gui.PostMessage(self.hwnd, WM_APP_INSTALL, 0, 0)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader.py:4776")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4817,8 +4825,8 @@ class ReaderApp:
                     "手动下载安装包：\n"
                     "https://github.com/hzj1770niu/moxiang-ebook-suite/releases"
                     % payload, "安装到本机", win32con.MB_OK | win32con.MB_ICONWARNING)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4820")
 
     def show_donate(self):
         """帮助 → 打赏作者：打开微信赞赏码与支付宝收款码窗口。"""
@@ -4860,8 +4868,8 @@ class ReaderApp:
                 self.settings["last_book"] = p
                 try:
                     data.save_settings(self.settings)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader.py:4863")
             # 同步书库进度百分比（读屏可读「已阅读百分之多少」）；
             # 读到末尾（>=99%）自动标为已读。
             total = self._text_len()
@@ -4875,10 +4883,10 @@ class ReaderApp:
                     try:
                         data.set_shared_progress(self.current_path,
                                                  pos * 1.0 / total, "pc")
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_reader.py:4878")
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4880")
 
     # ---------------- 书签 ----------------
     def add_bookmark_here(self):
@@ -4970,8 +4978,8 @@ class ReaderApp:
         self._say("已导出 %d 条到 %s，已打开该文件。" % (len(items), out))
         try:
             os.startfile(str(out))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:4973")
 
     def show_reading_stats(self):
         cur, today, total, nn, ne, books = data.reading_summary(self.current_path)
@@ -5015,8 +5023,8 @@ class ReaderApp:
         if path:
             try:
                 data.add_read_time(path, elapsed)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:5018")
         self._read_path = self.current_path
 
     def _flush_read_time(self):
@@ -5030,8 +5038,8 @@ class ReaderApp:
         if path and elapsed > 0:
             try:
                 data.add_read_time(path, elapsed)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:5033")
 
     # ---------------- 书库 ----------------
     def show_library(self):
@@ -5324,8 +5332,8 @@ class ReaderApp:
         try:
             from moxiang_donate import DISCLAIMER
             text += "\n\n" + DISCLAIMER
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:5327")
         win32gui.MessageBox(self.hwnd, text, "关于" + data.APP_NAME,
                             win32con.MB_OK | win32con.MB_ICONINFORMATION)
 
@@ -5342,8 +5350,8 @@ def _trace_msg(msg):
             with open(r"D:\墨香电子书转换工坊工作区\output\_reader_msg.log",
                       "a", encoding="utf-8") as f:
                 f.write("msg#%d 0x%04x\n" % (_TRACE_N[0], msg))
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:5345")
 
 
 class MSGSTRUCT(ctypes.Structure):
@@ -5668,8 +5676,8 @@ def _request_export_later(app, delay=None):
         time.sleep(delay)
         try:
             win32gui.PostMessage(hwnd, win32con.WM_COMMAND, MID_EXPORT_AS, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:5671")
 
     threading.Thread(target=work, daemon=True).start()
 
@@ -5700,16 +5708,16 @@ def _forward_to_existing(path, export=False):
                 f.write(("EXPORT\n" if export else "OPEN\n")
                         + os.path.abspath(path))
             win32gui.PostMessage(h, WM_APP_OPEN_FILE, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:5703")
     try:
         # 交给已有实例自己恢复：托盘的 hidden 标志、tip 文本、状态栏提示
         # 都走同一条 restore 路径，避免「窗口出来了但托盘还写着已隐藏」。
         win32gui.PostMessage(h, tray.WM_TRAY_RESTORE, 0, 0)
         win32gui.ShowWindow(h, win32con.SW_RESTORE)
         win32gui.SetForegroundWindow(h)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader.py:5711")
     return True
 
 
@@ -5720,27 +5728,7 @@ def _check_os_support():
     起不来）；这里再挡一层，覆盖 Windows 8.1 / Windows 10 早期版本直接运行脚本
     或旧快捷方式的情况。
     """
-    try:
-        v = sys.getwindowsversion()
-        major, minor, build = int(v.major), int(v.minor), int(v.build)
-    except Exception:
-        return True
-    if major > 10 or (major == 10 and build >= 17763):
-        return True
-    try:
-        ctypes.windll.user32.MessageBoxW(
-            None,
-            "本程序最低需要 Windows 10 1809（内部版本 17763）或更高版本。\n\n"
-            "当前系统版本：%d.%d（内部版本 %d）。\n\n"
-            "Windows 7、Windows 8、Windows 8.1 以及 Windows 10 的早期版本\n"
-            "缺少本程序运行所需的系统组件，无法启动。\n\n"
-            "请升级到 Windows 10 1809 或 Windows 11 后再打开本程序。"
-            % (major, minor, build),
-            "电子书阅读器 - 系统版本不支持",
-            0x00000000 | 0x00000030)      # MB_OK | MB_ICONWARNING
-    except Exception:
-        pass
-    return False
+    return _uic.check_os_support()
 
 
 def pump_message(app, msg):
@@ -5922,8 +5910,8 @@ def main():
     # 处理这些调用，否则会在 input-synchronous 状态触发 0x8001010d 崩溃。
     try:
         ctypes.windll.ole32.OleInitialize(None)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader.py:5925")
     # 命令行传入文件路径时自动打开（便于快捷方式/测试；支持 --debug 等开关混用）
     _argv_path = ""
     for _a in sys.argv[1:]:
@@ -5948,8 +5936,8 @@ def main():
             try:
                 win32gui.ShowWindow(h, win32con.SW_RESTORE)
                 win32gui.SetForegroundWindow(h)
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:5951")
             return
     # 已有实例：转交文件并退出，避免第二个实例抢不到朗读热键
     if _forward_to_existing(_argv_path, _argv_export):
@@ -5961,8 +5949,8 @@ def main():
         try:
             app.speech.refresh_voices()
             win32gui.PostMessage(app.hwnd, win32con.WM_APP + 1, 0, 0)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:5964")
         if _argv_voice_test:
             win32gui.PostMessage(app.hwnd, WM_APP_VOICE_TEST, 0, 0)
     threading.Thread(target=_load_voices, daemon=True).start()

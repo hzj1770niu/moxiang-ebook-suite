@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import moxiang_diag as _diag
 import os
 import re
 import sys
@@ -56,8 +57,8 @@ def _crash_log(text):
         p = Path(__file__).parent / "_suite_crash.log"
         with open(p, "a", encoding="utf-8") as f:
             f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_app.py:59")
 
 
 def _owner_app(msg, reader_app, conv_app):
@@ -73,8 +74,8 @@ def _owner_app(msg, reader_app, conv_app):
         owner = u32.GetWindow(root, GW_OWNER) if root else 0
         if root == conv_app.hwnd or owner == conv_app.hwnd:
             return conv_app
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_app.py:76")
     return reader_app
 
 
@@ -83,8 +84,8 @@ def _bind(reader_app, conv_app):
     # 构造期间一律保持转换界面隐藏：任务栏只出现主程序一个按钮。
     try:
         win32gui.ShowWindow(conv_app.hwnd, win32con.SW_HIDE)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_app.py:86")
     conv_app.tray.attach(reader_app.tray)
     conv_app._suite_reader_hwnd = reader_app.hwnd
     conv_app._suite_progress = reader_app.suite_progress_update
@@ -96,12 +97,12 @@ def _bind(reader_app, conv_app):
         # 托盘恢复主程序时，转换界面收起，保证任务栏只有一个窗口按钮。
         try:
             win32gui.ShowWindow(conv_app.hwnd, win32con.SW_HIDE)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_app.py:99")
         try:
             reader_app._status("窗口已恢复。")
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_app.py:103")
 
     reader_app.tray.on_restore = _on_restore
     # 唯一托盘的状态行与转换控制状态由转换界面的代理持续同步。
@@ -112,8 +113,8 @@ def _load_voices(reader_app):
     try:
         reader_app.speech.refresh_voices()
         win32gui.PostMessage(reader_app.hwnd, win32con.WM_APP + 1, 0, 0)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_app.py:115")
 
 
 def main():
@@ -122,8 +123,8 @@ def main():
     # 主线程 STA：RichEdit、MSAA/UIA 依赖 COM，读屏回调必须 STA 派发。
     try:
         ctypes.windll.ole32.OleInitialize(None)
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_app.py:125")
 
     argv_path = ""
     for a in sys.argv[1:]:
@@ -139,8 +140,8 @@ def main():
     rmod._warmup_modules()
     try:
         cmod.enable_dpi_awareness()
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_app.py:142")
 
     # 类属性在构造前设置：两个 App 的 __init__ 内用 getattr(self,...) 读取。
     rmod.ReaderApp._suite_mode = True

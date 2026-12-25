@@ -19,6 +19,9 @@
 """
 from __future__ import annotations
 
+import moxiang_net_common as _net
+from moxiang_net_common import _DOWNLOAD_MIME, download_mime, make_code  # noqa: F401
+import moxiang_diag as _diag
 import hashlib
 import io
 import json
@@ -41,109 +44,17 @@ CODE_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 去掉易混淆的 0/O/1/I
 # 下载响应的真实 MIME。与 moxiang_lan_convert._DOWNLOAD_MIME 保持一致，
 # 改动时两边同步；一律 application/octet-stream 会被 Chrome 判成「不常见内容」，
 # 手机上就一直弹「继续/取消」下不了文件。
-_DOWNLOAD_MIME = {
-    ".pdf": "application/pdf",
-    ".epub": "application/epub+zip",
-    ".mobi": "application/x-mobipocket-ebook",
-    ".azw": "application/vnd.amazon.ebook",
-    ".azw3": "application/vnd.amazon.ebook",
-    ".txt": "text/plain; charset=utf-8",
-    ".md": "text/markdown; charset=utf-8",
-    ".csv": "text/csv; charset=utf-8",
-    ".html": "text/html; charset=utf-8",
-    ".htm": "text/html; charset=utf-8",
-    ".xml": "application/xml; charset=utf-8",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".doc": "application/msword",
-    ".wps": "application/msword",
-    ".rtf": "application/rtf",
-    ".odt": "application/vnd.oasis.opendocument.text",
-    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    ".zip": "application/zip",
-    ".cbz": "application/vnd.comicbook+zip",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".bmp": "image/bmp",
-    ".tif": "image/tiff",
-    ".tiff": "image/tiff",
-    ".heic": "image/heic",
-    ".mp3": "audio/mpeg",
-    ".wav": "audio/wav",
-    ".m4a": "audio/mp4",
-    ".mp4": "video/mp4",
-}
-
-
-def download_mime(name):
-    return _DOWNLOAD_MIME.get(Path(str(name or "")).suffix.lower(),
-                             "application/octet-stream")
-
-
 def serve_download(handler, path):
     """统一的文件下载响应，供照片服务/实时识别/转换服务的 /download 共用。
 
     安卓 Chrome 的下载管理器先发 HEAD 探测，再带 Range 分段取回；不回精确
     MIME、不回 206、不支持 HEAD，都会表现成「待下载 → 点继续 → 取消」。
+    具体实现见 moxiang_net_common.serve_file_range。
     """
     try:
-        p = Path(path)
-        n = p.stat().st_size
-        name = p.name
-        from urllib.parse import quote as _quote
-        fallback = re.sub(r"[^\x20-\x7e]", "_", name) or "download"
-        disp = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
-            fallback.replace('"', "_"), _quote(name))
-        start, end, status = 0, n - 1, 200
-        rng = handler.headers.get("Range") or ""
-        mt = re.match(r"bytes=(\d*)-(\d*)", rng.strip())
-        if mt:
-            a, b = mt.group(1), mt.group(2)
-            if a:
-                start = int(a)
-                end = int(b) if b else n - 1
-            elif b:
-                start = max(0, n - int(b))
-            end = min(end, n - 1)
-            if start >= n or start > end:
-                handler.send_response(416)
-                handler.send_header("Content-Range", "bytes */%d" % n)
-                handler.send_header("Content-Length", "0")
-                handler.end_headers()
-                return
-            # 请求整个文件（bytes=0-）时回 200：安卓下载管理器把它当首次请求，
-            # 回 206 会被当成续传已有分片，容易直接取消下载。
-            if not (start == 0 and end == n - 1):
-                status = 206
-        length = max(0, end - start + 1)
-        handler.send_response(status)
-        handler.send_header("Content-Type", download_mime(name))
-        handler.send_header("Content-Length", str(length))
-        handler.send_header("Content-Disposition", disp)
-        handler.send_header("Accept-Ranges", "bytes")
-        if status == 206:
-            handler.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, n))
-        # no-store 会让部分手机下载管理器取回内容失败，改用可缓存但不复用。
-        handler.send_header("Cache-Control", "private, max-age=0")
-        # 禁止 MIME 嗅探，避免 Chrome 把成品当成「内容类型不明」触发深度扫描。
-        handler.send_header("X-Content-Type-Options", "nosniff")
-        handler.end_headers()
-        if getattr(handler, "head_only", False):
-            return
-        with open(p, "rb") as f:
-            f.seek(start)
-            remain = length
-            while remain > 0:
-                c = f.read(min(1024 * 256, remain))
-                if not c:
-                    break
-                handler.wfile.write(c)
-                remain -= len(c)
-    except Exception:
-        pass
+        _net.serve_file_range(handler, path)
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_lan_server.py:145")
 
 
 def _export_reason(e, stage):
@@ -210,27 +121,23 @@ def local_ipv4():
         ip = s.getsockname()[0]
         if ip and not ip.startswith("127."):
             return ip
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_lan_server.py:213")
     finally:
         if s is not None:
             try:
                 s.close()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_server.py:219")
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = info[4][0]
             if ip.startswith(("192.168.", "10.", "172.16.", "172.17.",
                               "172.18.", "172.19.", "172.2", "172.30.", "172.31.")):
                 return ip
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_lan_server.py:227")
     return "127.0.0.1"
-
-
-def make_code(n=6):
-    return "".join(secrets.choice(CODE_CHARS) for _ in range(n))
 
 
 def remote_shutdown(seconds=60, reason="墨香：手机远程关闭电脑"):
@@ -324,8 +231,8 @@ def heic_to_jpeg(src: Path, dst: Path):
             if exif is not None:
                 try:
                     kw["exif"] = exif.tobytes()
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_lan_server.py:327")
             im.save(str(dst), "JPEG", **kw)
         return True, "已转为高质量 JPEG（quality 97，4:4:4 无子采样，尺寸与方向不变）"
     except Exception as e:
@@ -539,24 +446,10 @@ class _Handler(BaseHTTPRequestHandler):
         pass  # 不往控制台刷访问日志
 
     def _json(self, obj, status=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        if not getattr(self, "head_only", False):
-            self.wfile.write(body)
+        _net.send_json_response(self, obj, status)
 
     def _html(self, text, status=200):
-        body = text.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        if not getattr(self, "head_only", False):
-            self.wfile.write(body)
+        _net.send_html_response(self, text, status)
 
     def _ok_code(self, q):
         return q.get("k", [""])[0] == self.server.lan_code
@@ -612,13 +505,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._ok_code(q):
                 self._json({"error": "配对码不正确"}, 403)
                 return
-            if u.path == "/shutdown":
-                ok, info = remote_shutdown(60)
-                self._json({"ok": ok, "seconds": info} if ok
-                           else {"ok": False, "error": info}, 200)
-            else:
-                ok, info = cancel_shutdown()
-                self._json({"ok": ok, "error": None if ok else info}, 200)
+            _net.handle_shutdown_route(self, u.path, remote_shutdown, cancel_shutdown)
             return
         if u.path == "/export":
             if not self._ok_code(q):
@@ -726,8 +613,8 @@ class _Handler(BaseHTTPRequestHandler):
             if tmp is not None:
                 try:
                     tmp.unlink(missing_ok=True)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_lan_server.py:729")
 
 
 class LanUploadService:
@@ -777,8 +664,8 @@ class LanUploadService:
                         m = re.match(r"^(\d{3,})\.[A-Za-z0-9]+$", p.name)
                         if m:
                             mx = max(mx, int(m.group(1)))
-                except Exception:
-                    pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_lan_server.py:780")
                 self._seq_next = mx + 1
             n = self._seq_next
             self._seq_next += 1
@@ -805,8 +692,8 @@ class LanUploadService:
         if self.notify:
             try:
                 self.notify()
-            except Exception:
-                pass
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_lan_server.py:808")
 
     def note_duplicate(self, path):
         with self._lock:
@@ -844,8 +731,8 @@ class LanUploadService:
                         if s not in seen:
                             seen.add(s)
                             picked.append(s)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_server.py:847")
         return picked
 
     def export_status(self):
@@ -1004,14 +891,7 @@ class LanUploadService:
         return "http://%s:%d/?k=%s" % (self.ip, self.port, self.code)
 
     def stop(self):
-        if self._httpd is not None:
-            try:
-                self._httpd.shutdown()
-                self._httpd.server_close()
-            except Exception:
-                pass
-            self._httpd = None
-        self._thread = None
+        _net.stop_http_server(self)
 
     @property
     def running(self):

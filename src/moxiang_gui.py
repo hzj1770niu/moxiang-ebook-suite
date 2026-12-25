@@ -1,5 +1,6 @@
 ﻿# -*- coding: utf-8 -*-
 """墨香电子书转换工坊 - 图形界面（单文件 / 批量排队 / 文本合并）"""
+import moxiang_diag as _diag
 import os
 import sys
 import re
@@ -35,8 +36,8 @@ class ScreenReader:
                     self.dll = dll
                     self.speak_fn = fn
                     self.available = True
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui.py:38")
 
     def say(self, text):
         if not self.available:
@@ -51,8 +52,8 @@ class ScreenReader:
             return
         try:
             self.dll.nvdaController_cancelSpeech()
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui.py:54")
 
 
 SR = ScreenReader()
@@ -272,8 +273,8 @@ class App:
             return
         try:
             self.a11y.place(self.status, self.log_frame)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui.py:275")
 
     # ---------- 工作模式 ----------
     def _mode(self):
@@ -434,8 +435,8 @@ class App:
         try:
             st.configure("Accent.TButton", font=("Microsoft YaHei", BASE_SIZE, "bold"),
                          foreground="#FFFFFF" if not HC else "#000000", background=ACCENT)
-        except Exception:
-            pass
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui.py:437")
         r.option_add("*Font", FONT)
 
         # 1. 工作模式
@@ -860,8 +861,8 @@ class App:
                     self.announce(f"任务失败：{a}")
                     self.log_msg("[错误] " + a + "\n" + (b or ""))
                     messagebox.showerror("任务失败", a)
-        except queue.Empty:
-            pass
+        except queue.Empty as _e:
+            _diag.swallow(_e, "moxiang_gui.py:863")
         self.root.after(150, self._poll)
 
 
@@ -871,8 +872,8 @@ def _bring_to_front(root):
         root.lift()
         root.attributes("-topmost", True)
         root.after(1000, lambda: root.attributes("-topmost", False))
-    except Exception:
-        pass
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_gui.py:874")
 
 
 def main():
