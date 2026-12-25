@@ -1,9 +1,11 @@
-﻿; 电子书阅读器 3.6 - 合并版 Inno Setup 安装脚本
+﻿; 电子书阅读器 3.6.1 - 合并版 Inno Setup 安装脚本
 ; 阅读与批量转换合并为一个应用：单一 payload、单一托盘、单一更新入口
 ; 不播放任何安装引导音频；开始安装的文案为两款软件合并后的一份
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "3.6"
+#define MyAppVersion "3.6.1"
+; Windows 文件版本固定四段；与安装包版本号保持一致，不允许 0.0.0.0。
+#define MyFileVersion "3.6.1.0"
 ; 用户 2026-12-25 要求：升级后桌面图标名改为「墨香电子书」。
 ; 只改桌面快捷方式名，程序名 / 开始菜单组 / 文件关联中文名保持不变。
 #define MyShortcutName "墨香电子书"
@@ -16,6 +18,16 @@
 AppId={{C1E7A9D4-3B58-4F21-9A6E-5D80B2C7F413}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+; 2026-12-25 用户要求：安装包属性里的文件版本不能显示 0.0.0.0，
+; 必须是当前安装包的版本号；关于软件里也显示同一个三位版本号。
+VersionInfoVersion={#MyFileVersion}
+VersionInfoProductVersion={#MyFileVersion}
+VersionInfoTextVersion={#MyAppVersion}
+VersionInfoProductTextVersion={#MyAppVersion}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoProductName={#MyAppName}
+VersionInfoDescription=墨香电子书 阅读与批量转换合并版
+VersionInfoCopyright=Copyright (C) 站在树上的牛
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\{#MyAppDir}
@@ -40,7 +52,7 @@ DirExistsWarning=no
 
 [Messages]
 ; 「开始安装」页文案：两款软件合并成一份，不再分别介绍阅读器与转换工坊
-ReadyLabel1=已准备好安装电子书阅读器 {#MyAppVersion}
+ReadyLabel1=已准备好安装电子书阅读器
 ReadyLabel2a=阅读与批量转换已合并为一个应用：一个图标启动、一个任务栏与通知区域图标、一个安装包、一个更新入口。点「安装」即刻开始。
 ReadyLabel2b=安装时会自动卸载并清理原来的「墨香电子书转换工坊」与「电子书阅读器」，你的书库、设置与局域网配对码保持不变。
 ButtonInstall=开始安装(&I)

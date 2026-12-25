@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香电子书转换工坊 - 图形界面（单文件 / 批量排队 / 文本合并）"""
 import os
 import sys
@@ -199,7 +199,7 @@ FONT_SMALL = ("Microsoft YaHei", BASE_SIZE - 1)
 class App:
     def __init__(self, root):
         self.root = root
-        self.root.title(f"{core.APP_NAME} v{core.APP_VERSION}")
+        self.root.title(core.APP_NAME)
         self.root.geometry("1020x780")
         self.root.configure(bg=BG)
         self.q = queue.Queue()

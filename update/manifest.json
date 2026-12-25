@@ -7,20 +7,30 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6",
+        "version": "3.6.1",
         "date": "2026-12-25",
         "file": "电子书阅读器_安装包_v3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe",
-        "size": 692254240,
-        "sha256": "3f63ab546046b20d9abc957ce0e9f0df920c5077ae158f7f4bb66e313a41c1e9",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
+        "size": 692254408,
+        "sha256": "6652b1f9364f6c7bd6857d687886f90c3cd51c479affa20c09e18dc46f8b5b42",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.1"
       },
       "releases": [
+        {
+          "version": "3.6.1",
+          "date": "2026-12-25",
+          "notes": [
+            "版本号改为三段式，以后每次更新只在末位加 0.0.1；本次为 3.6.1。",
+            "打开软件后窗口标题、托盘提示与转换界面标题一律不再带版本号；版本号只在「帮助 → 关于软件」和安装包的属性（文件版本）里可见。",
+            "安装包属性里的文件版本、产品版本由 0.0.0.0 修正为当前安装包版本 3.6.1.0，关于软件显示 3.6.1。",
+            "桌面快捷方式名继续为「墨香电子书」，升级安装时自动清理旧的「电子书阅读器」桌面图标。"
+          ]
+        },
         {
           "version": "3.6",
           "date": "2026-12-25",
@@ -1056,20 +1066,30 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6",
+        "version": "3.6.1",
         "date": "2026-12-25",
         "file": "电子书阅读器_安装包_v3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe",
-        "size": 692254240,
-        "sha256": "3f63ab546046b20d9abc957ce0e9f0df920c5077ae158f7f4bb66e313a41c1e9",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
+        "size": 692254408,
+        "sha256": "6652b1f9364f6c7bd6857d687886f90c3cd51c479affa20c09e18dc46f8b5b42",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.1"
       },
       "releases": [
+        {
+          "version": "3.6.1",
+          "date": "2026-12-25",
+          "notes": [
+            "版本号改为三段式，以后每次更新只在末位加 0.0.1；本次为 3.6.1。",
+            "打开软件后窗口标题、托盘提示与转换界面标题一律不再带版本号；版本号只在「帮助 → 关于软件」和安装包的属性（文件版本）里可见。",
+            "安装包属性里的文件版本、产品版本由 0.0.0.0 修正为当前安装包版本 3.6.1.0，关于软件显示 3.6.1。",
+            "桌面快捷方式名继续为「墨香电子书」，升级安装时自动清理旧的「电子书阅读器」桌面图标。"
+          ]
+        },
         {
           "version": "3.6",
           "date": "2026-12-25",
@@ -1990,27 +2010,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6",
+        "version": "3.6.1",
         "date": "2026-12-25",
-        "file": "电子书阅读器_安装包_v3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe",
-        "size": 692254240,
-        "sha256": "3f63ab546046b20d9abc957ce0e9f0df920c5077ae158f7f4bb66e313a41c1e9",
+        "file": "电子书阅读器_安装包_v3.6.1.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
+        "size": 692254408,
+        "sha256": "6652b1f9364f6c7bd6857d687886f90c3cd51c479affa20c09e18dc46f8b5b42",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-setup-v3.6-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-setup-v3.6.1-x64.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.1",
         "patch": {
-          "file": "suite-patch-3.6.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6/moxiang-suite-patch-v3.6.zip",
-          "size": 1014602,
-          "sha256": "1efc1432039e3e97af41b01a1b13758f1133b612b25e89f29fec7779062aa0f7",
+          "file": "suite-patch-3.6.1.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.1/moxiang-suite-patch-v3.6.1.zip",
+          "size": 1014827,
+          "sha256": "b76a31001b06167ab794b6154557b315cccd416daa30113344b06c350c6d2559",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.1",
+          "date": "2026-12-25",
+          "notes": [
+            "版本号改为三段式，以后每次更新只在末位加 0.0.1；本次为 3.6.1。",
+            "打开软件后窗口标题、托盘提示与转换界面标题一律不再带版本号；版本号只在「帮助 → 关于软件」和安装包的属性（文件版本）里可见。",
+            "安装包属性里的文件版本、产品版本由 0.0.0.0 修正为当前安装包版本 3.6.1.0，关于软件显示 3.6.1。",
+            "桌面快捷方式名继续为「墨香电子书」，升级安装时自动清理旧的「电子书阅读器」桌面图标。"
+          ]
+        },
         {
           "version": "3.6",
           "date": "2026-12-25",

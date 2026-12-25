@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """墨香电子书转换工坊 - Windows 原生控件界面（菜单栏 + 选项卡 + 任务队列）。
 
 全部控件均为 Windows 原生控件（SysTabControl32 / ListBox / Button / ComboBox /
@@ -863,7 +863,7 @@ class NativeApp:
                 limit = (cx, cy, cw, chh)
         self.hwnd = win32gui.CreateWindowEx(
             win32con.WS_EX_CONTROLPARENT, "MoxiangToolNativeGUI",
-            "%s - 转换界面 v%s" % (core.SUITE_NAME, core.APP_VERSION),
+            "%s - 转换界面" % core.SUITE_NAME,
             win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VSCROLL |
             (0 if getattr(self, "_suite_mode", False) else win32con.WS_VISIBLE),
             x, y, w, h, 0, 0, hInst, None)

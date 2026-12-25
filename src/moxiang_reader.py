@@ -1283,7 +1283,8 @@ class ReaderApp:
 
         self.hwnd = win32gui.CreateWindowEx(
             win32con.WS_EX_CONTROLPARENT, "MoxiangReader",
-            "%s v%s" % (data.APP_NAME, data.APP_VER),
+            # 窗口标题不带版本号：版本号只在「关于软件」与安装包属性可见。
+            data.APP_NAME,
             win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VISIBLE,
             80, 60, self.WIN_W, self.WIN_H, 0, 0, hInst, None)
         if icon:
@@ -1314,7 +1315,7 @@ class ReaderApp:
         # 通知区域图标：主界面按 Esc 隐藏窗口，内置朗读在后台继续。
         # 托盘菜单按当前主菜单逐项复制，含「文件 → 退出」，光标可找到退出。
         self.tray = tray.Tray(
-            self.hwnd, self, "电子书阅读器 v%s" % data.APP_VER,
+            self.hwnd, self, "电子书阅读器",
             icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
             notify=lambda t: uia_notify(self.hwnd, t),
             on_restore=lambda: self._status("窗口已恢复。"),
