@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-26",
+  "updated": "2026-12-27",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
@@ -9,16 +9,23 @@
       "latest_release": {
         "version": "3.6.6",
         "date": "2026-12-26",
-        "file": "电子书阅读器_安装包_v3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
-        "size": 656957749,
-        "sha256": "793366d3111da45e1a1766f755c826f6ab539d23dc6d95b308cda137c3467444",
+        "file": "墨香电子书.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/%E5%A2%A8%E9%A6%99%E7%94%B5%E5%AD%90%E4%B9%A6.exe",
+        "size": 657005365,
+        "sha256": "700e9411164bafc6dd29f4f84a69b7549c7f2afe4750eea6f4ac1a305f94512d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/%E5%A2%A8%E9%A6%99%E7%94%B5%E5%AD%90%E4%B9%A6.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/%E5%A2%A8%E9%A6%99%E7%94%B5%E5%AD%90%E4%B9%A6.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6",
+        "patch": {
+          "file": "moxiang-suite-patch-v3.6.6.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-patch-v3.6.6.zip",
+          "size": 1058336,
+          "sha256": "2399c35158738fe526aa38342e304411032973f8922be7bebe83a216f00ed212",
+          "pending": false
+        }
       },
       "releases": [
         {

@@ -34,7 +34,9 @@ DefaultDirName={localappdata}\{#MyAppDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=no
 OutputDir=D:\墨香电子书转换工坊工作区\installer\output
-OutputBaseFilename=电子书阅读器_安装包_v{#MyAppVersion}
+; 2026-12-27 用户要求：交付文件名固定「墨香电子书」，不带版本号；
+; 版本号由文件属性 VersionInfo* 给出（当前 3.6.6 / 3.6.6.0）。
+OutputBaseFilename=墨香电子书
 Compression=lzma2/max
 SolidCompression=no
 WizardStyle=modern

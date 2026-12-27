@@ -14,6 +14,12 @@ books and PDFs with OCR, and for reading ebooks with a screen reader.
 两款软件均为本机处理，不上传用户文档；界面全部采用 Windows 原生控件，
 完整支持读屏软件（NVDA、争渡、讲述人、JAWS 等）与键盘操作。
 
+## 维护者入口 / For maintainers
+
+- 接手本项目（AI、工程师或作者本人）请先读 [交接卡](docs/交接卡.md) 与 [AGENTS.md](AGENTS.md)。
+- 分层、依赖方向与按行号标注的核心文件分区见 [代码结构说明](docs/代码结构说明.md)。
+- 交付命名：安装包文件名固定 `墨香电子书.exe`，不带版本号；版本号见文件属性。
+
 ## 直接下载 / Download
 
 - 墨香电子书：
