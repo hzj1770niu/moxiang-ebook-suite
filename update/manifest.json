@@ -18,14 +18,7 @@
           "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
           "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6",
-        "patch": {
-          "file": "moxiang-suite-patch-v3.6.6.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-patch-v3.6.6.zip",
-          "size": 1058336,
-          "sha256": "2399c35158738fe526aa38342e304411032973f8922be7bebe83a216f00ed212",
-          "pending": false
-        }
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6"
       },
       "releases": [
         {
@@ -1131,14 +1124,14 @@
       "latest_release": {
         "version": "3.6.6",
         "date": "2026-12-26",
-        "file": "电子书阅读器_安装包_v3.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
-        "size": 656957749,
-        "sha256": "793366d3111da45e1a1766f755c826f6ab539d23dc6d95b308cda137c3467444",
+        "file": "墨香电子书.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
+        "size": 657005365,
+        "sha256": "700e9411164bafc6dd29f4f84a69b7549c7f2afe4750eea6f4ac1a305f94512d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe"
         ],
         "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6"
       },
@@ -2131,21 +2124,21 @@
       "latest_release": {
         "version": "3.6.6",
         "date": "2026-12-26",
-        "file": "电子书阅读器_安装包_v3.6.6.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
-        "size": 656957749,
-        "sha256": "793366d3111da45e1a1766f755c826f6ab539d23dc6d95b308cda137c3467444",
+        "file": "墨香电子书.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
+        "size": 657005365,
+        "sha256": "700e9411164bafc6dd29f4f84a69b7549c7f2afe4750eea6f4ac1a305f94512d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup-v3.6.6-x64.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe"
         ],
         "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6",
         "patch": {
-          "file": "suite-patch-3.6.6.zip",
+          "file": "moxiang-suite-patch-v3.6.6.zip",
           "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-patch-v3.6.6.zip",
-          "size": 1020528,
-          "sha256": "0e4993a0c303d47c1e952f7dbc6d278e2a2e0c786ba79fe828055227f290c94d",
+          "size": 1058336,
+          "sha256": "2399c35158738fe526aa38342e304411032973f8922be7bebe83a216f00ed212",
           "pending": false
         }
       },
