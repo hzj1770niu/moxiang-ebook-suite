@@ -98,28 +98,26 @@ def set_progress(hwnd, percent):
 
 
 def auto_props(cls, text, style=0):
-    """按标准控件语义生成规范书面语的名称与帮助文本。"""
+    """按标准控件语义生成名称；不再附加操作指引型帮助文本。
+
+    读屏聚焦到控件即可听到名称与角色，界面本身已能说明下一步，
+    「按回车执行」「使用上下方向键选择」这类操作指引属于冗余提示。
+    """
     t = (text or "").replace("&", "").strip()
     if cls == "Button":
         if (style & 0x000F) in (2, 3, 4, 5, 6, 9):
-            return (t or "复选框"), ("复选框：%s。按空格切换状态。"
-                                    % (t or "此选项"))
-        return (t or "按钮"), ("按钮：%s。按回车执行。" % (t or "此操作"))
+            return (t or "复选框"), ""
+        return (t or "按钮"), ""
     if cls == "Edit":
-        return (t or "输入框"), ("输入框：%s。输入或修改内容。"
-                                 % (t or "内容"))
+        return (t or "输入框"), ""
     if cls == "ComboBox":
-        return (t or "下拉列表"), ("下拉列表：%s。使用上下方向键选择。"
-                                   % (t or "选项"))
+        return (t or "下拉列表"), ""
     if cls == "ListBox":
-        return (t or "列表"), ("列表：%s。使用上下方向键浏览，回车执行。"
-                               % (t or "条目"))
+        return (t or "列表"), ""
     if cls == "SysTabControl32":
-        # 通用帮助只写所有选项卡都支持的左右方向键。转换工坊主界面
-        # 额外支持 Ctrl+Tab，由它自己的 set_acc 单独补充说明。
-        return "功能选项卡", "选项卡：使用左右方向键切换页面。"
+        return "功能选项卡", ""
     if cls and "RICHEDIT" in cls.upper():
-        return "正文", "正文：使用方向键、PageUp、PageDown 滚动。"
+        return "正文", ""
     if cls == "msctls_progress32":
-        return "进度", "进度：显示当前处理进度。"
-    return (t or "说明文字"), ("说明文字：%s。" % (t or "界面提示"))
+        return "进度", ""
+    return (t or "说明文字"), ""

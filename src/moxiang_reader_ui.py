@@ -782,8 +782,7 @@ class SettingsDialog(ModalDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(combo, name="识别性能档",
-                          help_text="下拉列表：边阅读边识别时使用的并行线程数。"
-                                    "使用上下方向键选择，按 Tab 移到下一个控件。")
+                          help_text="边阅读边识别时使用的并行线程数。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_ui.py:813")
         self.page_ctl(1, "Button",
@@ -1703,7 +1702,7 @@ class NoteEditDialog(ModalDialog):
         self._build()
 
     def _build(self):
-        self.label("选中的原文（只读；按 Tab 键切换到笔记输入框）：",
+        self.label("选中的原文（只读）：",
                    16, 12, 680, 22)
         st = (win32con.ES_MULTILINE | win32con.ES_READONLY |
               win32con.WS_VSCROLL | win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
@@ -1712,14 +1711,14 @@ class NoteEditDialog(ModalDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(q, name="选中的原文（只读）",
-                          help_text="选中的原文，只读；按 Tab 键进入笔记内容输入框。")
+                          help_text="选中的原文，只读。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_ui.py:1742")
         win32gui.SendMessage(q, 0x00C5, 0, 200000)   # EM_LIMITTEXT
         self.set_text(self.CID_QUOTE, self.quote or "（没有选中文字）")
         win32gui.SendMessage(q, 0x00B1, 0, 0)        # EM_SETSEL 光标在开头
 
-        self.label("笔记内容（可输入多行；Ctrl+回车 或 点「保存」保存，Esc 取消）：",
+        self.label("笔记内容（可输入多行）：",
                    16, 198, 680, 22)
         st2 = (win32con.ES_MULTILINE | win32con.ES_WANTRETURN |
                win32con.WS_VSCROLL | win32con.WS_BORDER | win32con.ES_AUTOVSCROLL)
@@ -2167,8 +2166,7 @@ class CoverListDialog(ListDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(self.search, name="搜索书库",
-                          help_text="按书名或文件名过滤书库；输入即筛选，"
-                                    "按 Tab 移到分类下拉。")
+                          help_text="按书名或文件名过滤书库；输入即筛选。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_ui.py:2198")
         # 分类：下拉列出「全部 / 已读 / 未读」+ 各收藏夹
@@ -2191,12 +2189,10 @@ class CoverListDialog(ListDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(self.cat, name="分类",
-                          help_text="筛选书库：全部、已读、未读或某个收藏夹。"
-                                    "用上下方向键选择，按 Tab 离开。")
+                          help_text="筛选书库：全部、已读、未读或某个收藏夹。")
             a11y.annotate(self.sort, name="排序",
                           help_text="书库排序：按最近打开（最后打开的在前）、"
-                                    "按名称（字母顺序）、按进度（读得最多的在前）。"
-                                    "用上下方向键选择。")
+                                    "按名称（字母顺序）、按进度（读得最多的在前）。")
             a11y.annotate(self.hwnds[self.CID_CLEAR], name="清除分类",
                           help_text="清除当前分类筛选，回到显示全部书籍。")
         except Exception as _e:
@@ -2817,7 +2813,7 @@ class CollectNameDialog(ModalDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(e, name=self._label_name(),
-                          help_text="输入%s；按回车确认，Esc 取消。"
+                          help_text="输入%s。"
                                     % self._label_name())
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_ui.py:2848")
@@ -2923,9 +2919,8 @@ class VoiceTestDialog(ModalDialog):
             import moxiang_a11y as a11y
             a11y.annotate(
                 combo, name="语音库",
-                help_text="下拉列表：全部可用语音库，含微软在线语音、系统语音库"
-                          "和争渡读屏语音库；未检测到争渡读屏时会自动跳过争渡条目。"
-                          "用上下方向键选择，按 Tab 移到试听文本。")
+                help_text="全部可用语音库，含微软在线语音、系统语音库"
+                          "和争渡读屏语音库；未检测到争渡读屏时会自动跳过争渡条目。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_ui.py:2955")
 
@@ -2937,8 +2932,7 @@ class VoiceTestDialog(ModalDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(e, name="试听文本",
-                          help_text="可编辑多行文本框：输入要用选中语音库朗读的文字。"
-                                    "按 Ctrl 加回车立即试听，按 Tab 移到状态框。")
+                          help_text="输入要用选中语音库朗读的文字。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_ui.py:2968")
         self.set_text(self.CID_TEXT, self.DEFAULT_TEXT)
@@ -2951,8 +2945,7 @@ class VoiceTestDialog(ModalDialog):
         try:
             import moxiang_a11y as a11y
             a11y.annotate(s, name="状态",
-                          help_text="只读文本框：显示争渡接口检测结果、已安装语音库"
-                                    "与朗读状态。按 Tab 可到达，用方向键浏览内容。")
+                          help_text="显示争渡接口检测结果、已安装语音库与朗读状态。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_ui.py:2982")
 

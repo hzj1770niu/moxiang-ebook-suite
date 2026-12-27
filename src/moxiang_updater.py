@@ -1147,7 +1147,7 @@ class UpdateDialog:
         self._ctl("Button", "下载更新(&D)", 16, y, 140, 34, CID_UPDATE,
                   win32con.BS_DEFPUSHBUTTON)
         _annotate(self.hwnds[CID_UPDATE], "立即更新（下载更新）",
-                  "按钮：按回车开始更新，优先下载补丁包。")
+                  "优先下载补丁包。")
         self._ctl("Button", "下载完整包(&F)", 164, y, 140, 34, CID_RELEASE)
         _annotate(self.hwnds[CID_RELEASE], "下载完整包",
                   "按钮：用浏览器打开发布页。")
@@ -1162,7 +1162,7 @@ class UpdateDialog:
                   "按钮：用浏览器打开 GitHub 项目主页。")
         # 说明
         h = self._ctl("Static",
-                      "提示：默认下载补丁包；完整包请点「下载完整包」。",
+                      "默认下载补丁包；完整包见「下载完整包」。",
                       16, 410, 620, 44, 2099, win32con.SS_LEFT, tab=False)
         _annotate(h, "更新说明", "说明更新通道与安装流程。")
 
@@ -1656,7 +1656,7 @@ class UpdateDialog:
             _say(tip)
             self._focus_control(CID_RELEASE)
             _annotate(self.hwnds[CID_RELEASE], "下载完整包",
-                      "补丁更新未完成，按回车打开发布页。")
+                      "补丁更新未完成。")
             self._set(CID_NOTES,
                       "补丁更新未完成，程序文件已保持原样。\r\n\r\n"
                       "请点「下载完整包」手动下载安装包。\r\n\r\n"
@@ -1671,7 +1671,7 @@ class UpdateDialog:
             win32gui.SetWindowText(self.hwnds[CID_UPDATE], "关闭(&X)")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_updater.py:1708")
-        tip = "更新完成：已替换 %d 个程序文件。按回车关闭窗口。" % count
+        tip = "更新完成：已替换 %d 个程序文件。" % count
         self._set(CID_STATE,
                   "补丁已替换 %d 个文件。请关闭窗口并重新打开软件。"
                   % count, True)
@@ -1736,21 +1736,18 @@ class UpdateDialog:
         # 不再在下载完成的瞬间自动拉起安装向导：Inno Setup 请求管理员权限
         # 会切到 UAC 安全桌面，屏幕变暗、桌面图标点不开、读屏也像死机，
         # 用户完全不知道发生了什么。改成下载完先把焦点交到「立即安装」，
-        # 由用户主动按回车，且提前把即将发生的事说清楚。
+        # 由用户主动确认；界面只报下载完成状态，不再重复操作指引。
         self._ready_install = True
-        _say("下载完成（100%），按回车立即安装。")
+        _say("下载完成（100%）。")
         self._set(CID_STATE,
-                  "下载完成（100%）。按回车立即安装；将弹出管理员确认。", True)
+                  "下载完成（100%）。", True)
         self._set(CID_NOTES,
-                  "下载已完成，安装包已校验。\r\n\r\n"
-                  "按「立即安装」后会出现管理员确认，"
-                  "确认后在向导里点「下一步」。")
+                  "下载已完成，安装包已校验。")
         try:
             win32gui.SetWindowText(self.hwnds[CID_UPDATE], "立即安装(&I)")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_updater.py:1797")
-        _annotate(self.hwnds[CID_UPDATE], "立即安装",
-                  "按钮：按回车打开安装向导，将出现管理员确认。")
+        _annotate(self.hwnds[CID_UPDATE], "立即安装")
         self._focus_control(CID_UPDATE)
         _notify_win(self.hwnds[CID_STATE], EVENT_OBJECT_NAMECHANGE)
         self.result = "downloaded"

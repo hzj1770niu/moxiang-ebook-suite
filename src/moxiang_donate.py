@@ -245,7 +245,7 @@ class DonateDialog:
                 (CID_BOTH, "两张并排", "恢复默认视图，同时显示两张收款码。"),
                 (CID_OPEN, "用图片查看器打开",
                  "用系统图片查看器打开当前收款码。"),
-                (CID_CLOSE, "关闭", "关闭打赏窗口，回到软件主界面。")):
+                (CID_CLOSE, "关闭", "关闭打赏窗口。")):
             _annotate(self.hwnds[cid], name, help_text)
 
     # ------------------------------------------------------------ 位图
@@ -440,7 +440,7 @@ class DonateDialog:
                 parent=self.hwnd, caption=name, image_path=path,
                 speak=self._qr_speak,
                 return_focus=self.hwnds[cid],
-                tip_text="按 Esc 返回。",
+                tip_text="",
                 open_text=(name + "已全屏放大。"),
                 back_text="已返回打赏窗口。",
             ).show()
@@ -496,7 +496,6 @@ class DonateDialog:
                 _diag.swallow(_e, "moxiang_donate.py:506")
             # 打开即把焦点落在声明文字上，读屏朗读自愿打赏声明。
             self._focus_control(CID_TITLE)
-            _say("打赏窗口已打开。")
             u.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND,
                                       wintypes.UINT, wintypes.UINT]
             u.GetMessageW.restype = wintypes.BOOL

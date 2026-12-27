@@ -11,6 +11,10 @@ import win32con
 from ctypes import wintypes
 
 import moxiang_diag as _diag
+_user32 = ctypes.windll.user32
+OBJID_CLIENT = 0xFFFFFFFC
+_notify = ctypes.windll.user32.NotifyWinEvent
+_notify.argtypes = [wintypes.DWORD, wintypes.HWND, ctypes.c_long, ctypes.c_long]
 
 
 def release_qr_bmp(win, u32):
@@ -198,3 +202,51 @@ def add_tooltip(win, hwnd, help_text, u32, toolinfo_cls, ttf_idishwnd,
                                          ctypes.c_void_p).value)
         except Exception as _e:
             _diag.swallow(_e, tag)
+
+
+def notify_a11y(hwnd, event, tag):
+    """两入口共用的 NotifyWinEvent 通知（诊断标记由调用方传，行为不变）。"""
+    try:
+        _notify(event, hwnd, OBJID_CLIENT, 0)
+    except Exception as _e:
+        _diag.swallow(_e, tag)
+
+
+def set_text(hwnd, text, tag=None):
+    """两入口共用的 WM_SETTEXT；tag=None 时异常原样抛出（阅读窗口语义），
+    传 tag 时记录并吞掉异常（转换窗口语义）。"""
+    if tag is None:
+        win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, str(text))
+        return
+    try:
+        win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, str(text))
+    except Exception as _e:
+        _diag.swallow(_e, tag)
+
+
+def get_text(hwnd, mode, tag=None):
+    """两入口共用的控件取字；mode 选择原有两套逐字等价实现。
+
+    mode="reader"：无异常保护、缓冲 n+2、lParam 用 c_void_p.value（阅读窗口）；
+    mode="native"：异常保护、缓冲 n+1、lParam 用 addressof、n>0 才读，
+                   异常或空结果回退 GetWindowText（转换窗口）。
+    """
+    if mode == "reader":
+        n = _user32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0)
+        buf = ctypes.create_unicode_buffer(n + 2)
+        _user32.SendMessageW(hwnd, win32con.WM_GETTEXT, n + 2,
+                             ctypes.cast(buf, ctypes.c_void_p).value)
+        return buf.value
+    try:
+        n = int(_user32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0))
+        if n > 0:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            _user32.SendMessageW(hwnd, win32con.WM_GETTEXT, n + 1,
+                                 ctypes.addressof(buf))
+            return buf.value
+    except Exception as _e:
+        _diag.swallow(_e, tag)
+    try:
+        return win32gui.GetWindowText(hwnd)
+    except Exception:
+        return ""

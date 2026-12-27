@@ -289,8 +289,7 @@ class Tray:
     def hide(self, text=None, balloon=False):
         if self.hidden:
             return
-        msg = text or ("窗口已隐藏，可在通知工具栏找相应的操作菜单以及退出选项。"
-                       "按回车或双击图标可恢复窗口。")
+        msg = text or "窗口已隐藏，可在通知工具栏找到操作菜单与退出选项。"
         # 隐藏前先走 UIA 通知通道：窗口隐藏后 UIA provider 会失效，
         # 读屏就收不到这句话了。这是用户明确要求的「读屏通知通道朗读」。
         # 气泡默认不发，避免与 UIA 通知把同一句话念两遍；需要系统通知时
