@@ -7,7 +7,7 @@ ReaderApp 内保留同名同签名的薄转发方法。
 模块加载完成后由 moxiang_reader 调用 bind(globals()) 注入 32 个原模块名字，
 这样被搬移的函数体无需改动，也不产生循环导入。
 """
-_NEED = ('EM_FINDTEXTEX', 'EM_SCROLLCARET', 'EVENT_OBJECT_NAMECHANGE', 'FILE_FILTER', 'FINDTEXTEX', 'ID', 'MID_SUITE_PAUSE', 'MID_SUITE_RESUME', 'MID_SUITE_STOP', 'OPENFILENAMEW', '_diag', '_log_exception', '_roc', '_rsp', 'core', 'ctypes', 'data', 'filter_ptr', 'get_text', 'notify_a11y', 'os', 'parse_ofn_buffer', 're', 'rich_set_sel', 'set_all_font_size', 'set_text', 'stream_in_rtf', 'threading', 'time', 'win32api', 'win32con', 'win32gui')
+_NEED = ('EM_FINDTEXTEX', 'EM_SCROLLCARET', 'EVENT_OBJECT_NAMECHANGE', 'FILE_FILTER', 'FINDTEXTEX', 'ID', 'MID_SUITE_PAUSE', 'MID_SUITE_RESUME', 'MID_SUITE_STOP', 'OPENFILENAMEW', '_diag', '_log_exception', '_roc', '_rsp', 'core', 'ctypes', 'data', 'filter_ptr', 'get_text', 'notify_a11y', 'os', 'parse_ofn_buffer', 're', 'rich_get_sel', 'rich_set_sel', 'set_all_font_size', 'set_text', 'stream_in_rtf', 'threading', 'time', 'win32api', 'win32con', 'win32gui')
 
 
 def bind(namespace):
@@ -212,10 +212,11 @@ class _ReaderMiscMixin:
         if not term:
             self._status("请先输入要查找的文字。")
             return
-        # 从当前光标之后查找，找不到则从第 0 字符回绕
-        sel = win32gui.SendMessage(rich, win32con.EM_GETSEL, None, None)
-        start = sel & 0xFFFF
-        for begin in (start, 0):
+        # 从当前选区终点之后查找，找不到则从第 0 字符回绕。
+        # 旧口径取选区起点，连续 F3 / 回车会一直命中同一个位置；
+        # rich_get_sel 用输出参数取 32 位位置，长文档不会截断。
+        start, end = rich_get_sel(rich)
+        for begin in (end, 0):
             ft = FINDTEXTEX()
             ft.chrg.cpMin = begin
             ft.chrg.cpMax = -1
@@ -227,6 +228,11 @@ class _ReaderMiscMixin:
                 pos = ft.chrgText.cpMin
                 rich_set_sel(rich, pos, pos + len(term))
                 win32gui.SendMessage(rich, EM_SCROLLCARET, 0, 0)
+                # 命中后把键盘焦点交还正文：读屏立刻朗读命中词，方向键可
+                # 从命中处继续阅读，不必先按 Tab。继续查找用 F3，改关键词
+                # 用 Ctrl+F 重新聚焦查找框；未找到时焦点仍留在查找框。
+                win32gui.SetFocus(rich)
+                notify_a11y(rich, 0x8005)   # EVENT_OBJECT_FOCUS
                 self._status("已找到：%s" % term)
                 return
         self._status("未找到：%s" % term)

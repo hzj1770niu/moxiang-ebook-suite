@@ -313,10 +313,13 @@ def _label_like(t):
     return han(s) <= 10                    # 短标签：航嘉冷静王标准版
 
 
-def merge_paras(lines, col_x0, med_h, char_w, right=None):
+def merge_paras(lines, col_x0, med_h, char_w, right=None, with_y=False):
     """栏内按行距、首行缩进、「上一行是否满行」合并自然段。
 
-    返回 [(文本, 是否缩进, 是否大字号)]。只看「上一行末尾有没有句号」会把
+    返回 [(文本, 是否缩进, 是否大字号, 是否满行)]；with_y=True 时每项再
+    附加「该段首行的 y 坐标」，供 build_page 把插图/表格按真实版面位置插入，
+    旧调用方不传该参数时返回值逐字不变。
+    只看「上一行末尾有没有句号」会把
     段中行当成段末（引号、逗号结尾的行很多），所以再加一条：上一行撑满到
     栏右边界才可能是段中行；段落最后一行通常不满。栏右边界取中位数，
     个别超长行（含英文、跨栏）会把 max 拉偏，导致整栏每行都判成段末。
@@ -358,7 +361,12 @@ def merge_paras(lines, col_x0, med_h, char_w, right=None):
         if drop:
             seq = [l for l in seq if id(l) not in drop]
 
-    paras, buf, last_y, last_x1, buf_indent, buf_big = [], "", None, None, True, False
+    paras, buf, buf_y, last_y, last_x1, buf_indent, buf_big = [], "", None, None, None, True, False
+
+    def _para(text, indented, big, y, full=None):
+        item = (text, indented, big, _full(last_x1) if full is None else full)
+        return item + (y,) if with_y else item
+
     for ln in seq:
         t = ln[4].strip()
         if not t:
@@ -370,17 +378,17 @@ def merge_paras(lines, col_x0, med_h, char_w, right=None):
         if _label_like(t) and not big:
             # 标签行自成一段，不与上下文粘连，也不开启新段
             if buf:
-                paras.append((buf, buf_indent, buf_big, _full(last_x1)))
+                paras.append(_para(buf, buf_indent, buf_big, buf_y))
                 buf = ""
-            paras.append((t, True, big, False))
+            paras.append(_para(t, True, big, ln[1], False))
             last_y, last_x1 = cy, ln[2]
             continue
         if big and buf:
             # 大字号的栏内小标题不能并进上一段末句
-            paras.append((buf, buf_indent, buf_big, _full(last_x1)))
+            paras.append(_para(buf, buf_indent, buf_big, buf_y))
             buf = ""
         if not buf:
-            buf, last_y, last_x1, buf_indent, buf_big = t, cy, ln[2], indented, big
+            buf, buf_y, last_y, last_x1, buf_indent, buf_big = t, ln[1], cy, ln[2], indented, big
             continue
         prev_full = right is not None and last_x1 >= right - char_w * 2.2
         strong_full = right is not None and last_x1 >= right - char_w * 0.8
@@ -390,11 +398,11 @@ def merge_paras(lines, col_x0, med_h, char_w, right=None):
             buf += t
             buf_big = buf_big or big
         else:
-            paras.append((buf, buf_indent, buf_big, _full(last_x1)))
-            buf, buf_indent, buf_big = t, indented, big
+            paras.append(_para(buf, buf_indent, buf_big, buf_y))
+            buf, buf_y, buf_indent, buf_big = t, ln[1], indented, big
         last_y, last_x1 = cy, ln[2]
     if buf:
-        paras.append((buf, buf_indent, buf_big, _full(last_x1)))
+        paras.append(_para(buf, buf_indent, buf_big, buf_y))
     return paras
 
 
@@ -909,7 +917,7 @@ def build_page(lines, width, height, page_no=None, gray=None,
             if not flat:
                 continue
             x0 = min(l[0] for l in flat)
-            for txt, indented, big, full in merge_paras(flat, x0, med_h, char_w):
+            for txt, indented, big, full, py in merge_paras(flat, x0, med_h, char_w, with_y=True):
                 if (flow and flow[-1]["kind"] in ("p", "h") and not indented
                         and flow[-1].get("full") and len(flow[-1]["data"]) > 24
                         and not big and not _label_like(txt)
@@ -917,15 +925,14 @@ def build_page(lines, width, height, page_no=None, gray=None,
                     flow[-1]["data"] += txt
                     flow[-1]["full"] = full
                     continue
-                flow.append({"y": flat[0][1], "kind": _para_kind(txt, big),
+                flow.append({"y": py, "kind": _para_kind(txt, big),
                              "data": txt, "full": full})
             continue
 
         cols = split_columns(flat, W)
         cols.sort(key=lambda c: c["x0"])
         for c in cols:
-            y0 = min(l[1] for l in c["lines"])
-            for txt, indented, big, full in merge_paras(c["lines"], c["x0"], med_h, char_w):
+            for txt, indented, big, full, py in merge_paras(c["lines"], c["x0"], med_h, char_w, with_y=True):
                 # 上一栏末段没句末标点、且末行确实撑满到栏右边界、本段又不缩进：
                 # 才能认定同一段被栏缝切开。少了「满行」这一条，上一栏是上一篇
                 # 文章的结尾（本来就不满行），下一栏下一篇的开头就会被硬接上去，
@@ -937,7 +944,7 @@ def build_page(lines, width, height, page_no=None, gray=None,
                     flow[-1]["data"] += txt
                     flow[-1]["full"] = full
                     continue
-                flow.append({"y": y0, "kind": _para_kind(txt, big),
+                flow.append({"y": py, "kind": _para_kind(txt, big),
                              "data": txt, "full": full})
 
     extras = []

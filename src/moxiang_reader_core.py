@@ -1094,8 +1094,8 @@ def _feed_elements(builder, elements, images, meta, recs=None, emit=True):
                             except Exception:
                                 pass
                 else:
-                    # 只收集不发射：仍记插图计数与 recs
-                    meta["images"] += 1
+                    # 只收集 recs 不发射；插图计数由随后 _replay_page 真正
+                    # 写入 builder 时统计，否则同一页会被重复计一次。
                     if recs is not None:
                         try:
                             recs.append(["i", base64.b64encode(bytes(png)).decode("ascii"),
