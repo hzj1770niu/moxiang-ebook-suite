@@ -10,13 +10,13 @@
         "version": "3.6.6",
         "date": "2026-12-26",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/%E5%A2%A8%E9%A6%99%E7%94%B5%E5%AD%90%E4%B9%A6.exe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
         "size": 657005365,
         "sha256": "700e9411164bafc6dd29f4f84a69b7549c7f2afe4750eea6f4ac1a305f94512d",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/%E5%A2%A8%E9%A6%99%E7%94%B5%E5%AD%90%E4%B9%A6.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/%E5%A2%A8%E9%A6%99%E7%94%B5%E5%AD%90%E4%B9%A6.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe"
         ],
         "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6",
         "patch": {
