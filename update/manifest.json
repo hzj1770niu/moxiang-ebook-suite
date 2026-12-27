@@ -7,20 +7,34 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.6",
-        "date": "2026-12-26",
+        "version": "3.6.7",
+        "date": "2026-12-27",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
-        "size": 657005365,
-        "sha256": "700e9411164bafc6dd29f4f84a69b7549c7f2afe4750eea6f4ac1a305f94512d",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
+        "size": 657006397,
+        "sha256": "8f1b3df9f5beaf2774bb53c11480e4810f741a75b9b0828bd7f39d65d35f3900",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.7"
       },
       "releases": [
+        {
+          "version": "3.6.7",
+          "date": "2026-12-27",
+          "notes": [
+            "修复扫描层（非文字层）PDF 的插图被排到该页文字末尾的问题：插图现按真实版面位置插回原文段落之间；「N 张插图」播报不再翻倍。文字层 PDF 插图原位显示本来正常。",
+            "修复 Ctrl+F 查找命中后焦点仍留在查找框、方向键只在输入框里动、F3 始终停在第一个命中的问题：回车命中后焦点自动回到正文命中处并朗读命中词，F3 可连续查找下一个。",
+            "新增通用《交接卡》与 AGENTS.md：五副本同步、解释器、护栏与回归命令、8 条硬约束、逐批提交节奏与常见坑，接手的 AI、代码工程师与作者本人都能直接上手。",
+            "交付命名规范长期生效：发布与同步到 G 盘的安装包固定叫「墨香电子书.exe」，文件名不带版本号；版本号只由 Windows 文件属性与「关于软件」给出。",
+            "剔除打赏、下载完成安装等界面仍残留的冗余操作指引提示，读屏聚焦控件即可判断下一步；只改文案，交互零变化。",
+            "完成第 3 批 20 块零影响代码拆块（函数体逐字不改 + 薄转发），并清理仓库内 26 个 .bak 历史备份、统一功能介绍文档副本。",
+            "多栏非文字层 PDF 排版专项：整理前后逐字一致，桌面与网页端均正常；37 种支持格式打开 35/37 通过，阅读进度与 Ctrl+P 朗读光标专项全通过。",
+            "读屏朗读、键盘焦点操作、章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
         {
           "version": "3.6.6",
           "date": "2026-12-26",
@@ -1122,20 +1136,34 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.6",
-        "date": "2026-12-26",
+        "version": "3.6.7",
+        "date": "2026-12-27",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
-        "size": 657005365,
-        "sha256": "700e9411164bafc6dd29f4f84a69b7549c7f2afe4750eea6f4ac1a305f94512d",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
+        "size": 657006397,
+        "sha256": "8f1b3df9f5beaf2774bb53c11480e4810f741a75b9b0828bd7f39d65d35f3900",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.7"
       },
       "releases": [
+        {
+          "version": "3.6.7",
+          "date": "2026-12-27",
+          "notes": [
+            "修复扫描层（非文字层）PDF 的插图被排到该页文字末尾的问题：插图现按真实版面位置插回原文段落之间；「N 张插图」播报不再翻倍。文字层 PDF 插图原位显示本来正常。",
+            "修复 Ctrl+F 查找命中后焦点仍留在查找框、方向键只在输入框里动、F3 始终停在第一个命中的问题：回车命中后焦点自动回到正文命中处并朗读命中词，F3 可连续查找下一个。",
+            "新增通用《交接卡》与 AGENTS.md：五副本同步、解释器、护栏与回归命令、8 条硬约束、逐批提交节奏与常见坑，接手的 AI、代码工程师与作者本人都能直接上手。",
+            "交付命名规范长期生效：发布与同步到 G 盘的安装包固定叫「墨香电子书.exe」，文件名不带版本号；版本号只由 Windows 文件属性与「关于软件」给出。",
+            "剔除打赏、下载完成安装等界面仍残留的冗余操作指引提示，读屏聚焦控件即可判断下一步；只改文案，交互零变化。",
+            "完成第 3 批 20 块零影响代码拆块（函数体逐字不改 + 薄转发），并清理仓库内 26 个 .bak 历史备份、统一功能介绍文档副本。",
+            "多栏非文字层 PDF 排版专项：整理前后逐字一致，桌面与网页端均正常；37 种支持格式打开 35/37 通过，阅读进度与 Ctrl+P 朗读光标专项全通过。",
+            "读屏朗读、键盘焦点操作、章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
         {
           "version": "3.6.6",
           "date": "2026-12-26",
@@ -2122,27 +2150,41 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.6",
-        "date": "2026-12-26",
+        "version": "3.6.7",
+        "date": "2026-12-27",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
-        "size": 657005365,
-        "sha256": "700e9411164bafc6dd29f4f84a69b7549c7f2afe4750eea6f4ac1a305f94512d",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
+        "size": 657006397,
+        "sha256": "8f1b3df9f5beaf2774bb53c11480e4810f741a75b9b0828bd7f39d65d35f3900",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.6",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.7",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.6.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.6/moxiang-suite-patch-v3.6.6.zip",
-          "size": 1058336,
-          "sha256": "2399c35158738fe526aa38342e304411032973f8922be7bebe83a216f00ed212",
+          "file": "moxiang-suite-patch-v3.6.7.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-patch-v3.6.7.zip",
+          "size": 1059139,
+          "sha256": "b3488120aed22826278a3842d86671b275ed1036239c25de35e585db497db36f",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.7",
+          "date": "2026-12-27",
+          "notes": [
+            "修复扫描层（非文字层）PDF 的插图被排到该页文字末尾的问题：插图现按真实版面位置插回原文段落之间；「N 张插图」播报不再翻倍。文字层 PDF 插图原位显示本来正常。",
+            "修复 Ctrl+F 查找命中后焦点仍留在查找框、方向键只在输入框里动、F3 始终停在第一个命中的问题：回车命中后焦点自动回到正文命中处并朗读命中词，F3 可连续查找下一个。",
+            "新增通用《交接卡》与 AGENTS.md：五副本同步、解释器、护栏与回归命令、8 条硬约束、逐批提交节奏与常见坑，接手的 AI、代码工程师与作者本人都能直接上手。",
+            "交付命名规范长期生效：发布与同步到 G 盘的安装包固定叫「墨香电子书.exe」，文件名不带版本号；版本号只由 Windows 文件属性与「关于软件」给出。",
+            "剔除打赏、下载完成安装等界面仍残留的冗余操作指引提示，读屏聚焦控件即可判断下一步；只改文案，交互零变化。",
+            "完成第 3 批 20 块零影响代码拆块（函数体逐字不改 + 薄转发），并清理仓库内 26 个 .bak 历史备份、统一功能介绍文档副本。",
+            "多栏非文字层 PDF 排版专项：整理前后逐字一致，桌面与网页端均正常；37 种支持格式打开 35/37 通过，阅读进度与 Ctrl+P 朗读光标专项全通过。",
+            "读屏朗读、键盘焦点操作、章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
         {
           "version": "3.6.6",
           "date": "2026-12-26",
