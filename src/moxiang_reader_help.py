@@ -136,7 +136,8 @@ class _ReaderHelpMixin:
             "「显示全部书籍的笔记」复选框用空格切换。\n"
             "阅读统计：显示本书、今日、累计阅读时长与笔记、摘录条数，"
             "方向键滚动，Esc 关闭。统计全程静默，不弹提示、不打断朗读。\n\n"
-            "查找框内按回车查找下一个；窗口内按 F1 打开帮助文档。"
+            "Ctrl+F 聚焦查找框，回车查找；命中后焦点回到正文命中处，"
+            "F3 继续查找下一个；窗口内按 F1 打开帮助文档。"
         )
         win32gui.MessageBox(self.hwnd, text, data.APP_NAME + " - 快捷键说明",
                             win32con.MB_OK | win32con.MB_ICONINFORMATION)
