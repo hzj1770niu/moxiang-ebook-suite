@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.9"
+APP_VERSION = "3.6.10"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.9"
+SUITE_VERSION = "3.6.10"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -3144,11 +3144,15 @@ def _dml_status_from_engine(eng):
                        for p in _engine_providers(eng)) else "fallback"
 
 
-def load_ocr_engine(threads=None, use_dml=False):
+def load_ocr_engine(threads=None, use_dml=False, probe=True):
     """加载本地 OCR 引擎：优先 PP-OCRv6，回退 PP-OCRv3。
     返回 (engine, version) 二元组，兼容旧代码只取第一个值。
     threads: 引擎内推理线程数，None 用自适应值。
     use_dml: 启用 Windows DirectML（调用独显/核显 GPU），不联网、不需要 CUDA。
+    probe: 构造后立刻跑一张空白图，把 det/cls/rec 三个 ORT 会话建出来并
+           读出真实 provider（转换工坊要据此提示「GPU 未生效」）。阅读器
+           传 probe=False 省掉这次额外建会话+空白推理，让会话在第一页真实
+           识别时随识别一起建立，减少首次 GPU 初始化的瞬时资源峰值。
     """
     global OCR_DML_STATUS, OCR_DML_PROBE_ERR
     OCR_DML_STATUS = ""
@@ -3174,7 +3178,7 @@ def load_ocr_engine(threads=None, use_dml=False):
             if use_dml:
                 params["EngineConfig.onnxruntime.use_dml"] = True
             eng = RapidOCR6(params=params)
-            if use_dml:
+            if use_dml and probe:
                 # RapidOCR 3.x 的 det/cls/rec 是懒加载：构造时不建会话，
                 # 必须跑一次极小图把会话真正建出来，才读得到实际 provider。
                 # 空白图只触发检测模型，日志会有一条「检测结果为空」，属预期。

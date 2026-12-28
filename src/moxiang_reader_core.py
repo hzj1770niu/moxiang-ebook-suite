@@ -1590,6 +1590,36 @@ def ocr_full_text_pages(path, pages=None, repair_garbled=True):
         return {}
 
 
+def _load_ocr_engine_quietly(threads=None, use_dml=False):
+    """首次建 DirectML 会话时把后台解析线程临时降到 BELOW_NORMAL 优先级。
+
+    GPU 引擎首次加载会连着创建 det/cls/rec 的 ORT 会话并把模型搬进显存，
+    约 5 秒的系统级瞬时争用会让读屏 watchdog 触发 freeze recovery。加载
+    期间降低本线程优先级，把 CPU 时间片让给读屏与界面线程；加载完立刻
+    恢复，不影响后续每页识别速度。probe=False 省掉额外的空白图预热推理，
+    会话在第一页真实识别时随识别一起建立，少一次资源峰值叠加。
+    非 Windows 或降权失败时原样加载，绝不因优化改变识别结果。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentThread.restype = wintypes.HANDLE
+        k32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        k32.SetThreadPriority.restype = wintypes.BOOL
+        BELOW_NORMAL, NORMAL = -1, 0
+        cur = k32.GetCurrentThread()
+        ok = k32.SetThreadPriority(cur, BELOW_NORMAL)
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:ocr_engine_quietly")
+        return core.load_ocr_engine(threads, use_dml, probe=False)
+    try:
+        return core.load_ocr_engine(threads, use_dml, probe=False)
+    finally:
+        if ok:
+            k32.SetThreadPriority(cur, NORMAL)
+
+
 def _load_pdf(path, b, meta, say, font_size,
               repair_garbled=True, ocr_page_limit=0, should_stop=None,
               threads=None, use_dml=False):
@@ -1663,17 +1693,12 @@ def _load_pdf(path, b, meta, say, font_size,
             rdata.ocr_cache_drop(path)
             cache_done = 0
 
-    # 只有存在扫描页时才加载 OCR 引擎
+    # 引擎懒加载：只有真的遇到需要 OCR 的页才创建 DirectML 会话。
+    # 混合 PDF 前面的文字层页、断点续读的缓存页都不需要引擎，先让读屏
+    # 读到已有文字；首次 GPU 初始化的瞬时争用也推迟到后台识别真正开始
+    # 之后，且加载期间后台线程降级（见 _load_ocr_engine_quietly）。
     engine = version = None
-    if ocr_pages:
-        loaded = core.load_ocr_engine(threads, use_dml)
-        engine, version = (loaded if isinstance(loaded, tuple) else (loaded, None))
-        if engine is None:
-            doc.close()
-            meta["error"] = "本书含 %d 个扫描页，但本地 OCR 引擎不可用" % ocr_pages
-            return False
-        if version:
-            meta["mode"] += "｜OCR: " + str(version)
+    engine_pending = bool(ocr_pages)
 
     try:
         import numpy as np
@@ -1722,6 +1747,18 @@ def _load_pdf(path, b, meta, say, font_size,
                            "请在「设置 → 阅读」把识别页数上限改为 0 后重新打开。）"
                            % (ocr_done, pages))
                     break
+                if engine_pending:
+                    loaded = _load_ocr_engine_quietly(threads, use_dml)
+                    engine, version = (loaded if isinstance(loaded, tuple)
+                                       else (loaded, None))
+                    engine_pending = False
+                    if engine is None:
+                        doc.close()
+                        meta["error"] = ("本书含 %d 个扫描页，但本地 OCR 引擎不可用"
+                                         % ocr_pages)
+                        return False
+                    if version:
+                        meta["mode"] += "｜OCR: " + str(version)
                 # 300dpi：与转换工坊一致，形近字（圆/圈、竞/竟）少认错
                 pix = doc[i].get_pixmap(dpi=300)
                 img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)

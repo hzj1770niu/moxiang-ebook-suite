@@ -19,20 +19,30 @@ _NEED = ('BODY_HINT', 'EM_SCROLLCARET', 'EM_SETREADONLY', 'EVENT_OBJECT_FOCUS', 
 STREAM_PREVIEW_MAX = 20000     # 预览正文最多保留的字符数
 STREAM_FLUSH_CHARS = 1500      # 单次至少累积这么多字才追加
 STREAM_FLUSH_MS = 1000         # 两次追加的最小间隔（毫秒）
+STREAM_FLUSH_IDLE_MS = 2500    # 新增文字一直不足门槛时，最长等多久强制冲刷一次
 STREAM_STATUS_MS = 2000        # 状态栏「已读出 N 字」的最小刷新间隔
 
 
 def stream_flush_plan(new_len, shown, tick_delta,
                       cap=STREAM_PREVIEW_MAX,
                       min_chars=STREAM_FLUSH_CHARS,
-                      min_ms=STREAM_FLUSH_MS):
-    """返回本次应追加到 RichEdit 的字符数；0 表示这一轮不追加。纯函数，便于测试。"""
+                      min_ms=STREAM_FLUSH_MS,
+                      idle_ms=STREAM_FLUSH_IDLE_MS):
+    """返回本次应追加到 RichEdit 的字符数；0 表示这一轮不追加。纯函数，便于测试。
+
+    正常按「够 1500 字且距上次追加 ≥1000ms」冲刷；若新增文字长时间够不到
+    1500 字（小部头扫描 PDF 全书不足 1500 字、或大书识别到最后的尾段），
+    距上次追加 ≥idle_ms 时也强制冲刷一次，让读屏有内容可读。冲刷频率上限
+    仍由 min_ms 兜住，不会回到「每 100ms 追加一次」把主线程堵满的老路。
+    """
     if new_len <= 0:
         return 0
     room = cap - shown
     if room <= 0:
         return 0
-    if new_len < min_chars or tick_delta < min_ms:
+    if tick_delta < min_ms:
+        return 0
+    if new_len < min_chars and tick_delta < idle_ms:
         return 0
     return min(new_len, room)
 

@@ -7,20 +7,30 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.9",
+        "version": "3.6.10",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
-        "size": 657018461,
-        "sha256": "1e7d9b2b724979b3db5b1b8f7da434cfc8983aa031ef3b415bbd6b60068defc7",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
+        "size": 657021465,
+        "sha256": "2027be58860a0a02be2b13f9f90411c957632488cdc69c14e990ac5760c3ae85",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.9"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.10"
       },
       "releases": [
+        {
+          "version": "3.6.10",
+          "date": "2026-12-28",
+          "notes": [
+            "收尾修复 3.6.9 已知残留「首次加载 DML GPU OCR 引擎时约 5 秒系统级瞬时争用」：阅读器改为遇到第一个真正需要 OCR 的页才加载引擎（文字层页、断点续读缓存页、识别页数受限或中途停止时完全不加载），加载期间把解析线程降到 BELOW_NORMAL、结束立即恢复，并用 probe=False 省掉空白图预热推理，不额外叠加 GPU 会话峰值；转换工坊的 GPU 状态探测口径保持不变。",
+            "收尾修复 3.6.9 已知残留「总识别文字少于 1500 字的扫描 PDF 在识别完成前不触发预览追加」：新增 STREAM_FLUSH_IDLE_MS=2500，新增文字长期够不到批量门槛时按空闲超时强制冲刷一次，仍受 1000ms 最小间隔与 20000 字预览上限约束；大书识别到最后的尾段同样不再滞留，读屏有内容可读且不会回到每 100ms 追加一次的老路。",
+            "新增两项专项回归：引擎懒加载 15 项（首个真实 OCR 页才加载、probe=False、加载期间降级与恢复、文字层页先行、加载先于识别、源码护栏）；边识别边读节流与低字数预览 30 项（空闲超时冲刷、上限与间隔约束、12 秒 742 字小书分 5 次追加、选区与滚动保持、追加耗时有界）。",
+            "修正网页缓存对齐回归的时序脆弱断言：缓存命中后后台可瞬间结束，改为按 next/total 协议累计取完判定，不再依赖「最后一次响应仍剩批次」；3.6.9 的全部功能照常。"
+          ]
+        },
         {
           "version": "3.6.9",
           "date": "2026-12-28",
@@ -1160,20 +1170,30 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.9",
+        "version": "3.6.10",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
-        "size": 657018461,
-        "sha256": "1e7d9b2b724979b3db5b1b8f7da434cfc8983aa031ef3b415bbd6b60068defc7",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
+        "size": 657021465,
+        "sha256": "2027be58860a0a02be2b13f9f90411c957632488cdc69c14e990ac5760c3ae85",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.9"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.10"
       },
       "releases": [
+        {
+          "version": "3.6.10",
+          "date": "2026-12-28",
+          "notes": [
+            "收尾修复 3.6.9 已知残留「首次加载 DML GPU OCR 引擎时约 5 秒系统级瞬时争用」：阅读器改为遇到第一个真正需要 OCR 的页才加载引擎（文字层页、断点续读缓存页、识别页数受限或中途停止时完全不加载），加载期间把解析线程降到 BELOW_NORMAL、结束立即恢复，并用 probe=False 省掉空白图预热推理，不额外叠加 GPU 会话峰值；转换工坊的 GPU 状态探测口径保持不变。",
+            "收尾修复 3.6.9 已知残留「总识别文字少于 1500 字的扫描 PDF 在识别完成前不触发预览追加」：新增 STREAM_FLUSH_IDLE_MS=2500，新增文字长期够不到批量门槛时按空闲超时强制冲刷一次，仍受 1000ms 最小间隔与 20000 字预览上限约束；大书识别到最后的尾段同样不再滞留，读屏有内容可读且不会回到每 100ms 追加一次的老路。",
+            "新增两项专项回归：引擎懒加载 15 项（首个真实 OCR 页才加载、probe=False、加载期间降级与恢复、文字层页先行、加载先于识别、源码护栏）；边识别边读节流与低字数预览 30 项（空闲超时冲刷、上限与间隔约束、12 秒 742 字小书分 5 次追加、选区与滚动保持、追加耗时有界）。",
+            "修正网页缓存对齐回归的时序脆弱断言：缓存命中后后台可瞬间结束，改为按 next/total 协议累计取完判定，不再依赖「最后一次响应仍剩批次」；3.6.9 的全部功能照常。"
+          ]
+        },
         {
           "version": "3.6.9",
           "date": "2026-12-28",
@@ -2198,27 +2218,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.9",
+        "version": "3.6.10",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
-        "size": 657018461,
-        "sha256": "1e7d9b2b724979b3db5b1b8f7da434cfc8983aa031ef3b415bbd6b60068defc7",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
+        "size": 657021465,
+        "sha256": "2027be58860a0a02be2b13f9f90411c957632488cdc69c14e990ac5760c3ae85",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.9",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.10",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.9.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-patch-v3.6.9.zip",
-          "size": 1075567,
-          "sha256": "355b003a058f17cecb9b30edb4cff10e86179fc44c0e52c8cc89bacbbd2f1773",
+          "file": "moxiang-suite-patch-v3.6.10.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-patch-v3.6.10.zip",
+          "size": 1077182,
+          "sha256": "5866de4c2eb56f8f27126ceadfece77b546d82fe47802c046cdbe988ff47e4ba",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.10",
+          "date": "2026-12-28",
+          "notes": [
+            "收尾修复 3.6.9 已知残留「首次加载 DML GPU OCR 引擎时约 5 秒系统级瞬时争用」：阅读器改为遇到第一个真正需要 OCR 的页才加载引擎（文字层页、断点续读缓存页、识别页数受限或中途停止时完全不加载），加载期间把解析线程降到 BELOW_NORMAL、结束立即恢复，并用 probe=False 省掉空白图预热推理，不额外叠加 GPU 会话峰值；转换工坊的 GPU 状态探测口径保持不变。",
+            "收尾修复 3.6.9 已知残留「总识别文字少于 1500 字的扫描 PDF 在识别完成前不触发预览追加」：新增 STREAM_FLUSH_IDLE_MS=2500，新增文字长期够不到批量门槛时按空闲超时强制冲刷一次，仍受 1000ms 最小间隔与 20000 字预览上限约束；大书识别到最后的尾段同样不再滞留，读屏有内容可读且不会回到每 100ms 追加一次的老路。",
+            "新增两项专项回归：引擎懒加载 15 项（首个真实 OCR 页才加载、probe=False、加载期间降级与恢复、文字层页先行、加载先于识别、源码护栏）；边识别边读节流与低字数预览 30 项（空闲超时冲刷、上限与间隔约束、12 秒 742 字小书分 5 次追加、选区与滚动保持、追加耗时有界）。",
+            "修正网页缓存对齐回归的时序脆弱断言：缓存命中后后台可瞬间结束，改为按 next/total 协议累计取完判定，不再依赖「最后一次响应仍剩批次」；3.6.9 的全部功能照常。"
+          ]
+        },
         {
           "version": "3.6.9",
           "date": "2026-12-28",
