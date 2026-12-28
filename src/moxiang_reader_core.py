@@ -208,6 +208,11 @@ class RtfBuilder:
         # 就是这些文本），目录跳转据此把「第几页 / 第几个文件」换算成插入点。
         self.plain_len = 0
         self.marks = {}
+        # 网页端（on_block）坐标系里的同一批位置：on_block 只发正文文字，
+        # 不含首行缩进空格、插图占位「[插图]\n」、页码行，所以与 plain_len
+        # 不相等。网页阅读的目录定位必须用它，否则 anchor 偏移会错位。
+        self.web_len = 0
+        self.marks_web = {}
         # 控件里最终会出现的纯文本（含首行缩进的空格、页码行），逐字累积。
         # 超大文档不走 RTF（RichEdit 解析几千万字节的 \uNNNN 转义要好几分钟，
         # 主线程被占满、窗口像卡死），改用这里的纯文本直接灌进去，字符位置与
@@ -219,6 +224,22 @@ class RtfBuilder:
     def mark(self, name, value):
         """记下当前插入点对应的「位置标记」（如页号、文件序号）。"""
         self.marks.setdefault(name, []).append((value, self.plain_len))
+        self.marks_web.setdefault(name, []).append((value, self.web_len))
+
+    def snapshot(self):
+        """记下正文累积状态，供「换解析方案重渲染」时精确回滚（保留标题）。"""
+        return (list(self.parts), self.plain_len, list(self.text_chunks),
+                {k: list(v) for k, v in self.marks.items()},
+                list(self.page_marks), self._blank_run, self.page_no,
+                self._rows_used, self.rtf_skipped,
+                self.web_len,
+                {k: list(v) for k, v in self.marks_web.items()})
+
+    def restore(self, snap):
+        (self.parts, self.plain_len, self.text_chunks, self.marks,
+         self.page_marks, self._blank_run, self.page_no,
+         self._rows_used, self.rtf_skipped,
+         self.web_len, self.marks_web) = snap
 
     # ---------------- 书页分页 ----------------
     def _rows_of(self, text, size=None):
@@ -266,6 +287,9 @@ class RtfBuilder:
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_reader_core.py:264")
         if self.on_block and s and not self._suppress_block_text:
+            # 网页端实际收到的字符数（与 on_block 的 text 长度完全同步），
+            # 用于把目录 anchor 偏移换算到网页块坐标。
+            self.web_len += len(s)
             try:
                 self.on_block("text", s, "")
             except Exception as _e:
@@ -660,8 +684,12 @@ def html_flow(html_str, lookup, css_text=""):
 
 
 def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None,
-                          css_text=""):
-    """按原书排版把 HTML 灌入 RTF（对齐、缩进、字号、粗斜体、原位插图）。"""
+                          css_text="", img_ocr=None):
+    """按原书排版把 HTML 灌入 RTF（对齐、缩进、字号、粗斜体、原位插图）。
+
+    img_ocr：可选的「插图字节 → 识别文字」回调，只在纯图片电子书（无文字层）
+    自动识别时传入；识别出的文字按原图位置写在该张插图前，插图本身原位保留。
+    """
     for item in html_flow(html_str, lookup, css_text):
         if item[0] == "p":
             _k, props, runs = item
@@ -684,6 +712,15 @@ def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None,
             data = item[1]
             if img_counter is not None and img_counter[0] >= MAX_IMAGES:
                 continue
+            if img_ocr is not None:
+                try:
+                    _t = img_ocr(data)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader_core.py:img_ocr")
+                    _t = ""
+                if _t and _t.strip():
+                    builder.text(_t)
+                    meta["chars"] += len(_t)
             n_before = len(builder.parts)
             builder.image(data)
             if len(builder.parts) > n_before:
@@ -692,8 +729,71 @@ def _render_html_faithful(builder, html_str, lookup, meta, img_counter=None,
                     img_counter[0] += 1
 
 
-def _load_epub(path, builder, meta, faithful=False):
-    """EPUB：按 spine 阅读顺序渲染文字 + 原位置插图（原子写入，失败不污染 builder）。"""
+def _epub_image_ocr_text(data, engine):
+    """把 EPUB 内的一张插图当作扫描页做本地 OCR，返回按版面顺序的文字。
+
+    与 PDF 扫描页完全同一套口径（run_ocr_enhanced → _ocr_result_to_lines →
+    layout_order_lines），不写临时文件、不联网，识别引擎在整本书里只加载一次。
+    """
+    import io
+    import numpy as np
+    from PIL import Image
+    try:
+        im = Image.open(io.BytesIO(data))
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        # 与 read_image 相同的安全边长：超大扫描图先等比缩小，避免引擎
+        # 分配超大临时数组；版面坐标始终在同一张图上，不影响行序。
+        w, h = im.size
+        if max(w, h) > 3600:
+            s = 3600.0 / max(w, h)
+            im = im.resize((max(1, int(w * s)), max(1, int(h * s))),
+                           Image.Resampling.LANCZOS)
+        img = np.asarray(im)
+        result = core.run_ocr_enhanced(engine, img)
+        lines = core._ocr_result_to_lines(result)
+        ordered = core.layout_order_lines(lines, width=img.shape[1])
+        return "\n".join(ordered)
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:_epub_image_ocr_text")
+        return ""
+
+
+def _make_epub_image_ocr(say=None):
+    """构造「插图 → 识别文字」回调；引擎不可用时返回 None 保持原行为。"""
+    try:
+        loaded = core.load_ocr_engine()
+        engine = loaded[0] if isinstance(loaded, tuple) else loaded
+    except Exception:
+        engine = None
+    if engine is None:
+        return None
+    state = {"n": 0}
+
+    def _fn(data, _engine=engine, _st=state):
+        _st["n"] += 1
+        if say and _st["n"] % 10 == 0:
+            try:
+                say("正在识别插图中的文字：第 %d 张" % _st["n"], 0.1)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:ocr_say")
+        text = _epub_image_ocr_text(data, _engine)
+        if text and text.strip():
+            _st["ok"] = _st.get("ok", 0) + 1
+            _fn.n_done = _st["ok"]
+        return text
+
+    _fn.n_done = 0
+    return _fn
+
+
+def _load_epub(path, builder, meta, faithful=False, say=None, allow_ocr=True):
+    """EPUB：按 spine 阅读顺序渲染文字 + 原位置插图（原子写入，失败不污染 builder）。
+
+    纯图片转制的书（某些 MOBI/EPUB 直接把扫描页/漫画页当插图塞进来，没有
+    文字层）在这里自动改用本地 OCR：按原图顺序把识别文字写在该张插图前，
+    插图原位保留，读屏不再一路只读到「插图」。正常文字书完全不走这条路径。
+    """
     try:
         import ebooklib
         from ebooklib import epub as _epub
@@ -761,46 +861,104 @@ def _load_epub(path, builder, meta, faithful=False):
             _diag.swallow(_e, "moxiang_reader_core.py:758")
         css_text = "\n".join(_css_chunks)
 
-        counter = [0]
-        has_text = False
-        # 逐个 spine 文件就地渲染，并记下它在正文中的起始字符位置：
-        # EPUB 目录（nav / NCX）是按文件+锚点跳转的，靠这份对照表换算成插入点。
-        for it in docs:
-            name = (it.get_name() or "").lstrip("./").lower()
-            try:
-                content = it.get_content()
-            except Exception:
-                continue
-            if faithful:
-                # 统一走原书排版：保留标题层级、对齐、缩进、粗斜体与插图原位
-                builder.mark("spine", name)
-                before = meta["chars"]
-                _render_html_faithful(builder, content, lookup, meta, counter,
-                                      css_text)
-                if meta["chars"] > before:
-                    has_text = True
-                continue
-            try:
-                parts = _split_html(content, lookup, counter)
-            except Exception:
-                continue
-            if not parts:
-                continue
-            builder.mark("spine", name)
-            for kind, val in parts:
-                if kind == "text":
-                    if str(val).strip():
+        def _render_all(img_ocr=None):
+            counter = [0]
+            has_text = False
+            # 逐个 spine 文件就地渲染，并记下它在正文中的起始字符位置：
+            # EPUB 目录（nav / NCX）是按文件+锚点跳转的，靠这份对照表换算成插入点。
+            for it in docs:
+                name = (it.get_name() or "").lstrip("./").lower()
+                try:
+                    content = it.get_content()
+                except Exception:
+                    continue
+                if faithful:
+                    # 统一走原书排版：保留标题层级、对齐、缩进、粗斜体与插图原位
+                    builder.mark("spine", name)
+                    before = meta["chars"]
+                    _render_html_faithful(builder, content, lookup, meta, counter,
+                                          css_text, img_ocr=img_ocr)
+                    if meta["chars"] > before:
                         has_text = True
-                    builder.text(val)
-                    meta["chars"] += len(val)
-                else:
-                    n_before = len(builder.parts)
-                    builder.image(val)
-                    if len(builder.parts) > n_before:
-                        meta["images"] += 1
+                    continue
+                try:
+                    parts = _split_html(content, lookup, counter)
+                except Exception:
+                    continue
+                if not parts:
+                    continue
+                builder.mark("spine", name)
+                for kind, val in parts:
+                    if kind == "text":
+                        if str(val).strip():
+                            has_text = True
+                        builder.text(val)
+                        meta["chars"] += len(val)
+                    else:
+                        if img_ocr is not None:
+                            try:
+                                _t = img_ocr(val)
+                            except Exception as _e:
+                                _diag.swallow(_e, "moxiang_reader_core.py:img_ocr2")
+                                _t = ""
+                            if _t and _t.strip():
+                                has_text = True
+                                builder.text(_t)
+                                meta["chars"] += len(_t)
+                        n_before = len(builder.parts)
+                        builder.image(val)
+                        if len(builder.parts) > n_before:
+                            meta["images"] += 1
+            return has_text
+
+        snap = builder.snapshot()
+        chars0 = meta["chars"]
+        images0 = meta["images"]
+        # 探测阶段先缓冲结构化回调：纯图片书要回滚重渲染，第一次的插图
+        # 事件不能泄漏到网页阅读页（否则同一张插图会被推两次）。
+        _real_block = builder.on_block
+        _buf = []
+        if _real_block:
+            builder.on_block = lambda k, d, e: _buf.append((k, d, e))
+        _replayed = False
+        try:
+            has_text = _render_all()
+            # 没有文字层、但确实渲染出了插图：纯图片转制的书。回滚刚才只含
+            # 插图的渲染，复用 PDF 扫描页的本地 OCR 方案按原图顺序重新出
+            # 文字 + 保留插图。
+            if (not has_text and allow_ocr and meta["images"] > images0
+                    and img_map):
+                ocr_fn = _make_epub_image_ocr(say)
+                if ocr_fn is not None:
+                    if say:
+                        try:
+                            say("这本书是纯图片的，正在逐页识别文字，请稍等…", 0.1)
+                        except Exception as _e:
+                            _diag.swallow(_e, "moxiang_reader_core.py:ocr_hint")
+                    builder.restore(snap)
+                    meta["chars"] = chars0
+                    meta["images"] = images0
+                    builder.on_block = _real_block
+                    has_text = _render_all(img_ocr=ocr_fn)
+                    _replayed = True
+                    if has_text:
+                        meta["ocr_images"] = getattr(ocr_fn, "n_done", 0)
+                        meta["warnings"].append(
+                            "这本书没有文字层，已自动识别 %d 张插图中的文字" %
+                            meta["ocr_images"])
+        finally:
+            builder.on_block = _real_block
+        if not _replayed and _real_block:
+            # 未回滚重渲染（正常文字书或引擎不可用）：探测阶段事件即最终结果
+            for _k, _d, _e in _buf:
+                try:
+                    _real_block(_k, _d, _e)
+                except Exception:
+                    pass
         if not has_text:
             return False, "EPUB 中没有可读取的正文"
         meta["spine_offsets"] = list(builder.marks.get("spine") or [])
+        meta["spine_offsets_web"] = list(builder.marks_web.get("spine") or [])
         return True, None
     except Exception as e:
         return False, "EPUB 解析失败：%s" % e
@@ -934,7 +1092,13 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             # 用户 2026-12-24 明确要求「不管通过怎么样的方式进来的图片，
             # 都不要带有图片的标题」，所以这里不能调用 b.heading(文件名)。
             fig_els = els if els and any(k == "img" for k, _ in els) else None
-            if text:
+            if fig_els:
+                # 拍的书页里检测到彩色插图：按识别时的纵坐标把插图与文字行
+                # 一起灌进正文（与 PDF 扫描页同一套图文元素流口径），书页上
+                # 原有的插图在正文与导出文稿里都回到原位；没有插图的普通
+                # 照片仍是纯文字正文，零变化、读屏不受影响。
+                _feed_elements(b, fig_els, {}, meta)
+            elif text:
                 b.text(text)
             # 书页照片里的插图按原位置收进 meta：阅读器「导出为」把它交给
             # 成书引擎内嵌原图；正文 RichEdit 只放文字，读屏与编辑不受影响。
@@ -947,7 +1111,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 say(err, 1.0)
         elif ext == ".epub":
             b.heading(Path(path).name)
-            ok, err = _load_epub(path, b, meta, faithful=faithful)
+            ok, err = _load_epub(path, b, meta, faithful=faithful, say=say)
             if not ok:
                 # 回退：至少保证文字能读
                 b2 = RtfBuilder(title=Path(path).stem, font_size=font_size,
@@ -974,22 +1138,72 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 def _lk(src, d=imgs):
                     return d.get(src) or d.get(os.path.basename(str(src)))
 
-                counter = [0]
                 levels = list(data.get("chapter_levels") or [])
-                for _ci, (_title, frag) in enumerate(data.get("chapters") or []):
-                    # 章首标题作为结构化目录信号给网页阅读页；桌面端不传
-                    # on_block 时零开销，正文与解析规则完全不变。
-                    if getattr(b, "on_block", None) and _title:
+                chapters = list(data.get("chapters") or [])
+
+                def _render_html_all(img_ocr=None):
+                    counter = [0]
+                    for _ci, (_title, frag) in enumerate(chapters):
+                        # 章首标题作为结构化目录信号给网页阅读页；桌面端不传
+                        # on_block 时零开销，正文与解析规则完全不变。
+                        if getattr(b, "on_block", None) and _title:
+                            try:
+                                b.on_block("hnext", str(_title),
+                                           max(1, min(3, int(levels[_ci] or 1)))
+                                           if _ci < len(levels) else 1)
+                            except Exception:
+                                pass
+                        if faithful:
+                            _render_html_faithful(b, frag, _lk, meta, counter,
+                                                  img_ocr=img_ocr)
+                        else:
+                            _render_html(b, frag, _lk, meta, counter)
+
+                snap = b.snapshot()
+                chars0 = meta["chars"]
+                images0 = meta["images"]
+                _real_block = b.on_block
+                _buf = []
+                # 探测阶段先缓冲结构化回调：若判定为纯图片书要回滚重渲染，
+                # 第一次的文字/插图事件不能泄漏到网页阅读页（否则插图翻倍）。
+                if _real_block:
+                    b.on_block = lambda k, d, e: _buf.append((k, d, e))
+                _replayed = False
+                try:
+                    _render_html_all()
+                    # 纯图片网页/HTML 书：只有 <img> 没有文字层。与 EPUB 完全
+                    # 同一套本地 OCR 口径按原图顺序出文字，原有插图原位保留。
+                    if (meta["chars"] == chars0 and meta["images"] > images0
+                            and imgs):
+                        ocr_fn = _make_epub_image_ocr(say)
+                        if ocr_fn is not None:
+                            if say:
+                                try:
+                                    say("这本书是纯图片的，正在逐页识别文字，请稍等…",
+                                        0.1)
+                                except Exception as _e:
+                                    _diag.swallow(
+                                        _e, "moxiang_reader_core.py:html_ocr_hint")
+                            b.restore(snap)
+                            meta["chars"] = chars0
+                            meta["images"] = images0
+                            b.on_block = _real_block
+                            _render_html_all(img_ocr=ocr_fn)
+                            _replayed = True
+                            if meta["chars"] > chars0:
+                                meta["ocr_images"] = getattr(ocr_fn, "n_done", 0)
+                                meta["warnings"].append(
+                                    "这本书没有文字层，已自动识别 %d 张插图中的文字"
+                                    % meta["ocr_images"])
+                finally:
+                    b.on_block = _real_block
+                if not _replayed and _real_block:
+                    # 未回滚重渲染：探测阶段的事件就是最终结果，按原顺序补发
+                    for _k, _d, _e in _buf:
                         try:
-                            b.on_block("hnext", str(_title),
-                                       max(1, min(3, int(levels[_ci] or 1)))
-                                       if _ci < len(levels) else 1)
+                            _real_block(_k, _d, _e)
                         except Exception:
                             pass
-                    if faithful:
-                        _render_html_faithful(b, frag, _lk, meta, counter)
-                    else:
-                        _render_html(b, frag, _lk, meta, counter)
                 meta["mode"] = "html"
                 if meta["chars"] == 0:
                     return None, err or "HTML 中没有可提取的正文"
@@ -1608,6 +1822,7 @@ def _load_pdf(path, b, meta, say, font_size,
             if cache_restored and ocr_done == 0 and not stopped and not limited:
                 meta["mode"] += "（全部来自识别缓存）"
         meta["page_offsets"] = b.marks.get("page") or []
+        meta["page_offsets_web"] = b.marks_web.get("page") or []
         doc.close()
         say("读取完成，共 %d 页" % pages, 1.0)
         return True
@@ -1615,6 +1830,52 @@ def _load_pdf(path, b, meta, say, font_size,
         doc.close()
         meta["error"] = "读取失败：%s" % e
         return False
+
+
+# ---------------------------------------------------------------------------
+# Calibre 转换结果缓存
+#
+# 阅读器每次打开 MOBI/AZW3/CHM 都要先转一遍 EPUB，几十 MB 的套装书要
+# 跑几分钟。缓存按「规范化路径 + 源文件大小/修改时间 + 口径版本」定位，
+# 同一本书第二次打开直接读缓存，源文件改了自动失效。转换出的 EPUB 同时
+# 作为目录来源（moxiang_toc.read 的 toc_source_path），此前临时 EPUB 在
+# 读取结束就被删掉，MOBI 的目录因此一直是空的。
+# ---------------------------------------------------------------------------
+_CONVERT_CACHE_VER = "v2"
+
+
+def _convert_cache_paths(path):
+    """返回 (已缓存的 EPUB 路径或 None, 本次应写入的目标路径或 None)。"""
+    try:
+        import hashlib
+        import moxiang_reader_data as rdata
+        st = os.stat(path)
+        raw = "%s|%d|%d|%s" % (os.path.normcase(os.path.abspath(str(path))),
+                                st.st_size, int(st.st_mtime), _CONVERT_CACHE_VER)
+        key = hashlib.sha1(raw.encode("utf-8", "ignore")).hexdigest()[:24]
+        d = Path(rdata.DATA_DIR) / "convert_cache"
+        d.mkdir(parents=True, exist_ok=True)
+        ep = d / (key + ".epub")
+        hit = str(ep) if ep.is_file() and ep.stat().st_size > 0 else None
+        return hit, str(ep)
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:cache_paths")
+        return None, None
+
+
+def _convert_cache_trim(target, keep=20):
+    """只留最近用过的若干份，避免缓存无限占磁盘。"""
+    try:
+        d = Path(target).parent
+        eps = sorted((p for p in d.glob("*.epub") if p.is_file()),
+                     key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in eps[keep:]:
+            try:
+                p.unlink()
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:cache_unlink")
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:cache_trim")
 
 
 def _load_via_calibre(path, b, meta, say, font_size, faithful=False, title=None):
@@ -1632,8 +1893,44 @@ def _load_via_calibre(path, b, meta, say, font_size, faithful=False, title=None)
     tmp = tempfile.mkdtemp(prefix="moxiang_reader_")
     try:
         epub_path = os.path.join(tmp, "converted.epub")
-        say("转换中：%s" % (title or Path(path).name), 0.05)
-        out, err = core.calibre_to_epub(path, epub_path, progress=None)
+        hit, cache_dst = _convert_cache_paths(path)
+        # 目录来源用持久的缓存 EPUB，不用会在 finally 里删掉的临时文件
+        meta["toc_source_path"] = cache_dst or ""
+        if hit:
+            say("读取已缓存的转换结果…", 0.05)
+            try:
+                os.utime(hit, None)   # 记一次「最近使用」，清理时优先保留
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:cache_touch")
+            out, err = hit, None
+        else:
+            say("转换中：%s" % (title or Path(path).name), 0.05)
+            # 二三十 MB 的套装书首次转换要几十分钟。明确告知预计耗时，
+            # 并把 Calibre 的百分比折算成 10% 一档播报，避免读屏用户以为
+            # 软件卡死；转换结果已有缓存，再打开直接读缓存。
+            try:
+                _mb = os.path.getsize(str(path)) / 1048576
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:load_size")
+                _mb = 0
+            if _mb >= 10:
+                say("这本文集较大（约 %.0f MB），首次转换约需 %d 分钟，"
+                    "完成后会缓存，下次打开很快。" % (_mb, int(_mb)), 0.05)
+            _last_step = [-1]
+
+            def _prog(msg, frac):
+                try:
+                    step = int(max(0.0, (frac or 0) - 0.01) / 0.30 * 100) // 10
+                except Exception:
+                    return
+                if step > _last_step[0]:
+                    _last_step[0] = step
+                    say(msg, frac)
+
+            out, err = core.calibre_to_epub(path, cache_dst or epub_path,
+                                            progress=_prog)
+            if out and cache_dst:
+                _convert_cache_trim(cache_dst)
         b.heading(title or Path(path).name)
         if not out or not os.path.exists(str(out)):
             if _ext in _WORD_EXTS:
@@ -1666,7 +1963,7 @@ def _load_via_calibre(path, b, meta, say, font_size, faithful=False, title=None)
             return False
 
         # 转出的 EPUB 已保留插图与原位置，用图文解析路径
-        ok, e2 = _load_epub(out, b, meta, faithful=faithful)
+        ok, e2 = _load_epub(out, b, meta, faithful=faithful, say=say)
         if ok:
             meta["mode"] = "calibre-epub"
             return True

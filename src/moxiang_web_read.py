@@ -123,7 +123,13 @@ class WebReadSession:
         self.toc_source = "none"
         self.toc_cache = []
         self.toc_at = 0.0
-        self._toc_sig = None      # (块数, 状态)：两者都没变时目录结果必然相同
+        self._toc_sig = None      # (块数, 状态, 目录版本)：都没变时目录结果必然相同
+        # 网页端（on_block）坐标系下的目录定位锚点：从 load_document 的 meta
+        # 取 *_offsets_web，与 self.plain_parts 的字符累计完全对齐（不含桌面
+        # 正文里的缩进空格/插图占位/页码行）。缺失时退回按标题文本匹配。
+        self._spine_offsets = []
+        self._page_offsets = []
+        self._toc_ver = 0         # 目录原始项/定位坐标更新一次就加一，让缓存失效
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True,
@@ -194,17 +200,56 @@ class WebReadSession:
             self.headings.append((bi, title, lvl))
         self._pending_headings = []
 
+    def _apply_toc_meta(self, meta, rule=""):
+        """load_document 完成后补齐目录来源与定位锚点。
+
+        MOBI/AZW3/CHM/DOCX/RTF 等经 Calibre 转出的 EPUB 目录，只在
+        meta["toc_source_path"]（转换缓存里的 EPUB）里；解析开始前
+        tocm.read 还拿不到它，网页端目录就会是空的。桌面端在
+        load_document 返回后读同一份 meta 再解析，这里保持一致。
+        坐标用 *_offsets_web（on_block 坐标系），与网页 plain 累计对齐。
+        """
+        spine = list(meta.get("spine_offsets_web") or [])
+        pages = list(meta.get("page_offsets_web") or [])
+        src = str(meta.get("toc_source_path") or "")
+        raw = None
+        if src or not self.toc_raw:
+            try:
+                d = tocm.read(self.path, rule=rule,
+                              meta={"toc_source_path": src})
+                items = list(d.get("items") or [])
+                if items:
+                    raw = (items, str(d.get("source") or "none"))
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_web_read.py:toc_reread")
+        with self.lock:
+            changed = False
+            if spine != self._spine_offsets or pages != self._page_offsets:
+                changed = True
+            self._spine_offsets = spine
+            self._page_offsets = pages
+            if raw and (raw[0] != self.toc_raw or raw[1] != self.toc_source):
+                self.toc_raw, self.toc_source = raw
+                changed = True
+            if changed:
+                self._toc_ver += 1
+                self._toc_sig = None
+
     def _run(self):
         with self.lock:
             self.state = "running"
             self.msg = "正在打开并识别，请稍候…"
         # 结构化目录：只用桌面端唯一的章节规则模块，不另写规则。
+        rule = _desktop_toc_rule()
         try:
-            d = tocm.read(self.path, rule=_desktop_toc_rule())
-            self.toc_raw = list(d.get("items") or [])
-            self.toc_source = str(d.get("source") or "none")
+            d = tocm.read(self.path, rule=rule)
+            with self.lock:
+                self.toc_raw = list(d.get("items") or [])
+                self.toc_source = str(d.get("source") or "none")
+                self._toc_ver += 1
         except Exception:
-            self.toc_raw, self.toc_source = [], "none"
+            with self.lock:
+                self.toc_raw, self.toc_source = [], "none"
         try:
             # 识别参数与电脑端阅读器同一来源（同一份设置），结果与缓存索引一致；
             # 扫描页 OCR 缓存落在两程序共用的 APPDATA\电子书阅读器\ocr_cache。
@@ -223,6 +268,10 @@ class WebReadSession:
                     real_chars = int(meta.get("chars") or 0)
                 except Exception:
                     real_chars = 0
+                try:
+                    self._apply_toc_meta(meta, rule)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_web_read.py:toc_meta")
             elif isinstance(meta, str):
                 err = meta
             if self.stop_ev.is_set():
@@ -275,7 +324,9 @@ class WebReadSession:
             plain = "".join(self.plain_parts)
             try:
                 buf = [dict(x) for x in self.toc_raw]
-                tocm.resolve(buf, plain)
+                tocm.resolve(buf, plain,
+                             page_offsets=self._page_offsets or None,
+                             spine_offsets=self._spine_offsets or None)
                 for it in buf:
                     pos = it.get("pos")
                     if pos is None:
@@ -304,7 +355,7 @@ class WebReadSession:
             # 块起点）完全相同，重算只会得到同一份结果；大书打开后前端还要
             # 连续轮询取完所有块，这里直接复用，省掉每次全量拼接正文 +
             # 逐行匹配 1200 章目录。running 期间仍保留 1.5 秒节流口径。
-            sig = (len(self.blocks), self.state)
+            sig = (len(self.blocks), self.state, self._toc_ver)
             if self._toc_sig == sig:
                 return list(self.toc_cache)
             if now - self.toc_at < TOC_REFRESH and self.state == "running":

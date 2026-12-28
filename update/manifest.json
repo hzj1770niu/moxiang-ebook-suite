@@ -1,26 +1,40 @@
 {
   "schema": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-28",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.7",
-        "date": "2026-12-27",
+        "version": "3.6.8",
+        "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
-        "size": 657006397,
-        "sha256": "8f1b3df9f5beaf2774bb53c11480e4810f741a75b9b0828bd7f39d65d35f3900",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
+        "size": 657014301,
+        "sha256": "5ad3afadb8d5fa0bd4bb312f6e05c8b17d3da7376d0c6d94b9429a57c83f7106",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.7"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.8"
       },
       "releases": [
+        {
+          "version": "3.6.8",
+          "date": "2026-12-28",
+          "notes": [
+            "全格式纯图片/扫描版书原位 OCR 识别：桌面端与网页端共用识别内核，扫描页可提取文字并保留原插图位置；网页端插图块与图片数一致，不再重复。",
+            "修复 MOBI/AZW3/AZW/DOCX/CHM 等格式目录为空或只有少量标题的问题：桌面端与网页端均复用 Calibre 转出 EPUB 的目录源；MOBI、AZW3、AZW、DOCX、CHM、EPUB、TXT、PDF 目录条数与桌面端一致。",
+            "修复目录点击全部跳到同一处：Calibre 转出 EPUB 的多个章节共享文件锚点时，改为按标题顺序定位并保留回退；网页端补齐页码/章节坐标，PDF 不再丢目录项。",
+            "网页端目录缓存随识别结果刷新，不再沿用旧目录；桌面端与网页端目录跳转落点已逐项验证。",
+            "增强 Calibre 转换稳定性：隔离 PYTHON 环境污染，每次调用使用独立临时/配置/缓存目录，静默退出码 5 四层兜底；修复 MOBI 偶发转换失败。",
+            "优化大书打开与转换：8MB 以上套装书优先快路径，按体积动态放宽超时，增加转换缓存与折分点重试；失败自动回退，目录仍完整。",
+            "导出 MOBI/AZW3/DOCX 等格式统一应用公共章节规则与 NCX 目录，与导出 EPUB 同源；网页转换 txt→epub/mobi/azw3/docx 均验证带 12 章目录。",
+            "读屏朗读、键盘焦点操作、原有章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
         {
           "version": "3.6.7",
           "date": "2026-12-27",
@@ -1136,20 +1150,34 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.7",
-        "date": "2026-12-27",
+        "version": "3.6.8",
+        "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
-        "size": 657006397,
-        "sha256": "8f1b3df9f5beaf2774bb53c11480e4810f741a75b9b0828bd7f39d65d35f3900",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
+        "size": 657014301,
+        "sha256": "5ad3afadb8d5fa0bd4bb312f6e05c8b17d3da7376d0c6d94b9429a57c83f7106",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.7"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.8"
       },
       "releases": [
+        {
+          "version": "3.6.8",
+          "date": "2026-12-28",
+          "notes": [
+            "全格式纯图片/扫描版书原位 OCR 识别：桌面端与网页端共用识别内核，扫描页可提取文字并保留原插图位置；网页端插图块与图片数一致，不再重复。",
+            "修复 MOBI/AZW3/AZW/DOCX/CHM 等格式目录为空或只有少量标题的问题：桌面端与网页端均复用 Calibre 转出 EPUB 的目录源；MOBI、AZW3、AZW、DOCX、CHM、EPUB、TXT、PDF 目录条数与桌面端一致。",
+            "修复目录点击全部跳到同一处：Calibre 转出 EPUB 的多个章节共享文件锚点时，改为按标题顺序定位并保留回退；网页端补齐页码/章节坐标，PDF 不再丢目录项。",
+            "网页端目录缓存随识别结果刷新，不再沿用旧目录；桌面端与网页端目录跳转落点已逐项验证。",
+            "增强 Calibre 转换稳定性：隔离 PYTHON 环境污染，每次调用使用独立临时/配置/缓存目录，静默退出码 5 四层兜底；修复 MOBI 偶发转换失败。",
+            "优化大书打开与转换：8MB 以上套装书优先快路径，按体积动态放宽超时，增加转换缓存与折分点重试；失败自动回退，目录仍完整。",
+            "导出 MOBI/AZW3/DOCX 等格式统一应用公共章节规则与 NCX 目录，与导出 EPUB 同源；网页转换 txt→epub/mobi/azw3/docx 均验证带 12 章目录。",
+            "读屏朗读、键盘焦点操作、原有章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
         {
           "version": "3.6.7",
           "date": "2026-12-27",
@@ -2150,27 +2178,41 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.7",
-        "date": "2026-12-27",
+        "version": "3.6.8",
+        "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
-        "size": 657006397,
-        "sha256": "8f1b3df9f5beaf2774bb53c11480e4810f741a75b9b0828bd7f39d65d35f3900",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
+        "size": 657014301,
+        "sha256": "5ad3afadb8d5fa0bd4bb312f6e05c8b17d3da7376d0c6d94b9429a57c83f7106",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.7",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.8",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.7.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.7/moxiang-suite-patch-v3.6.7.zip",
-          "size": 1059139,
-          "sha256": "b3488120aed22826278a3842d86671b275ed1036239c25de35e585db497db36f",
+          "file": "moxiang-suite-patch-v3.6.8.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-patch-v3.6.8.zip",
+          "size": 1068876,
+          "sha256": "ee4cdc50435e5be9a50852153706f3fb1941737f975ed3adbc39c79ae940db50",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.8",
+          "date": "2026-12-28",
+          "notes": [
+            "全格式纯图片/扫描版书原位 OCR 识别：桌面端与网页端共用识别内核，扫描页可提取文字并保留原插图位置；网页端插图块与图片数一致，不再重复。",
+            "修复 MOBI/AZW3/AZW/DOCX/CHM 等格式目录为空或只有少量标题的问题：桌面端与网页端均复用 Calibre 转出 EPUB 的目录源；MOBI、AZW3、AZW、DOCX、CHM、EPUB、TXT、PDF 目录条数与桌面端一致。",
+            "修复目录点击全部跳到同一处：Calibre 转出 EPUB 的多个章节共享文件锚点时，改为按标题顺序定位并保留回退；网页端补齐页码/章节坐标，PDF 不再丢目录项。",
+            "网页端目录缓存随识别结果刷新，不再沿用旧目录；桌面端与网页端目录跳转落点已逐项验证。",
+            "增强 Calibre 转换稳定性：隔离 PYTHON 环境污染，每次调用使用独立临时/配置/缓存目录，静默退出码 5 四层兜底；修复 MOBI 偶发转换失败。",
+            "优化大书打开与转换：8MB 以上套装书优先快路径，按体积动态放宽超时，增加转换缓存与折分点重试；失败自动回退，目录仍完整。",
+            "导出 MOBI/AZW3/DOCX 等格式统一应用公共章节规则与 NCX 目录，与导出 EPUB 同源；网页转换 txt→epub/mobi/azw3/docx 均验证带 12 章目录。",
+            "读屏朗读、键盘焦点操作、原有章节规则、导出与阅读位置等原有功能全部照常。"
+          ]
+        },
         {
           "version": "3.6.7",
           "date": "2026-12-27",

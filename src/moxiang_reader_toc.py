@@ -189,7 +189,15 @@ def _toc_layout(self, show):
 
 def _toc_open_panel(self):
     if not self._toc_items:
+        # 大书目录在后台线程解析，可能要几秒。这段时间按 F5 不能说
+        # 「本书无目录信息」——用户会以为目录丢了，其实解析完会自动补上。
+        if getattr(self, "_toc_loading", False):
+            self._toc_open_requested = True
+            self._say("目录还在解析，解析完会自动打开目录。")
+            self._status("目录解析中…")
+            return
         self._say("本书无目录信息。")
+        self._toc_announced_none = True
         # 入口按「无目录」置灰（菜单重建时按 _toc_items 判断）
         self._refresh_menus()
         return
@@ -350,6 +358,13 @@ def _toc_insert_chunk(self, budget):
 
 def _toc_tick(self):
     """定时器：分块建树 + 过滤延时生效 + 选中项朗读 + 跟随正文更新选中。"""
+    # 后台解析结果由这个 100ms 定时器落地，不依赖其它轮询定时器：
+    # 大书目录解析完即刻生效，不留「目录一直出不来」的窗口。
+    try:
+        self._toc_apply_pending()
+    except Exception:
+        import traceback as _tb
+        _dbg("APPLY PENDING ERROR\n" + _tb.format_exc())
     st = self._toc_build
     if st is not None:
         tree = self.hwnds.get(self._ID["toc"])
@@ -735,6 +750,9 @@ def _toc_reset(self):
     self._toc_view = []
     self._toc_filter = ""
     self._toc_filter_pending = False
+    self._toc_loading = False
+    self._toc_announced_none = False
+    self._toc_open_requested = False
     self._toc_seq += 1
     seq = self._toc_seq
     if self._toc_open:
@@ -742,6 +760,7 @@ def _toc_reset(self):
     if not self.current_path:
         self._refresh_menus()
         return
+    self._toc_loading = True
     path = self.current_path
     rule = self.settings.get("toc_rule") or ""
 
@@ -775,6 +794,7 @@ def _toc_apply_pending(self):
     seq, items, source = pending
     if seq != self._toc_seq:
         return            # 已经换书，丢弃旧结果
+    self._toc_loading = False
     self._toc_items = items
     self._toc_source = source
     self._toc_cur = 0
@@ -782,6 +802,28 @@ def _toc_apply_pending(self):
     self._refresh_menus()
     if items:
         self._status("目录已就绪：共 %d 章。按 F5 打开目录。" % len(items))
+        if self._toc_open:
+            # 解析期间用户已经打开了目录面板：当时树里没有章节，必须
+            # 补建一次，否则大书会一直只显示开头几条，像目录被截断。
+            try:
+                self._toc_fill()
+                self._toc_cur = self._toc_index_for_pos(self._toc_caret_pos())
+                sel = self._toc_view_pos(self._toc_cur)
+                self._toc_select(sel if sel >= 0 else 0, announce=False)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_toc.py:apply_fill")
+            self._say("目录已解析完成：共 %d 章。" % len(items))
+        elif getattr(self, "_toc_open_requested", False):
+            # 用户在解析期间按过 F5：解析完自动把目录打开，不用再按一次
+            self._toc_open_requested = False
+            try:
+                self._toc_open_panel()
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_toc.py:auto_open")
+        elif getattr(self, "_toc_announced_none", False):
+            # 之前误报过「本书无目录信息」，这里明确更正，别让用户以为没目录
+            self._toc_announced_none = False
+            self._say("目录已解析完成：共 %d 章，按 F5 打开。" % len(items))
     else:
         self._status("本书无目录信息。")
 

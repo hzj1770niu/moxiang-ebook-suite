@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.7"
+APP_VERSION = "3.6.8"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.7"
+SUITE_VERSION = "3.6.8"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -3972,14 +3972,16 @@ def find_calibre():
     return None
 
 
-def _calibre_run(exe, args, timeout=600, retries=1, progress=None,
+def _calibre_run(exe, args, timeout=600, retries=5, progress=None,
                  base=0.0, span=1.0):
-    """调用 Calibre 命令行，失败自动重试一次。
+    """调用 Calibre 命令行，失败自动重试。
 
     批量转换时偶发一次「conversion.py, line 242, in __call__」的失败
     （Calibre 自己的临时目录/文件句柄竞争），同一个文件单独再转一次就
-    正常。这里在 60 秒内失败时原地重试一次，避免用户看到「批量里偶尔
-    有一条失败、手动重试又好了」。真正的格式错误仍会如实报错。
+    正常。另有一类更隐蔽的瞬时竞争：ebook-convert.exe 连一行输出都没有
+    就以代码 5 退出（阅读器 GUI 打开 MOBI/AZW3 时偶发）。为此每次调用
+    都给 ebook-convert 独立的临时/配置/缓存目录，并在 60 秒内失败时按
+    递增且带抖动的间隔最多重试 5 次。真正的格式错误仍会如实报错。
 
     progress 不为空时，实时读取 Calibre 自己输出的百分比（如「34% 正在
     对电子书进行转换…」），按 base + span×百分比 折算成本程序的进度，
@@ -3987,81 +3989,180 @@ def _calibre_run(exe, args, timeout=600, retries=1, progress=None,
     """
     import subprocess
     import threading
+    import tempfile
+    import shutil
+    import random
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     si.wShowWindow = 0
 
-    def _run_once():
-        p = subprocess.Popen(
-            [exe] + list(args), stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            encoding="utf-8", errors="ignore", bufsize=1, startupinfo=si,
-            # ebook-convert 是控制台程序，只设 SW_HIDE 仍会闪出黑色窗口，
-            # 还要用户手动 Alt+F4。CREATE_NO_WINDOW 才真正禁止创建控制台窗口。
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-        lines = []
-
-        def _read():
+    def _run_once(mode=0):
+        # 从 IDE / 自动化工具等宿主进程里启动阅读器时，环境会带 PYTHONPATH、
+        # PYTHONHOME、PYTHONUTF8 等变量。内置 Calibre 自带 Python 运行时，
+        # 继承宿主 PYTHONPATH 后会去加载宿主的 shim / sitecustomize，启动即
+        # 以代码 5 退出且一行输出都没有（表现为「转换组件异常退出」）。
+        # 只剔除 PYTHON* 变量，其余环境原样保留，不影响任何正常调用。
+        _env = {k: v for k, v in os.environ.items()
+                if not k.upper().startswith("PYTHON")}
+        # 多个 ebook-convert 同时跑（阅读器打开 + 我的批量转换/其它软件）
+        # 会争用同一套 Calibre 临时/配置/缓存目录，偶发静默退出（代码 5）。
+        # 每次调用给一份独立目录，彻底消除共享状态竞争；用完即删。
+        _cal = tempfile.mkdtemp(prefix="mxcal_")
+        if mode in (0, 1):
+            for _k in ("CALIBRE_TEMP_DIR", "CALIBRE_CACHE_DIRECTORY",
+                       "CALIBRE_CONFIG_DIRECTORY"):
+                _env[_k] = os.path.join(_cal, _k.lower())
+                try:
+                    os.makedirs(_env[_k], exist_ok=True)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_core.py:cal_dir")
+        if mode == 1:
+            # 有些进程状态下，Qt / 字体 / 插件缓存写在 %LOCALAPPDATA%、
+            # %APPDATA% 里，光隔离 CALIBRE_* 目录还不够：ebook-convert 仍
+            # 静默退出 5。把整套用户目录也换成这一份独立目录，彻底与宿主
+            # 进程及其它 Calibre 实例隔离。
+            _home = os.path.join(_cal, "home")
+            _pairs = (("APPDATA", os.path.join(_home, "Roaming")),
+                      ("LOCALAPPDATA", os.path.join(_home, "Local")),
+                      ("USERPROFILE", _home),
+                      ("TEMP", os.path.join(_cal, "tmp")),
+                      ("TMP", os.path.join(_cal, "tmp")))
+            for _k, _v in _pairs:
+                try:
+                    os.makedirs(_v, exist_ok=True)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_core.py:home_dir")
+                _env[_k] = _v
             try:
-                for line in p.stdout:
-                    s = line.rstrip("\r\n")
-                    if not s:
-                        continue
-                    lines.append(s)
-                    if progress is None:
-                        continue
-                    m = re.match(r"\s*(\d{1,3})\s*%", s)
-                    if not m:
-                        continue
-                    try:
-                        pct = max(0, min(100, int(m.group(1))))
-                    except ValueError:
-                        continue
-                    try:
-                        progress("正在转换：%d%%" % pct,
-                                 base + span * pct / 100.0)
-                    except Exception:
-                        pass
+                _drv, _rest = os.path.splitdrive(_home)
+                _env["HOMEDRIVE"] = _drv
+                _env["HOMEPATH"] = _rest
             except Exception as _e:
-                _diag.swallow(_e, "moxiang_core.py:4021")
-
-        th = threading.Thread(target=_read, daemon=True)
-        th.start()
+                _diag.swallow(_e, "moxiang_core.py:home_drive")
+        # mode 2：退回宿主默认 Calibre 配置目录（仍剔除 PYTHON*）。
+        # 某些机器上独立空配置目录首次初始化反而不稳，默认目录已初始化好。
+        # Calibre 的启动器是 36KB 的 bypy launcher，靠 python314.dll 与
+        # app/bin 下的 DLL 运行。宿主 PATH 里若混进其它 Python / node / 沙箱
+        # 目录里的同名 DLL，launcher 会加载错版本、连一行输出都没有就退出 5。
+        # 后面两种模式把 PATH 收敛到 Calibre 自带 bin + 系统目录。
+        _calibre_bin = os.path.join(os.path.dirname(str(exe)), "app", "bin")
+        if mode in (1, 2) and os.path.isdir(_calibre_bin):
+            _sysroot = os.environ.get("SYSTEMROOT", r"C:\Windows")
+            _env["PATH"] = os.pathsep.join([
+                _calibre_bin,
+                os.path.join(_sysroot, "System32"),
+                _sysroot,
+                os.path.join(_sysroot, "System32", "Wbem"),
+            ])
+        # 启动器在自身目录找 python-lib.bypy.frozen / app/bin，工作目录固定
+        # 为 exe 所在目录，不受宿主进程当前目录影响。
+        _cwd = os.path.dirname(str(exe)) or None
+        # mode 3：交给一份干净的中间进程启动转换组件。阅读器主进程加载了
+        # 朗读、OCR、COM、读屏与界面等大量运行时，某些状态下它直接派生的
+        # bypy launcher 会连一行输出都没有就退出码 5；而同一个宿主里由
+        # 普通 python.exe 派生则稳定成功。中间进程只做一次 subprocess.call，
+        # 环境仍是我们构造的干净 _env，输出原样透传给上面的读取线程。
+        _cmd = [str(exe)] + [str(a) for a in args]
+        if mode == 3:
+            _py = os.path.join(os.path.dirname(sys.executable), "python.exe")
+            if not os.path.exists(_py):
+                _py = "python.exe"
+            _code = (
+                "import subprocess,sys;"
+                "si=subprocess.STARTUPINFO();"
+                "si.dwFlags|=subprocess.STARTF_USESHOWWINDOW;"
+                "si.wShowWindow=0;"
+                "sys.exit(subprocess.call([sys.argv[1]]+sys.argv[2:],"
+                "startupinfo=si,"
+                "creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0x08000000)))"
+            )
+            _cmd = [_py, "-c", _code] + _cmd
+        # ebook-convert 是控制台程序，只设 SW_HIDE 仍会闪出黑色窗口，
+        # 还要用户手动 Alt+F4。CREATE_NO_WINDOW 才真正禁止创建控制台窗口。
         try:
-            rc = p.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            try:
-                p.wait(10)
-            except Exception as _e:
-                _diag.swallow(_e, "moxiang_core.py:4032")
-            lines.append("转换超时（%d 秒）" % timeout)
-            rc = -1
-        th.join(1.0)
+            p = subprocess.Popen(
+                _cmd, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                encoding="utf-8", errors="ignore", bufsize=1, startupinfo=si,
+                env=_env, cwd=_cwd,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+            lines = []
 
-        class _R:
-            pass
-        r = _R()
-        r.returncode = rc
-        r.stdout = "\n".join(lines)
-        r.stderr = ""
-        return r
+            def _read():
+                try:
+                    for line in p.stdout:
+                        s = line.rstrip("\r\n")
+                        if not s:
+                            continue
+                        lines.append(s)
+                        if progress is None:
+                            continue
+                        m = re.match(r"\s*(\d{1,3})\s*%", s)
+                        if not m:
+                            continue
+                        try:
+                            pct = max(0, min(100, int(m.group(1))))
+                        except ValueError:
+                            continue
+                        try:
+                            progress("正在转换：%d%%" % pct,
+                                     base + span * pct / 100.0)
+                        except Exception:
+                            pass
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_core.py:4021")
+
+            th = threading.Thread(target=_read, daemon=True)
+            th.start()
+            try:
+                rc = p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                try:
+                    p.wait(10)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_core.py:4032")
+                lines.append("转换超时（%d 秒）" % timeout)
+                rc = -1
+            th.join(1.0)
+
+            class _R:
+                pass
+            r = _R()
+            r.returncode = rc
+            r.stdout = "\n".join(lines)
+            r.stderr = ""
+            return r
+        finally:
+            # Popen 抛异常、超时、正常返回，都要收掉这次的独立目录，
+            # 不能只放在正常路径末尾，否则异常时会在临时目录里堆垃圾。
+            shutil.rmtree(_cal, ignore_errors=True)
 
     last = None
+    _MODES = (0, 3, 1, 2)   # 直接 → 干净中间进程 → 完全隔离 → 默认配置
+    mode = 0
     for attempt in range(retries + 1):
         t0 = time.time()
         try:
-            last = _run_once()
+            last = _run_once(mode)
         except Exception as e:
             last = e
             if attempt < retries and time.time() - t0 < 60:
-                time.sleep(0.8)
+                time.sleep(1.0 + attempt * 0.5 + random.random() * 0.5)
                 continue
             raise
         if last.returncode == 0:
             return last, ""
+        # 一行输出都没有的退出码 5 = Calibre 自身运行时没起来，原地重试
+        # 往往还是同样结果。换一种环境隔离策略再试，覆盖「共享配置目录
+        # 竞争」「用户目录缓存被占用」「独立空目录首次初始化不稳」三类
+        # 进程级状态，避免偶发状态下六次重试全是同一种失败。
+        _silent = (last.returncode == 5 and
+                   not (last.stdout or last.stderr or "").strip())
+        if _silent and attempt < retries:
+            mode = _MODES[(_MODES.index(mode) + 1) % len(_MODES)]
         if attempt < retries and time.time() - t0 < 60:
-            time.sleep(0.8)
+            time.sleep(1.0 + attempt * 0.5 + random.random() * 0.5)
             continue
         return last, " ".join((last.stderr or last.stdout or "").split())
     return last, ""
@@ -4102,6 +4203,20 @@ def _calibre_err_text(raw, limit=200):
     return tail[-limit:]
 
 
+def _calibre_timeout(src):
+    """按源文件体积给转换时间：600 秒只够普通单本，几十 MB 的套装书
+    （白话二十四史 38MB、阿加莎作品集 29MB）结构检测与拆分页就要
+    二三十分钟。实测 38MB 那本 1552 秒仍停在 34%、2400 秒也未跑完，
+    因此按 60 秒/MB 放大并留 1 小时硬上限；首次慢由转换缓存兜住，
+    再打开直接读缓存，避免损坏文件把会话无限拖住。
+    """
+    try:
+        mb = os.path.getsize(str(src)) / 1048576
+    except Exception:
+        return 600
+    return int(min(3600, max(600, 600 + mb * 60)))
+
+
 def calibre_to_epub(src, dst, progress=None):
     """用 Calibre 把 MOBI/CHM/DOC/DOCX/RTF/MHT 等格式转成保留插图的 EPUB"""
     exe = find_calibre()
@@ -4113,8 +4228,40 @@ def calibre_to_epub(src, dst, progress=None):
     try:
         # 内置组件自己会输出 1%…100%，折算到 0.01-0.31：进度条连续前进，
         # 读屏可随之播报；读完后的解析阶段再由后续步骤接管。
+        timeout = _calibre_timeout(src)
+        try:
+            _mb = os.path.getsize(str(src)) / 1048576
+        except Exception:
+            _mb = 0
+        # 8MB 以上的套装书：启发式（章节/排版修复）会逐段跑正则，实测
+        # 28.9MB 的阿加莎作品集要 1831 秒、38.1MB 白话二十四史 1552 秒
+        # 才走到 34%。关启发式 + --flow-size=0 的轻量路径，阿加莎 1096
+        # 秒完成且 NCX 目录仍是 45 章，38MB 那本 1200 秒已推进到 67%。
+        # 轻量路径失败就删掉半成品，照旧回退到启发式路径，不影响普通书。
+        if _mb >= 8:
+            r, raw = _calibre_run(exe, [str(src), str(dst), "--flow-size=0"],
+                                  timeout=timeout,
+                                  progress=progress, base=0.01, span=0.30)
+            if r.returncode == 0 and os.path.exists(str(dst)) and \
+                    os.path.getsize(str(dst)) > 0:
+                return str(dst), None
+            try:
+                os.remove(str(dst))
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:fast_path_cleanup")
         r, raw = _calibre_run(exe, [str(src), str(dst), "--enable-heuristics"],
+                              timeout=timeout,
                               progress=progress, base=0.01, span=0.30)
+        if (r.returncode != 0 or not os.path.exists(str(dst))) and \
+                ("折分点" in (raw or r.stdout or "") or
+                 "SplitError" in (raw or r.stdout or "")):
+            # EPUB 输出默认按 260KB 切 HTML，某些书（如奥术神座）单个
+            # index.html 261KB 又找不到折分点，直接抛 SplitError。禁用
+            # 按大小切分再转一次即可成功，普通书完全不受影响。
+            r, raw = _calibre_run(exe, [str(src), str(dst),
+                                        "--enable-heuristics", "--flow-size=0"],
+                                  timeout=max(timeout, 1200),
+                                  progress=progress, base=0.01, span=0.30)
         if r.returncode != 0 or not os.path.exists(str(dst)):
             reason = _calibre_err_text(raw or (r.stderr or r.stdout))
             if reason == "未知原因":
@@ -4142,7 +4289,11 @@ def calibre_convert(src, dst, progress=None):
         ext = Path(dst).suffix.upper().lstrip(".")
         progress("正在生成 %s 格式…" % ext, 0.90)
     try:
+        # 与读入路径同样按体积给时间：工坊批量转换 / 阅读器导出为
+        # MOBI、AZW3、DOCX 时，中间 EPUB 也可能有几十 MB，固定 600 秒
+        # 会把大书误判为转换失败。输出格式仍保留启发式以稳住排版与目录。
         r, raw = _calibre_run(exe, [str(src), dst, "--enable-heuristics"],
+                              timeout=_calibre_timeout(src),
                               progress=progress, base=0.90, span=0.09)
         if r.returncode != 0 or not os.path.exists(dst):
             return None, "%s 生成失败：%s" % (
@@ -6717,6 +6868,21 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_core.py:6713")
 
+    def _plain_epub(p):
+        """无插图来源的中间/最终 EPUB：与「导出为 EPUB」同一套章节规则。
+
+        以前导出 MOBI/AZW3/DOCX 等格式走的是 write_epub（整本塞一页、
+        book.toc 为空），章节规则只作用在导出 EPUB 上，转出去的书没有
+        章节目录。现在统一按公共分章规则切章、写带 NCX 目录的多文件
+        EPUB，Calibre 再转任意输出格式时目录都能一并带过去。
+        """
+        chapters = split_chapters(text)
+        if len(chapters) <= 1 and len(text) > 24000:
+            chapters = chunk_chapters(text)
+        if len(chapters) > 1:
+            return write_epub_chapters(chapters, p, book_title)
+        return write_epub(text, p, book_title)
+
     if fmt == "txt":
         # 统一返回 (路径, 错误信息)：write_txt 只回路径，调用方按元组解包会崩。
         try:
@@ -6740,12 +6906,7 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
             return write_epub_elements(elements, {}, out_path,
                                        book_title)
         # 阅读器导出也是给手机图书看的：有章节就拆文件，别整本塞一页
-        chapters = split_chapters(text)
-        if len(chapters) <= 1 and len(text) > 24000:
-            chapters = chunk_chapters(text)
-        if len(chapters) > 1:
-            return write_epub_chapters(chapters, out_path, book_title)
-        return write_epub(text, out_path, book_title)
+        return _plain_epub(out_path)
     if fmt == "docx_tpl":
         # Word 样式模板：按公开 OOXML 样式机制本地写出，不走 Calibre，
         # 标题套内置 Heading 样式、带 TOC 域与页眉页码，可继续编辑。
@@ -6767,7 +6928,7 @@ def export_text_to(text, out_path, fmt=None, title=None, progress=None,
     if has_img:
         return _via_calibre(lambda p: write_epub_elements(
             elements, {}, p, book_title))
-    return _via_calibre(lambda p: write_epub(text, p, book_title))
+    return _via_calibre(_plain_epub)
 
 
 # ---------------------------------------------------------------------------

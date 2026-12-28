@@ -242,7 +242,11 @@ def _parse_ncx(xml, ncx_dir=""):
                               "pos": None})
             walk(np, level + 1)
 
-    walk(root, 1)
+    # navPoint 在 <navMap> 里，不是 <ncx> 的直接子节点；以前从 root
+    # 直接 findall("./{*}navPoint") 一个都找不到，EPUB2（Calibre 转出的
+    # EPUB 几乎都是）目录因此全部读不出来，表现为「目录空的 / 只有几条」。
+    navmap = root.find("./{*}navMap")
+    walk(navmap if navmap is not None else root, 1)
     return items
 
 
@@ -477,6 +481,15 @@ def resolve(items, plain_text, page_offsets=None, spine_offsets=None):
     page_map = {int(k): int(v) for k, v in (page_offsets or [])}
     spine_map = {str(k): int(v) for k, v in (spine_offsets or [])}
 
+    # 同一个 href 对应多个目录项：Calibre 转出的 EPUB（MOBI/AZW3/DOCX/CHM…）
+    # NCX 习惯把整本书放进一个 index_split_000.html，靠 #filepos… 锚点区分，
+    # 而 href 去锚点后全变成同一个文件名。spine 起点对每一章都相同，不能当
+    # 精确位置（否则目录所有章节都跳到同一处）；这种项改用标题文本定位，
+    # 文本也找不到时才退回 spine 起点。
+    from collections import Counter as _Counter
+    _href_n = _Counter(str(it.get("href") or "") for it in items
+                       if it.get("kind") == "spine" and it.get("href"))
+
     # 先按锚点定位
     for it in items:
         pos = None
@@ -492,9 +505,13 @@ def resolve(items, plain_text, page_offsets=None, spine_offsets=None):
                         pos = v
                         break
         if pos is not None and 0 <= pos <= total:
-            it["pos"] = pos
+            if (it.get("kind") == "spine"
+                    and _href_n.get(str(it.get("href") or ""), 0) > 1):
+                it["_anchor_fallback"] = pos
+            else:
+                it["pos"] = pos
 
-    # 剩下的（TXT / FB2 / 锚点失配）按标题顺序在正文里找
+    # 剩下的（TXT / FB2 / 锚点失配 / 共享 href）按标题顺序在正文里找
     if total:
         # 性能：目录里只有几十到几千个标题，绝大多数正文行不可能命中。
         # 先按标题首字符做便宜预筛，只对这些候选行跑 normalize_line（含正则），
@@ -536,6 +553,11 @@ def resolve(items, plain_text, page_offsets=None, spine_offsets=None):
                     break
             if hit is not None:
                 it["pos"] = hit
+    # 标题文本没找到的共享 href 项：退回 spine 起点；临时键一律清掉
+    for it in items:
+        fb = it.pop("_anchor_fallback", None)
+        if it.get("pos") is None and fb is not None:
+            it["pos"] = fb
     return items
 
 
