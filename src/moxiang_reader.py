@@ -278,14 +278,25 @@ def rich_append_text(hwnd, s):
     except Exception as _e:
         _diag.swallow(_e, "moxiang_reader.py:266")
     n = _user32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0)
-    rich_set_sel(hwnd, n, n)
-    buf = ctypes.create_unicode_buffer(s)
-    _user32.SendMessageW(hwnd, EM_REPLACESEL, 0, ctypes.addressof(buf))
+    # 插入期间暂时禁止重绘，结束后一次性刷新：长文本下 RichEdit 每追加一次
+    # 都会重排+重画整个控件，实测 8 万字单次约 19ms、百万字可达 200ms 以上，
+    # 会把 100ms 主线程定时器堵满（PDF 边识别边读时前面文字和光标都卡）。
+    _user32.SendMessageW(hwnd, win32con.WM_SETREDRAW, 0, 0)
     try:
-        rich_set_sel(hwnd, start, end)
-        _user32.SendMessageW(hwnd, EM_SETSCROLLPOS, 0, ctypes.addressof(pt))
-    except Exception as _e:
-        _diag.swallow(_e, "moxiang_reader.py:275")
+        rich_set_sel(hwnd, n, n)
+        buf = ctypes.create_unicode_buffer(s)
+        _user32.SendMessageW(hwnd, EM_REPLACESEL, 0, ctypes.addressof(buf))
+        try:
+            rich_set_sel(hwnd, start, end)
+            _user32.SendMessageW(hwnd, EM_SETSCROLLPOS, 0, ctypes.addressof(pt))
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:275")
+    finally:
+        _user32.SendMessageW(hwnd, win32con.WM_SETREDRAW, 1, 0)
+        try:
+            win32gui.InvalidateRect(hwnd, None, True)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:288")
 
 CP_UTF8 = 65001
 
@@ -316,24 +327,65 @@ def stream_in_rtf(hwnd, rtf_text):
     return len(data)
 
 
-def stream_in_text(hwnd, text):
+PLAIN_STREAM_CHUNK = 8192
+
+
+def stream_in_text(hwnd, text, pump=None):
     """用 EM_SETTEXTEX + Unicode(1200) 把纯文本直接灌进 RichEdit。
 
     超大文档（RTF 超过 core.PLAIN_TEXT_RTF_LIMIT）走这条路：RichEdit 解析
     几千万字节的 RTF（每个汉字都是 \\uNNNN 转义）要几分钟，主线程被占满，
-    窗口就成了「未响应」。同样的文字用 UTF-16 缓冲基本瞬间完成，字符位置与
-    RTF 渲染结果逐字相同，字数、目录跳转、书签、查找、朗读全都不受影响，
+    窗口就成了「未响应」。同样的文字用 UTF-16 缓冲很快，字符位置与 RTF
+    渲染结果逐字相同，字数、目录跳转、书签、查找、朗读全都不受影响，
     只是没有粗体标题和插图。
+
+    近百万字时单次 EM_SETTEXTEX 仍会占住主线程约 1 秒；读屏此时向窗口
+    发 MSAA/UIA 查询会被同步 SendMessage 卡住，触发 watchdog「死机恢复」，
+    表现为「打开后从光标朗读卡死」。改为每 8192 字追加一小段，并在段间
+    pump 一次消息，让读屏的查询能在 <10ms 内得到应答；WM_SETREDRAW 抑制
+    期间不反复重画。最终控件文本与一次性灌入逐字相同。
     """
-    buf = ctypes.create_unicode_buffer(text)
-    st = SETTEXTEX()
-    st.flags = 0
-    st.codepage = 1200          # CP_UNICODE：lParam 指向 UTF-16 缓冲
+    total = len(text)
     _user32.SendMessageW(hwnd, EM_SETREADONLY, 0, 0)
-    _user32.SendMessageW(hwnd, EM_SETTEXTEX, ctypes.addressof(st),
-                         ctypes.cast(buf, ctypes.c_void_p).value)
-    _user32.SendMessageW(hwnd, EM_SETREADONLY, 1, 0)
-    return len(text)
+    if total <= PLAIN_STREAM_CHUNK:
+        buf = ctypes.create_unicode_buffer(text)
+        st = SETTEXTEX()
+        st.flags = 0
+        st.codepage = 1200      # CP_UNICODE：lParam 指向 UTF-16 缓冲
+        _user32.SendMessageW(hwnd, EM_SETTEXTEX, ctypes.addressof(st),
+                             ctypes.cast(buf, ctypes.c_void_p).value)
+        _user32.SendMessageW(hwnd, EM_SETREADONLY, 1, 0)
+        return total
+    # 分段期间不重画；否则每个 chunk 都要给近百万字重新排版一次。
+    _user32.SendMessageW(hwnd, win32con.WM_SETREDRAW, 0, 0)
+    try:
+        first = text[:PLAIN_STREAM_CHUNK]
+        buf = ctypes.create_unicode_buffer(first)
+        st = SETTEXTEX()
+        st.flags = 0
+        st.codepage = 1200
+        _user32.SendMessageW(hwnd, EM_SETTEXTEX, ctypes.addressof(st),
+                             ctypes.cast(buf, ctypes.c_void_p).value)
+        for begin in range(PLAIN_STREAM_CHUNK, total, PLAIN_STREAM_CHUNK):
+            part = text[begin:begin + PLAIN_STREAM_CHUNK]
+            n = _user32.SendMessageW(hwnd, win32con.WM_GETTEXTLENGTH, 0, 0)
+            rich_set_sel(hwnd, n, n)
+            b = ctypes.create_unicode_buffer(part)
+            _user32.SendMessageW(hwnd, EM_REPLACESEL, 0, ctypes.addressof(b))
+            # 只派发已排队的消息，不等待新消息：主线程每段只让出几毫秒。
+            if pump:
+                try:
+                    pump()
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_reader.py:stream_pump")
+    finally:
+        _user32.SendMessageW(hwnd, win32con.WM_SETREDRAW, 1, 0)
+        try:
+            win32gui.InvalidateRect(hwnd, None, True)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader.py:stream_redraw")
+        _user32.SendMessageW(hwnd, EM_SETREADONLY, 1, 0)
+    return total
 
 
 class CHARFORMATW(ctypes.Structure):
@@ -2124,6 +2176,12 @@ class ReaderApp:
 
     def _poll_pending(self):
         return _rdoc._ReaderDocumentMixin._poll_pending(self)
+
+    def _stream_poll(self):
+        # ReaderApp 不是 mixin 子类，新加的 mixin 方法必须在这里转发，
+        # 否则 _poll_pending 里 self._stream_poll() 会 AttributeError，
+        # 定时器轮询后半段（含加载完成后的 _apply_document）永远不执行。
+        return _rdoc._ReaderDocumentMixin._stream_poll(self)
 
     def _is_window_active(self):
         return _rdoc._ReaderDocumentMixin._is_window_active(self)

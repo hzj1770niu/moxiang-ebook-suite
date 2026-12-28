@@ -5,7 +5,7 @@
 
 ## 十分钟速查
 
-- 项目：Windows 免费离线电子书转换 + 无障碍阅读工具，两款已合并为 suite 单安装包，当前版本 **3.6.8**。
+- 项目：Windows 免费离线电子书转换 + 无障碍阅读工具，两款已合并为 suite 单安装包，当前版本 **3.6.9**。
 - 工作根目录：`D:\墨香电子书转换工坊工作区`；唯一改码位置是 `src/`，**测试/转换输出只写 D 盘**。
 - 解释器：`D:\墨香电子书转换工坊工作区\Python313\python.exe`（pyttsx3 / pywin32 / pyautogui / Pillow / pymupdf）。
 - 五副本（改完必须同步）：`src` → `installer/payload/src`、`github/repo/src`、`temp/gh_clone/src`、
@@ -29,8 +29,8 @@
 ## 交付命名规范（2026-12-27 起长期生效）
 
 发布与同步到 G 盘的安装包文件名固定 **`墨香电子书.exe`**，**不带版本号**；
-版本号由 Windows 文件属性给出：`VersionInfoVersion` / `VersionInfoProductVersion` = `3.6.8.0`，
-文本版本 = `3.6.8`（即当前版本号）。ISS 的 `OutputBaseFilename=墨香电子书`。
+版本号由 Windows 文件属性给出：`VersionInfoVersion` / `VersionInfoProductVersion` = `3.6.9.0`，
+文本版本 = `3.6.9`（即当前版本号）。ISS 的 `OutputBaseFilename=墨香电子书`。
 G 盘交付目录 `G:\应用\文字处理`，旧包移入 `旧版备份_YYYYMMDD`。
 
 ## 不建议动

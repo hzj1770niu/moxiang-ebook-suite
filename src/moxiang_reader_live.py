@@ -282,10 +282,17 @@ class _ReaderLiveMixin:
             self._status("实时识别属于另一本书，已跳过清空，避免覆盖当前书的正文。")
             return
         base = getattr(self, "_live_base_text", "") or ""
+        # 与 _apply_document 保持一致：超大 base 也必须分段灌入并让出消息泵，
+        # 否则「清空已识别文字」会把近百万字一次性灌回 RichEdit，读屏的
+        # MSAA/UIA 同步查询被主线程阻塞，同样触发 watchdog 死机恢复。
+        self._streaming_plain = True
         try:
-            stream_in_text(self.hwnds[ID["rich"]], base)
+            stream_in_text(self.hwnds[ID["rich"]], base,
+                           pump=win32gui.PumpWaitingMessages)
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader.py:3804")
+        finally:
+            self._streaming_plain = False
         try:
             with self._text_lock:
                 self._doc_text_parts = [base] if base else []

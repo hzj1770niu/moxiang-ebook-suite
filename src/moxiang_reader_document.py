@@ -9,6 +9,33 @@ ReaderApp 内保留同名同签名的薄转发方法。
 """
 _NEED = ('BODY_HINT', 'EM_SCROLLCARET', 'EM_SETREADONLY', 'EVENT_OBJECT_FOCUS', 'EVENT_OBJECT_NAMECHANGE', 'ID', 'Path', 'READER_WINDOW_TITLE', 'WM_APP_FOCUS_BODY', '_diag', '_log_exception', '_reader_perf_labels', '_reader_perf_params', '_user32', 'core', 'ctypes', 'data', 'get_text', 'notify_a11y', 'reader', 'rich_append_text', 'rich_get_sel', 'rich_set_sel', 'stream_in_rtf', 'stream_in_text', 'threading', 'traceback', 'ui', 'win32api', 'win32con', 'win32gui', 'wintypes')
 
+# ---- PDF「边识别边读」增量预览的节流与上限 ----
+# RichEdit 每次在末尾追加文本都要在整篇长文档上重排（实测 1.3 万字约
+# 2.7ms、8.1 万字约 19ms，百万字会到 200ms 以上），正好把 100ms 的主线程
+# 定时器堵满；选区/滚动位置的反复切换又让读屏不断收到光标变化事件。
+# 于是「识别后面几页时，前面已有文字和动光标都会变卡」。给预览正文设
+# 上限让控件长度恒定，识别完成后 _apply_document 会一次性换成完整 RTF
+# 并保留用户翻到的位置（预览文本始终是全文前缀，字符位置一一对应）。
+STREAM_PREVIEW_MAX = 20000     # 预览正文最多保留的字符数
+STREAM_FLUSH_CHARS = 1500      # 单次至少累积这么多字才追加
+STREAM_FLUSH_MS = 1000         # 两次追加的最小间隔（毫秒）
+STREAM_STATUS_MS = 2000        # 状态栏「已读出 N 字」的最小刷新间隔
+
+
+def stream_flush_plan(new_len, shown, tick_delta,
+                      cap=STREAM_PREVIEW_MAX,
+                      min_chars=STREAM_FLUSH_CHARS,
+                      min_ms=STREAM_FLUSH_MS):
+    """返回本次应追加到 RichEdit 的字符数；0 表示这一轮不追加。纯函数，便于测试。"""
+    if new_len <= 0:
+        return 0
+    room = cap - shown
+    if room <= 0:
+        return 0
+    if new_len < min_chars or tick_delta < min_ms:
+        return 0
+    return min(new_len, room)
+
 
 def bind(namespace):
     """由 moxiang_reader 在其模块级名字就绪后调用，注入原模块名字（文档打开与正文焦点 块）。"""
@@ -110,6 +137,8 @@ class _ReaderDocumentMixin:
         self._stream_text = ""
         self._stream_shown = 0
         self._stream_tick = 0
+        self._stream_status_tick = 0
+        self._stream_capped_notice = False
         rich = self.hwnds[ID["rich"]]
         # 增量预览期间先解除只读（上一本书结束时是只读），预览用纯文本即可。
         win32gui.SendMessage(rich, EM_SETREADONLY, 0, 0)
@@ -192,6 +221,10 @@ class _ReaderDocumentMixin:
 
     def _poll_pending(self):
         """主线程定时器：轮询后台加载结果并刷新界面。"""
+        # 超大纯文本分段灌入 RichEdit 时会主动派发消息；此时正文还不完整，
+        # 目录定位/朗读进度/阅读位置都不能基于半截文字抢跑。
+        if getattr(self, "_streaming_plain", False):
+            return
         # 朗读到一段：由 100ms 定时器在主线程同步读屏光标，比自定义窗口
         # 消息更稳妥（消息若被别处吞掉，光标会一直钉在起点）。
         try:
@@ -276,22 +309,48 @@ class _ReaderDocumentMixin:
         # 重置到开头，导致扫描版 PDF 加载期间 PageDown / ↓ 看起来毫无反应；
         # 且无新增文本时也会反复重设，读屏会不断重读全文。
         if getattr(self, "_stream_on", False) and p is None:
-            with self._stream_lock:
-                if self._stream_buf:
-                    self._stream_text += "".join(self._stream_buf)
-                    self._stream_buf = []
-            new_len = len(self._stream_text) - self._stream_shown
-            if new_len > 0 and (new_len >= 400 or
-                                win32api.GetTickCount() - self._stream_tick >= 800):
-                rich_append_text(self.hwnds[ID["rich"]],
-                                 self._stream_text[self._stream_shown:])
-                self._stream_shown = len(self._stream_text)
-                self._stream_tick = win32api.GetTickCount()
-                self._status("正在边识别边读：已读出 %d 字…" % self._stream_shown)
+            self._stream_poll()
         if p is not None:
             self._pending = None
             self._stream_on = False
             self._apply_document(p[0], p[1])
+
+    def _stream_poll(self):
+        """主线程定时器每轮调用：把后台识别出的新文字节流追加到预览正文。
+
+        抽成独立方法便于专项测试；RichEdit 里的预览文本始终不超过
+        STREAM_PREVIEW_MAX，识别完成后由 _apply_document 换成完整正文。
+        """
+        with self._stream_lock:
+            buf, self._stream_buf = self._stream_buf, []
+        # 预览到上限后不再累积文本，后台识别照常继续，但每轮都把
+        # 缓冲取走丢掉，避免百万字的字符串在解析线程里无限增长。
+        if buf and self._stream_shown < STREAM_PREVIEW_MAX:
+            self._stream_text += "".join(buf)
+        shown = self._stream_shown
+        now = win32api.GetTickCount()
+        take = stream_flush_plan(len(self._stream_text) - shown, shown,
+                                 now - self._stream_tick)
+        if take > 0:
+            rich_append_text(self.hwnds[ID["rich"]],
+                             self._stream_text[shown:shown + take])
+            self._stream_shown = shown + take
+            self._stream_tick = now
+            if now - getattr(self, "_stream_status_tick", 0) >= STREAM_STATUS_MS:
+                self._stream_status_tick = now
+                self._status("正在边识别边读：已读出 %d 字…"
+                             % self._stream_shown)
+        elif shown >= STREAM_PREVIEW_MAX:
+            # 预览已全部写进控件，后续识别文字不再进 RichEdit；这里把预览
+            # 字符串也丢掉，避免整本书的纯文本在识别期间常驻内存。
+            if self._stream_text:
+                self._stream_text = ""
+            # 只提示一次：相同文字每 2 秒重写状态栏会让读屏反复插话，
+            # 识别进度本身由 _say_progress 逐页播报，不需要重复提示。
+            if not getattr(self, "_stream_capped_notice", False):
+                self._stream_capped_notice = True
+                self._status("已读出前 %d 字，后台继续识别，完成后自动载入全文…"
+                             % shown)
 
     # ---------------- 打开文档后焦点交正文 ----------------
     def _is_window_active(self):
@@ -425,7 +484,11 @@ class _ReaderDocumentMixin:
                 win32gui.UpdateWindow(self.hwnds[ID["status"]])
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_reader.py:3252")
-            stream_in_text(rich, plain)
+            self._streaming_plain = True
+            try:
+                stream_in_text(rich, plain, pump=win32gui.PumpWaitingMessages)
+            finally:
+                self._streaming_plain = False
         else:
             stream_in_rtf(rich, rtf)
         # 插入点优先级：书签跳转 > 增量预览时用户翻到的位置 > 上次阅读位置 > 开头

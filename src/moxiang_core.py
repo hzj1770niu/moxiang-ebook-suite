@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.8"
+APP_VERSION = "3.6.9"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.8"
+SUITE_VERSION = "3.6.9"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -3973,7 +3973,7 @@ def find_calibre():
 
 
 def _calibre_run(exe, args, timeout=600, retries=5, progress=None,
-                 base=0.0, span=1.0):
+                 base=0.0, span=1.0, stop_when=None):
     """调用 Calibre 命令行，失败自动重试。
 
     批量转换时偶发一次「conversion.py, line 242, in __call__」的失败
@@ -4114,9 +4114,36 @@ def _calibre_run(exe, args, timeout=600, retries=5, progress=None,
 
             th = threading.Thread(target=_read, daemon=True)
             th.start()
-            try:
-                rc = p.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
+            rc = None
+            if stop_when is None:
+                try:
+                    rc = p.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    rc = None
+            else:
+                # 超大书直读：等到 Calibre 输入阶段产物落盘就主动结束进程，
+                # 不再让它进入卡几十分钟的 CSS 重排阶段。主动停止按成功返回，
+                # 由调用方检查产物是否真的可用。
+                _deadline = time.time() + timeout
+                while time.time() < _deadline:
+                    try:
+                        rc = p.wait(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    try:
+                        if stop_when():
+                            p.kill()
+                            try:
+                                p.wait(10)
+                            except Exception as _e:
+                                _diag.swallow(_e, "moxiang_core.py:stop_when_wait")
+                            lines.append("已获取输入阶段产物")
+                            rc = 0
+                            break
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_core.py:stop_when_check")
+            if rc is None:
                 p.kill()
                 try:
                     p.wait(10)
@@ -4217,6 +4244,323 @@ def _calibre_timeout(src):
     return int(min(3600, max(600, 600 + mb * 60)))
 
 
+# ---------------------------------------------------------------------------
+# 超大 MOBI 快路径：只截取 Calibre 输入阶段的解包产物，自己重组 EPUB。
+# 38.1MB《白话二十四史》完整转换卡在「Flattening CSS and remapping font
+# sizes」阶段：38MB 的单一 HTML 逐元素重排，实测两次超时共 5766 秒仍失败；
+# 而 Calibre 解包（Input 阶段）只要二三十秒。这里用 --debug-pipeline 拿到
+# input 目录（HTML + NCX + 图片 + CSS）后立刻结束 Calibre 进程，再按 NCX
+# 锚点切章写出带目录的 EPUB，几十秒就能打开。
+# ---------------------------------------------------------------------------
+def _mobi_pipe_ready(pipe_dir, state):
+    """Calibre 输入阶段产物是否已落盘且大小稳定。"""
+    ind = os.path.join(str(pipe_dir), "input")
+    try:
+        names = os.listdir(ind)
+    except Exception:
+        return False
+    htmls = [n for n in names
+             if n.lower().endswith((".html", ".htm", ".xhtml"))
+             and n.lower() != "debug-raw.html"]
+    if not htmls:
+        return False
+    if not any(n.lower().endswith((".opf", ".ncx")) for n in names):
+        return False
+    total = 0
+    try:
+        for n in names:
+            p = os.path.join(ind, n)
+            if os.path.isfile(p):
+                total += os.path.getsize(p)
+    except Exception:
+        return False
+    if total <= 0:
+        return False
+    # 连续约 0.75 秒（0.25 秒一轮）大小不变，说明写盘结束
+    if state.get("size") == total:
+        state["same"] = int(state.get("same", 0)) + 1
+        return state["same"] >= 3
+    state["size"] = total
+    state["same"] = 0
+    return False
+
+
+def _mobi_ncx_items(ncx_path):
+    """解析 NCX：（标题, 目标文件名, 锚点 id）列表。"""
+    import xml.etree.ElementTree as ET
+    out = []
+    root = ET.parse(str(ncx_path)).getroot()
+    for node in root.iter():
+        if node.tag.rsplit("}", 1)[-1] != "navPoint":
+            continue
+        label, src = "", ""
+        for child in node:
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag == "navLabel":
+                for t in child.iter():
+                    if t.tag.rsplit("}", 1)[-1] == "text":
+                        label = (t.text or "").strip()
+            elif tag == "content":
+                src = child.attrib.get("src", "")
+        if not label:
+            continue
+        fname, _, anchor = src.partition("#")
+        out.append((label, os.path.basename(fname or ""), anchor))
+    return out
+
+
+def _mobi_opf_meta(opf_path):
+    """从 OPF 取 HTML 的 spine 顺序、样式与书名。"""
+    import html as htmlmod
+    seq, css, title = [], [], ""
+    try:
+        txt = open(str(opf_path), "r", encoding="utf-8", errors="ignore").read()
+    except Exception:
+        return seq, css, title
+    m = re.search(r"<dc:title[^>]*>(.*?)</dc:title>", txt, re.S)
+    if m:
+        title = htmlmod.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+    items = {}
+    for m in re.finditer(r"<item\b[^>]*>", txt):
+        tag = m.group(0)
+        mid = re.search(r'\bid="([^"]+)"', tag)
+        href = re.search(r'\bhref="([^"]+)"', tag)
+        mt = re.search(r'media-type="([^"]+)"', tag)
+        if not (mid and href):
+            continue
+        items[mid.group(1)] = (href.group(1), (mt.group(1) if mt else "").lower())
+        if "css" in (mt.group(1) if mt else "").lower() and href.group(1) not in css:
+            css.append(href.group(1))
+    for m in re.finditer(r"<itemref\b[^>]*>", txt):
+        idref = re.search(r'idref="([^"]+)"', m.group(0))
+        if not idref:
+            continue
+        href, mt = items.get(idref.group(1), ("", ""))
+        if not href:
+            continue
+        if "html" in mt or href.lower().endswith((".html", ".htm", ".xhtml")):
+            if href not in seq:
+                seq.append(href)
+    return seq, css, title
+
+
+def _mobi_input_to_epub(input_dir, out_path, title=None):
+    """把 Calibre 输入阶段产物（HTML/NCX/图片/CSS）按目录锚点切章写成 EPUB。"""
+    try:
+        from ebooklib import epub
+        from lxml import etree, html as lhtml
+    except Exception as e:
+        return None, "缺少 EPUB 生成依赖：%s" % e
+    try:
+        ind = str(input_dir)
+        names = sorted(os.listdir(ind))
+        htmls = [n for n in names
+                 if n.lower().endswith((".html", ".htm", ".xhtml"))
+                 and n.lower() != "debug-raw.html"]
+        if not htmls:
+            return None, "输入阶段没有 HTML 产物"
+        # 有 OPF 时按其 spine 顺序读 HTML，并取书名与样式
+        seq, css_files, opf_title = [], [], ""
+        for n in names:
+            if n.lower().endswith(".opf"):
+                seq, css_files, opf_title = _mobi_opf_meta(os.path.join(ind, n))
+                break
+        ordered = [n for n in seq if n in htmls]
+        for n in htmls:
+            if n not in ordered:
+                ordered.append(n)
+        # NCX 目录（toc.ncx 优先）
+        ncx_items = []
+        ncx_name = ""
+        for cand in ("toc.ncx", "index.ncx"):
+            if cand in names:
+                try:
+                    ncx_items = _mobi_ncx_items(os.path.join(ind, cand))
+                    ncx_name = cand
+                except Exception:
+                    ncx_items = []
+                break
+        if not ncx_name:
+            for n in names:
+                if n.lower().endswith(".ncx"):
+                    try:
+                        ncx_items = _mobi_ncx_items(os.path.join(ind, n))
+                        ncx_name = n
+                    except Exception:
+                        ncx_items = []
+                    break
+        if not css_files:
+            css_files = [n for n in names if n.lower().endswith(".css")]
+        css_ok = bool(css_files) and os.path.isfile(
+            os.path.join(ind, css_files[0]))
+        css_href = css_files[0] if css_ok else ""
+
+        book = epub.EpubBook()
+        book.set_identifier("moxiang-" + str(int(time.time() * 1000)))
+        book.set_title(title or opf_title or "转换结果")
+        book.set_language("zh-CN")
+
+        # CSS 与图片资源（保持 input 目录里的相对路径，正文引用不需要改）
+        for p in sorted(Path(ind).rglob("*")):
+            if not p.is_file():
+                continue
+            rel = str(p.relative_to(ind)).replace("\\", "/")
+            low = rel.lower()
+            if low.endswith(".css"):
+                book.add_item(epub.EpubItem(
+                    uid="css_" + rel.replace("/", "_").replace(".", "_"),
+                    file_name=rel, media_type="text/css", content=p.read_bytes()))
+            elif low.endswith((".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".bmp")):
+                ext = low.rsplit(".", 1)[-1]
+                mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg",
+                        "png": "image/png", "gif": "image/gif",
+                        "svg": "image/svg+xml", "webp": "image/webp",
+                        "bmp": "image/bmp"}.get(ext, "application/octet-stream")
+                book.add_item(epub.EpubItem(
+                    uid="img_" + rel.replace("/", "_").replace(".", "_"),
+                    file_name=rel, media_type=mime, content=p.read_bytes()))
+
+        chap_items = []
+        chap_no = 0
+        for fn in ordered:
+            try:
+                raw = Path(os.path.join(ind, fn)).read_bytes()
+                # Calibre 输入阶段的 index.html 固定是 UTF-8；先按 UTF-8 解成
+                # 字符串再交给 lxml，避免个别文件缺 meta 声明时被当成 latin-1
+                try:
+                    root = lhtml.fromstring(raw.decode("utf-8"))
+                except UnicodeDecodeError:
+                    root = lhtml.fromstring(raw)
+                body = root.find("body")
+                if body is None:
+                    body = root
+                children = list(body)
+            except Exception:
+                continue
+            # 本文件对应的 NCX 条目
+            want = [(lbl, anc) for (lbl, f, anc) in ncx_items
+                    if (not f) or f == fn]
+            cuts = []
+            if want and children:
+                # 先建锚点 → body 顶层子元素索引（锚点在更深层时归到其顶层祖先）
+                pos_of = {}
+                want_ids = {a for _l, a in want if a}
+                if want_ids:
+                    for i, el in enumerate(children):
+                        for sub in el.iter():
+                            sid = sub.get("id")
+                            if sid in want_ids and sid not in pos_of:
+                                pos_of[sid] = i
+                for lbl, anc in want:
+                    if not anc:
+                        pos = 0
+                    else:
+                        pos = pos_of.get(anc)
+                        if pos is None:
+                            continue
+                    cuts.append((lbl, pos))
+            if not cuts:
+                # 无锚点目录：整个 HTML 作为一章（有目录条目就用第一条标题）
+                lbl = want[0][0] if want else (Path(fn).stem if len(ordered) > 1
+                                               else (title or opf_title or "正文"))
+                cuts = [(lbl, 0)]
+            else:
+                cuts.sort(key=lambda x: x[1])
+                clean = []
+                for lbl, pos in cuts:
+                    if clean and pos <= clean[-1][1]:
+                        if pos == clean[-1][1] and lbl != clean[-1][0]:
+                            # 同一位置的两个目录项：保留更细的后一项标题
+                            clean[-1] = (lbl, pos)
+                        continue
+                    clean.append((lbl, pos))
+                cuts = clean
+                if cuts[0][1] > 0:
+                    cuts.insert(0, ("前言", 0))
+            for n, (lbl, start) in enumerate(cuts):
+                end = cuts[n + 1][1] if n + 1 < len(cuts) else len(children)
+                parts = [etree.tostring(el, encoding="unicode", method="html")
+                         for el in children[start:end]]
+                if not parts:
+                    continue
+                chap_no += 1
+                esc = (lbl or "正文").replace("&", "&amp;").replace(
+                    "<", "&lt;").replace(">", "&gt;")
+                link = ("<link rel='stylesheet' href='%s'/>" % css_href) if css_href else ""
+                c = epub.EpubHtml(title=lbl or "正文",
+                                  file_name="chap%04d.xhtml" % chap_no, lang="zh-CN")
+                c.content = ("<html xmlns='http://www.w3.org/1999/xhtml'><head>"
+                             "<meta charset='utf-8'/>"
+                             "<title>%s</title>%s</head><body>%s</body></html>"
+                             % (esc, link, "".join(parts)))
+                book.add_item(c)
+                chap_items.append(c)
+
+        if not chap_items:
+            return None, "输入阶段 HTML 为空"
+        book.toc = tuple(chap_items)
+        book.add_item(epub.EpubNcx())
+        book.add_item(epub.EpubNav())
+        book.spine = ["nav"] + chap_items
+        try:
+            out_path = Path(out_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            if out_path.exists():
+                out_path.unlink()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:direct_out_prep")
+        epub.write_epub(str(out_path), book)
+        if not os.path.exists(str(out_path)) or os.path.getsize(str(out_path)) <= 0:
+            return None, "EPUB 写出为空"
+        return str(out_path), None
+    except Exception as e:
+        return None, "重组 EPUB 失败：%s" % e
+
+
+def _mobi_direct_to_epub(src, dst, progress=None, timeout=300):
+    """超大 MOBI 快路径：Calibre 只跑输入阶段，取到解包产物就结束。"""
+    exe = find_calibre()
+    if not exe:
+        return None, "未找到内置转换组件，无法读取该格式（请检查安装是否完整）"
+    import tempfile
+    import shutil
+    tmp = tempfile.mkdtemp(prefix="mxmobi_")
+    pipe = os.path.join(tmp, "pipe")
+    tmp_out = os.path.join(tmp, "calibre_out.epub")
+    state = {}
+    try:
+        if progress:
+            try:
+                progress("正在读取超大电子书结构…", 0.01)
+            except Exception:
+                pass
+        _calibre_run(
+            exe, [str(src), tmp_out, "--debug-pipeline", pipe],
+            timeout=timeout, retries=0, progress=None,
+            stop_when=lambda: _mobi_pipe_ready(pipe, state))
+        ind = os.path.join(pipe, "input")
+        if not os.path.isdir(ind):
+            return None, "输入阶段未产出"
+        title = Path(str(src)).stem
+        out, err = _mobi_input_to_epub(ind, dst, title=title)
+        if out:
+            if progress:
+                try:
+                    progress("已按目录重组为 EPUB", 0.30)
+                except Exception:
+                    pass
+            return out, None
+        return None, err or "重组 EPUB 失败"
+    except Exception as e:
+        return None, "超大书直读异常：%s" % e
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# 超大 MOBI 优先走直读的门槛（MB）：普通书仍走完整 Calibre 转换。
+_MOBI_DIRECT_MB = 20
+
+
 def calibre_to_epub(src, dst, progress=None):
     """用 Calibre 把 MOBI/CHM/DOC/DOCX/RTF/MHT 等格式转成保留插图的 EPUB"""
     exe = find_calibre()
@@ -4233,6 +4577,21 @@ def calibre_to_epub(src, dst, progress=None):
             _mb = os.path.getsize(str(src)) / 1048576
         except Exception:
             _mb = 0
+        _ext = Path(str(src)).suffix.lower()
+        _tried_direct = False
+        # 超大 MOBI 套装书：完整转换会卡在 CSS 重排（38.1MB 实测两次超时共
+        # 5766 秒仍失败），优先只截取输入阶段解包产物自己重组 EPUB（实测
+        # 约 30 秒可读、目录与正文完整）。普通大小的 MOBI 仍走原流程。
+        if _ext in (".mobi", ".prc", ".azw", ".azw3") and _mb >= _MOBI_DIRECT_MB:
+            _tried_direct = True
+            d_out, d_err = _mobi_direct_to_epub(src, dst, progress=progress)
+            if d_out:
+                return d_out, None
+            try:
+                if os.path.exists(str(dst)):
+                    os.remove(str(dst))
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_core.py:direct_cleanup")
         # 8MB 以上的套装书：启发式（章节/排版修复）会逐段跑正则，实测
         # 28.9MB 的阿加莎作品集要 1831 秒、38.1MB 白话二十四史 1552 秒
         # 才走到 34%。关启发式 + --flow-size=0 的轻量路径，阿加莎 1096
@@ -4263,6 +4622,11 @@ def calibre_to_epub(src, dst, progress=None):
                                   timeout=max(timeout, 1200),
                                   progress=progress, base=0.01, span=0.30)
         if r.returncode != 0 or not os.path.exists(str(dst)):
+            # 常规转换失败的最后兜底：MOBI 系仍可尝试输入阶段直读重组
+            if not _tried_direct and _ext in (".mobi", ".prc", ".azw", ".azw3"):
+                d_out, d_err = _mobi_direct_to_epub(src, dst, progress=progress)
+                if d_out:
+                    return d_out, None
             reason = _calibre_err_text(raw or (r.stderr or r.stdout))
             if reason == "未知原因":
                 return None, "Calibre 转换失败：转换组件异常退出（代码 %s）" % r.returncode

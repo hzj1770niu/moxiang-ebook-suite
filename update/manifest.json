@@ -7,20 +7,30 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.8",
+        "version": "3.6.9",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
-        "size": 657014301,
-        "sha256": "5ad3afadb8d5fa0bd4bb312f6e05c8b17d3da7376d0c6d94b9429a57c83f7106",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
+        "size": 657018461,
+        "sha256": "1e7d9b2b724979b3db5b1b8f7da434cfc8983aa031ef3b415bbd6b60068defc7",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.8"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.9"
       },
       "releases": [
+        {
+          "version": "3.6.9",
+          "date": "2026-12-28",
+          "notes": [
+            "修复打开超大书（如《悲惨世界（译文名著典藏）》）后读屏「从当前光标开始读」卡死：近百万字正文一次性 EM_SETTEXTEX 灌入 RichEdit 会占住主线程，NVDA 的 MSAA/UIA 同步查询被阻塞并触发 watchdog 死机恢复。现改为每 8192 字分段灌入，段间派发消息，WM_SETREDRAW 抑制重排，最终控件文本与一次性灌入逐字一致。",
+            "补齐「清空已识别文字」入口的分段灌入与消息泵，避免超大正文回灌时同样卡死；分段期间用 _streaming_plain 阻止目录定位、朗读进度与阅读位置抢跑。",
+            "新增分段灌入专项回归（1000/50000/300000/964867 字四档）：逐字一致、段间让出消息次数、耗时、只读恢复；修正测试文本实际长度与只读判定口径（GWL_STYLE 的 ES_READONLY）。",
+            "3.6.8 的全部功能照常：全格式纯图片/扫描版 OCR、桌面端与网页端目录、Calibre 稳定性、导出章节规则、读屏与键盘操作。"
+          ]
+        },
         {
           "version": "3.6.8",
           "date": "2026-12-28",
@@ -1150,20 +1160,30 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.8",
+        "version": "3.6.9",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
-        "size": 657014301,
-        "sha256": "5ad3afadb8d5fa0bd4bb312f6e05c8b17d3da7376d0c6d94b9429a57c83f7106",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
+        "size": 657018461,
+        "sha256": "1e7d9b2b724979b3db5b1b8f7da434cfc8983aa031ef3b415bbd6b60068defc7",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.8"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.9"
       },
       "releases": [
+        {
+          "version": "3.6.9",
+          "date": "2026-12-28",
+          "notes": [
+            "修复打开超大书（如《悲惨世界（译文名著典藏）》）后读屏「从当前光标开始读」卡死：近百万字正文一次性 EM_SETTEXTEX 灌入 RichEdit 会占住主线程，NVDA 的 MSAA/UIA 同步查询被阻塞并触发 watchdog 死机恢复。现改为每 8192 字分段灌入，段间派发消息，WM_SETREDRAW 抑制重排，最终控件文本与一次性灌入逐字一致。",
+            "补齐「清空已识别文字」入口的分段灌入与消息泵，避免超大正文回灌时同样卡死；分段期间用 _streaming_plain 阻止目录定位、朗读进度与阅读位置抢跑。",
+            "新增分段灌入专项回归（1000/50000/300000/964867 字四档）：逐字一致、段间让出消息次数、耗时、只读恢复；修正测试文本实际长度与只读判定口径（GWL_STYLE 的 ES_READONLY）。",
+            "3.6.8 的全部功能照常：全格式纯图片/扫描版 OCR、桌面端与网页端目录、Calibre 稳定性、导出章节规则、读屏与键盘操作。"
+          ]
+        },
         {
           "version": "3.6.8",
           "date": "2026-12-28",
@@ -2178,27 +2198,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.8",
+        "version": "3.6.9",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
-        "size": 657014301,
-        "sha256": "5ad3afadb8d5fa0bd4bb312f6e05c8b17d3da7376d0c6d94b9429a57c83f7106",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
+        "size": 657018461,
+        "sha256": "1e7d9b2b724979b3db5b1b8f7da434cfc8983aa031ef3b415bbd6b60068defc7",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.8",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.9",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.8.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.8/moxiang-suite-patch-v3.6.8.zip",
-          "size": 1068876,
-          "sha256": "ee4cdc50435e5be9a50852153706f3fb1941737f975ed3adbc39c79ae940db50",
+          "file": "moxiang-suite-patch-v3.6.9.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.9/moxiang-suite-patch-v3.6.9.zip",
+          "size": 1075567,
+          "sha256": "355b003a058f17cecb9b30edb4cff10e86179fc44c0e52c8cc89bacbbd2f1773",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.9",
+          "date": "2026-12-28",
+          "notes": [
+            "修复打开超大书（如《悲惨世界（译文名著典藏）》）后读屏「从当前光标开始读」卡死：近百万字正文一次性 EM_SETTEXTEX 灌入 RichEdit 会占住主线程，NVDA 的 MSAA/UIA 同步查询被阻塞并触发 watchdog 死机恢复。现改为每 8192 字分段灌入，段间派发消息，WM_SETREDRAW 抑制重排，最终控件文本与一次性灌入逐字一致。",
+            "补齐「清空已识别文字」入口的分段灌入与消息泵，避免超大正文回灌时同样卡死；分段期间用 _streaming_plain 阻止目录定位、朗读进度与阅读位置抢跑。",
+            "新增分段灌入专项回归（1000/50000/300000/964867 字四档）：逐字一致、段间让出消息次数、耗时、只读恢复；修正测试文本实际长度与只读判定口径（GWL_STYLE 的 ES_READONLY）。",
+            "3.6.8 的全部功能照常：全格式纯图片/扫描版 OCR、桌面端与网页端目录、Calibre 稳定性、导出章节规则、读屏与键盘操作。"
+          ]
+        },
         {
           "version": "3.6.8",
           "date": "2026-12-28",
