@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """电子书阅读器 - 内容解析与 RTF 排版核心
 
 独立模块，只复用 moxiang_core 已验证的解析/识别方案：
@@ -1605,10 +1605,15 @@ def _load_ocr_engine_quietly(threads=None, use_dml=False):
         from ctypes import wintypes
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.GetCurrentThread.restype = wintypes.HANDLE
+        k32.GetThreadPriority.argtypes = [wintypes.HANDLE]
+        k32.GetThreadPriority.restype = ctypes.c_int
         k32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
         k32.SetThreadPriority.restype = wintypes.BOOL
-        BELOW_NORMAL, NORMAL = -1, 0
+        BELOW_NORMAL = -1
         cur = k32.GetCurrentThread()
+        # 后台解析线程整个识别期间本来就是 BELOW_NORMAL，这里必须恢复成
+        # 进入前的优先级，不能写死 NORMAL 把整段识别的降级抵消掉。
+        old_pri = k32.GetThreadPriority(cur)
         ok = k32.SetThreadPriority(cur, BELOW_NORMAL)
     except Exception as _e:
         _diag.swallow(_e, "moxiang_reader_core.py:ocr_engine_quietly")
@@ -1617,7 +1622,7 @@ def _load_ocr_engine_quietly(threads=None, use_dml=False):
         return core.load_ocr_engine(threads, use_dml, probe=False)
     finally:
         if ok:
-            k32.SetThreadPriority(cur, NORMAL)
+            k32.SetThreadPriority(cur, old_pri)
 
 
 def _load_pdf(path, b, meta, say, font_size,

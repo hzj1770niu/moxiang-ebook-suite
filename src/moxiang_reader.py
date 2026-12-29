@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 # 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
 """电子书阅读器（独立应用）- Windows 原生控件 + 完全原生无障碍
 
@@ -3142,6 +3142,17 @@ def pump_message(app, msg):
     main() 仍调用同一个函数，键盘与无障碍行为完全不变。
     """
     user32 = ctypes.windll.user32
+    # 记录用户最近一次阅读操作：识别期间有按键/滚轮/点击就暂缓向正文追加
+    # 预览文字并压住进度播报，让读屏逐行朗读不被打断（见 _stream_poll）。
+    if msg.message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN,
+                       win32con.WM_CHAR, win32con.WM_MOUSEWHEEL,
+                       win32con.WM_LBUTTONDOWN, win32con.WM_RBUTTONDOWN):
+        try:
+            _note = getattr(app, "_note_read_activity", None)
+            if _note is not None:
+                _note()
+        except Exception:
+            pass
     # 原图窗口的键盘（Esc 关闭、加减号缩放、0 适应、方向键平移、Home 居中）
     # 必须先于主窗口的全局 Esc / 方向键逻辑分派，否则 Esc 会把阅读器藏进托盘。
     _iv = getattr(app, "_image_viewer", None)

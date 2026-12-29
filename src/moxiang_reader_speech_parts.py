@@ -127,6 +127,16 @@ class _ReaderSpeechMixin:
         if (now - getattr(self, "_say_prog_tick", 0.0) < interval
                 or text == getattr(self, "_say_prog_last", "")):
             return
+        # 识别期间用户正在阅读（按键/光标移动）时，暂不插播进度语音：
+        # 读屏用户逐行朗读时每 5 秒被「识别 第 x/y 页」打断会无法正常阅读。
+        # 暂停阅读后的下一轮进度会继续播报，完成提示走 _say 不受影响。
+        try:
+            _act = getattr(self, "_is_reading_active", None)
+            if (getattr(self, "loading", False) and _act is not None
+                    and _act()):
+                return
+        except Exception:
+            pass
         self._say_prog_tick = now
         self._say_prog_last = text
         uia_notify(self.hwnd, text)

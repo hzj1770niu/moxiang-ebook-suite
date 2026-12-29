@@ -21,6 +21,11 @@ STREAM_FLUSH_CHARS = 1500      # 单次至少累积这么多字才追加
 STREAM_FLUSH_MS = 1000         # 两次追加的最小间隔（毫秒）
 STREAM_FLUSH_IDLE_MS = 2500    # 新增文字一直不足门槛时，最长等多久强制冲刷一次
 STREAM_STATUS_MS = 2000        # 状态栏「已读出 N 字」的最小刷新间隔
+# 用户正在用读屏/键盘逐行阅读时，暂缓把新识别文字追加进 RichEdit：
+# 每次追加都会移动并还原选区、刷新状态栏/进度条，读屏（NVDA/争渡）会不断
+# 收到选区变化、名称变化与进度事件，表现为「识别没完就一直卡、读不顺畅」。
+# 连续 1.5 秒没有按键或光标移动，视为暂停阅读，立即把积压的新文字一次补上。
+STREAM_READ_HOLD_MS = 1500
 
 
 def stream_flush_plan(new_len, shown, tick_delta,
@@ -154,6 +159,8 @@ class _ReaderDocumentMixin:
         self._stream_tick = 0
         self._stream_status_tick = 0
         self._stream_capped_notice = False
+        self._stream_last_sel = None
+        self._last_read_tick = 0
         rich = self.hwnds[ID["rich"]]
         # 增量预览期间先解除只读（上一本书结束时是只读），预览用纯文本即可。
         win32gui.SendMessage(rich, EM_SETREADONLY, 0, 0)
@@ -187,6 +194,22 @@ class _ReaderDocumentMixin:
                     self._stream_buf.append(s)
 
         def work():
+            # 整个后台解析/识别线程降为「低于正常」优先级：GPU/CPU 识别再忙，
+            # 前台界面、读屏查询与键盘消息也优先拿到 CPU 时间片，识别完成后恢复。
+            _k32_pri = None
+            _pri_old = 0
+            try:
+                _k32_pri = ctypes.windll.kernel32
+                _k32_pri.GetCurrentThread.restype = wintypes.HANDLE
+                _k32_pri.GetThreadPriority.argtypes = [wintypes.HANDLE]
+                _k32_pri.GetThreadPriority.restype = ctypes.c_int
+                _k32_pri.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+                _k32_pri.SetThreadPriority.restype = wintypes.BOOL
+                _cur = _k32_pri.GetCurrentThread()
+                _pri_old = _k32_pri.GetThreadPriority(_cur)
+                _k32_pri.SetThreadPriority(_cur, -1)   # BELOW_NORMAL
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_document.py:work_pri")
             _r_labels = _reader_perf_labels()
             _r_workers, _r_threads = _reader_perf_params(
                 int(self.settings.get("perf", 0) or 0), _r_labels)
@@ -231,6 +254,11 @@ class _ReaderDocumentMixin:
                         ctypes.windll.ole32.CoUninitialize()
                     except Exception as _e:
                         _diag.swallow(_e, "moxiang_reader.py:3014")
+                if _k32_pri is not None:
+                    try:
+                        _k32_pri.SetThreadPriority(_k32_pri.GetCurrentThread(), _pri_old)
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_reader_document.py:work_pri_restore")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -330,27 +358,73 @@ class _ReaderDocumentMixin:
             self._stream_on = False
             self._apply_document(p[0], p[1])
 
+    def _note_read_activity(self):
+        """登记一次用户阅读操作（按键、光标移动），用于暂缓正文追加。"""
+        try:
+            self._last_read_tick = win32api.GetTickCount()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_document.py:note_read")
+
+    def _is_reading_active(self):
+        """用户是否正在阅读（最近 1.5 秒内有按键或光标移动）。"""
+        try:
+            now = win32api.GetTickCount()
+            return (now - getattr(self, "_last_read_tick", 0)) \
+                < STREAM_READ_HOLD_MS
+        except Exception:
+            return False
+
     def _stream_poll(self):
         """主线程定时器每轮调用：把后台识别出的新文字节流追加到预览正文。
 
         抽成独立方法便于专项测试；RichEdit 里的预览文本始终不超过
-        STREAM_PREVIEW_MAX，识别完成后由 _apply_document 换成完整正文。
+        STREAM_PREVIEW_MAX，识别完成后 _apply_document 换成完整正文。
+        用户正在阅读（按键或光标移动）时暂缓追加，避免选区/状态/进度事件
+        打断读屏；停读 1.5 秒后一次性补上积压的新文字。
         """
         with self._stream_lock:
             buf, self._stream_buf = self._stream_buf, []
         # 预览到上限后不再累积文本，后台识别照常继续，但每轮都把
         # 缓冲取走丢掉，避免百万字的字符串在解析线程里无限增长。
+        # 只保留正文前缀到上限长度：暂停阅读期间不能把整本书都攒在内存里。
         if buf and self._stream_shown < STREAM_PREVIEW_MAX:
-            self._stream_text += "".join(buf)
-        shown = self._stream_shown
+            room = STREAM_PREVIEW_MAX - len(self._stream_text)
+            if room > 0:
+                self._stream_text += "".join(buf)[:room]
+        rich = self.hwnds[ID["rich"]]
         now = win32api.GetTickCount()
+        # 光标/选区变化 = 用户正在用读屏逐行或连续朗读，算阅读活动。
+        speak_on = bool(getattr(getattr(self, "speech", None),
+                                "speaking", False))
+        try:
+            sel_now = rich_get_sel(rich)
+            _prev_sel = getattr(self, "_stream_last_sel", None)
+            if _prev_sel is None:
+                self._stream_last_sel = sel_now      # 首次仅记录基线
+            elif _prev_sel != sel_now:
+                self._stream_last_sel = sel_now
+                if not speak_on:
+                    self._last_read_tick = now
+        except Exception:
+            pass
+        shown = self._stream_shown
+        _act = getattr(self, "_is_reading_active", None)
+        _reading = (_act() if _act is not None else
+                    (now - getattr(self, "_last_read_tick", 0))
+                    < STREAM_READ_HOLD_MS)
+        if shown < STREAM_PREVIEW_MAX and _reading:
+            # 阅读中：不碰 RichEdit、不刷新状态，稍后一次性补上。
+            return
         take = stream_flush_plan(len(self._stream_text) - shown, shown,
                                  now - self._stream_tick)
         if take > 0:
-            rich_append_text(self.hwnds[ID["rich"]],
-                             self._stream_text[shown:shown + take])
+            rich_append_text(rich, self._stream_text[shown:shown + take])
             self._stream_shown = shown + take
             self._stream_tick = now
+            try:
+                self._stream_last_sel = rich_get_sel(rich)
+            except Exception:
+                pass
             if now - getattr(self, "_stream_status_tick", 0) >= STREAM_STATUS_MS:
                 self._stream_status_tick = now
                 self._status("正在边识别边读：已读出 %d 字…"

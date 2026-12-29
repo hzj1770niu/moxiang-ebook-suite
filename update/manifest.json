@@ -7,20 +7,31 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.11",
+        "version": "3.6.12",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
-        "size": 657032012,
-        "sha256": "360347c3a05cdd30904ab16a8d9dff73728fda27687a10e7194fbd800c8e3fe8",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
+        "size": 657034271,
+        "sha256": "144c9cb7f52ad6079ceb2f93b391e63e2414bd4a44c3355f02a68c8190090ca8",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.11"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.12"
       },
       "releases": [
+        {
+          "version": "3.6.12",
+          "date": "2026-12-28",
+          "notes": [
+            "修复打开扫描版/需识别 PDF 时「要全部识别完才不卡」：识别期间用户用读屏或键盘逐行阅读（按键、滚轮、光标/选区移动）时，暂缓把新识别出的文字追加进正文，也不刷新状态栏、不播报每页进度；停读约 1.5 秒后一次性补齐积压的新文字，读屏朗读不再被频繁的选区变化、名称变化、进度条事件和进度语音打断。",
+            "预览正文缓存只保留前 20000 字前缀，长时间连续阅读期间不会把整本书的文本都攒在内存里；首屏第一段文字仍在打开后 0.1 秒内出现。",
+            "降低识别期对读屏的事件干扰：加载期间状态栏文字照常显示但名称变化事件限速到 2 秒一次（阅读中不发）；进度条只更新画面，阅读中不发值变化事件，加载完成的 100% 始终通知；识别进度语音在阅读中暂停，停读后恢复。",
+            "整个后台解析/识别线程全程降为 BELOW_NORMAL 优先级（识别结束恢复原优先级），引擎懒加载助手改为恢复进入前的优先级而非写死 NORMAL；PP-OCRv3 回退引擎构造时限制 intra-op 为 1、inter-op 为 1（原先忽略线程参数按核数开满，把整机拖慢）。",
+            "新增专项回归 test_pdf_read_quiet.py 共 31 项（阅读中暂缓/停读补齐、缓存上限、选区变化触发、内置朗读不误判、状态栏与进度事件降噪、进度语音降噪、线程优先级与回退引擎线程限制）。"
+          ]
+        },
         {
           "version": "3.6.11",
           "date": "2026-12-28",
@@ -1180,20 +1191,31 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.11",
+        "version": "3.6.12",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
-        "size": 657032012,
-        "sha256": "360347c3a05cdd30904ab16a8d9dff73728fda27687a10e7194fbd800c8e3fe8",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
+        "size": 657034271,
+        "sha256": "144c9cb7f52ad6079ceb2f93b391e63e2414bd4a44c3355f02a68c8190090ca8",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.11"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.12"
       },
       "releases": [
+        {
+          "version": "3.6.12",
+          "date": "2026-12-28",
+          "notes": [
+            "修复打开扫描版/需识别 PDF 时「要全部识别完才不卡」：识别期间用户用读屏或键盘逐行阅读（按键、滚轮、光标/选区移动）时，暂缓把新识别出的文字追加进正文，也不刷新状态栏、不播报每页进度；停读约 1.5 秒后一次性补齐积压的新文字，读屏朗读不再被频繁的选区变化、名称变化、进度条事件和进度语音打断。",
+            "预览正文缓存只保留前 20000 字前缀，长时间连续阅读期间不会把整本书的文本都攒在内存里；首屏第一段文字仍在打开后 0.1 秒内出现。",
+            "降低识别期对读屏的事件干扰：加载期间状态栏文字照常显示但名称变化事件限速到 2 秒一次（阅读中不发）；进度条只更新画面，阅读中不发值变化事件，加载完成的 100% 始终通知；识别进度语音在阅读中暂停，停读后恢复。",
+            "整个后台解析/识别线程全程降为 BELOW_NORMAL 优先级（识别结束恢复原优先级），引擎懒加载助手改为恢复进入前的优先级而非写死 NORMAL；PP-OCRv3 回退引擎构造时限制 intra-op 为 1、inter-op 为 1（原先忽略线程参数按核数开满，把整机拖慢）。",
+            "新增专项回归 test_pdf_read_quiet.py 共 31 项（阅读中暂缓/停读补齐、缓存上限、选区变化触发、内置朗读不误判、状态栏与进度事件降噪、进度语音降噪、线程优先级与回退引擎线程限制）。"
+          ]
+        },
         {
           "version": "3.6.11",
           "date": "2026-12-28",
@@ -2238,27 +2260,38 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.11",
+        "version": "3.6.12",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
-        "size": 657032012,
-        "sha256": "360347c3a05cdd30904ab16a8d9dff73728fda27687a10e7194fbd800c8e3fe8",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
+        "size": 657034271,
+        "sha256": "144c9cb7f52ad6079ceb2f93b391e63e2414bd4a44c3355f02a68c8190090ca8",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.11",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.12",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.11.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-patch-v3.6.11.zip",
-          "size": 1088731,
-          "sha256": "f27f23f0e19ed4f51f0d41d69ca0dee8a24014be91376d894f443a7a051f4a80",
+          "file": "moxiang-suite-patch-v3.6.12.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-patch-v3.6.12.zip",
+          "size": 1091229,
+          "sha256": "ce0864d3a00a614f14edd821614e64680e4d6970092665954e2a2cf713c12aaa",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.12",
+          "date": "2026-12-28",
+          "notes": [
+            "修复打开扫描版/需识别 PDF 时「要全部识别完才不卡」：识别期间用户用读屏或键盘逐行阅读（按键、滚轮、光标/选区移动）时，暂缓把新识别出的文字追加进正文，也不刷新状态栏、不播报每页进度；停读约 1.5 秒后一次性补齐积压的新文字，读屏朗读不再被频繁的选区变化、名称变化、进度条事件和进度语音打断。",
+            "预览正文缓存只保留前 20000 字前缀，长时间连续阅读期间不会把整本书的文本都攒在内存里；首屏第一段文字仍在打开后 0.1 秒内出现。",
+            "降低识别期对读屏的事件干扰：加载期间状态栏文字照常显示但名称变化事件限速到 2 秒一次（阅读中不发）；进度条只更新画面，阅读中不发值变化事件，加载完成的 100% 始终通知；识别进度语音在阅读中暂停，停读后恢复。",
+            "整个后台解析/识别线程全程降为 BELOW_NORMAL 优先级（识别结束恢复原优先级），引擎懒加载助手改为恢复进入前的优先级而非写死 NORMAL；PP-OCRv3 回退引擎构造时限制 intra-op 为 1、inter-op 为 1（原先忽略线程参数按核数开满，把整机拖慢）。",
+            "新增专项回归 test_pdf_read_quiet.py 共 31 项（阅读中暂缓/停读补齐、缓存上限、选区变化触发、内置朗读不误判、状态栏与进度事件降噪、进度语音降噪、线程优先级与回退引擎线程限制）。"
+          ]
+        },
         {
           "version": "3.6.11",
           "date": "2026-12-28",

@@ -39,6 +39,20 @@ class _ReaderMiscMixin:
     def _status(self, text):
         h = self.hwnds[ID["status"]]
         set_text(h, text)
+        # 识别/加载期间状态栏会被逐页进度反复改写。用户正在阅读时不再发
+        # 名称变化事件，空闲时也限速到最多每 2 秒一次：文字照常显示，但读屏
+        # 不会每隔一页就被拉去查询状态栏而打断朗读/卡顿。
+        try:
+            if getattr(self, "loading", False):
+                _act = getattr(self, "_is_reading_active", None)
+                if _act is not None and _act():
+                    return
+                _now = win32api.GetTickCount()
+                if _now - getattr(self, "_status_evt_tick", 0) < 2000:
+                    return
+                self._status_evt_tick = _now
+        except Exception:
+            pass
         notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
     def _say(self, text, force=True):
@@ -55,9 +69,23 @@ class _ReaderMiscMixin:
         pct = max(0.0, min(1.0, ratio)) * 100
         try:
             # 统一走标准进度条事件：值变化时通知读屏，NVDA 会按用户设置
-            # 播报百分比或发出随进度升高的提示音。
+            # 播报百分比或发出随进度升高的提示音。识别期间用户正在阅读时
+            # 只移动进度条画面、不发值变化事件，避免每页都打断阅读；暂停后
+            # 的下一帧/完成帧会照常通知。
             import moxiang_a11y as a11y
-            a11y.set_progress(h, pct)
+            _quiet = False
+            try:
+                _act = getattr(self, "_is_reading_active", None)
+                _quiet = bool(getattr(self, "loading", False)
+                              and _act is not None and _act())
+            except Exception:
+                _quiet = False
+            a11y.set_progress(h, pct, notify=not _quiet)
+        except TypeError:
+            try:
+                a11y.set_progress(h, pct)
+            except Exception:
+                pass
         except Exception:
             try:
                 win32gui.SendMessage(h, 0x0400 + 2, int(pct), 0)  # PBM_SETPOS

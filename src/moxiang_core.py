@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.11"
+APP_VERSION = "3.6.12"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.11"
+SUITE_VERSION = "3.6.12"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -3197,9 +3197,33 @@ def load_ocr_engine(threads=None, use_dml=False, probe=True):
     if use_dml:
         OCR_DML_STATUS = "fallback"
     # 2) 回退 PP-OCRv3
+    # 老引擎不读外部线程参数，默认会按 CPU 核数开满 intra-op 线程，把整机
+    # 拖慢（读屏/界面也抢不到时间片）。构造期临时包一层 SessionOptions，
+    # 强制使用上面算好的 eff_threads（DML 模式下为 1），构造完立即还原。
     try:
         from rapidocr_onnxruntime import RapidOCR
-        eng = RapidOCR()
+        _r3u = None
+        _orig_so = None
+        try:
+            import rapidocr_onnxruntime.utils as _r3u
+            _orig_so = _r3u.SessionOptions
+
+            def _limited_so(*a, **k):
+                so = _orig_so(*a, **k)
+                try:
+                    so.intra_op_num_threads = max(1, int(eff_threads))
+                    so.inter_op_num_threads = 1
+                except Exception:
+                    pass
+                return so
+            _r3u.SessionOptions = _limited_so
+        except Exception:
+            _r3u = None
+        try:
+            eng = RapidOCR()
+        finally:
+            if _r3u is not None and _orig_so is not None:
+                _r3u.SessionOptions = _orig_so
         setattr(eng, "_moxiang_version", "PP-OCRv3")
         return eng, "PP-OCRv3"
     except Exception:

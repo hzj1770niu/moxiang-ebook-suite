@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """标准动态注解：通过 IAccPropServices 暴露控件名称、帮助文本与快捷键。
 
 依据微软 Windows 无障碍指南与 UI Automation 规范实现，不依赖任何特定读屏
@@ -52,7 +52,7 @@ EVENT_OBJECT_VALUECHANGE = 0x8005
 _PROGRESS_LAST = {}
 
 
-def set_progress(hwnd, percent):
+def set_progress(hwnd, percent, notify=True):
     """刷新标准进度条，并把「值变化」事件通知所有辅助技术。
 
     这是 Windows 上让读屏软件识别进度的标准做法，不依赖某个品牌：
@@ -78,6 +78,9 @@ def set_progress(hwnd, percent):
             return pct
         win32api.SendMessage(hwnd, PBM_SETPOS, pct, 0)
     except Exception:
+        return pct
+    if not notify:
+        # 只更新进度条画面，不通知辅助技术（用户正在阅读时避免打断）。
         return pct
     # 事件限速：进度条可能每几十毫秒刷新一次，全部转发会让读屏反复播报；
     # 0.1 秒一次既能跟上进度，又与 NVDA 自带的进度音间隔相当。
