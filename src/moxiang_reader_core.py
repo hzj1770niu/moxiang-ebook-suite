@@ -175,7 +175,7 @@ class RtfBuilder:
 
     def __init__(self, title="", font_size=24, on_text=None,
                  page_mode=False, page_rows=0, page_cols=0, space_indent=True,
-                 on_block=None):
+                 on_block=None, on_preview=None):
         self.parts = []
         self.font_size = font_size  # 半点，24 = 12pt
         self.title = title or ""
@@ -203,6 +203,9 @@ class RtfBuilder:
         # ("text", 文本片段) 或 ("img", 图片字节, 标签)。供「手机网页直接阅读」
         # 边识别边显示文字与插图；不传时零开销，桌面阅读器的 on_text 不受影响。
         self.on_block = on_block
+        # on_preview(str)：仅供「开头预览」用（MOBI 等转换期间先读前文），
+        # 不进正文累积、不影响字数/导出/网页块流；最终仍以完整正文为准。
+        self.on_preview = on_preview
         self._suppress_block_text = False
         # 已产出的纯文本长度。与 RichEdit 中的字符位置一一对应（RTF 渲染后
         # 就是这些文本），目录跳转据此把「第几页 / 第几个文件」换算成插入点。
@@ -294,6 +297,14 @@ class RtfBuilder:
                 self.on_block("text", s, "")
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_reader_core.py:269")
+
+    def preview(self, text):
+        """推送一段「开头预览」纯文本（只给阅读区临时显示，不进正文模型）。"""
+        if self.on_preview and text:
+            try:
+                self.on_preview(str(text))
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:preview")
 
     def heading(self, text):
         if self.page_mode:
@@ -1014,8 +1025,10 @@ def probe_format_error(path, ext):
 def load_document(path, progress=None, font_size=24, on_text=None,
                   repair_garbled=True, ocr_page_limit=0, should_stop=None,
                   faithful=True, page_mode=False, page_rows=0, page_cols=0,
-                  threads=None, workers=None, use_dml=False, on_block=None):
+                  threads=None, workers=None, use_dml=False, on_block=None,
+                  on_preview=None):
     """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
+    on_preview(str)：可选，转换前推送的「开头预览」纯文本（MOBI 等），不进正文。
     on_block(kind, data, extra)：可选，按原顺序回调文字片段与插图字节（网页阅读用）。
     后台线程调用，实现方需自行做线程同步；最终仍返回完整 RTF（含插图）。
 
@@ -1032,7 +1045,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
     ext = os.path.splitext(path)[1].lower()
     b = RtfBuilder(title=Path(path).stem, font_size=font_size, on_text=on_text,
                    page_mode=page_mode, page_rows=page_rows, page_cols=page_cols,
-                   on_block=on_block)
+                   on_block=on_block, on_preview=on_preview)
     meta = {"path": path, "ext": ext, "pages": 0, "chars": 0,
             "images": 0, "mode": "", "warnings": [], "page_marks": []}
 
@@ -1883,6 +1896,259 @@ def _load_pdf(path, b, meta, say, font_size,
 # 作为目录来源（moxiang_toc.read 的 toc_source_path），此前临时 EPUB 在
 # 读取结束就被删掉，MOBI 的目录因此一直是空的。
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# MOBI/AZW/AZW3 开头文字快速预览
+#
+# MOBI 系格式要先经 Calibre 转成 EPUB，首次转换动辄几十秒到几分钟，期间
+# 正文区一片空白，读屏用户只能干等。这里在本地直接解 PalmDB 记录表的前
+# 若干条文本记录（PalmDOC 压缩或未压缩），清洗成纯文本先放进阅读区：
+# 打开后约 0.1 秒就能读前文，转换完成后再由完整正文整体替换。
+# HUFF/CDIC 压缩、DRM 加密、解析异常一律返回 None，照常等 Calibre 转换。
+# ---------------------------------------------------------------------------
+_MOBI_PREVIEW_EXTS = (".mobi", ".azw", ".azw3", ".prc")
+_MOBI_PREVIEW_MAX = 20000
+
+
+def _palmdoc_decompress(data):
+    """PalmDOC（LZ77 变种）解压，MOBI 最常见压缩方式（compression=2）。"""
+    out = bytearray()
+    i = 0
+    n = len(data)
+    while i < n:
+        c = data[i]
+        i += 1
+        if c == 0:
+            out.append(0)
+        elif c <= 8:
+            out += data[i:i + c]
+            i += c
+        elif c <= 0x7F:
+            out.append(c)
+        elif c <= 0xBF:
+            if i >= n:
+                break
+            pair = (c << 8) | data[i]
+            i += 1
+            dist = (pair >> 3) & 0x07FF
+            length = (pair & 7) + 3
+            if dist <= 0 or dist > len(out):
+                continue
+            for _ in range(length):
+                out.append(out[-dist])
+        else:
+            out.append(0x20)
+            out.append(c ^ 0x80)
+    return bytes(out)
+
+
+class _HuffCdic:
+    """MOBI HUFF/CDIC 压缩解压器（仅用于开头预览；算法参照 Calibre 实现）。"""
+
+    def __init__(self, huffs):
+        import struct as _st
+        self._st = _st
+        self.q = _st.Struct(">Q").unpack_from
+        self.dictionary = []
+        self.dict1 = ()
+        self.mincode = ()
+        self.maxcode = ()
+        self._load_huff(huffs[0])
+        for c in huffs[1:]:
+            self._load_cdic(c)
+
+    def _load_huff(self, huff):
+        _st = self._st
+        if huff[0:8] != b"HUFF\x00\x00\x00\x18":
+            raise ValueError("bad HUFF header")
+        off1, off2 = _st.unpack_from(">LL", huff, 8)
+
+        def unpack1(v):
+            codelen, term, maxcode = v & 0x1F, v & 0x80, v >> 8
+            if codelen == 0:
+                raise ValueError("bad codelen")
+            maxcode = ((maxcode + 1) << (32 - codelen)) - 1
+            return codelen, term, maxcode
+        self.dict1 = tuple(map(unpack1, _st.unpack_from(">256L", huff, off1)))
+        dict2 = _st.unpack_from(">64L", huff, off2)
+        self.mincode = tuple(v << (32 - cl)
+                             for cl, v in enumerate((0,) + dict2[0::2]))
+        self.maxcode = tuple(((v + 1) << (32 - cl)) - 1
+                             for cl, v in enumerate((0,) + dict2[1::2]))
+
+    def _load_cdic(self, cdic):
+        _st = self._st
+        if cdic[0:8] != b"CDIC\x00\x00\x00\x10":
+            raise ValueError("bad CDIC header")
+        phrases, bits = _st.unpack_from(">LL", cdic, 8)
+        n = min(1 << bits, phrases - len(self.dictionary))
+        h = _st.Struct(">H").unpack_from
+        for off in _st.unpack_from(">%dH" % n, cdic, 16):
+            (blen,) = h(cdic, 16 + off)
+            self.dictionary.append(
+                (cdic[18 + off:18 + off + (blen & 0x7FFF)], blen & 0x8000))
+
+    def unpack(self, data):
+        q = self.q
+        bitsleft = len(data) * 8
+        data += b"\x00\x00\x00\x00\x00\x00\x00\x00"
+        pos = 0
+        (x,) = q(data, pos)
+        n = 32
+        s = []
+        while True:
+            if n <= 0:
+                pos += 4
+                (x,) = q(data, pos)
+                n += 32
+            code = (x >> n) & 0xFFFFFFFF
+            codelen, term, maxcode = self.dict1[code >> 24]
+            if not term:
+                while code < self.mincode[codelen]:
+                    codelen += 1
+                maxcode = self.maxcode[codelen]
+            n -= codelen
+            bitsleft -= codelen
+            if bitsleft < 0:
+                break
+            r = (maxcode - code) >> (32 - codelen)
+            slice_, flag = self.dictionary[r]
+            if not flag:
+                self.dictionary[r] = None
+                slice_ = self.unpack(slice_)
+                self.dictionary[r] = (slice_, 1)
+            s.append(slice_)
+        return b"".join(s)
+
+
+def _mobi_html_to_text(raw):
+    """MOBI 内嵌 HTML 片段粗清洗成可朗读纯文本（预览用，不追求逐字还原）。"""
+    import re as _re
+    import html as _html
+    s = raw
+    s = _re.sub(r"(?is)<(script|style|head|title)[^>]*>.*?</\1\s*>", " ", s)
+    s = _re.sub(r"(?i)<br\s*/?>", "\n", s)
+    s = _re.sub(r"(?i)<mbp:pagebreak[^>]*>", "\n", s)
+    s = _re.sub(r"(?i)</(p|div|h[1-6]|li|tr|blockquote|section|article|table)[^>]*>",
+                "\n", s)
+    s = _re.sub(r"(?i)<(p|div|h[1-6]|li|tr|blockquote|section|article)[^>]*>", "\n", s)
+    s = _re.sub(r"<[^>]+>", "", s)
+    try:
+        s = _html.unescape(s)
+    except Exception:
+        pass
+    s = s.replace("\x00", "").replace("\xa0", " ").replace("\r", "\n")
+    lines = []
+    blank = 0
+    for ln in s.split("\n"):
+        ln = ln.replace("\t", " ").strip()
+        if not ln:
+            blank += 1
+            if blank > 1 or not lines:
+                continue
+        else:
+            blank = 0
+        lines.append(ln)
+    return "\n".join(lines).strip()
+
+
+def _mobi_quick_text(path, max_chars=_MOBI_PREVIEW_MAX):
+    """快速提取 MOBI/AZW/AZW3 开头文字（毫秒级）；不支持则返回 None。
+
+    支持未压缩(1)、PalmDOC(2)、HUFF/CDIC(17480) 三种文本压缩；
+    DRM 加密、未知压缩或任何解析异常都返回 None，照常等 Calibre 转换。
+    """
+    try:
+        with open(str(path), "rb") as f:
+            head = f.read(78)
+            if len(head) < 78:
+                return None
+            num_records = int.from_bytes(head[76:78], "big")
+            if num_records < 2:
+                return None
+            f.seek(78)
+            tbl = f.read(num_records * 8)
+            if len(tbl) < 16:
+                return None
+            offs = [int.from_bytes(tbl[i * 8:i * 8 + 4], "big")
+                    for i in range(len(tbl) // 8)]
+            f.seek(0, 2)
+            fsize = f.tell()
+            if offs[0] <= 0 or offs[0] >= fsize:
+                return None
+            f.seek(offs[0])
+            end0 = offs[1] if len(offs) > 1 and offs[1] > offs[0] else fsize
+            rec0 = f.read(min(end0 - offs[0], 65536))
+            if len(rec0) < 32:
+                return None
+            compression = int.from_bytes(rec0[0:2], "big")
+            text_len = int.from_bytes(rec0[4:8], "big")
+            text_recs = int.from_bytes(rec0[8:10], "big")
+            encryption = int.from_bytes(rec0[12:14], "big")
+            if encryption != 0:
+                return None             # 有 DRM，不预览
+            huff = None
+            if compression == 17480:
+                # HUFF/CDIC：记录号直接取自记录 0 偏移 0x70 处的两个 DWORD
+                if len(rec0) < 0x78:
+                    return None
+                h_off = int.from_bytes(rec0[0x70:0x74], "big")
+                h_num = int.from_bytes(rec0[0x74:0x78], "big")
+                if h_num < 1 or h_off < 1 or h_off >= len(offs):
+                    return None
+                huffs = []
+                for hi in range(h_off, min(h_off + h_num, len(offs))):
+                    a = offs[hi]
+                    b_ = offs[hi + 1] if hi + 1 < len(offs) else fsize
+                    if a <= 0 or b_ <= a or b_ - a > 4 * 1048576:
+                        return None
+                    f.seek(a)
+                    huffs.append(f.read(b_ - a))
+                if len(huffs) < 2:
+                    return None
+                huff = _HuffCdic(huffs)
+            elif compression not in (1, 2):
+                return None
+            encoding = "utf-8"
+            if len(rec0) >= 32 and rec0[16:20] == b"MOBI":
+                code = int.from_bytes(rec0[28:32], "big")
+                if code == 1252:
+                    encoding = "cp1252"
+            if text_recs <= 0 or text_recs > num_records - 1:
+                text_recs = num_records - 1
+            chunks = []
+            total = 0
+            last_idx = min(text_recs, len(offs) - 1)
+            for idx in range(1, last_idx + 1):
+                a = offs[idx]
+                b_ = offs[idx + 1] if idx + 1 < len(offs) else fsize
+                if a <= 0 or b_ <= a or a >= fsize:
+                    break
+                f.seek(a)
+                raw = f.read(min(b_ - a, 65536))
+                if not raw:
+                    break
+                if compression == 2:
+                    raw = _palmdoc_decompress(raw)
+                elif huff is not None:
+                    raw = huff.unpack(raw)
+                chunks.append(raw)
+                total += len(raw)
+                if (text_len and total >= text_len) or total >= max_chars * 4:
+                    break
+            if not chunks:
+                return None
+            data = b"".join(chunks)
+            if text_len and len(data) > text_len:
+                data = data[:text_len]
+            txt = _mobi_html_to_text(data.decode(encoding, "ignore"))
+            if not txt or len(txt) < 20:
+                return None
+            return txt[:max_chars]
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:mobi_quick_text")
+        return None
+
+
 _CONVERT_CACHE_VER = "v2"
 
 
@@ -1946,6 +2212,16 @@ def _load_via_calibre(path, b, meta, say, font_size, faithful=False, title=None)
                 _diag.swallow(_e, "moxiang_reader_core.py:cache_touch")
             out, err = hit, None
         else:
+            # 首次转换耗时较长：先把本地解出的开头文字放进阅读区，
+            # 让用户打开就能读前文，不必等 Calibre 转换全部跑完。
+            if _ext in _MOBI_PREVIEW_EXTS:
+                try:
+                    _pv = _mobi_quick_text(path, _MOBI_PREVIEW_MAX)
+                    if _pv:
+                        b.preview(_pv)
+                except Exception as _e:
+                    _diag.swallow(_e,
+                                  "moxiang_reader_core.py:mobi_quick_preview")
             say("转换中：%s" % (title or Path(path).name), 0.05)
             # 二三十 MB 的套装书首次转换要几十分钟。明确告知预计耗时，
             # 并把 Calibre 的百分比折算成 10% 一档播报，避免读屏用户以为

@@ -1,26 +1,37 @@
 {
   "schema": 1,
-  "updated": "2026-12-28",
+  "updated": "2026-12-29",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.12",
-        "date": "2026-12-28",
+        "version": "3.6.13",
+        "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
-        "size": 657034271,
-        "sha256": "144c9cb7f52ad6079ceb2f93b391e63e2414bd4a44c3355f02a68c8190090ca8",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
+        "size": 657037844,
+        "sha256": "3a524dc4c2079693a4956e8d2d3d48c198553d5fa16eb2296d7a2b79c1f5af03",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.12"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.13"
       },
       "releases": [
+        {
+          "version": "3.6.13",
+          "date": "2026-12-29",
+          "notes": [
+            "修复打开 MOBI / AZW / AZW3 时正文一片空白、要等 Calibre 转换全部跑完才能读：首次转换期间先在本地快速解出开头约两万字显示到正文，打开约 0.2 秒即可开始朗读和阅读；转换完成后再自动替换为含插图排版的完整正文，并保留用户已读到的位置。",
+            "本地快速预览支持未压缩、PalmDOC（绝大多数 MOBI）与 HUFF/CDIC（多数 AZW3）三种文本压缩，5–20 毫秒即可取到前文；DRM 加密、未知压缩或解析异常一律不预览，照常等待转换，不影响正常打开。",
+            "预览走独立通道，不计入导出全文、字数统计与朗读全文，最终仍以完整正文为准；换书或重新打开自动重置；已有转换缓存的书仍直接读缓存。",
+            "阅读中仍遵循 3.6.12 的「不打断」策略：正在读前面文字时暂缓追加后续预览，停读约 1.5 秒后一次补齐；状态栏明确提示「已先显示开头 N 字，正在转换全书…」。",
+            "新增专项回归 test_mobi_quick_preview.py 共 35 项（PalmDOC 解压、HTML 清洗、合成 MOBI、真实 MOBI / AZW3 样本、文档预览通道与行为）。"
+          ]
+        },
         {
           "version": "3.6.12",
           "date": "2026-12-28",
@@ -1191,20 +1202,31 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.12",
-        "date": "2026-12-28",
+        "version": "3.6.13",
+        "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
-        "size": 657034271,
-        "sha256": "144c9cb7f52ad6079ceb2f93b391e63e2414bd4a44c3355f02a68c8190090ca8",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
+        "size": 657037844,
+        "sha256": "3a524dc4c2079693a4956e8d2d3d48c198553d5fa16eb2296d7a2b79c1f5af03",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.12"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.13"
       },
       "releases": [
+        {
+          "version": "3.6.13",
+          "date": "2026-12-29",
+          "notes": [
+            "修复打开 MOBI / AZW / AZW3 时正文一片空白、要等 Calibre 转换全部跑完才能读：首次转换期间先在本地快速解出开头约两万字显示到正文，打开约 0.2 秒即可开始朗读和阅读；转换完成后再自动替换为含插图排版的完整正文，并保留用户已读到的位置。",
+            "本地快速预览支持未压缩、PalmDOC（绝大多数 MOBI）与 HUFF/CDIC（多数 AZW3）三种文本压缩，5–20 毫秒即可取到前文；DRM 加密、未知压缩或解析异常一律不预览，照常等待转换，不影响正常打开。",
+            "预览走独立通道，不计入导出全文、字数统计与朗读全文，最终仍以完整正文为准；换书或重新打开自动重置；已有转换缓存的书仍直接读缓存。",
+            "阅读中仍遵循 3.6.12 的「不打断」策略：正在读前面文字时暂缓追加后续预览，停读约 1.5 秒后一次补齐；状态栏明确提示「已先显示开头 N 字，正在转换全书…」。",
+            "新增专项回归 test_mobi_quick_preview.py 共 35 项（PalmDOC 解压、HTML 清洗、合成 MOBI、真实 MOBI / AZW3 样本、文档预览通道与行为）。"
+          ]
+        },
         {
           "version": "3.6.12",
           "date": "2026-12-28",
@@ -2260,27 +2282,38 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.12",
-        "date": "2026-12-28",
+        "version": "3.6.13",
+        "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
-        "size": 657034271,
-        "sha256": "144c9cb7f52ad6079ceb2f93b391e63e2414bd4a44c3355f02a68c8190090ca8",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
+        "size": 657037844,
+        "sha256": "3a524dc4c2079693a4956e8d2d3d48c198553d5fa16eb2296d7a2b79c1f5af03",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.12",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.13",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.12.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.12/moxiang-suite-patch-v3.6.12.zip",
-          "size": 1091229,
-          "sha256": "ce0864d3a00a614f14edd821614e64680e4d6970092665954e2a2cf713c12aaa",
+          "file": "moxiang-suite-patch-v3.6.13.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-patch-v3.6.13.zip",
+          "size": 1095271,
+          "sha256": "3de6883a2906af348dfba77f5c532f9f73eaef42ea1c65718e428d4950a70653",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.13",
+          "date": "2026-12-29",
+          "notes": [
+            "修复打开 MOBI / AZW / AZW3 时正文一片空白、要等 Calibre 转换全部跑完才能读：首次转换期间先在本地快速解出开头约两万字显示到正文，打开约 0.2 秒即可开始朗读和阅读；转换完成后再自动替换为含插图排版的完整正文，并保留用户已读到的位置。",
+            "本地快速预览支持未压缩、PalmDOC（绝大多数 MOBI）与 HUFF/CDIC（多数 AZW3）三种文本压缩，5–20 毫秒即可取到前文；DRM 加密、未知压缩或解析异常一律不预览，照常等待转换，不影响正常打开。",
+            "预览走独立通道，不计入导出全文、字数统计与朗读全文，最终仍以完整正文为准；换书或重新打开自动重置；已有转换缓存的书仍直接读缓存。",
+            "阅读中仍遵循 3.6.12 的「不打断」策略：正在读前面文字时暂缓追加后续预览，停读约 1.5 秒后一次补齐；状态栏明确提示「已先显示开头 N 字，正在转换全书…」。",
+            "新增专项回归 test_mobi_quick_preview.py 共 35 项（PalmDOC 解压、HTML 清洗、合成 MOBI、真实 MOBI / AZW3 样本、文档预览通道与行为）。"
+          ]
+        },
         {
           "version": "3.6.12",
           "date": "2026-12-28",

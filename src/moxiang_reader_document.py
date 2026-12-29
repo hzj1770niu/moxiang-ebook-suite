@@ -148,8 +148,17 @@ class _ReaderDocumentMixin:
         # 主线程定时器就把它写进阅读区，读屏可立即从头朗读；解析完成后再用
         # 完整 RTF（含插图、排版）整体替换。EPUB/TXT 等秒级完成，不必增量。
         # 该行为可在「设置 → 阅读」里关闭。
-        self._stream_on = (str(path).lower().endswith(".pdf")
+        # 扫描版 PDF 走「边识别边读」增量追加；MOBI/AZW/AZW3 首次打开要经
+        # Calibre 转换，转换期间先显示本地快速提取的开头文字（见 core 的
+        # _mobi_quick_text），转换完成后再整体替换为完整正文。
+        _suffix = str(path).lower()
+        _stream_pdf = _suffix.endswith(".pdf")
+        _stream_mobi = _suffix.endswith((".mobi", ".azw", ".azw3", ".prc"))
+        self._stream_on = ((_stream_pdf or _stream_mobi)
                            and bool(self.settings.get("stream_preview", True)))
+        # 只有 PDF 的 on_text 逐段追加进预览；MOBI 只接受 on_preview 的开头预览，
+        # 完整正文等转换完成后一次性替换（否则预览与完整正文会叠在一起）。
+        self._stream_plain = _stream_pdf
         # 记录本书是否走过增量预览：整体 RTF 替换时要据此保留用户翻到的位置
         self._stream_used = self._stream_on
         self._stream_lock = threading.Lock()
@@ -189,9 +198,17 @@ class _ReaderDocumentMixin:
                     except Exception as e:
                         exp["error"] = str(e)
                         exp["writing"] = False
-            if self._stream_on:
+            if self._stream_on and self._stream_plain:
                 with self._stream_lock:
                     self._stream_buf.append(s)
+
+        def on_preview(s):
+            # 转换前推送的开头预览（MOBI 等）：只进预览流，不进全文累积
+            # （导出、字数、朗读全文仍以转换后的完整正文为准）。
+            if not s or not self._stream_on:
+                return
+            with self._stream_lock:
+                self._stream_buf.append(s)
 
         def work():
             # 整个后台解析/识别线程降为「低于正常」优先级：GPU/CPU 识别再忙，
@@ -234,7 +251,7 @@ class _ReaderDocumentMixin:
             try:
                 rtf, meta = reader.load_document(
                     path, progress=progress, font_size=self.font_size,
-                    on_text=on_text,
+                    on_text=on_text, on_preview=on_preview,
                     repair_garbled=bool(self.settings.get("repair_garbled", True)),
                     ocr_page_limit=int(self.settings.get("ocr_page_limit", 0) or 0),
                     should_stop=(lambda: self._cancel_loading),
@@ -427,8 +444,13 @@ class _ReaderDocumentMixin:
                 pass
             if now - getattr(self, "_stream_status_tick", 0) >= STREAM_STATUS_MS:
                 self._stream_status_tick = now
-                self._status("正在边识别边读：已读出 %d 字…"
-                             % self._stream_shown)
+                if getattr(self, "_stream_plain", True):
+                    self._status("正在边识别边读：已读出 %d 字…"
+                                 % self._stream_shown)
+                else:
+                    # MOBI 等转换类预览：不叫「识别」，明确是开头预览
+                    self._status("已先显示开头 %d 字，正在转换全书…"
+                                 % self._stream_shown)
         elif shown >= STREAM_PREVIEW_MAX:
             # 预览已全部写进控件，后续识别文字不再进 RichEdit；这里把预览
             # 字符串也丢掉，避免整本书的纯文本在识别期间常驻内存。
@@ -438,8 +460,12 @@ class _ReaderDocumentMixin:
             # 识别进度本身由 _say_progress 逐页播报，不需要重复提示。
             if not getattr(self, "_stream_capped_notice", False):
                 self._stream_capped_notice = True
-                self._status("已读出前 %d 字，后台继续识别，完成后自动载入全文…"
-                             % shown)
+                if getattr(self, "_stream_plain", True):
+                    self._status("已读出前 %d 字，后台继续识别，完成后自动载入全文…"
+                                 % shown)
+                else:
+                    self._status("已先显示开头 %d 字，后台继续转换，完成后自动载入全文…"
+                                 % shown)
 
     # ---------------- 打开文档后焦点交正文 ----------------
     def _is_window_active(self):
