@@ -7,20 +7,30 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.10",
+        "version": "3.6.11",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
-        "size": 657021465,
-        "sha256": "2027be58860a0a02be2b13f9f90411c957632488cdc69c14e990ac5760c3ae85",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
+        "size": 657032012,
+        "sha256": "360347c3a05cdd30904ab16a8d9dff73728fda27687a10e7194fbd800c8e3fe8",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.10"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.11"
       },
       "releases": [
+        {
+          "version": "3.6.11",
+          "date": "2026-12-28",
+          "notes": [
+            "新增「隐藏控件全屏阅读」：工具栏「⛶ 隐藏控件」按钮、视图菜单「隐藏控件全屏阅读」与 F11 快捷键均可切换；进入后隐藏菜单栏、工具栏、状态栏与正文以外的全部控件，正文铺满当前显示器；按 Esc、F11 或把鼠标移到屏幕最顶端即可恢复控件，窗口样式、位置、菜单与各控件状态原样还原；隐藏控件状态下 Esc 只恢复控件，不再把窗口藏到通知区域；显示原图时 F11 仍是原图全屏。",
+            "查找升级为结果列表（类似记事本与苹果图书）：输入关键字即列出全部匹配摘要与序号；输入框内回车直接跳到第一处开始阅读；按向下方向键进入结果列表，上下选择后回车或双击跳转；选定某条结果阅读后自动清空搜索框、收起查找面板并把焦点交回正文；F3 连续查找下一处（跨全部结果回绕）；Esc 清空并关闭查找；换书自动清空查找状态。",
+            "网页阅读页同步查找口径：查找框回车直接跳到第一处开始阅读，Shift+回车只列出结果；点击结果或回车跳转后自动清空搜索框并收起查找面板；按向下方向键可进入结果列表逐项选择。",
+            "目录面板与查找面板互斥显示，面板纵向位置按系统菜单栏实际高度对齐；新增专项回归 test_reader_immersive_search.py 共 50 项，覆盖隐藏控件进出与鼠标恢复、结果列表、回车阅读、清空搜索框、F3 回绕与换书复位；帮助文档与 F1 快捷键说明同步更新。"
+          ]
+        },
         {
           "version": "3.6.10",
           "date": "2026-12-28",
@@ -1170,20 +1180,30 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.10",
+        "version": "3.6.11",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
-        "size": 657021465,
-        "sha256": "2027be58860a0a02be2b13f9f90411c957632488cdc69c14e990ac5760c3ae85",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
+        "size": 657032012,
+        "sha256": "360347c3a05cdd30904ab16a8d9dff73728fda27687a10e7194fbd800c8e3fe8",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.10"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.11"
       },
       "releases": [
+        {
+          "version": "3.6.11",
+          "date": "2026-12-28",
+          "notes": [
+            "新增「隐藏控件全屏阅读」：工具栏「⛶ 隐藏控件」按钮、视图菜单「隐藏控件全屏阅读」与 F11 快捷键均可切换；进入后隐藏菜单栏、工具栏、状态栏与正文以外的全部控件，正文铺满当前显示器；按 Esc、F11 或把鼠标移到屏幕最顶端即可恢复控件，窗口样式、位置、菜单与各控件状态原样还原；隐藏控件状态下 Esc 只恢复控件，不再把窗口藏到通知区域；显示原图时 F11 仍是原图全屏。",
+            "查找升级为结果列表（类似记事本与苹果图书）：输入关键字即列出全部匹配摘要与序号；输入框内回车直接跳到第一处开始阅读；按向下方向键进入结果列表，上下选择后回车或双击跳转；选定某条结果阅读后自动清空搜索框、收起查找面板并把焦点交回正文；F3 连续查找下一处（跨全部结果回绕）；Esc 清空并关闭查找；换书自动清空查找状态。",
+            "网页阅读页同步查找口径：查找框回车直接跳到第一处开始阅读，Shift+回车只列出结果；点击结果或回车跳转后自动清空搜索框并收起查找面板；按向下方向键可进入结果列表逐项选择。",
+            "目录面板与查找面板互斥显示，面板纵向位置按系统菜单栏实际高度对齐；新增专项回归 test_reader_immersive_search.py 共 50 项，覆盖隐藏控件进出与鼠标恢复、结果列表、回车阅读、清空搜索框、F3 回绕与换书复位；帮助文档与 F1 快捷键说明同步更新。"
+          ]
+        },
         {
           "version": "3.6.10",
           "date": "2026-12-28",
@@ -2218,27 +2238,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.10",
+        "version": "3.6.11",
         "date": "2026-12-28",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
-        "size": 657021465,
-        "sha256": "2027be58860a0a02be2b13f9f90411c957632488cdc69c14e990ac5760c3ae85",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
+        "size": 657032012,
+        "sha256": "360347c3a05cdd30904ab16a8d9dff73728fda27687a10e7194fbd800c8e3fe8",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.10",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.11",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.10.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.10/moxiang-suite-patch-v3.6.10.zip",
-          "size": 1077182,
-          "sha256": "5866de4c2eb56f8f27126ceadfece77b546d82fe47802c046cdbe988ff47e4ba",
+          "file": "moxiang-suite-patch-v3.6.11.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.11/moxiang-suite-patch-v3.6.11.zip",
+          "size": 1088731,
+          "sha256": "f27f23f0e19ed4f51f0d41d69ca0dee8a24014be91376d894f443a7a051f4a80",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.11",
+          "date": "2026-12-28",
+          "notes": [
+            "新增「隐藏控件全屏阅读」：工具栏「⛶ 隐藏控件」按钮、视图菜单「隐藏控件全屏阅读」与 F11 快捷键均可切换；进入后隐藏菜单栏、工具栏、状态栏与正文以外的全部控件，正文铺满当前显示器；按 Esc、F11 或把鼠标移到屏幕最顶端即可恢复控件，窗口样式、位置、菜单与各控件状态原样还原；隐藏控件状态下 Esc 只恢复控件，不再把窗口藏到通知区域；显示原图时 F11 仍是原图全屏。",
+            "查找升级为结果列表（类似记事本与苹果图书）：输入关键字即列出全部匹配摘要与序号；输入框内回车直接跳到第一处开始阅读；按向下方向键进入结果列表，上下选择后回车或双击跳转；选定某条结果阅读后自动清空搜索框、收起查找面板并把焦点交回正文；F3 连续查找下一处（跨全部结果回绕）；Esc 清空并关闭查找；换书自动清空查找状态。",
+            "网页阅读页同步查找口径：查找框回车直接跳到第一处开始阅读，Shift+回车只列出结果；点击结果或回车跳转后自动清空搜索框并收起查找面板；按向下方向键可进入结果列表逐项选择。",
+            "目录面板与查找面板互斥显示，面板纵向位置按系统菜单栏实际高度对齐；新增专项回归 test_reader_immersive_search.py 共 50 项，覆盖隐藏控件进出与鼠标恢复、结果列表、回车阅读、清空搜索框、F3 回绕与换书复位；帮助文档与 F1 快捷键说明同步更新。"
+          ]
+        },
         {
           "version": "3.6.10",
           "date": "2026-12-28",

@@ -101,6 +101,11 @@ class _ReaderDocumentMixin:
         # 避免它们留到下次会话被灌进新书。明确告知，想让识别写到新书，
         # 需先停止再重新开始会话。
         self._on_live_book_changed(path)
+        # 换书时清空查找框、结果列表与上次查找词，避免旧书关键词带到新书。
+        try:
+            self._find_reset()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_document.py:find_reset")
         self.loading = True
         self._cancel_loading = False
         self.current_path = path
@@ -417,6 +422,13 @@ class _ReaderDocumentMixin:
             if cur == rich:
                 self._focus_body_pending = False
                 return
+            # 查找结果面板打开时焦点可能停在输入框或结果列表上，激活窗口
+            # 不应把焦点抢回正文（用户正在列表里回车阅读）。
+            for _k in ("findedit", "findlist"):
+                _h = self.hwnds.get(ID.get(_k, -1))
+                if _h and cur == _h:
+                    self._focus_body_pending = False
+                    return
             _user32.SetFocus(rich)
             if _user32.GetFocus() == rich:
                 notify_a11y(rich, EVENT_OBJECT_FOCUS)

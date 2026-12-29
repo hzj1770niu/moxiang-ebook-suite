@@ -1900,6 +1900,8 @@ function renderBookmarks(items){
 // 书内查找：与桌面端 Ctrl+F 同口径——在当前打开的这本书正文里搜，
 // 列出命中与上下文，点命中即跳到该处并把光标放到正文；边识别边搜只覆盖已识别部分。
 function doFind(){
+  var autoFirst=(window.__findAutoFirst===true);
+  window.__findAutoFirst=false;
   if(!JID){say('还在打开这本书，请稍候再查找。');return;}
   var term=document.getElementById('findTerm').value||'';
   if(!term.trim()){say('请输入要查找的文字。');return;}
@@ -1907,11 +1909,23 @@ function doFind(){
   api(FIND+encodeURIComponent(JID)+'&q='+encodeURIComponent(term))
     .then(function(r){return r.json();}).then(function(j){
       if(!j.ok){say('查找失败：'+(j.error||'请稍后重试'));return;}
-      renderFind(j.hits||[],j.scanned||0);
-      if(!j.hits||!j.hits.length){say('没有找到「'+term+'」。');return;}
+      var hits=j.hits||[];
+      renderFind(hits,j.scanned||0);
+      if(!hits.length){say('没有找到「'+term+'」。');return;}
       var more=(j.state==='running')?'（已识别部分）':'';
+      if(autoFirst){
+        // 与桌面端一致：查找框回车直接跳到第一处开始阅读，并清空搜索框、收起面板。
+        goTo(hits[0].bi);
+        say('已定位到第 1 处，共 '+hits.length+' 处'+more+'。');
+        clearFindAfterJump();
+        return;
+      }
       say('找到 '+j.hits.length+' 处'+more+'。');
     }).catch(function(){say('查找失败，请稍后重试');});
+}
+function clearFindAfterJump(){
+  var inp=document.getElementById('findTerm');if(inp)inp.value='';
+  var box=document.getElementById('findBox');if(box)box.classList.add('hide');
 }
 function renderFind(hits,scanned){
   var list=document.getElementById('findList');list.innerHTML='';
@@ -1923,6 +1937,7 @@ function renderFind(hits,scanned){
     b.addEventListener('click',function(){
       goTo(h.bi);
       say('已定位到第 '+(i+1)+' 处，共 '+hits.length+' 处。');
+      clearFindAfterJump();
     });
     list.appendChild(b);
   });
@@ -2090,7 +2105,13 @@ document.getElementById('findBtn').addEventListener('click',function(){
   say(show?'查找已展开。':'查找已收起。');
 });
 document.getElementById('findTerm').addEventListener('keydown',function(e){
-  if(e.key==='Enter'){e.preventDefault();doFind();}
+  if(e.key==='Enter'){
+    e.preventDefault();
+    window.__findAutoFirst=!e.shiftKey;doFind();
+  }else if(e.key==='ArrowDown'||e.key==='Down'){
+    var first=document.querySelector('#findList button');
+    if(first){e.preventDefault();first.focus();}
+  }
 });
 // 阅读字体设置：与电脑版共用 settings.json。服务端已按电脑端当前设置注入
 // 初始值；网页端改字号/行距/字体即时生效，并写回同一份设置。

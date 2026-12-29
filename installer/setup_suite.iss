@@ -1,11 +1,11 @@
-﻿; 电子书阅读器 3.6.10 - 合并版 Inno Setup 安装脚本
+﻿; 电子书阅读器 3.6.11 - 合并版 Inno Setup 安装脚本
 ; 阅读与批量转换合并为一个应用：单一 payload、单一托盘、单一更新入口
 ; 不播放任何安装引导音频；开始安装的文案为两款软件合并后的一份
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "3.6.10"
+#define MyAppVersion "3.6.11"
 ; Windows 文件版本固定四段；与安装包版本号保持一致，不允许 0.0.0.0。
-#define MyFileVersion "3.6.10.0"
+#define MyFileVersion "3.6.11.0"
 ; 用户 2026-12-25 要求：升级后桌面图标名改为「墨香电子书」。
 ; 只改桌面快捷方式名，程序名 / 开始菜单组 / 文件关联中文名保持不变。
 #define MyShortcutName "墨香电子书"
@@ -35,7 +35,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=no
 OutputDir=D:\墨香电子书转换工坊工作区\installer\output
 ; 2026-12-27 用户要求：交付文件名固定「墨香电子书」，不带版本号；
-; 版本号由文件属性 VersionInfo* 给出（当前 3.6.10 / 3.6.10.0）。
+; 版本号由文件属性 VersionInfo* 给出（当前 3.6.11 / 3.6.11.0）。
 OutputBaseFilename=墨香电子书
 Compression=lzma2/max
 SolidCompression=no

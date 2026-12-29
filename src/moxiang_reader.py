@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 # 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
 """电子书阅读器（独立应用）- Windows 原生控件 + 完全原生无障碍
 
@@ -53,6 +53,12 @@ import moxiang_reader_core as reader
 import moxiang_reader_data as data
 import moxiang_reader_ui as ui
 import moxiang_reader_toc as reader_toc
+import moxiang_reader_search as reader_search
+import moxiang_reader_immersive as reader_immersive
+
+# 列表控件通知码（部分 win32con 版本不导出，直接按 Win32 常量定义）
+LBN_SELCHANGE = 1
+LBN_DBLCLK = 2
 import moxiang_tray as tray
 import moxiang_blanknav as blanknav
 
@@ -420,9 +426,10 @@ class FINDTEXTEX(ctypes.Structure):
 # 控件 ID
 ID = {
     "open": 101, "prev": 102, "next": 103, "fontup": 104, "fontdown": 105,
-    "find": 106, "findedit": 107, "findbtn": 108,
+    "find": 106, "findedit": 107, "findbtn": 108, "immersive": 109,
     "rich": 200, "status": 300, "progress": 400,
     "toc": 210, "toclab": 211, "tocfilter": 212,
+    "findlab": 213, "findlist": 214,
     # 3.0 合并版：工具栏「当前任务进度」与转换控制按钮（默认隐藏）
     "tasktext": 902, "btn_pause": 903, "btn_resume": 904, "btn_stop": 905,
 }
@@ -476,7 +483,8 @@ CMD_PASTE_IMAGE = 4003 # Ctrl+V：把剪贴板里的图片粘贴到空白页
 WM_DROPFILES = 0x0233  # 资源管理器把文件拖到窗口
 
 # 查找框提示：菜单、快捷键、获得焦点三条路径共用同一句，避免文案分叉。
-FIND_HINT = "查找输入框。输入文字后回车查找。"
+FIND_HINT = ("查找输入框。输入文字后显示结果列表；回车阅读第一处，"
+             "向下方向键进入结果列表，Esc 关闭查找。")
 # 正文使用提示：状态栏、无障碍帮助文本、打开完成提示共用同一措辞。
 BODY_HINT = "正文：使用方向键、PageUp、PageDown 阅读，Ctrl+A 全选，Ctrl+C 复制。"
 
@@ -519,6 +527,7 @@ MID_SET_PORTABLE   = 5045   # 设置 → 创建绿色便携版
 MID_SET_INSTALL    = 5046   # 设置 → 安装到本机（仅便携版显示）
 MID_VIEW_IMAGE     = 5047   # 查看 → 显示原图（图片输入时同屏显示原图）
 MID_VIEW_IMAGE_FULL = 5048  # 查看 → 原图全屏（F11）
+MID_VIEW_IMMERSIVE = 5056   # 查看 → 隐藏控件全屏阅读（F11）
 MID_HELP_KEYS      = 5050
 MID_HELP_ABOUT     = 5051
 MID_HELP_INTRO     = 5052   # 功能介绍与开源声明
@@ -1283,6 +1292,16 @@ class ReaderApp:
         self._toc_filter = ""         # 过滤框当前关键字
         self._toc_filter_pending = False
         self._toc_filter_due = 0.0
+        # 隐藏控件全屏阅读 / 查找结果列表状态
+        self._immersive = False
+        self._find_open = False
+        self._find_pending = False
+        self._find_due = 0.0
+        self._find_term = ""
+        self._find_results = []
+        self._find_capped = False
+        self._find_last_term = ""
+        self._find_suppress = 0
         self._focus_cid = 0
         # 文档加载完成后「焦点应交给正文区」的待办。程序启动时不抢前台，
         # 窗口未激活时 SetFocus 只设本线程局部焦点，用户切过去会被 Windows
@@ -1447,14 +1466,16 @@ class ReaderApp:
                   win32con.BS_PUSHBUTTON, tabstop=False)
         self._ctl("Button", "➖ 减小字号", 212, 12, 80, 32, I["fontdown"],
                   win32con.BS_PUSHBUTTON, tabstop=False)
-        self._ctl("Static", "查找：", 310, 18, 50, 24, 900, win32con.SS_LEFT, font=self.f_small)
-        self._ctl("Edit", "", 362, 14, 300, 28, I["findedit"],
+        self._ctl("Static", "查找：", 302, 18, 50, 24, 900, win32con.SS_LEFT, font=self.f_small)
+        self._ctl("Edit", "", 354, 14, 190, 28, I["findedit"],
                   win32con.ES_AUTOHSCROLL, win32con.WS_EX_CLIENTEDGE, font=self.f_small,
                   tabstop=False)
-        self._ctl("Button", "🔍 查找下一个", 670, 12, 110, 32, I["findbtn"],
+        self._ctl("Button", "🔍 查找下一个", 550, 12, 110, 32, I["findbtn"],
+                  win32con.BS_PUSHBUTTON, tabstop=False)
+        self._ctl("Button", "⛶ 隐藏控件", 666, 12, 118, 32, I["immersive"],
                   win32con.BS_PUSHBUTTON, tabstop=False)
         self._ctl("Static", "Alt 菜单栏｜Ctrl+F 查找",
-                  790, 18, 196, 24, 901, win32con.SS_LEFT, font=self.f_small, tabstop=False)
+                  790, 18, 190, 24, 901, win32con.SS_LEFT, font=self.f_small, tabstop=False)
         # 3.0 合并版「当前任务进度」区：没有转换任务时保持阅读界面原样，
         # 转换进行中与 901 同一位置换成转换进度文字，并在状态栏右侧给出
         # 暂停 / 继续 / 停止按钮（键盘等价操作在 Alt → 转换(&C) 菜单里）。
@@ -1508,6 +1529,18 @@ class ReaderApp:
                         TVS_SHOWSELALWAYS,
                         win32con.WS_EX_CLIENTEDGE, font=self.f_base, tabstop=True)
         win32gui.ShowWindow(toc, win32con.SW_HIDE)
+
+        # 查找结果面板：左侧标签 + 系统标准 ListBox，默认隐藏
+        flab = self._ctl("Static", "查找结果", 16, 54, 300, 28, I["findlab"],
+                         win32con.SS_LEFT | win32con.SS_CENTERIMAGE,
+                         font=self.f_small, tabstop=False)
+        win32gui.ShowWindow(flab, win32con.SW_HIDE)
+        flist = self._ctl("ListBox", "", 16, 88, 300, 606, I["findlist"],
+                          win32con.LBS_NOTIFY | win32con.LBS_NOINTEGRALHEIGHT |
+                          win32con.WS_VSCROLL,
+                          win32con.WS_EX_CLIENTEDGE, font=self.f_small,
+                          tabstop=True)
+        win32gui.ShowWindow(flist, win32con.SW_HIDE)
         self._apply_a11y()
 
     def _apply_a11y(self):
@@ -1520,9 +1553,17 @@ class ReaderApp:
             (I["fontdown"], "减小字号", "减小字号。", "Ctrl+-"),
             (900, None, "说明文字：查找。", None),
             (I["findedit"], "查找内容",
-             "查找内容。", "Ctrl+F"),
-            (I["findbtn"], "查找下一个", "查找下一个。", None),
+             "查找内容。输入文字后显示结果列表；回车直接阅读第一处，"
+             "向下方向键进入结果列表，Esc 关闭查找。", "Ctrl+F"),
+            (I["findbtn"], "查找下一个", "查找下一个匹配处（F3）。", None),
+            (I["immersive"], "隐藏控件（全屏阅读）",
+             "隐藏工具栏和状态栏，全屏显示正文，便于专注阅读；"
+             "按 Esc 或 F11 显示控件，也可把鼠标移到屏幕顶端恢复。", "F11"),
             (901, None, "说明文字：菜单与查找快捷键。", None),
+            (I["findlab"], None, "说明文字：查找结果数量。", None),
+            (I["findlist"], "查找结果",
+             "列表：正文查找结果。上下方向键选择，回车或双击跳到该处开始阅读，"
+             "Esc 关闭查找并回到正文；跳到结果后会自动清空查找框。", None),
             (I["tasktext"], "当前任务进度",
              "状态：显示当前正在进行的转换任务进度；没有转换任务时隐藏。", None),
             (I["btn_pause"], "暂停(&P)",
@@ -1635,6 +1676,9 @@ class ReaderApp:
              grayed=not getattr(self, "_toc_items", None))
         _menu_item(vm, MID_VIEW_TOC_CUR, "回到当前章(&U)\tF6",
              grayed=not getattr(self, "_toc_items", None))
+        _menu_item(vm, MID_VIEW_IMMERSIVE, "隐藏控件全屏阅读(&H)\tF11",
+             checked=bool(getattr(self, "_immersive", False)),
+             grayed=not bool(getattr(self, "current_path", None)))
         _menu_sep(vm)
         # 编辑识别文字：扫描版 PDF 与单张图片可编辑，结果写入 OCR 编辑覆盖缓存。
         _ocr_editable = bool(getattr(self, "_ocr_editable", False))
@@ -1754,9 +1798,16 @@ class ReaderApp:
         _menu_item(hm, MID_HELP_DONATE, "打赏作者(&T)...（自愿赞赏 · 微信 / 支付宝收款码）")
         _menu_submenu(m, hm, "帮助(&H)")
 
-        win32gui.SetMenu(self.hwnd, m)
-        win32gui.DrawMenuBar(self.hwnd)
         self.hmenu = m
+        if getattr(self, "_immersive", False):
+            # 隐藏控件全屏阅读期间菜单栏保持摘除；退出时重建并挂回。
+            try:
+                win32gui.SetMenu(self.hwnd, 0)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader.py:immersive_setmenu")
+        else:
+            win32gui.SetMenu(self.hwnd, m)
+            win32gui.DrawMenuBar(self.hwnd)
 
     def _center(self):
         try:
@@ -1920,6 +1971,14 @@ class ReaderApp:
                         self._toc_tick()
                     except Exception:
                         _log_exception("toc_tick")
+                    try:
+                        self._find_tick()
+                    except Exception:
+                        _log_exception("find_tick")
+                    try:
+                        self._imm_tick()
+                    except Exception:
+                        _log_exception("imm_tick")
                 if wparam == 2:      # 延迟合并的菜单刷新
                     ctypes.windll.user32.KillTimer(hwnd, 2)
                     self._menu_refresh_queued = False
@@ -2024,19 +2083,25 @@ class ReaderApp:
             self.change_font(-2)
         elif cid == I["findbtn"] and code in (win32con.BN_CLICKED, 0):
             self.find_next()
+        elif cid == I["immersive"] and code in (win32con.BN_CLICKED, 0):
+            self._imm_toggle()
+        elif cid == I["findlist"] and code == LBN_DBLCLK:
+            self._find_activate_selected()
+        elif cid == I["findlist"] and code == LBN_SELCHANGE:
+            self._find_on_list_sel()
         elif cid in (I["btn_pause"], I["btn_resume"], I["btn_stop"]) \
                 and code in (win32con.BN_CLICKED, 0):
             self._suite_conv_cmd({I["btn_pause"]: MID_SUITE_PAUSE,
                                   I["btn_resume"]: MID_SUITE_RESUME,
                                   I["btn_stop"]: MID_SUITE_STOP}[cid])
         elif cid == CMD_FIND_FOCUS:
-            win32gui.SetFocus(self.hwnds[I["findedit"]])
-            notify_a11y(self.hwnds[I["findedit"]], EVENT_OBJECT_FOCUS)
-            self._status(FIND_HINT)
+            self._find_focus()
         elif cid == CMD_OPEN_FILE:
             self.pick_file()
         elif cid == CMD_PASTE_IMAGE:
             self._paste_image()
+        elif cid == I["findedit"] and code == win32con.EN_CHANGE:
+            self._find_changed()
         elif cid == I["findedit"] and code == win32con.EN_SETFOCUS:
             notify_a11y(self.hwnds[I["findedit"]], EVENT_OBJECT_FOCUS)
             if not self._focus_status_silent():
@@ -2325,11 +2390,11 @@ class ReaderApp:
         elif cid == MID_VIEW_BOTTOM:
             self.goto_position(self._text_len())
         elif cid == MID_VIEW_FIND:
-            win32gui.SetFocus(self.hwnds[I["findedit"]])
-            notify_a11y(self.hwnds[I["findedit"]], EVENT_OBJECT_FOCUS)
-            self._status(FIND_HINT)
+            self._find_focus()
         elif cid == MID_VIEW_FINDNEXT:
             self.find_next()
+        elif cid == MID_VIEW_IMMERSIVE:
+            self._imm_toggle()
         elif cid == MID_VIEW_IMAGE:
             self._toggle_original_image()
         elif cid == MID_VIEW_IMAGE_FULL:
@@ -2738,6 +2803,13 @@ def _cycle_tab(app, backward=False):
         tree = app.hwnds.get(ID.get("toc"))
         if getattr(app, "_toc_open", False) and flt and tree:
             order = [rich, flt, tree]
+        elif getattr(app, "_find_open", False):
+            fedit = app.hwnds.get(ID.get("findedit"))
+            flist = app.hwnds.get(ID.get("findlist"))
+            order = [rich, fedit, flist] if (fedit and flist) else [rich]
+        else:
+            order = [rich]
+        if len(order) > 1:
             cur = win32gui.GetFocus()
             try:
                 i = order.index(cur)
@@ -2745,6 +2817,11 @@ def _cycle_tab(app, backward=False):
                 i = 0 if not backward else 1
             i = (i - 1) % len(order) if backward else (i + 1) % len(order)
             target = order[i]
+            if target == app.hwnds.get(ID.get("findlist")):
+                try:
+                    app._find_ensure_current(open_panel=True, say=False)
+                except Exception:
+                    pass
             win32gui.SetFocus(target)
             notify_a11y(target, EVENT_OBJECT_FOCUS)
             return
@@ -3127,6 +3204,13 @@ def pump_message(app, msg):
             if msg.wParam == win32con.VK_ESCAPE:
                 app._toc_filter_clear()
                 return False
+    # Esc：隐藏控件全屏阅读时先恢复控件（不能把窗口藏进托盘）。
+    if (msg.message == win32con.WM_KEYDOWN
+            and msg.wParam == win32con.VK_ESCAPE
+            and getattr(app, "_immersive", False)
+            and not (win32api.GetKeyState(win32con.VK_MENU) & 0x8000)):
+        app._imm_exit()
+        return False
     # Esc 隐藏窗口到通知区域：后台朗读继续，无需开关。
     # 目录树 / 过滤框里的 Esc 已在上面按原语义处理（关目录、清过滤）；
     # 菜单激活时的 Esc 由系统菜单循环消费，模态对话框有自己的消息循环，
@@ -3178,13 +3262,15 @@ def pump_message(app, msg):
         win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
                              MID_VIEW_IMAGE, 0)
         return False
-    # F11 原图全屏 / 退出全屏；仅原图窗口显示时拦截，不影响其它界面。
+    # F11：原图窗口显示时切换原图全屏；否则切换「隐藏控件全屏阅读」。
     _iv_f11 = getattr(app, "_image_viewer", None)
-    if (msg.message == win32con.WM_KEYDOWN
-            and msg.wParam == 0x7A
-            and _iv_f11 is not None and _iv_f11.visible):
-        win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
-                             MID_VIEW_IMAGE_FULL, 0)
+    if msg.message == win32con.WM_KEYDOWN and msg.wParam == 0x7A:
+        if _iv_f11 is not None and _iv_f11.visible:
+            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                                 MID_VIEW_IMAGE_FULL, 0)
+        else:
+            win32gui.PostMessage(app.hwnd, win32con.WM_COMMAND,
+                                 MID_VIEW_IMMERSIVE, 0)
         return False
     # F3 查找下一个：工具栏「查找下一个」按钮已退出 Tab 顺序，
     # 其菜单入口（视图 → 查找下一个）与 F3 提供纯键盘访问。
@@ -3215,13 +3301,32 @@ def pump_message(app, msg):
             and msg.wParam == win32con.VK_TAB):
         _cycle_tab(app, bool(win32api.GetKeyState(win32con.VK_SHIFT) & 0x8000))
         return False
-    # 查找框内回车 = 查找下一个（窗口没有默认按钮，IsDialogMessageW
-    # 不会自动发 IDOK，这里显式处理，与界面提示一致）
-    if (msg.message == win32con.WM_KEYDOWN
-            and msg.wParam == win32con.VK_RETURN
-            and win32gui.GetFocus() == app.hwnds[ID["findedit"]]):
-        app.find_next()
-        return False
+    # 查找框 / 搜索结果列表键盘：
+    #   查找框回车 → 直接阅读第一处结果并清空搜索框；
+    #   向下/向上 → 进入结果列表第一项/最后一项；
+    #   列表回车 → 阅读选中结果并清空搜索框；Esc → 关闭查找回到正文。
+    if msg.message == win32con.WM_KEYDOWN:
+        focus = win32gui.GetFocus()
+        if focus == app.hwnds.get(ID.get("findedit")):
+            if msg.wParam == win32con.VK_RETURN:
+                app._find_enter()
+                return False
+            if msg.wParam == win32con.VK_DOWN:
+                app._find_focus_list(last=False)
+                return False
+            if msg.wParam == win32con.VK_UP:
+                app._find_focus_list(last=True)
+                return False
+            if msg.wParam == win32con.VK_ESCAPE:
+                app._find_escape()
+                return False
+        elif focus == app.hwnds.get(ID.get("findlist")):
+            if msg.wParam == win32con.VK_RETURN:
+                app._find_activate_selected()
+                return False
+            if msg.wParam == win32con.VK_ESCAPE:
+                app._find_escape()
+                return False
     if not user32.IsDialogMessageW(app.hwnd, ctypes.byref(msg)):
         user32.TranslateMessage(ctypes.byref(msg))
         user32.DispatchMessageW(ctypes.byref(msg))
@@ -3324,6 +3429,8 @@ _rdoc.bind(globals())
 _rmc.bind(globals())
 
 reader_toc.install(ReaderApp)
+reader_search.install(ReaderApp)
+reader_immersive.install(ReaderApp)
 
 
 if __name__ == "__main__":

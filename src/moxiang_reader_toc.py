@@ -163,18 +163,19 @@ def _toc_layout(self, show):
     edit = self.hwnds.get(I["tocfilter"])
     if not rich or not tree:
         return
+    my = int(getattr(self, "_menuh", 0) or 0)
     if show:
         if lab:
-            win32gui.SetWindowPos(lab, 0, 16, 54, 50, 28,
+            win32gui.SetWindowPos(lab, 0, 16, 54 + my, 50, 28,
                                   win32con.SWP_NOZORDER)
             win32gui.ShowWindow(lab, win32con.SW_SHOW)
         if edit:
-            win32gui.SetWindowPos(edit, 0, 68, 52, 248, 28,
+            win32gui.SetWindowPos(edit, 0, 68, 52 + my, 248, 28,
                                   win32con.SWP_NOZORDER)
             win32gui.ShowWindow(edit, win32con.SW_SHOW)
-        win32gui.SetWindowPos(tree, 0, 16, 88, 300, 606,
+        win32gui.SetWindowPos(tree, 0, 16, 88 + my, 300, 606,
                               win32con.SWP_NOZORDER)
-        win32gui.SetWindowPos(rich, 0, 324, 54, 660, 640,
+        win32gui.SetWindowPos(rich, 0, 324, 54 + my, 660, 640,
                               win32con.SWP_NOZORDER)
         win32gui.ShowWindow(tree, win32con.SW_SHOW)
     else:
@@ -183,11 +184,27 @@ def _toc_layout(self, show):
         if edit:
             win32gui.ShowWindow(edit, win32con.SW_HIDE)
         win32gui.ShowWindow(tree, win32con.SW_HIDE)
-        win32gui.SetWindowPos(rich, 0, 16, 54, 968, 640,
-                              win32con.SWP_NOZORDER)
+        if getattr(self, "_find_open", False):
+            # 查找结果面板还开着：正文保持右移，不把版面抢回去。
+            self._find_layout(True)
+        elif getattr(self, "_immersive", False):
+            return
+        else:
+            win32gui.SetWindowPos(rich, 0, 16, 54 + my, 968, 640,
+                                  win32con.SWP_NOZORDER)
 
 
 def _toc_open_panel(self):
+    if getattr(self, "_immersive", False):
+        try:
+            self._imm_exit(announce=False)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_toc.py:exit_imm")
+    if getattr(self, "_find_open", False):
+        try:
+            self._find_close_panel(focus_body=False, announce=False)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_toc.py:close_find")
     if not self._toc_items:
         # 大书目录在后台线程解析，可能要几秒。这段时间按 F5 不能说
         # 「本书无目录信息」——用户会以为目录丢了，其实解析完会自动补上。
@@ -234,7 +251,7 @@ def _toc_open_panel(self):
                  self._toc_label(self._toc_cur, plain=True)))
 
 
-def _toc_close(self):
+def _toc_close(self, focus=True, announce=True):
     if not self._toc_open:
         return
     self._toc_open = False
@@ -245,13 +262,15 @@ def _toc_close(self):
         win32gui.SetWindowText(edit, "")
     self._toc_view = self._toc_view_build("")
     self._toc_layout(False)
-    try:
-        rich = self.hwnds[self._ID["rich"]]
-        win32gui.SetFocus(rich)
-        notify_a11y(rich, EVENT_OBJECT_FOCUS)
-    except Exception as _e:
-        _diag.swallow(_e, "moxiang_reader_toc.py:243")
-    self._status("已关闭目录，焦点回到正文。")
+    if focus:
+        try:
+            rich = self.hwnds[self._ID["rich"]]
+            win32gui.SetFocus(rich)
+            notify_a11y(rich, EVENT_OBJECT_FOCUS)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_toc.py:243")
+    if announce:
+        self._status("已关闭目录，焦点回到正文。")
 
 
 def _dbg(text):
