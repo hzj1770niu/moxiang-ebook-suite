@@ -153,6 +153,9 @@ def main():
 
     threading.Thread(target=_load_voices, args=(reader_app,),
                      daemon=True).start()
+    # 3.6.14：已注册文件关联时，后台把注册表里的中文显示名刷新为「墨香电子书」
+    # （补丁更新不跑安装包，旧显示名靠这里静默迁移；未注册时不做任何事）
+    threading.Thread(target=data.sync_assoc_display, daemon=True).start()
 
     if argv_path:
         reader_app.open_document(argv_path)

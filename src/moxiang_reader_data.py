@@ -14,7 +14,13 @@ import shutil
 from pathlib import Path
 
 APP_NAME = "电子书阅读器"
-APP_VER = "3.6.13"
+# 3.6.14：写入注册表的中文显示名（应用名、文件类型名、打开方式、右键动词）
+# 统一为「墨香电子书」；APP_NAME 仍作为历史数据目录（%APPDATA%\电子书阅读器）
+# 与安装目录名，避免升级后找不到已有书库、设置与书签。
+REG_NAME = "墨香电子书"
+# 旧版注册文件关联时用过的中文登记名，注册/撤销时顺带清理，避免残留旧项。
+LEGACY_REG_NAMES = ("电子书阅读器",)
+APP_VER = "3.6.14"
 EXE_NAME = "电子书阅读器.exe"
 # 与安装脚本 setup_suite.iss 的 AssocProgID 保持一致，只写一套注册项；
 # 旧版用过的 EbookReader.Document 已废弃，注册时自动清理。
@@ -99,6 +105,9 @@ ASSOC_EXTS = [
     ".pdf", ".txt", ".rtf", ".html", ".htm", ".xhtml", ".mht",
     ".odt", ".doc", ".docx",
 ] + _IMAGE_ASSOC_EXTS
+# 安装脚本额外登记右键动词的格式（运行时「打开方式」列表之外的）。
+# 补丁更新后程序启动时按完整清单刷新中文标签。
+_SFA_EXTS = ASSOC_EXTS + [".lit", ".pdb", ".wps", ".wpt"]
 
 
 # ---------------- 朗读快捷键规范化 ----------------
@@ -1347,21 +1356,45 @@ def _clean_legacy_assoc():
             _delete_key_tree(winreg.HKEY_CURRENT_USER, r"Software\Classes\%s" % prog)
 
 
+def _clean_legacy_reg():
+    """清掉旧版以「电子书阅读器」中文名写入的应用能力登记与默认应用条目。
+
+    3.6.14 起显示名统一为「墨香电子书」；旧键不删的话，「默认应用」里会同时
+    出现新旧两个应用，旧项还会指向已无对应显示的登记。只动本程序写过的名字。
+    """
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\RegisteredApplications", 0,
+                            winreg.KEY_SET_VALUE) as k:
+            for old in LEGACY_REG_NAMES:
+                if old != REG_NAME:
+                    try:
+                        winreg.DeleteValue(k, old)
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    for old in LEGACY_REG_NAMES:
+        if old != REG_NAME:
+            _delete_key_tree(winreg.HKEY_CURRENT_USER, r"Software\%s" % old)
+
+
 def _register_capabilities():
     """按 Windows 标准登记「应用能力」：设置 → 默认应用、打开方式列表
     都按 ApplicationName 显示中文应用名，而不是英文 ProgID。"""
     import winreg
-    root = r"Software\%s\Capabilities" % APP_NAME
+    root = r"Software\%s\Capabilities" % REG_NAME
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root) as k:
-        winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, APP_NAME)
+        winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, REG_NAME)
         winreg.SetValueEx(k, "ApplicationDescription", 0, winreg.REG_SZ,
                           "阅读与批量转换合并版：打开电子书与图片、扫描识别、格式转换")
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root + r"\FileAssociations") as k:
         for ext in ASSOC_EXTS:
             winreg.SetValueEx(k, ext, 0, winreg.REG_SZ, PROGID)
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as k:
-        winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ,
-                          r"Software\%s\Capabilities" % APP_NAME)
+        winreg.SetValueEx(k, REG_NAME, 0, winreg.REG_SZ,
+                          r"Software\%s\Capabilities" % REG_NAME)
 
 
 def _unregister_capabilities():
@@ -1369,10 +1402,11 @@ def _unregister_capabilities():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications",
                             0, winreg.KEY_SET_VALUE) as k:
-            winreg.DeleteValue(k, APP_NAME)
+            winreg.DeleteValue(k, REG_NAME)
     except OSError as _e:
         _diag.swallow(_e, "moxiang_reader_data.py:1372")
-    _delete_key_tree(winreg.HKEY_CURRENT_USER, r"Software\%s" % APP_NAME)
+    _delete_key_tree(winreg.HKEY_CURRENT_USER, r"Software\%s" % REG_NAME)
+    _clean_legacy_reg()
 
 
 def _assoc_icon():
@@ -1402,10 +1436,10 @@ def register_assoc():
             winreg.SetValue(k, "", winreg.REG_SZ, cmd)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\Applications\%s" % EXE_NAME) as k:
-            # 中文友好名：资源管理器「打开方式」列表显示「电子书阅读器」，
+            # 中文友好名：资源管理器「打开方式」列表显示「墨香电子书」，
             # 而不是英文/ProgID，方便不认识的用户辨认。
-            winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, APP_NAME)
-            winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, APP_NAME)
+            winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, REG_NAME)
+            winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, REG_NAME)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\Applications\%s\SupportedTypes" % EXE_NAME) as k:
             for ext in ASSOC_EXTS:
@@ -1413,13 +1447,21 @@ def register_assoc():
 
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\%s" % PROGID) as k:
-            winreg.SetValue(k, "", winreg.REG_SZ, "%s文档" % APP_NAME)
+            winreg.SetValue(k, "", winreg.REG_SZ, "%s文档" % REG_NAME)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\%s\shell\open\command" % PROGID) as k:
             winreg.SetValue(k, "", winreg.REG_SZ, cmd)
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                               r"Software\Classes\%s\shell\open" % PROGID) as k:
-            winreg.SetValue(k, "", winreg.REG_SZ, "通过%s打开" % APP_NAME)
+            winreg.SetValue(k, "", winreg.REG_SZ, "通过%s打开" % REG_NAME)
+        # 安装包写入的「转换」动词若存在，中文标签同步改为新名称
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Classes\%s\shell\convert" % PROGID,
+                                0, winreg.KEY_SET_VALUE) as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "通过%s转换" % REG_NAME)
+        except OSError:
+            pass
         if icon:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                                   r"Software\Classes\%s\DefaultIcon" % PROGID) as k:
@@ -1431,13 +1473,15 @@ def register_assoc():
                 winreg.SetValueEx(k, PROGID, 0, winreg.REG_SZ, "")
         # Windows 标准应用能力登记（中文应用名）
         _register_capabilities()
+        # 清掉旧版「电子书阅读器」中文登记，避免默认应用里留下失效旧项
+        _clean_legacy_reg()
         # 通知 Shell 关联表已变化
         try:
             import ctypes
             ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader_data.py:1437")
-        return True, "已注册 %d 种格式到「打开方式」。右键电子书 → 打开方式 → %s。" % (len(ASSOC_EXTS), APP_NAME)
+        return True, "已注册 %d 种格式到「打开方式」。右键电子书 → 打开方式 → %s。" % (len(ASSOC_EXTS), REG_NAME)
     except Exception as e:
         return False, "注册失败：%s" % e
 
@@ -1487,10 +1531,105 @@ def set_default_assoc():
         ctypes.windll.ole32.CoUninitialize()
         shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
         if hr2 == 0:
-            return True, "已把「电子书阅读器」设为这些格式的默认打开程序。"
+            return True, "已把「%s」设为这些格式的默认打开程序。" % REG_NAME
         return False, "设为默认失败（系统返回码 %d），可手动在「打开方式」里选择。" % hr2
     except Exception as e:
         return False, "设为默认失败：%s" % e
+
+
+def _assoc_display_current():
+    """注册表里的中文显示名是否已是当前 REG_NAME（用来跳过重复写入）。"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Classes\%s" % PROGID) as k:
+            if str(winreg.QueryValueEx(k, "")[0]) != "%s文档" % REG_NAME:
+                return False
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\RegisteredApplications") as k:
+            if str(winreg.QueryValueEx(k, REG_NAME)[0]) != r"Software\%s\Capabilities" % REG_NAME:
+                return False
+            for old in LEGACY_REG_NAMES:
+                if old == REG_NAME:
+                    continue
+                try:
+                    winreg.QueryValueEx(k, old)
+                    return False
+                except OSError:
+                    pass
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Classes\Applications\%s" % EXE_NAME) as k:
+            if str(winreg.QueryValueEx(k, "FriendlyAppName")[0]) != REG_NAME:
+                return False
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Classes\SystemFileAssociations\.epub\shell\MoxiangReader.Open") as k:
+            if str(winreg.QueryValueEx(k, "")[0]) != "通过%s打开" % REG_NAME:
+                return False
+    except OSError:
+        return False
+    for old in LEGACY_REG_NAMES:
+        if old == REG_NAME:
+            continue
+        try:
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\%s" % old).Close()
+            return False
+        except OSError:
+            pass
+    return True
+
+
+def sync_assoc_display():
+    """已注册文件关联时，把注册表里的中文显示名刷新为 REG_NAME。
+
+    补丁更新只替换源码、不运行安装包，旧版写下的「电子书阅读器」显示名不会
+    自己变化。程序启动时在后台轻量刷新一次；已一致则立即返回，不重复写。
+    未注册过关联（assoc_status 为假）时什么都不做。
+    """
+    try:
+        if not assoc_status():
+            return False
+        if _assoc_display_current():
+            return True
+        import winreg
+        _register_capabilities()
+        _clean_legacy_reg()
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\%s" % PROGID) as k:
+            winreg.SetValue(k, "", winreg.REG_SZ, "%s文档" % REG_NAME)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\%s\shell\open" % PROGID) as k:
+            winreg.SetValue(k, "", winreg.REG_SZ, "通过%s打开" % REG_NAME)
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Classes\%s\shell\convert" % PROGID,
+                                0, winreg.KEY_SET_VALUE) as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "通过%s转换" % REG_NAME)
+        except OSError:
+            pass
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\Applications\%s" % EXE_NAME) as k:
+            winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, REG_NAME)
+            winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, REG_NAME)
+        for ext in _SFA_EXTS:
+            for verb, tail in (("MoxiangReader.Open", "打开"),
+                               ("MoxiangReader.Convert", "转换")):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                        r"Software\Classes\SystemFileAssociations\%s\shell\%s"
+                                        % (ext, verb), 0, winreg.KEY_SET_VALUE) as k:
+                        winreg.SetValueEx(k, "", 0, winreg.REG_SZ,
+                                          "通过%s%s" % (REG_NAME, tail))
+                except OSError:
+                    pass
+        try:
+            import ctypes
+            ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_reader_data.py:sync_assoc_display")
+        return True
+    except Exception as e:
+        _diag.swallow(e, "moxiang_reader_data.py:sync_assoc_display")
+        return False
 
 
 def unregister_assoc():

@@ -1,18 +1,19 @@
-﻿; 电子书阅读器 3.6.13 - 合并版 Inno Setup 安装脚本
+﻿; 电子书阅读器 3.6.14 - 合并版 Inno Setup 安装脚本
 ; 阅读与批量转换合并为一个应用：单一 payload、单一托盘、单一更新入口
 ; 不播放任何安装引导音频；开始安装的文案为两款软件合并后的一份
 
 #define MyAppName "电子书阅读器"
-#define MyAppVersion "3.6.13"
+#define MyAppVersion "3.6.14"
 ; Windows 文件版本固定四段；与安装包版本号保持一致，不允许 0.0.0.0。
-#define MyFileVersion "3.6.13.0"
+#define MyFileVersion "3.6.14.0"
 ; 用户 2026-12-25 要求：升级后桌面图标名改为「墨香电子书」。
 ; 只改桌面快捷方式名，程序名 / 开始菜单组 / 文件关联中文名保持不变。
 #define MyShortcutName "墨香电子书"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
 #define MyProgID "MoxiangReader.Assoc"
-#define MyAppRegName "电子书阅读器"
+; 3.6.14：注册表里的中文显示名（应用能力、文件类型、打开方式、右键动词）统一为「墨香电子书」
+#define MyAppRegName "墨香电子书"
 
 [Setup]
 AppId={{C1E7A9D4-3B58-4F21-9A6E-5D80B2C7F413}
@@ -35,7 +36,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=no
 OutputDir=D:\墨香电子书转换工坊工作区\installer\output
 ; 2026-12-27 用户要求：交付文件名固定「墨香电子书」，不带版本号；
-; 版本号由文件属性 VersionInfo* 给出（当前 3.6.13 / 3.6.13.0）。
+; 版本号由文件属性 VersionInfo* 给出（当前 3.6.14 / 3.6.14.0）。
 OutputBaseFilename=墨香电子书
 Compression=lzma2/max
 SolidCompression=no
@@ -64,7 +65,7 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "其他任务:"
-Name: "fileassoc"; Description: "注册文件关联：右键「通过电子书阅读器打开 / 转换」"; GroupDescription: "文件关联:"
+Name: "fileassoc"; Description: "注册文件关联：右键「通过墨香电子书打开 / 转换」"; GroupDescription: "文件关联:"
 Name: "defaultassoc"; Description: "设为所有支持格式的默认打开程序（可随时在设置中改回）"; GroupDescription: "文件关联:"; Flags: unchecked
 
 [Types]
@@ -524,8 +525,8 @@ begin
   if AssocInited then Exit;
   AssocVerbs[0] := 'MoxiangReader.Open';
   AssocVerbs[1] := 'MoxiangReader.Convert';
-  AssocLabels[0] := '通过电子书阅读器打开';
-  AssocLabels[1] := '通过电子书阅读器转换';
+  AssocLabels[0] := '通过墨香电子书打开';
+  AssocLabels[1] := '通过墨香电子书转换';
   AssocExts[0] := '.pdf';   AssocExts[1] := '.epub';  AssocExts[2] := '.txt';
   AssocExts[3] := '.html';  AssocExts[4] := '.htm';   AssocExts[5] := '.xhtml';
   AssocExts[6] := '.mobi';  AssocExts[7] := '.azw';   AssocExts[8] := '.azw3';
@@ -569,13 +570,21 @@ var
 begin
   InitAssocTables;
   Base := 'Software\Classes\' + AssocProgID;
-  RegWriteStringValue(HKCU, Base, '', '电子书阅读器文档');
+  RegWriteStringValue(HKCU, Base, '', '墨香电子书文档');
   RegWriteStringValue(HKCU, Base + '\DefaultIcon', '',
     ExpandConstant('{app}\src\ebook_reader.ico') + ',0');
-  RegWriteStringValue(HKCU, Base + '\shell\open', '', '通过电子书阅读器打开');
+  RegWriteStringValue(HKCU, Base + '\shell\open', '', '通过墨香电子书打开');
   RegWriteStringValue(HKCU, Base + '\shell\open\command', '', ReaderCommand);
-  RegWriteStringValue(HKCU, Base + '\shell\convert', '', '通过电子书阅读器转换');
+  RegWriteStringValue(HKCU, Base + '\shell\convert', '', '通过墨香电子书转换');
   RegWriteStringValue(HKCU, Base + '\shell\convert\command', '', ConverterCommand);
+  { 打开方式列表里的中文应用名：升级安装也重写一遍，保证旧版留下的
+    「电子书阅读器」不再显示 }
+  RegWriteStringValue(HKCU, 'Software\Classes\Applications\' + '电子书阅读器.exe',
+    'FriendlyAppName', '墨香电子书');
+  RegWriteStringValue(HKCU, 'Software\Classes\Applications\' + '电子书阅读器.exe',
+    'ApplicationName', '墨香电子书');
+  RegWriteStringValue(HKCU, 'Software\Classes\Applications\' + '电子书阅读器.exe' +
+    '\shell\open\command', '', ReaderCommand);
 
   for I := 0 to High(AssocExts) do
   begin
@@ -827,4 +836,7 @@ begin
     end;
   end;
   RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\EbookReader.Document');
+  { 3.6.14：中文名统一为「墨香电子书」，清掉旧版「电子书阅读器」的能力登记 }
+  RegDeleteValue(HKCU, 'Software\RegisteredApplications', '电子书阅读器');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\电子书阅读器');
 end;

@@ -3396,6 +3396,8 @@ def main():
         if _argv_voice_test:
             win32gui.PostMessage(app.hwnd, WM_APP_VOICE_TEST, 0, 0)
     threading.Thread(target=_load_voices, daemon=True).start()
+    # 3.6.14：已注册文件关联时后台刷新中文显示名（见 data.sync_assoc_display）
+    threading.Thread(target=data.sync_assoc_display, daemon=True).start()
     user32 = ctypes.windll.user32
     # 全局热键必须在消息循环里派发；RegisterHotKey 把 WM_HOTKEY 投递到窗口，
     # 由 wnd_proc 处理。GetMessage 循环本身无需额外改动。

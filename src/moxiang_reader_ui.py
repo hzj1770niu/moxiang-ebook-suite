@@ -866,7 +866,7 @@ class SettingsDialog(ModalDialog):
 
         # --- 文件关联 ---
         self.page_ctl(4, "Static",
-                      "把「电子书阅读器」注册到 Windows 的「打开方式」列表。",
+                      "把「%s」注册到 Windows 的「打开方式」列表。" % data.REG_NAME,
                       X, 56, W, 22, _auto_id(), tabstop=False)
         self.page_ctl(4, "Static", "", X, 86, W, 46, self.CID_ASSOC_INFO,
                       tabstop=False)
@@ -879,8 +879,8 @@ class SettingsDialog(ModalDialog):
         t = [
             "支持 %d 种格式：EPUB / MOBI / AZW3 / FB2 / DJVU / PDF / TXT / DOCX 等。" % len(data.ASSOC_EXTS),
             "只写入当前用户注册表（HKCU），不需要管理员权限。",
-            "「注册为打开方式」：右键电子书 → 打开方式 → 电子书阅读器。",
-            "「设为默认打开程序」：双击这些格式直接用电子书阅读器打开（可随时改回）。",
+            "「注册为打开方式」：右键电子书 → 打开方式 → %s。" % data.REG_NAME,
+            "「设为默认打开程序」：双击这些格式直接用%s打开（可随时改回）。" % data.REG_NAME,
         ]
         for i, line in enumerate(t):
             self.page_ctl(4, "Static", line, X, 194 + i * 27, W, 22,

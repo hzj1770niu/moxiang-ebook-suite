@@ -7,20 +7,31 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.13",
+        "version": "3.6.14",
         "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
-        "size": 657037844,
-        "sha256": "3a524dc4c2079693a4956e8d2d3d48c198553d5fa16eb2296d7a2b79c1f5af03",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
+        "size": 657039223,
+        "sha256": "0ea1af9b0e2c764106915e77f92ca266ad86bfe7f20ad74b253e9760e22b4268",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.13"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.14"
       },
       "releases": [
+        {
+          "version": "3.6.14",
+          "date": "2026-12-29",
+          "notes": [
+            "文件关联、文件类型、打开方式与右键菜单的中文显示名由「电子书阅读器」统一改为「墨香电子书」：资源管理器「类型」列显示「墨香电子书文档」，右键菜单显示「通过墨香电子书打开 / 转换」。",
+            "「打开方式」列表、设置 → 默认应用与注册应用能力（ApplicationName、RegisteredApplications）全部登记为「墨香电子书」；设置 → 文件关联页的说明文字同步更新。",
+            "注册与升级时自动清理旧版「电子书阅读器」的能力登记与默认应用旧项，升级安装同时重写打开方式里的中文应用名；只用补丁更新时，程序下次启动也会自动刷新中文显示名，不再残留旧名称。",
+            "内部 ProgID（MoxiangReader.Assoc）、数据目录与安装目录保持不变，已有书库、设置、书签与默认打开方式不受影响。",
+            "扩充关联显示名回归断言（test_assoc_chinese_portable.py 共 49 项）。"
+          ]
+        },
         {
           "version": "3.6.13",
           "date": "2026-12-29",
@@ -1202,20 +1213,31 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.13",
+        "version": "3.6.14",
         "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
-        "size": 657037844,
-        "sha256": "3a524dc4c2079693a4956e8d2d3d48c198553d5fa16eb2296d7a2b79c1f5af03",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
+        "size": 657039223,
+        "sha256": "0ea1af9b0e2c764106915e77f92ca266ad86bfe7f20ad74b253e9760e22b4268",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.13"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.14"
       },
       "releases": [
+        {
+          "version": "3.6.14",
+          "date": "2026-12-29",
+          "notes": [
+            "文件关联、文件类型、打开方式与右键菜单的中文显示名由「电子书阅读器」统一改为「墨香电子书」：资源管理器「类型」列显示「墨香电子书文档」，右键菜单显示「通过墨香电子书打开 / 转换」。",
+            "「打开方式」列表、设置 → 默认应用与注册应用能力（ApplicationName、RegisteredApplications）全部登记为「墨香电子书」；设置 → 文件关联页的说明文字同步更新。",
+            "注册与升级时自动清理旧版「电子书阅读器」的能力登记与默认应用旧项，升级安装同时重写打开方式里的中文应用名；只用补丁更新时，程序下次启动也会自动刷新中文显示名，不再残留旧名称。",
+            "内部 ProgID（MoxiangReader.Assoc）、数据目录与安装目录保持不变，已有书库、设置、书签与默认打开方式不受影响。",
+            "扩充关联显示名回归断言（test_assoc_chinese_portable.py 共 49 项）。"
+          ]
+        },
         {
           "version": "3.6.13",
           "date": "2026-12-29",
@@ -2282,27 +2304,38 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.13",
+        "version": "3.6.14",
         "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
-        "size": 657037844,
-        "sha256": "3a524dc4c2079693a4956e8d2d3d48c198553d5fa16eb2296d7a2b79c1f5af03",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
+        "size": 657039223,
+        "sha256": "0ea1af9b0e2c764106915e77f92ca266ad86bfe7f20ad74b253e9760e22b4268",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.13",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.14",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.13.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.13/moxiang-suite-patch-v3.6.13.zip",
-          "size": 1095271,
-          "sha256": "3de6883a2906af348dfba77f5c532f9f73eaef42ea1c65718e428d4950a70653",
+          "file": "moxiang-suite-patch-v3.6.14.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-patch-v3.6.14.zip",
+          "size": 1096944,
+          "sha256": "82bc7461761d8adf011f3c00b4fd9380489ec7fc418976f242029a2f7cbbed31",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.14",
+          "date": "2026-12-29",
+          "notes": [
+            "文件关联、文件类型、打开方式与右键菜单的中文显示名由「电子书阅读器」统一改为「墨香电子书」：资源管理器「类型」列显示「墨香电子书文档」，右键菜单显示「通过墨香电子书打开 / 转换」。",
+            "「打开方式」列表、设置 → 默认应用与注册应用能力（ApplicationName、RegisteredApplications）全部登记为「墨香电子书」；设置 → 文件关联页的说明文字同步更新。",
+            "注册与升级时自动清理旧版「电子书阅读器」的能力登记与默认应用旧项，升级安装同时重写打开方式里的中文应用名；只用补丁更新时，程序下次启动也会自动刷新中文显示名，不再残留旧名称。",
+            "内部 ProgID（MoxiangReader.Assoc）、数据目录与安装目录保持不变，已有书库、设置、书签与默认打开方式不受影响。",
+            "扩充关联显示名回归断言（test_assoc_chinese_portable.py 共 49 项）。"
+          ]
+        },
         {
           "version": "3.6.13",
           "date": "2026-12-29",
