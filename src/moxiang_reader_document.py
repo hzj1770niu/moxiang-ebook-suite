@@ -650,7 +650,12 @@ class _ReaderDocumentMixin:
         if imgs:
             desc += "｜%d 张插图" % imgs
         desc += "。" + ("纯文本模式（本书字数过多，为避免卡顿不保留排版与插图）。"
-                        if plain else "") + BODY_HINT
+                        if plain else "")
+        # 中断/限页等提示只出现在状态栏，不进正文（正文会进「导出为」的输出文件）
+        _notice = str(meta.get("notice") or "")
+        if _notice:
+            desc += _notice + " "
+        desc += BODY_HINT
         self.meta = meta
         # 扫描版/混合 PDF 以及单张图片都允许编辑识别文字；普通文字版不开放。
         _ext = str(meta.get("ext", "") or "").lower()

@@ -1680,12 +1680,15 @@ def _load_pdf(path, b, meta, say, font_size,
             "已自动改用 OCR 从页面图像重新识别。" % garbled_pages)
 
     b.heading(Path(path).name)
-    b.text("共 %d 页｜%s" % (pages, meta["mode"]))
-    if garbled_pages and pages > 300:
-        b.text("提示：本书文字层损坏，正在后台逐页重新识别。"
-               "前面的内容会随识别进度立即出现在正文，可直接开始阅读；"
-               "识别进度自动保存，中途退出后下次打开将自动从断点续读；"
-               "如需中断，请按 Alt 打开「视图」菜单选择「停止后台识别」。")
+    # 3.6.17：页数/识别模式、乱码文字层修复提示、中断/限页说明属于界面提示，
+    # 只放进 meta（状态栏 desc 播报），绝不写进正文——否则「导出为」/TXT 导出
+    # 会把提示带到正文开头（用户实测在导出文件原 PDF 内容前看到
+    # 「共 N 页｜…已修复 N 页乱码文字层」等字样）。
+    if garbled_pages:
+        meta["warnings"].append(
+            "本书文字层损坏，正在后台逐页重新识别；前面的内容会随识别进度立即"
+            "出现在正文，可直接开始阅读；识别进度自动保存，中途退出后下次打开"
+            "将自动从断点续读；如需中断，按 Alt 打开「视图」菜单选择「停止后台识别」。")
 
     # ---- OCR 识别缓存（断点续读）----
     # 只有含扫描页/乱码页的书才启用；纯文字层 PDF 提取是毫秒级，无需缓存。
@@ -1730,8 +1733,8 @@ def _load_pdf(path, b, meta, say, font_size,
             # 已识别内容（含增量预览）与已识别页的缓存全部保留，下次打开续读。
             if should_stop and should_stop():
                 stopped = True
-                b.text("（已停止后台识别。已识别的内容与进度已保存，"
-                       "下次打开本书将从断点自动续读。）")
+                meta["notice"] = ("（已停止后台识别。已识别的内容与进度已保存，"
+                                  "下次打开本书将从断点自动续读。）")
                 break
             if page_kind[i] == "text":
                 b.mark("page", i + 1)
@@ -1760,10 +1763,11 @@ def _load_pdf(path, b, meta, say, font_size,
                         continue
                 if ocr_page_limit and ocr_done >= ocr_page_limit:
                     limited = True
-                    b.text("（已按设置识别 %d 页。全书共 %d 页；已识别部分已缓存，"
-                           "下次打开将自动续读；如需识别整本，"
-                           "请在「设置 → 阅读」把识别页数上限改为 0 后重新打开。）"
-                           % (ocr_done, pages))
+                    meta["notice"] = (
+                        "（已按设置识别 %d 页。全书共 %d 页；已识别部分已缓存，"
+                        "下次打开将自动续读；如需识别整本，"
+                        "请在「设置 → 阅读」把识别页数上限改为 0 后重新打开。）"
+                        % (ocr_done, pages))
                     break
                 if engine_pending:
                     loaded = _load_ocr_engine_quietly(threads, use_dml)

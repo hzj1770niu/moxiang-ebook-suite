@@ -7,20 +7,30 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.16",
+        "version": "3.6.17",
         "date": "2026-12-30",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
-        "size": 657041949,
-        "sha256": "c8c20fa744c074ca3aaa4abe5bb0280cc0d18402bb2bac9eaf7a55b5446b3eaa",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe",
+        "size": 657042487,
+        "sha256": "206bd7e215fb4bff269d9e6ede73039b127be5d3fd70f248c109d5318a180388",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.16"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.17"
       },
       "releases": [
+        {
+          "version": "3.6.17",
+          "date": "2026-12-30",
+          "notes": [
+            "修复阅读器把界面提示写进正文与导出文件：打开 PDF 时不再在正文前插入「共 N 页｜识别模式」「已修复 N 页乱码文字层」「本书文字层损坏…」等提示，导出为 TXT/EPUB/Word/PDF 时文件直接从原书内容开始。",
+            "「已停止后台识别」「已按设置识别 N 页」等提示改为只在状态栏播报并记入打开信息，不再进入正文、字数统计与导出内容。",
+            "页数、文字层修复、识别进度与模式等信息仍可在状态栏与任务详情中看到；书库、设置、书签、文件关联与手机配对码保持不变。",
+            "转换窗口进度实时刷新与深度校对并行保持 3.6.16 的行为；新增回归 test_reader_no_hints_3617.py（18 项）。"
+          ]
+        },
         {
           "version": "3.6.16",
           "date": "2026-12-30",
@@ -1235,20 +1245,30 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.16",
+        "version": "3.6.17",
         "date": "2026-12-30",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
-        "size": 657041949,
-        "sha256": "c8c20fa744c074ca3aaa4abe5bb0280cc0d18402bb2bac9eaf7a55b5446b3eaa",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe",
+        "size": 657042487,
+        "sha256": "206bd7e215fb4bff269d9e6ede73039b127be5d3fd70f248c109d5318a180388",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.16"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.17"
       },
       "releases": [
+        {
+          "version": "3.6.17",
+          "date": "2026-12-30",
+          "notes": [
+            "修复阅读器把界面提示写进正文与导出文件：打开 PDF 时不再在正文前插入「共 N 页｜识别模式」「已修复 N 页乱码文字层」「本书文字层损坏…」等提示，导出为 TXT/EPUB/Word/PDF 时文件直接从原书内容开始。",
+            "「已停止后台识别」「已按设置识别 N 页」等提示改为只在状态栏播报并记入打开信息，不再进入正文、字数统计与导出内容。",
+            "页数、文字层修复、识别进度与模式等信息仍可在状态栏与任务详情中看到；书库、设置、书签、文件关联与手机配对码保持不变。",
+            "转换窗口进度实时刷新与深度校对并行保持 3.6.16 的行为；新增回归 test_reader_no_hints_3617.py（18 项）。"
+          ]
+        },
         {
           "version": "3.6.16",
           "date": "2026-12-30",
@@ -2348,27 +2368,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.16",
+        "version": "3.6.17",
         "date": "2026-12-30",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
-        "size": 657041949,
-        "sha256": "c8c20fa744c074ca3aaa4abe5bb0280cc0d18402bb2bac9eaf7a55b5446b3eaa",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe",
+        "size": 657042487,
+        "sha256": "206bd7e215fb4bff269d9e6ede73039b127be5d3fd70f248c109d5318a180388",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.16",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.17",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.16.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-patch-v3.6.16.zip",
-          "size": 1099320,
-          "sha256": "d278ce401b1a082f6b5a9f86b0d1f67c29805e748d8c5a91d99acebe13a2b409",
+          "file": "moxiang-suite-patch-v3.6.17.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.17/moxiang-suite-patch-v3.6.17.zip",
+          "size": 1099808,
+          "sha256": "6a9478b9f7b881e176a342b653ec829d40ebea33cf8efa7386709b70f400a56b",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.17",
+          "date": "2026-12-30",
+          "notes": [
+            "修复阅读器把界面提示写进正文与导出文件：打开 PDF 时不再在正文前插入「共 N 页｜识别模式」「已修复 N 页乱码文字层」「本书文字层损坏…」等提示，导出为 TXT/EPUB/Word/PDF 时文件直接从原书内容开始。",
+            "「已停止后台识别」「已按设置识别 N 页」等提示改为只在状态栏播报并记入打开信息，不再进入正文、字数统计与导出内容。",
+            "页数、文字层修复、识别进度与模式等信息仍可在状态栏与任务详情中看到；书库、设置、书签、文件关联与手机配对码保持不变。",
+            "转换窗口进度实时刷新与深度校对并行保持 3.6.16 的行为；新增回归 test_reader_no_hints_3617.py（18 项）。"
+          ]
+        },
         {
           "version": "3.6.16",
           "date": "2026-12-30",
