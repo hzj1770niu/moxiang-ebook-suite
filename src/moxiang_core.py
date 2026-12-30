@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.15"
+APP_VERSION = "3.6.16"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.15"
+SUITE_VERSION = "3.6.16"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -7483,17 +7483,31 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     orig_progress = progress
     stats = ProgressStats(start)
     page_re = re.compile(r"第\s*(\d+)\s*/\s*(\d+)\s*页")
+    _ratio_seen = [0.0]
     if orig_progress is not None:
         def progress(msg, ratio):
             if pause_ctrl is not None:
                 checkpoint()
+            try:
+                r = max(0.0, min(1.0, float(ratio)))
+            except (TypeError, ValueError):
+                r = _ratio_seen[0]
+            # 进度单调不减：深度校对等收尾阶段内部从 0 起算，
+            # 前面已经报到 96% 时不能倒退回 0%，否则进度条像卡死。
+            if r < _ratio_seen[0]:
+                r = _ratio_seen[0]
+            else:
+                _ratio_seen[0] = r
             m = page_re.search(msg)
             if m:
-                stats.update(ratio, pages_done=int(m.group(1)),
+                stats.update(r, pages_done=int(m.group(1)),
                              pages_total=int(m.group(2)))
             else:
-                stats.update(ratio)
-            orig_progress(msg, ratio, stats.as_dict())
+                stats.update(r)
+            orig_progress(msg, r, stats.as_dict())
+        # 深度校对的进度回调也要走单调包装（3.6.16 前直接指向原始 progress，
+        # 校对阶段从 0 起算会盖掉前面的百分比）
+        TEXT_FIX["progress"] = progress
 
     if not checkpoint():
         return ConvertResult(src, "", 0, "stopped", 0, 0, 0, 0,
@@ -7986,6 +8000,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     text = merge_cut_text(text)
     # 统一成书前校对：形近字纠错 + 繁体书误认简体回转。与 EPUB 同一套规则，
     # 让 TXT / PDF / Word 等输出与 EPUB 的文字一致，不再只有 EPUB 被修正。
+    if progress:
+        _cur = _ratio_seen[0] if _ratio_seen else 0.0
+        _td = "词库 + 深度模型" if TEXT_FIX.get("deep") else "词库"
+        progress("正在做成书前文字校对（%s）…" % _td, max(_cur, 0.01))
     text, _n_tfix = fix_text_block(text)
     fixed += _n_tfix
     # 正文一个字都没有时不能静默产出空文件再报「成功」：多半是扫描件

@@ -2265,7 +2265,7 @@ class NativeApp:
         return _nhp._NativeHelpMixin.check_for_updates(self)
 
     def _emit(self, kind, **payload):
-        return _nhp._NativeHelpMixin._emit(self, kind)
+        return _nhp._NativeHelpMixin._emit(self, kind, **payload)
 
     def _request_conflict(self, task, targets, event, box):
         return _nhp._NativeHelpMixin._request_conflict(self, task, targets, event, box)

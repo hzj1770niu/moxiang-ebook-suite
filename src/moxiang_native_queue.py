@@ -44,6 +44,7 @@ class _NativeQueueMixin:
             self._last_timing_text = ""
             self._refresh_timing(0.0, None)
             self._tray_update(0, "开始处理")
+            self._progress_msg = ""
             # 每条任务都从 0% 重新走一遍，读屏能听出「这本开始了」。
             a11y.set_progress(self.hwnds[ID["progress"]], 0)
             set_text(self.hwnds[ID["pct"]], "0%")
@@ -56,6 +57,7 @@ class _NativeQueueMixin:
             ratio = max(0.0, min(1.0, float(p.get("ratio") or 0)))
             pr = int(ratio * 100)
             st = p.get("stats") or {}
+            self._progress_msg = str(p.get("msg") or "")
             self._refresh_timing(ratio, st)
             self._tray_update(pr, str(p.get("msg") or ""))
             merging = bool(self._merge_running)

@@ -213,6 +213,9 @@ class _NativeListMixin:
         else:
             text = "总计 %s 页｜已用 %s｜剩余 --:--" % (
                 pages, core.fmt_duration(el))
+        stage = str(getattr(self, "_progress_msg", "") or "")
+        if stage:
+            text = stage + "｜" + text
         now = time.monotonic()
         if (text != self._last_timing_text
                 and now - self._last_timing_at >= 0.9):

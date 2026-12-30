@@ -1,26 +1,37 @@
 {
   "schema": 1,
-  "updated": "2026-12-29",
+  "updated": "2026-12-30",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.15",
-        "date": "2026-12-29",
+        "version": "3.6.16",
+        "date": "2026-12-30",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
-        "size": 657041167,
-        "sha256": "57b189cd2d0cfd0ab122f7f766b71e05ee055aebcb358396849ce1af0f6fa7c5",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
+        "size": 657041949,
+        "sha256": "c8c20fa744c074ca3aaa4abe5bb0280cc0d18402bb2bac9eaf7a55b5446b3eaa",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.15"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.16"
       },
       "releases": [
+        {
+          "version": "3.6.16",
+          "date": "2026-12-30",
+          "notes": [
+            "修复转换窗口不刷新进度：任务开始、进度百分比、完成/失败事件现在都会实时送达界面（原 _emit 转发丢失参数，界面长时间停在 0%）。",
+            "进度条单调不减：深度校对等收尾阶段的内部百分比不再把进度打回 0%；任务详情栏显示当前阶段（如「深度校对 150/1069 窗」）与总时长/已用/剩余。",
+            "深度神经校对改为多线程按窗并行（32 核机器实测约 8 倍提速，95 万字小说约 4 分钟）；并行时用 CPU 推理，不再与扫描识别抢 GPU。",
+            "深度校对支持随时停止；并行与串行改写结果逐字一致（重叠窗按窗口先后去重）。",
+            "书库、设置、书签、文件关联与手机配对码保持不变；新增回归 test_deep_proof_3616.py（24 项）。"
+          ]
+        },
         {
           "version": "3.6.15",
           "date": "2026-12-30",
@@ -1224,20 +1235,31 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.15",
-        "date": "2026-12-29",
+        "version": "3.6.16",
+        "date": "2026-12-30",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
-        "size": 657041167,
-        "sha256": "57b189cd2d0cfd0ab122f7f766b71e05ee055aebcb358396849ce1af0f6fa7c5",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
+        "size": 657041949,
+        "sha256": "c8c20fa744c074ca3aaa4abe5bb0280cc0d18402bb2bac9eaf7a55b5446b3eaa",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.15"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.16"
       },
       "releases": [
+        {
+          "version": "3.6.16",
+          "date": "2026-12-30",
+          "notes": [
+            "修复转换窗口不刷新进度：任务开始、进度百分比、完成/失败事件现在都会实时送达界面（原 _emit 转发丢失参数，界面长时间停在 0%）。",
+            "进度条单调不减：深度校对等收尾阶段的内部百分比不再把进度打回 0%；任务详情栏显示当前阶段（如「深度校对 150/1069 窗」）与总时长/已用/剩余。",
+            "深度神经校对改为多线程按窗并行（32 核机器实测约 8 倍提速，95 万字小说约 4 分钟）；并行时用 CPU 推理，不再与扫描识别抢 GPU。",
+            "深度校对支持随时停止；并行与串行改写结果逐字一致（重叠窗按窗口先后去重）。",
+            "书库、设置、书签、文件关联与手机配对码保持不变；新增回归 test_deep_proof_3616.py（24 项）。"
+          ]
+        },
         {
           "version": "3.6.15",
           "date": "2026-12-30",
@@ -2326,27 +2348,38 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.15",
-        "date": "2026-12-29",
+        "version": "3.6.16",
+        "date": "2026-12-30",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
-        "size": 657041167,
-        "sha256": "57b189cd2d0cfd0ab122f7f766b71e05ee055aebcb358396849ce1af0f6fa7c5",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
+        "size": 657041949,
+        "sha256": "c8c20fa744c074ca3aaa4abe5bb0280cc0d18402bb2bac9eaf7a55b5446b3eaa",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.15",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.16",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.15.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-patch-v3.6.15.zip",
-          "size": 1098898,
-          "sha256": "81168efe29322571c6914ec756aa9f12096bdeb0d9b0d6abe619225230787b21",
+          "file": "moxiang-suite-patch-v3.6.16.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.16/moxiang-suite-patch-v3.6.16.zip",
+          "size": 1099320,
+          "sha256": "d278ce401b1a082f6b5a9f86b0d1f67c29805e748d8c5a91d99acebe13a2b409",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.16",
+          "date": "2026-12-30",
+          "notes": [
+            "修复转换窗口不刷新进度：任务开始、进度百分比、完成/失败事件现在都会实时送达界面（原 _emit 转发丢失参数，界面长时间停在 0%）。",
+            "进度条单调不减：深度校对等收尾阶段的内部百分比不再把进度打回 0%；任务详情栏显示当前阶段（如「深度校对 150/1069 窗」）与总时长/已用/剩余。",
+            "深度神经校对改为多线程按窗并行（32 核机器实测约 8 倍提速，95 万字小说约 4 分钟）；并行时用 CPU 推理，不再与扫描识别抢 GPU。",
+            "深度校对支持随时停止；并行与串行改写结果逐字一致（重叠窗按窗口先后去重）。",
+            "书库、设置、书签、文件关联与手机配对码保持不变；新增回归 test_deep_proof_3616.py（24 项）。"
+          ]
+        },
         {
           "version": "3.6.15",
           "date": "2026-12-30",

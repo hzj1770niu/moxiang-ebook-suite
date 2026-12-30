@@ -12,6 +12,7 @@
 """
 import os
 import threading
+import time
 
 _model_lock = threading.Lock()
 _state = {"session": None, "vocab": None, "inv": None, "err": ""}
@@ -251,6 +252,50 @@ def _windows(text, win=170, overlap=24):
     return out
 
 
+def _infer_span(s, e, chars, sess, names, vocab, inv, cls_id, sep_id,
+                min_prob, min_ratio, only_confusable, LX):
+    """\u5355\u7a97\u63a8\u7406\uff1a\u8fd4\u56de\u8be5\u7a97\u5185\u91c7\u7eb3\u7684\u5b57\u5f62\u66ff\u6362 [(idx, cand)]\uff08\u53ea\u8bfb chars\uff09\u3002"""
+    import numpy as np
+    seg = "".join(chars[s:e])
+    ids = [cls_id] + _encode(seg, vocab) + [sep_id]
+    L = len(ids)
+    feed = {"input_ids": np.array([ids], dtype=np.int64),
+            "attention_mask": np.ones((1, L), dtype=np.int64),
+            "token_type_ids": np.zeros((1, L), dtype=np.int64)}
+    feed = {k: v for k, v in feed.items() if k in names}
+    logits = sess.run(None, feed)[0][0]
+    m = logits.max(axis=1, keepdims=True)
+    exp = np.exp(logits - m)
+    prob = exp / exp.sum(axis=1, keepdims=True)
+    pred = logits.argmax(axis=1)
+    out = []
+    n = len(chars)
+    for t in range(1, L - 1):
+        idx = s + t - 1
+        if idx >= n:
+            break
+        pid = int(pred[t])
+        if pid == ids[t]:
+            continue
+        cand = inv.get(pid, "")
+        if not cand or len(cand) != 1 or not ("\u4e00" <= cand <= "\u9fff"):
+            continue
+        p_new = float(prob[t, pid])
+        p_old = float(prob[t, ids[t]])
+        if p_new < min_prob or p_new < min_ratio * p_old:
+            continue
+        if only_confusable and LX is not None:
+            if cand not in LX._ALT.get(chars[idx], ()):
+                continue
+        if chars[idx] == cand:
+            continue
+        if LX is not None and hasattr(LX, "is_simp_trad_pair"):
+            if LX.is_simp_trad_pair(chars[idx], cand):
+                continue
+        out.append((idx, cand))
+    return out
+
+
 def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
             progress=None, log=None, should_stop=None, use_dml=False,
             min_prob=0.50, min_ratio=1.5):
@@ -278,7 +323,20 @@ def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
     cached = _state.get("cache")
     if cached and cached[0] == key and not (should_stop and should_stop()):
         return cached[1], cached[2], cached[3]
-    sess, err = load(use_dml=use_dml, progress=progress,
+    chars = list(str(text))
+    spans = _windows("".join(chars), win, overlap)
+    total = max(1, len(spans))
+    # 长文本按窗并行推理：单线程逐窗跑几千窗要十几分钟，界面像卡死。
+    # onnxruntime 的 Session.run 线程安全，多个线程共享同一会话即可；
+    # 实测并发时 CPU 推理比 DirectML 单路更快（DML 还会与 OCR 抢 GPU）。
+    nw = 1
+    try:
+        _cpu = os.cpu_count() or 4
+        if len(spans) >= 8:
+            nw = max(1, min(8, _cpu // 4))
+    except Exception:
+        nw = 1
+    sess, err = load(use_dml=bool(use_dml) and nw < 2, progress=progress,
                      should_stop=should_stop)
     if sess is None:
         if log:
@@ -289,74 +347,73 @@ def correct(text, only_confusable=True, win=170, overlap=24, batch=1,
         import moxiang_lexicon as LX
     except Exception:
         LX = None
-
-    chars = list(str(text))
-    spans = _windows("".join(chars), win, overlap)
     names = [i.name for i in sess.get_inputs()]
     vocab = _state["vocab"]
     inv = _state["inv"]
-    unk = vocab.get("[UNK]", 100)
     cls_id = vocab.get("[CLS]", 101)
     sep_id = vocab.get("[SEP]", 102)
-    pad_id = vocab.get("[PAD]", 0)
 
-    changes, done, total = [], 0, max(1, len(spans))
-    for s, e in spans:
-        if should_stop and should_stop():
-            break
-        seg = "".join(chars[s:e])
-        ids = [cls_id] + _encode(seg, vocab) + [sep_id]
-        L = len(ids)
-        feed = {"input_ids": np.array([ids], dtype=np.int64),
-                "attention_mask": np.ones((1, L), dtype=np.int64),
-                "token_type_ids": np.zeros((1, L), dtype=np.int64)}
-        feed = {k: v for k, v in feed.items() if k in names}
+    changes = []
+    done = 0
+    step = max(1, total // 100)
+
+    def _one(se):
+        s0, e0 = se
+        return s0, _infer_span(s0, e0, chars, sess, names, vocab, inv,
+                               cls_id, sep_id, min_prob, min_ratio,
+                               only_confusable, LX)
+
+    if nw > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        _last = [0.0]
+        ex = ThreadPoolExecutor(max_workers=nw)
         try:
-            logits = sess.run(None, feed)[0][0]        # [L, V]
-        except Exception as ex:
-            if log:
-                log("模型推理失败：%s", ex)
-            break
-        # 只算 argmax 与原文概率，避免整块 softmax 占内存
-        m = logits.max(axis=1, keepdims=True)
-        exp = np.exp(logits - m)
-        prob = exp / exp.sum(axis=1, keepdims=True)
-        pred = logits.argmax(axis=1)
-        for t in range(1, L - 1):
-            idx = s + t - 1
-            if idx >= len(chars):
+            futs = [ex.submit(_one, se) for se in spans]
+            for fut in futs:
+                if should_stop and should_stop():
+                    break
+                try:
+                    s0, found = fut.result()
+                except Exception as ex2:
+                    if log:
+                        log("模型推理失败：%s", ex2)
+                    break
+                changes.extend((s0, idx, cand) for idx, cand in found)
+                done += 1
+                if progress and (done % step == 0 or done == total):
+                    now = time.monotonic()
+                    if now - _last[0] >= 0.4 or done == total:
+                        _last[0] = now
+                        progress("深度校对 %d/%d 窗" % (done, total),
+                                 done / total)
+        finally:
+            ex.shutdown(wait=True, cancel_futures=True)
+    else:
+        for se in spans:
+            if should_stop and should_stop():
                 break
-            pid = int(pred[t])
-            if pid == ids[t]:
-                continue
-            cand = inv.get(pid, "")
-            if not cand or len(cand) != 1 or not ("\u4e00" <= cand <= "\u9fff"):
-                continue
-            p_new = float(prob[t, pid])
-            p_old = float(prob[t, ids[t]])
-            # CSC 模型的概率本来就软：形近字对错往往只差十几个百分点。
-            # 判据取「模型更看好新字、且新字概率过半」，同时要求原文不是
-            # 高置信写法，避免把模型对同义词的偏好当成错字。
-            if p_new < min_prob or p_new < min_ratio * p_old:
-                continue
-            if only_confusable and LX is not None:
-                if cand not in LX._ALT.get(chars[idx], ()):
-                    continue
-            if chars[idx] == cand:
-                continue
-            # 繁体书一个字都不能被模型「顺手」改成简体，反之亦然。
-            # 这条与 only_confusable 无关，是绝对硬保护。
-            if LX is not None and hasattr(LX, "is_simp_trad_pair"):
-                if LX.is_simp_trad_pair(chars[idx], cand):
-                    continue
-            chars[idx] = cand
-            changes.append((idx, cand))
-        done += 1
-        if progress and done % 20 == 0:
-            progress("深度校对 %d/%d 窗" % (done, total), done / total)
+            try:
+                s0, found = _one(se)
+            except Exception as ex2:
+                if log:
+                    log("模型推理失败：%s", ex2)
+                break
+            changes.extend((s0, idx, cand) for idx, cand in found)
+            done += 1
+            if progress and done % 20 == 0:
+                progress("深度校对 %d/%d 窗" % (done, total), done / total)
 
     if not changes:
         return finish("".join(chars), 0, [])
+    # 同一位置被相邻重叠窗重复命中时，按窗口先后只取第一个候选
+    picked = {}
+    for _s, idx, cand in changes:
+        if idx not in picked:
+            picked[idx] = cand
+    for idx, cand in picked.items():
+        if chars[idx] != cand:
+            chars[idx] = cand
+    changes = sorted(picked.items())
     out = "".join(chars)
     detail = []
     for idx, cand in changes[:200]:
