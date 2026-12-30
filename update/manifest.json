@@ -7,20 +7,31 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.14",
+        "version": "3.6.15",
         "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
-        "size": 657039223,
-        "sha256": "0ea1af9b0e2c764106915e77f92ca266ad86bfe7f20ad74b253e9760e22b4268",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
+        "size": 657041167,
+        "sha256": "57b189cd2d0cfd0ab122f7f766b71e05ee055aebcb358396849ce1af0f6fa7c5",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.14"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.15"
       },
       "releases": [
+        {
+          "version": "3.6.15",
+          "date": "2026-12-30",
+          "notes": [
+            "冷启动接近秒开：主窗口不再等待手机中转目录清理、隐藏的转换界面构造与重型解析模块预热，窗口出现并可操作约 0.6 秒（原 2～8 秒，取决于上轮残留文件大小）。",
+            "手机网关服务、服务注册与心跳改到低优先级后台线程：先清理上一轮手机上传/转换产物再启动服务，既不拖慢启动也不会误删新一轮上传。",
+            "隐藏的转换界面延后到消息循环空闲时创建；用户在延迟窗口内点「打开转换界面」、设置同步或转换控制时立即按需补建，功能与读屏体验不变。",
+            "PIL / BeautifulSoup / ebooklib / PyMuPDF / numpy 及网关依赖在窗口出现后于主线程预热，后台工作线程不再首次加载 DLL，避免 COM 争用。",
+            "书库、设置、书签、文件关联与手机配对码完全保持不变；新增冷启动专项回归 test_coldstart_3615.py（19 项）。"
+          ]
+        },
         {
           "version": "3.6.14",
           "date": "2026-12-29",
@@ -1213,20 +1224,31 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.14",
+        "version": "3.6.15",
         "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
-        "size": 657039223,
-        "sha256": "0ea1af9b0e2c764106915e77f92ca266ad86bfe7f20ad74b253e9760e22b4268",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
+        "size": 657041167,
+        "sha256": "57b189cd2d0cfd0ab122f7f766b71e05ee055aebcb358396849ce1af0f6fa7c5",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.14"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.15"
       },
       "releases": [
+        {
+          "version": "3.6.15",
+          "date": "2026-12-30",
+          "notes": [
+            "冷启动接近秒开：主窗口不再等待手机中转目录清理、隐藏的转换界面构造与重型解析模块预热，窗口出现并可操作约 0.6 秒（原 2～8 秒，取决于上轮残留文件大小）。",
+            "手机网关服务、服务注册与心跳改到低优先级后台线程：先清理上一轮手机上传/转换产物再启动服务，既不拖慢启动也不会误删新一轮上传。",
+            "隐藏的转换界面延后到消息循环空闲时创建；用户在延迟窗口内点「打开转换界面」、设置同步或转换控制时立即按需补建，功能与读屏体验不变。",
+            "PIL / BeautifulSoup / ebooklib / PyMuPDF / numpy 及网关依赖在窗口出现后于主线程预热，后台工作线程不再首次加载 DLL，避免 COM 争用。",
+            "书库、设置、书签、文件关联与手机配对码完全保持不变；新增冷启动专项回归 test_coldstart_3615.py（19 项）。"
+          ]
+        },
         {
           "version": "3.6.14",
           "date": "2026-12-29",
@@ -2304,27 +2326,38 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.14",
+        "version": "3.6.15",
         "date": "2026-12-29",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
-        "size": 657039223,
-        "sha256": "0ea1af9b0e2c764106915e77f92ca266ad86bfe7f20ad74b253e9760e22b4268",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
+        "size": 657041167,
+        "sha256": "57b189cd2d0cfd0ab122f7f766b71e05ee055aebcb358396849ce1af0f6fa7c5",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.14",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.15",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.14.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.14/moxiang-suite-patch-v3.6.14.zip",
-          "size": 1096944,
-          "sha256": "82bc7461761d8adf011f3c00b4fd9380489ec7fc418976f242029a2f7cbbed31",
+          "file": "moxiang-suite-patch-v3.6.15.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.15/moxiang-suite-patch-v3.6.15.zip",
+          "size": 1098898,
+          "sha256": "81168efe29322571c6914ec756aa9f12096bdeb0d9b0d6abe619225230787b21",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.15",
+          "date": "2026-12-30",
+          "notes": [
+            "冷启动接近秒开：主窗口不再等待手机中转目录清理、隐藏的转换界面构造与重型解析模块预热，窗口出现并可操作约 0.6 秒（原 2～8 秒，取决于上轮残留文件大小）。",
+            "手机网关服务、服务注册与心跳改到低优先级后台线程：先清理上一轮手机上传/转换产物再启动服务，既不拖慢启动也不会误删新一轮上传。",
+            "隐藏的转换界面延后到消息循环空闲时创建；用户在延迟窗口内点「打开转换界面」、设置同步或转换控制时立即按需补建，功能与读屏体验不变。",
+            "PIL / BeautifulSoup / ebooklib / PyMuPDF / numpy 及网关依赖在窗口出现后于主线程预热，后台工作线程不再首次加载 DLL，避免 COM 争用。",
+            "书库、设置、书签、文件关联与手机配对码完全保持不变；新增冷启动专项回归 test_coldstart_3615.py（19 项）。"
+          ]
+        },
         {
           "version": "3.6.14",
           "date": "2026-12-29",

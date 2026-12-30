@@ -266,8 +266,18 @@ class _ReaderMiscMixin:
         self._status("未找到：%s" % term)
 
     def suite_show_converter(self):
-        """Alt → 转换(&C) / 托盘菜单：打开转换界面，主界面暂时隐藏。"""
+        """Alt → 转换(&C) / 托盘菜单：打开转换界面，主界面暂时隐藏。
+
+        3.6.15 起转换界面延后创建；用户在延迟窗口内点入口时立即补建。
+        """
         conv = getattr(self, "_suite_conv_app", None)
+        if not conv:
+            ensure = getattr(self, "_suite_ensure_converter", None)
+            if callable(ensure):
+                try:
+                    conv = ensure()
+                except Exception:
+                    _log_exception("suite_ensure_converter")
         if not conv:
             self._status("转换界面尚未就绪。")
             return
@@ -281,6 +291,13 @@ class _ReaderMiscMixin:
     def _suite_conv_cmd(self, cid):
         """工具栏按钮 / 转换菜单：暂停、继续、停止转换，转发给转换界面。"""
         conv = getattr(self, "_suite_conv_app", None)
+        if not conv:
+            ensure = getattr(self, "_suite_ensure_converter", None)
+            if callable(ensure):
+                try:
+                    conv = ensure()
+                except Exception:
+                    _log_exception("suite_ensure_converter")
         if not conv:
             return
         names = {MID_SUITE_PAUSE: ("pause_queue", "已暂停转换。"),

@@ -13,6 +13,7 @@
 依据程序角色生成，网关只按注册结果渲染与转发。
 """
 import moxiang_diag as _diag
+import ctypes
 import os
 import time
 import threading
@@ -95,6 +96,39 @@ class _KeepAwake:
             return
         self._active = False
         self._stop.set()
+
+
+def start_deferred(binding, cleanup=None, on_error=None):
+    """在后台低优先级线程里先清理上一轮中转产物，再启动手机网关服务。
+
+    冷启动时同步删除上一轮手机上传 / 转换产物可能耗时数秒（实测最多 7 秒），
+    会拖住主窗口出现；移到后台后主窗口可先响应，清理仍先于服务启动，
+    不会误删新一轮手机上传。模块导入与窗口消息全部留在主线程，避免 COM 争用。
+    """
+    def work():
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.SetThreadPriority(k32.GetCurrentThread(), -1)  # BELOW_NORMAL
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gateway_binding.py:work.priority")
+        if cleanup is not None:
+            try:
+                cleanup()
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_gateway_binding.py:work.cleanup")
+        _diag.mark("gateway.cleanup done")
+        try:
+            binding.start()
+            _diag.mark("gateway.start done")
+        except Exception as e:
+            if on_error is not None:
+                try:
+                    on_error(e)
+                except Exception as _e2:
+                    _diag.swallow(_e2, "moxiang_gateway_binding.py:work.on_error")
+            else:
+                _diag.swallow(e, "moxiang_gateway_binding.py:work.start")
+    threading.Thread(target=work, daemon=True).start()
 
 
 class GatewayBinding:

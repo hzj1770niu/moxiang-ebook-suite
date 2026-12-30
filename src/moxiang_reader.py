@@ -1244,15 +1244,14 @@ class ReaderApp:
     WIN_W, WIN_H = 1000, 840
 
     def __init__(self):
+        _diag.mark("reader.__init__ enter")
         self.hwnd = None
         self.hwnds = {}
         self.settings = data.load_settings()
-        # 启动时清理上一轮手机发来的文件/图片及转换产物：原文件只在手机上，
-        # 电脑端中转目录里的副本成书没有保留价值。手机服务尚未启动，清理安全。
-        try:
-            self._phone_cleanup = data.cleanup_phone_artifacts(self.settings)
-        except Exception:
-            self._phone_cleanup = {}
+        _diag.mark("reader.settings done")
+        # 上一轮手机中转产物的清理改为随手机网关在后台启动前执行：
+        # 删除残留大文件可能耗时数秒，不能挡住主窗口出现（见 start_deferred）。
+        self._phone_cleanup = {}
         self.font_size = int(self.settings.get("font_size", 24))  # 半点，24 = 12pt
         self.current_path = ""
         self.meta = {}
@@ -1353,6 +1352,7 @@ class ReaderApp:
         self._build()
 
     def _build(self):
+        _diag.mark("reader._build start")
         hInst = win32gui.GetModuleHandle(None)
         icon = load_app_icon()
         wc = win32gui.WNDCLASS()
@@ -1388,9 +1388,11 @@ class ReaderApp:
         # 品牌化标题栏（纯视觉：不改控件/焦点/读屏树；高对比度交还系统）
         _apply_titlebar_brand(self.hwnd)
         self._build_menu()
+        _diag.mark("reader.menu done")
         # 菜单栏会吃掉客户区顶部 SM_CYMENU 像素，全部子控件整体下移
         self._menuh = ctypes.windll.user32.GetSystemMetrics(15)  # SM_CYMENU
         self._build_controls()
+        _diag.mark("reader.controls done")
         self._center()
         ctypes.windll.user32.SetTimer(self.hwnd, 1, 100, None)
         # 启动后 3.5 秒再自动检查更新：等窗口与正文都就绪，不拖慢启动；
@@ -1418,7 +1420,13 @@ class ReaderApp:
                 self, "reader",
                 notify_live=self._live_notify,
                 on_connect=self._live_connected)
-            self._gw_binding.start()
+            # 合并版由隐藏的转换界面统一清理一次三个中转目录，这里不重复删；
+            # 单独启动阅读器时才由自己后台清理。
+            _cleanup = (lambda: data.cleanup_phone_artifacts(self.settings)
+                        ) if not getattr(self, "_suite_mode", False) else None
+            gbind.start_deferred(
+                self._gw_binding, cleanup=_cleanup,
+                on_error=lambda e: self._status("手机网关接入失败：%s" % str(e)[:80]))
         except Exception as e:
             self._gw_binding = None
             self._status("手机网关接入失败：%s" % str(e)[:80])
@@ -1435,6 +1443,9 @@ class ReaderApp:
             win32gui.PostMessage(self.hwnd, WM_APP_FOCUS_BODY, 0, 0)
         except Exception as _e:
             _diag.swallow(_e, "moxiang_reader.py:1348")
+        # 3.6.15：重型解析/网关模块在窗口出现后再热，冷启动先出界面；
+        # 定时器 7 在消息循环开始后一次性执行。
+        ctypes.windll.user32.SetTimer(self.hwnd, 7, 60, None)
 
     def _ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0, font=None, tabstop=True):
         base = win32con.WS_CHILD | win32con.WS_VISIBLE
@@ -1966,6 +1977,9 @@ class ReaderApp:
                     self._on_command(cid, code, lparam)
                 return 0
             if msg == win32con.WM_TIMER:
+                if wparam == 7:      # 主窗口出现后再预加载重型模块（仅一次）
+                    ctypes.windll.user32.KillTimer(hwnd, 7)
+                    _warmup_modules()
                 if wparam == 1:
                     try:
                         self._toc_tick()
@@ -2774,6 +2788,9 @@ def _warmup_modules():
         ("ebooklib", "import ebooklib; from ebooklib import epub"),
         ("fitz", "import fitz"),
         ("numpy", "import numpy"),
+        # 3.6.15：手机网关服务改到后台启动，其依赖模块一并在此主线程热好，
+        # 避免工作线程首次加载 DLL 与 COM 争用（0x8001010d）。
+        ("gateway", "import moxiang_live_ocr, moxiang_lan_convert, moxiang_lan_server"),
     ):
         try:
             exec(stmt, {})

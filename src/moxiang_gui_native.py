@@ -627,6 +627,7 @@ class NativeApp:
     TXT_HIDE_SHIFT = 134         # TXT 时书名行 + 封面组整块消失，下方行上移这么多
 
     def __init__(self):
+        _diag.mark("native.__init__ start")
         # 高对比度开启时不接管颜色，全部交还系统；否则用浅色现代外观。
         self._hc = system_high_contrast()
         _gdi = ctypes.windll.gdi32
@@ -662,18 +663,18 @@ class NativeApp:
         self._content_h = 0
         self.hwnds = {}
         self.q = queue.Queue()
+        _diag.mark("native.before QueueManager")
         self.manager = mq.QueueManager()
-        # 启动时清理上一轮手机发来的文件/图片及转换产物：原文件只在手机上，
-        # 电脑端这些中转目录里的副本成书没有保留价值。服务尚未启动，清理安全。
-        try:
-            self._phone_cleanup = mq.cleanup_phone_artifacts(
-                self.manager.settings)
-        except Exception:
-            self._phone_cleanup = {}
+        _diag.mark("native.after QueueManager")
+        # 上一轮手机中转产物的清理改为随手机网关在后台启动前执行：
+        # 大文件删除可能耗时数秒，绝不能阻塞启动（见 start_deferred）。
+        self._phone_cleanup = {}
         self.speech = speech.SpeechEngine(self.manager.settings.get("speech", True))
+        _diag.mark("native.after speech")
         self.executor = mq.QueueExecutor(self.manager, self._emit,
                                          self._request_conflict,
                                          perf_provider=self.current_perf)
+        _diag.mark("native.after executor")
         self.pages = [[], []]
         self._cur_page = -1
         self.hmenu = None
@@ -720,17 +721,20 @@ class NativeApp:
         self.f_tab_bold = 0
         self.font_scale = float(self.manager.settings.get("font_scale", 1.0))
         self._build_window()
+        _diag.mark("native.window done")
         self._build_fonts()
         # 先建立菜单栏，取得菜单栏高度，控件创建时统一下移
         self._refresh_menus()
         self._menuh = u32.GetSystemMetrics(15)   # SM_CYMENU
         self._build_controls()
+        _diag.mark("native.controls done")
         self._reflow()
         self._restore_merge_ui()
         self._apply_page(0)
         self.refresh_list()
         self._sync_controls()
         self._center()
+        _diag.mark("native.ready done")
         u32.SetTimer(self.hwnd, 1, 150, None)
         u32.SetTimer(self.hwnd, 2, 160, None)
         # 启动后 4 秒再做一次自动检查更新（只查一次，设置里可关闭）
@@ -756,7 +760,11 @@ class NativeApp:
             import moxiang_gateway_binding as gbind
             self._gw_binding = gbind.GatewayBinding(
                 self, "converter", notify_photo=self._lan_notify)
-            self._gw_binding.start()
+            gbind.start_deferred(
+                self._gw_binding,
+                cleanup=lambda: mq.cleanup_phone_artifacts(self.manager.settings),
+                on_error=lambda e: self.log_msg(
+                    "[手机网关] 接入失败：%s" % str(e)[:100]))
         except Exception as e:
             self._gw_binding = None
             self.log_msg("[手机网关] 接入失败：%s" % str(e)[:100])
@@ -784,6 +792,7 @@ class NativeApp:
 
     # ---------------- 窗口 ----------------
     def _build_window(self):
+        _diag.mark("native._build_window enter")
         hInst = win32gui.GetModuleHandle(None)
         wc = win32gui.WNDCLASS()
         wc.hInstance = hInst
@@ -822,6 +831,7 @@ class NativeApp:
             cy = max(wa[1] + self._s(4), min(y, wa[1] + wa[3] - chh - self._s(8)))
             if (cw, chh) != (w, h):
                 limit = (cx, cy, cw, chh)
+        _diag.mark("native.before CreateWindowEx")
         self.hwnd = win32gui.CreateWindowEx(
             win32con.WS_EX_CONTROLPARENT, "MoxiangToolNativeGUI",
             CONVERTER_WINDOW_TITLE,
@@ -830,10 +840,12 @@ class NativeApp:
             x, y, w, h, 0, 0, hInst, None)
         # 品牌化标题栏：明眼人一眼识别这是「墨香」软件；高对比度下跳过，
         # 交还系统配色（尊重无障碍设置）。纯视觉、不改控件/焦点/Tab/读屏树。
+        _diag.mark("native.after CreateWindowEx")
         try:
             apply_titlebar_brand(self.hwnd, self._hc)
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:874")
+        _diag.mark("native.after titlebar brand")
         # 记录「设计尺寸」下的客户区，之后窗口怎么缩放都以它为基准算增量。
         # 必须先取基准再缩小窗口，否则小屏幕上增量永远是 0，底部会被切掉。
         cr = win32gui.GetClientRect(self.hwnd)

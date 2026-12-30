@@ -67,7 +67,7 @@ def _owner_app(msg, reader_app, conv_app):
     托盘消息、线程消息一律归阅读器主窗口（唯一托盘的 hWnd 指向它）。
     """
     h = msg.hwnd
-    if not h:
+    if not h or conv_app is None:
         return reader_app
     try:
         root = u32.GetAncestor(h, GA_ROOT)
@@ -118,6 +118,7 @@ def _load_voices(reader_app):
 
 
 def main():
+    _diag.mark("app.main enter")
     if not rmod._check_os_support():
         return
     # 主线程 STA：RichEdit、MSAA/UIA 依赖 COM，读屏回调必须 STA 派发。
@@ -137,7 +138,7 @@ def main():
     if rmod._forward_to_existing(argv_path, argv_export):
         return
 
-    rmod._warmup_modules()
+    _diag.mark("app.forward checked")
     try:
         cmod.enable_dpi_awareness()
     except Exception as _e:
@@ -148,8 +149,25 @@ def main():
     cmod.NativeApp._suite_mode = True
 
     reader_app = rmod.ReaderApp()      # 主界面 + 唯一托盘 + reader 手机服务
-    conv_app = cmod.NativeApp()        # 转换界面（隐藏）+ converter 手机服务
-    _bind(reader_app, conv_app)
+    _diag.mark("app.ReaderApp done")
+    # 3.6.15：转换界面（隐藏窗口 + 队列 + 网关）延后到消息循环空闲时构造，
+    # 冷启动先让主窗口出现并可操作，接近秒开；用户提前点「打开转换界面」
+    # 时由 _suite_ensure_converter 立即构造，不改变任何功能。
+    conv_app = None
+
+    def _init_converter():
+        nonlocal conv_app
+        if conv_app is not None:
+            return conv_app
+        reader_app._suite_ensure_converter = None
+        _diag.mark("app.NativeApp start")
+        conv_app = cmod.NativeApp()
+        _diag.mark("app.NativeApp done")
+        _bind(reader_app, conv_app)
+        _diag.mark("app.bind done")
+        return conv_app
+
+    reader_app._suite_ensure_converter = _init_converter
 
     threading.Thread(target=_load_voices, args=(reader_app,),
                      daemon=True).start()
@@ -168,12 +186,22 @@ def main():
         else:
             reader_app._status("上次打开的书已不存在，按 Ctrl+O 打开电子书。")
 
+    # 主窗口出现并进入消息循环 260ms 后创建隐藏的转换界面；
+    # 这条定时器只触发一次。
+    u32.SetTimer(reader_app.hwnd, 8, 260, None)
     msg = rmod.MSGSTRUCT()
     try:
         while True:
             r = u32.GetMessageW(ctypes.byref(msg), None, 0, 0)
             if r in (0, -1):
                 break
+            if msg.message == win32con.WM_TIMER and msg.wParam == 8:
+                u32.KillTimer(reader_app.hwnd, 8)
+                try:
+                    _init_converter()
+                except Exception:
+                    _crash_log("[converter] " + traceback.format_exc())
+                continue
             app = _owner_app(msg, reader_app, conv_app)
             if app is reader_app:
                 if rmod.pump_message(reader_app, msg):
@@ -184,14 +212,15 @@ def main():
     finally:
         # 主窗口退出时进程仍在：显式销毁转换界面窗口，走它自己的 WM_DESTROY
         # 清理路径（保存队列、停执行器、注销网关、停语音），避免残留后台服务。
-        try:
-            conv_app._suite_mode = False
-            win32gui.DestroyWindow(conv_app.hwnd)
-        except Exception:
+        if conv_app is not None:
             try:
-                conv_app._on_close()
+                conv_app._suite_mode = False
+                win32gui.DestroyWindow(conv_app.hwnd)
             except Exception:
-                _crash_log("[shutdown] " + traceback.format_exc())
+                try:
+                    conv_app._on_close()
+                except Exception:
+                    _crash_log("[shutdown] " + traceback.format_exc())
 
 
 if __name__ == "__main__":

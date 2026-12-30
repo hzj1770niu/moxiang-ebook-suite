@@ -1062,6 +1062,13 @@ class SettingsDialog(ModalDialog):
             self.cs = cs
             self._refresh_conv_outinfo()
             conv = getattr(self.app, "_suite_conv_app", None)
+            if conv is None:
+                ensure = getattr(self.app, "_suite_ensure_converter", None)
+                if callable(ensure):
+                    try:
+                        conv = ensure()
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_reader_ui.py:ensure_conv")
             if conv is not None:
                 try:
                     conv.manager.settings = cs

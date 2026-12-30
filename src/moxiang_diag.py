@@ -13,10 +13,26 @@
 这样既不改变功能、也不拖慢正常运行，同时让「哪里吞了异常」一目了然。
 """
 import os
+import time
 
 _ENABLED = os.environ.get("MOXIANG_DIAG_SWALLOW", "") == "1"
 _LOG_PATH = os.environ.get("MOXIANG_DIAG_LOG") or os.path.join(
     os.environ.get("TEMP", os.getcwd()), "moxiang_swallow.log")
+_PROFILE = os.environ.get("MOXIANG_START_PROFILE", "") == "1"
+_T0 = time.perf_counter()
+
+
+def mark(name):
+    """启动阶段耗时打点；仅设 MOXIANG_START_PROFILE=1 时写日志，默认零开销。"""
+    if not _PROFILE:
+        return
+    try:
+        p = os.environ.get("MOXIANG_START_PROFILE_LOG") or os.path.join(
+            os.environ.get("TEMP", os.getcwd()), "moxiang_start_profile.log")
+        with open(p, "a", encoding="utf-8") as _f:
+            _f.write("%7.1f ms | %s\n" % ((time.perf_counter() - _T0) * 1000, name))
+    except BaseException:
+        return
 
 
 def swallow(exc, where=""):
