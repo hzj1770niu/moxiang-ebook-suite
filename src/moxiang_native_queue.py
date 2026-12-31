@@ -134,23 +134,16 @@ class _NativeQueueMixin:
         # 当前任务跑满：读屏读到 100%，紧接着播报本任务结果。
         a11y.set_progress(self.hwnds[ID["progress"]], 100)
         set_text(self.hwnds[ID["pct"]], "100%")
-        cur = "任务 %d 处理结果：%s，文件：%s" % (
-            idx + 1, speech.result_text(t), Path(t.source).name)
         text = speech.compose_task_speech(idx, t, self.manager.count(),
                                           self._last_done_desc, nxt, nxt_idx)
-        self._last_done_desc = cur
-        self.speech.say(text)
-        state = ("任务 %d 处理完毕：%s，结果：%s。输出位置：%s。" %
-                 (idx + 1, Path(t.source).name, speech.result_text(t),
-                  t.output or "无"))
-        # 有读屏时内置播报已静音，把完整三步信息交给读屏，保证读屏用户听到
-        # 的内容与内置播报一致，且不会两个声音重叠。
-        self.set_status(state)
-        self.announce(text, builtin=False)
-        self.log_msg("[结果] " + state)
-        # 每一条任务结束（成功、失败、跳过、取消、需要密码）都发系统通知；
-        # 中途完成的每一条单独通知，不必等到整条队列结束。
-        self._notify_task(t, idx)
+        self._last_done_desc = text
+        # 状态栏只更新精简文字，不再发无障碍事件：逐文件反馈统一由
+        # _notify_task 走无障碍通知通道，避免同一句话被读屏念两遍。
+        set_text(self.hwnds[ID["status"]], text)
+        self.log_msg("[结果] " + text)
+        # 逐文件不弹 Windows 系统通知，只走无障碍通知通道；
+        # 整批结束由 _handle_queue_done 发一条汇总系统通知。
+        self._notify_task(t, idx, text)
         el = (time.time() - self._task_started_at) if self._task_started_at else 0.0
         run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
         self._set_detail("本任务用时 %s｜整队已用 %s" % (
@@ -160,36 +153,22 @@ class _NativeQueueMixin:
         self._tray_update(100, "任务 %d 完成：%s" % (idx + 1, speech.result_text(t)))
         self._sync_controls()
 
-    def _notify_task(self, t, idx):
-        # 合并模式可能一次吞掉上千个文件，逐文件弹通知会刷屏、拖慢合并；
-        # 合并只在 merge_done 里统一通知一次，这里直接跳过。
+    def _notify_task(self, t, idx, text=None):
+        """逐文件完成：只走无障碍通知通道，不弹 Windows 系统通知。
+
+        批量转换几十上百个文件时，逐条弹窗与语音会严重干扰；这里通过
+        announce(builtin=False) 优先 NVDA 控制器、再由 UIA 通知事件兜底，
+        有读屏时读屏能逐个听到精简结果，没有读屏时不发声、不弹窗。
+        合并模式的逐文件回调直接跳过，统一在 merge_done 通知。
+        """
         if self._merge_running:
             return
-        name = Path(t.source).name
-        total = self.manager.count()
-        head = "第 %d/%d 个" % (idx + 1, total)
-        status = t.status
-        if status == "done":
-            title = "转换完成"
-            body = "%s %s → %s" % (head, name,
-                                   Path(t.output).name if t.output else "已输出")
-        elif status == "skipped":
-            title = "已跳过"
-            body = "%s %s：输出文件已存在，按跳过处理" % (head, name)
-        elif status == "cancelled":
-            title = "转换已取消"
-            body = "%s %s 已取消" % (head, name)
-        else:
-            title = "转换失败"
-            body = "%s %s：%s" % (head, name, t.error or "未知原因")
-        self._toast(title, body)
-        # 有读屏时系统通知已会被朗读，这里再发一次无障碍通知会读两遍；
-        # 没有读屏时补一条通知事件，保证「系统通知 + 无障碍播报」两条通道。
-        if not self.speech.external_reader:
-            try:
-                self.uia_notify("%s：%s" % (title, body), msaa=False)
-            except Exception as _e:
-                _diag.swallow(_e, "moxiang_gui_native.py:4857")
+        if not text:
+            text = speech.compose_task_speech(idx, t, self.manager.count())
+        try:
+            self.announce(text, builtin=False)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:4857")
 
     def _handle_merge_done(self, p):
         """合并结束：播报输出路径、章节数、封面情况与失败文件。"""
@@ -317,27 +296,29 @@ class _NativeQueueMixin:
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:4983")
         set_text(self.hwnds[ID["pct"]], "100%")
-        msg = speech.compose_summary_speech(p["success"], p["failed"], p["out_dir"])
-        if self.manager.count() > 1:
-            self._toast("全部任务结束" if not p.get("stopped") else "队列已停止", msg)
-        if p.get("stopped"):
-            msg = "队列已停止。" + msg
-        if p["success"] > 0:
-            # 告诉用户去哪儿拿文件：新加的「打开文件夹」入口
-            msg += "按 Ctrl+Shift+O 或点「打开文件夹」可打开保存位置。"
-        self.speech.say(msg)
-        self.set_status(msg, announce=True)
-        self.log_msg("[汇总] " + msg)
+        # 整批结束才发一条系统通知；文案精简为成功/失败数量，
+        # 详细失败原因留在任务列表与转换日志里。
+        stopped = bool(p.get("stopped"))
+        msg = speech.compose_summary_speech(p["success"], p["failed"],
+                                            p.get("out_dir", ""), stopped=stopped)
+        self._toast("队列已停止" if stopped else "转换完成",
+                    "成功 %d，失败 %d" % (p["success"], p["failed"]))
+        speech_msg = speech.compose_summary_speech(
+            p["success"], p["failed"], p.get("out_dir", ""),
+            stopped=stopped, with_hint=p["success"] > 0)
+        # announce=True 已覆盖 NVDA → 内置语音 → UIA 兜底，只走一条通道，
+        # 不再另调 speech.say，避免同一句汇总播报两遍。
+        self.set_status(speech_msg, announce=True)
+        self.log_msg("[汇总] " + speech_msg)
         run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
         self._set_detail("本次共 %d 个文件｜总用时 %s｜成功 %d｜失败 %d" % (
             self.manager.count(), core.fmt_duration(run_el),
             p["success"], p["failed"]))
         self._tray_idle("队列结束：成功 %d，失败 %d" %
                         (p["success"], p["failed"]))
-        # 隐藏状态下任务全部结束，用系统通知告知（读屏也会朗读）。
+        # 隐藏状态下任务全部结束，用托盘气泡告知（读屏也会朗读）。
         if self.tray.hidden:
-            self.tray.balloon("转换队列已结束：" + msg,
-                              title=core.SUITE_NAME)
+            self.tray.balloon(msg, title=core.SUITE_NAME)
         # 用户勾选了「转换完成后关机」：播报完结果后给 60 秒缓冲再关机。
         # 放在最后，确保成功/失败汇总先读给用户听。
         self._shutdown_after_done()

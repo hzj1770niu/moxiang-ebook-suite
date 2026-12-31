@@ -201,26 +201,26 @@ def result_text(task) -> str:
          "cancelled": "已取消", "encrypted": "需要密码"}
     base = m.get(task.status, st)
     if task.status == "failed" and task.error:
-        base += "，原因：" + task.error
+        base += "：" + str(task.error)[:60]
     return base
 
 
-def compose_task_speech(index: int, task, total: int, prev_desc: str,
-                        next_task, next_index: int = -1) -> str:
+def compose_task_speech(index: int, task, total: int, prev_desc: str = "",
+                        next_task=None, next_index: int = -1) -> str:
+    """逐个文件完成时的精简无障碍通知：序号/总数 + 文件名 + 结果。
+
+    批量任务多时不逐文件弹系统通知，也不朗读输出全路径及相邻任务状态，
+    只把「第几个、哪本书、成功还是失败（含原因）」交给读屏通道。
+    """
     name = Path(task.source).name if task.kind == "convert" else (task.title or Path(task.source).name)
-    cur = "任务 %d 处理结果：%s，文件：%s" % (index + 1, result_text(task), name)
-    prev = prev_desc or "尚无已处理任务"
-    next_no = (next_index + 1) if next_index >= 0 else (index + 2)
-    nxt = ("开始处理任务 %d：%s" % (next_no,
-           Path(next_task.source).name if next_task.kind == "convert"
-           else (next_task.title or Path(next_task.source).name))
-           if next_task is not None else "队列中已无待处理任务")
-    loc = task.output if task.output else "无"
-    return ("任务 %d 处理完毕。文件：%s。处理结果：%s。输出文件位置：%s。"
-            "上一步：%s。当前：%s。下一步：%s。"
-            % (index + 1, name, result_text(task), loc, prev, cur, nxt))
+    return "第 %d/%d 个：%s，%s" % (index + 1, max(1, total), name, result_text(task))
 
 
-def compose_summary_speech(success: int, failed: int, out_dir: str) -> str:
-    return ("队列执行完毕。成功 %d 条，失败 %d 条。输出目录：%s。"
-            % (success, failed, out_dir))
+def compose_summary_speech(success: int, failed: int, out_dir: str = "",
+                           stopped: bool = False, with_hint: bool = False) -> str:
+    """整批结束的精简汇总：成功数、失败数，可选输出目录打开提示。"""
+    head = "队列已停止" if stopped else "转换完成"
+    text = "%s：成功 %d，失败 %d。" % (head, success, failed)
+    if with_hint:
+        text += "按 Ctrl+Shift+O 打开输出文件夹。"
+    return text

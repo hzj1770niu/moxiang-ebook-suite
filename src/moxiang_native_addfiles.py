@@ -177,8 +177,8 @@ class _NativeAddFilesMixin:
     def _toast(self, title, body):
         """发一条 Windows 系统通知（Toast）。
 
-        通知进入发送队列，由单个后台线程顺序送出：批量转换时每个任务都通知，
-        但不会同时拉起十几个进程；积压时优先保留失败通知，成功通知只留最近几条。
+        逐文件转换不再发系统通知，只在整批结束、合并结束等节点发一条汇总通知；
+        通知由单个后台线程顺序送出，积压时优先保留失败通知。
         """
         try:
             if not self.manager.settings.get("toast", True):
