@@ -798,7 +798,20 @@ def _make_epub_image_ocr(say=None):
     return _fn
 
 
-def _load_epub(path, builder, meta, faithful=False, say=None, allow_ocr=True):
+def _save_promo_meta(path, meta, rep):
+    """清理结果只写 meta 与独立 TXT 报告，绝不进入正文与导出流。"""
+    if rep is None:
+        return
+    try:
+        import moxiang_web_promo as _wp
+        rp = _wp.save_result_report(rep, Path(path).stem) if rep.items else ""
+        meta["web_promo"] = rep.result_meta(rp)
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_reader_core.py:promo_report")
+
+
+def _load_epub(path, builder, meta, faithful=False, say=None, allow_ocr=True,
+               web_promo_clean=False):
     """EPUB：按 spine 阅读顺序渲染文字 + 原位置插图（原子写入，失败不污染 builder）。
 
     纯图片转制的书（某些 MOBI/EPUB 直接把扫描页/漫画页当插图塞进来，没有
@@ -872,6 +885,31 @@ def _load_epub(path, builder, meta, faithful=False, say=None, allow_ocr=True):
             _diag.swallow(_e, "moxiang_reader_core.py:758")
         css_text = "\n".join(_css_chunks)
 
+        # 网文推广清理（阅读态）：按 spine 全章汇总做跨章重复统计，只改正文
+        # 文本节点；报告与命中明细写进 meta，绝不进入 on_text / 导出正文。
+        _promo_map = {}
+        if web_promo_clean and docs:
+            try:
+                import moxiang_web_promo as _wp
+                _raws = []
+                for it in docs:
+                    try:
+                        _raw = it.get_content()
+                        if isinstance(_raw, bytes):
+                            try:
+                                _raw = _raw.decode("utf-8")
+                            except UnicodeDecodeError:
+                                _raw = _raw.decode("gb18030", "ignore")
+                        _raws.append(_raw)
+                    except Exception:
+                        _raws.append("")
+                _cleaned, _rep = _wp._clean_html_fragments(
+                    _raws, source=path, apply=True)
+                _promo_map = {id(it): c for it, c in zip(docs, _cleaned)}
+                _save_promo_meta(path, meta, _rep)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_reader_core.py:epub_promo")
+
         def _render_all(img_ocr=None):
             counter = [0]
             has_text = False
@@ -879,10 +917,12 @@ def _load_epub(path, builder, meta, faithful=False, say=None, allow_ocr=True):
             # EPUB 目录（nav / NCX）是按文件+锚点跳转的，靠这份对照表换算成插入点。
             for it in docs:
                 name = (it.get_name() or "").lstrip("./").lower()
-                try:
-                    content = it.get_content()
-                except Exception:
-                    continue
+                content = _promo_map.get(id(it))
+                if content is None:
+                    try:
+                        content = it.get_content()
+                    except Exception:
+                        continue
                 if faithful:
                     # 统一走原书排版：保留标题层级、对齐、缩进、粗斜体与插图原位
                     builder.mark("spine", name)
@@ -1026,7 +1066,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                   repair_garbled=True, ocr_page_limit=0, should_stop=None,
                   faithful=True, page_mode=False, page_rows=0, page_cols=0,
                   threads=None, workers=None, use_dml=False, on_block=None,
-                  on_preview=None):
+                  on_preview=None, web_promo_clean=False):
     """on_text(str)：可选，解析过程中逐段回调纯文本，用于「边识别边读」增量显示。
     on_preview(str)：可选，转换前推送的「开头预览」纯文本（MOBI 等），不进正文。
     on_block(kind, data, extra)：可选，按原顺序回调文字片段与插图字节（网页阅读用）。
@@ -1048,6 +1088,7 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                    on_block=on_block, on_preview=on_preview)
     meta = {"path": path, "ext": ext, "pages": 0, "chars": 0,
             "images": 0, "mode": "", "warnings": [], "page_marks": []}
+
 
     # DRM / 损坏文件：先给人话提示，不让用户对着空白页或英文异常发懵。
     fmt_err = probe_format_error(path, ext)
@@ -1076,6 +1117,10 @@ def load_document(path, progress=None, font_size=24, on_text=None,
             text, err = core.read_txt(path)
             if text is None:
                 return None, err or "TXT 读取失败"
+            if web_promo_clean:
+                import moxiang_web_promo as _wp
+                text, _rep = _wp.clean_text(text, source=path, apply=True)
+                _save_promo_meta(path, meta, _rep)
             b.heading(Path(path).name)
             # 百万字级的网络小说：直接产出与 RTF 逐字一致的纯文本，
             # 不再构造几十 MB、最终根本不会灌进 RichEdit 的 RTF 段落。
@@ -1124,7 +1169,8 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 say(err, 1.0)
         elif ext == ".epub":
             b.heading(Path(path).name)
-            ok, err = _load_epub(path, b, meta, faithful=faithful, say=say)
+            ok, err = _load_epub(path, b, meta, faithful=faithful, say=say,
+                                 web_promo_clean=web_promo_clean)
             if not ok:
                 # 回退：至少保证文字能读
                 b2 = RtfBuilder(title=Path(path).stem, font_size=font_size,
@@ -1144,6 +1190,15 @@ def load_document(path, progress=None, font_size=24, on_text=None,
                 meta["mode"] = "epub"
         elif ext in (".html", ".htm", ".xhtml"):
             data, err = core.read_html(path)
+            if web_promo_clean:
+                import moxiang_web_promo as _wp
+                if isinstance(data, dict):
+                    data, _rep = _wp.clean_html_data(data, source=path, apply=True)
+                elif isinstance(data, str):
+                    data, _rep = _wp.clean_text(data, source=path, apply=True)
+                else:
+                    _rep = None
+                _save_promo_meta(path, meta, _rep)
             b.heading(Path(path).name)
             if isinstance(data, dict):
                 imgs = dict(data.get("images") or [])

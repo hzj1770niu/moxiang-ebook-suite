@@ -778,14 +778,14 @@ class OptionsDialog(ModalDialog):
     """
     CID_FMT, CID_PERF, CID_SPEECH, CID_RECURSIVE = 2301, 2302, 2303, 2304
     CID_LEX, CID_DEEP, CID_KEEP, CID_AD, CID_ABYY = 2305, 2306, 2307, 2308, 2309
-    CID_GPU = 2310
+    CID_GPU, CID_WEB_PROMO = 2310, 2311
     CID_OK, CID_CANCEL = 1, 2
 
     def __init__(self, app, fmt_items, fmt_index, perf_items, perf_index,
                  speech, recursive, focus=None, lex_fix=True, deep_fix=False,
                  deep_ready=True, keep_layout=False, ad_filter=False, abbyy=False,
-                 gpu=False):
-        super().__init__(app, "选项", 540, 512)
+                 gpu=False, web_promo_clean=False):
+        super().__init__(app, "选项", 540, 560)
         self.fmt_items = fmt_items
         self.perf_items = perf_items
         self.fmt_index = max(0, fmt_index)
@@ -799,6 +799,7 @@ class OptionsDialog(ModalDialog):
         self.ad_filter = bool(ad_filter)
         self.abbyy = bool(abbyy)
         self.gpu = bool(gpu)
+        self.web_promo_clean = bool(web_promo_clean)
         self.focus = focus
         self._build()
 
@@ -822,8 +823,10 @@ class OptionsDialog(ModalDialog):
                       self.CID_ABYY, self.abbyy)
         self.checkbox("GPU 加速：调用显卡识别文字，不联网（默认关闭）", 20, 326, 500,
                       self.CID_GPU, self.gpu)
-        self.button("确定", 320, 390, 90, self.CID_OK, default=True)
-        self.button("取消", 424, 390, 90, self.CID_CANCEL)
+        self.checkbox("网文推广清理：转换与阅读时清除站点推广（默认关闭）",
+                      20, 356, 500, self.CID_WEB_PROMO, self.web_promo_clean)
+        self.button("确定", 320, 440, 90, self.CID_OK, default=True)
+        self.button("取消", 424, 440, 90, self.CID_CANCEL)
         for cid, name, h in (
                 (self.CID_FMT, "默认输出格式",
                  "新建任务时使用的输出格式；上下方向键选择"),
@@ -844,6 +847,13 @@ class OptionsDialog(ModalDialog):
                  "QQ群、重复的页眉页脚与装饰图。默认关闭：关闭时一行不删、原文照留；"
                  "担心误删正文时关掉即可拿回未过滤版本。长句、完整句、章节标题一律不删。"
                  ""),
+                (self.CID_WEB_PROMO, "网文推广清理",
+                 "仅作用于 TXT、EPUB 与网页抓取来源，清除第三方书源插入的站外推广语、"
+                 "网址及每章重复的站点头；不影响 PDF 识别、图片识别与转换进度。"
+                 "转换任务与阅读界面同样生效：阅读时后台自动扫描并清理，命中数量只出现在"
+                 "状态栏和「设置 → 查看推广清理结果」，绝不写入正文或导出文件。"
+                 "建议先在「设置 → 网文推广清理干跑核对」导出核对报告，逐条确认后再勾选。"
+                 "默认关闭，关闭时输出与原文件逐字一致。"),
                 (self.CID_GPU, "GPU 加速",
                  "勾选后文字识别的神经网络在显卡上运行，"
                  "CPU 占用大幅下降；没有可用显卡时自动回退 CPU，识别正常继续。"
@@ -863,7 +873,7 @@ class OptionsDialog(ModalDialog):
     def on_command(self, cid, code, lparam):
         if cid in (self.CID_SPEECH, self.CID_RECURSIVE, self.CID_LEX,
                    self.CID_DEEP, self.CID_KEEP, self.CID_AD, self.CID_ABYY,
-                   self.CID_GPU):
+                   self.CID_GPU, self.CID_WEB_PROMO):
             # 复选框状态变化要主动朗读：读屏用户按空格后必须立刻听到
             # 「已勾选／未勾选」，不能只靠焦点名称。外部读屏软件（NVDA）
             # 自己会播报标准复选框状态，这里避免重复发声。
@@ -874,7 +884,8 @@ class OptionsDialog(ModalDialog):
                      self.CID_KEEP: "保留原排版",
                      self.CID_AD: "广告与水印过滤",
                      self.CID_ABYY: "ABBYY 文档结构分析",
-                     self.CID_GPU: "GPU 加速"}
+                     self.CID_GPU: "GPU 加速",
+                     self.CID_WEB_PROMO: "网文推广清理"}
             try:
                 sp = getattr(self.app, "speech", None)
                 if sp is not None and not getattr(sp, "external_reader", False):
@@ -893,6 +904,7 @@ class OptionsDialog(ModalDialog):
                         "keep_layout": self.is_checked(self.CID_KEEP),
                         "ad_filter": self.is_checked(self.CID_AD),
                         "abbyy": self.is_checked(self.CID_ABYY),
+                        "web_promo_clean": self.is_checked(self.CID_WEB_PROMO),
                         "gpu": True})  # 强制 GPU 加速，不受勾选影响
         elif cid == self.CID_CANCEL:
             self.close(None)

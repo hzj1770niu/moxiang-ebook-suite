@@ -7,20 +7,30 @@
     "reader": {
       "name": "电子书阅读器",
       "latest_release": {
-        "version": "3.6.18",
+        "version": "3.6.19",
         "date": "2026-12-31",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe",
-        "size": 657044770,
-        "sha256": "5019cca7984ef7a931cf342aeed7aaefa58cf0e6f127fc7e7676f8e2695a0317",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
+        "size": 657059778,
+        "sha256": "a5ef7415382bf5071828c8769f0dd7daf2633df8443755a567315465ed813d65",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.18"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.19"
       },
       "releases": [
+        {
+          "version": "3.6.19",
+          "date": "2026-12-31",
+          "notes": [
+            "新增「网文推广清理」独立开关（默认关闭），仅作用于 TXT、EPUB 与网页抓取来源，不影响 PDF 与图片识别通路，也不改动原有跨页水印过滤。采用四层判定：形近字组泛化的固定词表、网址本体及同行推广尾巴局部清除、按章统计全书 30% 以上章节重复的站点头，以及优先级最高的白名单（超过 40 字、句末标点、书名号引用与章节标题不删）。",
+            "网文推广清理在转换任务与阅读界面同样生效。阅读时由后台低优先级线程自动扫描并清理，正文、目录、插图与阅读位置保持完整；命中数量、规则与逐条明细仅显示在状态栏和「设置 → 查看推广清理结果」独立 TXT 报告，绝不写入正文或任何导出文件。",
+            "新增「设置 → 网文推广清理干跑核对」与「设置 → 查看推广清理结果」入口：干跑只统计不删除，逐条列出章号、行号、命中规则与全书命中次数，可导出 TXT 并由读屏完整朗读，不额外播报页数或进度。关闭开关时，输出与原有流程逐字一致。",
+            "帮助文档新增第 76 章说明网文推广清理的适用口径、干跑核对与结果查看方式；新增专项回归 test_web_promo_3619.py（108 项）。"
+          ]
+        },
         {
           "version": "3.6.18",
           "date": "2026-12-31",
@@ -1255,20 +1265,30 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.18",
+        "version": "3.6.19",
         "date": "2026-12-31",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe",
-        "size": 657044770,
-        "sha256": "5019cca7984ef7a931cf342aeed7aaefa58cf0e6f127fc7e7676f8e2695a0317",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
+        "size": 657059778,
+        "sha256": "a5ef7415382bf5071828c8769f0dd7daf2633df8443755a567315465ed813d65",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.18"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.19"
       },
       "releases": [
+        {
+          "version": "3.6.19",
+          "date": "2026-12-31",
+          "notes": [
+            "新增「网文推广清理」独立开关（默认关闭），仅作用于 TXT、EPUB 与网页抓取来源，不影响 PDF 与图片识别通路，也不改动原有跨页水印过滤。采用四层判定：形近字组泛化的固定词表、网址本体及同行推广尾巴局部清除、按章统计全书 30% 以上章节重复的站点头，以及优先级最高的白名单（超过 40 字、句末标点、书名号引用与章节标题不删）。",
+            "网文推广清理在转换任务与阅读界面同样生效。阅读时由后台低优先级线程自动扫描并清理，正文、目录、插图与阅读位置保持完整；命中数量、规则与逐条明细仅显示在状态栏和「设置 → 查看推广清理结果」独立 TXT 报告，绝不写入正文或任何导出文件。",
+            "新增「设置 → 网文推广清理干跑核对」与「设置 → 查看推广清理结果」入口：干跑只统计不删除，逐条列出章号、行号、命中规则与全书命中次数，可导出 TXT 并由读屏完整朗读，不额外播报页数或进度。关闭开关时，输出与原有流程逐字一致。",
+            "帮助文档新增第 76 章说明网文推广清理的适用口径、干跑核对与结果查看方式；新增专项回归 test_web_promo_3619.py（108 项）。"
+          ]
+        },
         {
           "version": "3.6.18",
           "date": "2026-12-31",
@@ -2388,27 +2408,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.18",
+        "version": "3.6.19",
         "date": "2026-12-31",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe",
-        "size": 657044770,
-        "sha256": "5019cca7984ef7a931cf342aeed7aaefa58cf0e6f127fc7e7676f8e2695a0317",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
+        "size": 657059778,
+        "sha256": "a5ef7415382bf5071828c8769f0dd7daf2633df8443755a567315465ed813d65",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.18",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.19",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.18.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.18/moxiang-suite-patch-v3.6.18.zip",
-          "size": 1101150,
-          "sha256": "130aa9ae27597cf706d1c989a0bdeca6fabd943b9aa0b867aed7c227072d6593",
+          "file": "moxiang-suite-patch-v3.6.19.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-patch-v3.6.19.zip",
+          "size": 1116667,
+          "sha256": "15a1c3a33ad8ea08113fd7f8e4938c2274fd77c9e482f1b678030034da7d9b63",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.19",
+          "date": "2026-12-31",
+          "notes": [
+            "新增「网文推广清理」独立开关（默认关闭），仅作用于 TXT、EPUB 与网页抓取来源，不影响 PDF 与图片识别通路，也不改动原有跨页水印过滤。采用四层判定：形近字组泛化的固定词表、网址本体及同行推广尾巴局部清除、按章统计全书 30% 以上章节重复的站点头，以及优先级最高的白名单（超过 40 字、句末标点、书名号引用与章节标题不删）。",
+            "网文推广清理在转换任务与阅读界面同样生效。阅读时由后台低优先级线程自动扫描并清理，正文、目录、插图与阅读位置保持完整；命中数量、规则与逐条明细仅显示在状态栏和「设置 → 查看推广清理结果」独立 TXT 报告，绝不写入正文或任何导出文件。",
+            "新增「设置 → 网文推广清理干跑核对」与「设置 → 查看推广清理结果」入口：干跑只统计不删除，逐条列出章号、行号、命中规则与全书命中次数，可导出 TXT 并由读屏完整朗读，不额外播报页数或进度。关闭开关时，输出与原有流程逐字一致。",
+            "帮助文档新增第 76 章说明网文推广清理的适用口径、干跑核对与结果查看方式；新增专项回归 test_web_promo_3619.py（108 项）。"
+          ]
+        },
         {
           "version": "3.6.18",
           "date": "2026-12-31",

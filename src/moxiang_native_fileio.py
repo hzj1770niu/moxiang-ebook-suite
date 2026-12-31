@@ -128,6 +128,70 @@ class _NativeFileioMixin:
                 "所有文件\0*.*\0\0")
         return self._openfilename(title, filt, multi=True)
 
+    def open_promo_dryrun(self):
+        """网文推广清理干跑核对：只统计不删，导出可供读屏逐条朗读的 TXT 报告。"""
+        import time as _time
+        import moxiang_web_promo as wp
+        paths = self._get_open_files("选择要核对的电子书（网文推广清理干跑）")
+        if not paths:
+            return
+        out_dir = Path(r"D:\墨香电子书转换工坊工作区\output\干跑核对")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        files, total = [], 0
+        for p in paths:
+            ext = Path(p).suffix.lower()
+            try:
+                if ext == ".txt":
+                    raw, err = core.read_txt(p)
+                    if err or raw is None:
+                        continue
+                    _old, rep = wp.analyze_text(raw, source=p)
+                elif ext == ".epub":
+                    rep = wp.clean_epub_file(p, None, source=p, apply=False)
+                elif ext in (".html", ".htm", ".xhtml"):
+                    data, err = core.read_html(p)
+                    if err or not data:
+                        continue
+                    _old, rep = wp.clean_html_data(data, source=p, apply=False)
+                else:
+                    continue
+                stamp = _time.strftime("%Y%m%d_%H%M%S")
+                fn = out_dir / ("干跑核对_%s_%s.txt" % (stamp, Path(p).stem[:24]))
+                rep.export_txt(fn)
+                files.append(str(fn))
+                total += len(rep.items)
+            except Exception as e:
+                _diag.swallow(e, "moxiang_native_fileio.py:promo_dryrun")
+        if not files:
+            self.set_status("干跑核对未完成：所选文件没有可核对的文本内容。", announce=True)
+            return
+        try:
+            os.startfile(files[0])
+        except Exception as e:
+            _diag.swallow(e, "moxiang_native_fileio.py:promo_open")
+        self.set_status("干跑核对完成，只统计未删除。共拟清理 %d 处，报告已保存并打开：%s。"
+                        % (total, Path(files[0]).name), announce=True)
+        if len(files) > 1:
+            self.log_msg("[干跑核对] 共 %d 份报告：%s" % (len(files), "；".join(files)))
+
+    def open_promo_result(self):
+        """查看当前书的网文推广清理结果（独立 TXT 报告，绝不并入正文）。"""
+        import moxiang_web_promo as wp
+        from pathlib import Path
+        info = (getattr(self, "meta", None) or {}).get("web_promo") or {}
+        summary = str(info.get("summary") or "未发现推广内容。")
+        rp = str(info.get("report_path") or "")
+        if rp and Path(rp).is_file():
+            try:
+                os.startfile(rp)
+            except Exception as e:
+                _diag.swallow(e, "moxiang_native_fileio.py:promo_result_open")
+            self.set_status("推广清理结果：" + summary + "明细已打开："
+                            + Path(rp).name + "。", announce=True)
+        else:
+            self.set_status("推广清理结果：" + summary, announce=True)
+        return summary
+
     def _get_folder(self, title):
         """打开系统「选择文件夹」窗口，返回绝对路径；取消或失败返回 None。
 

@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.18"
+APP_VERSION = "3.6.19"
 # 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.18"
+SUITE_VERSION = "3.6.19"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -7414,7 +7414,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
             out_name=None, repair_epub=False, lex_fix=True, deep_fix=False,
             keep_layout=False, ad_filter=False, abbyy=False,
-            use_dml=False):
+            web_promo_clean=False, use_dml=False):
     """转换单个文件，返回 ConvertResult。
     threads: 引擎内推理线程数（主要提速手段）；workers: 进程数（仅内存富余时有用）。
     pause_ctrl: PauseController 实例，用于暂停/继续/停止当前转换。
@@ -7425,6 +7425,9 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                  不重排、不过滤广告、不合并段落、不重建目录、不做词库/语义纠错，
                  原页画面原封不动（PDF）或原文件字节级复制（EPUB），扫描页只补
                  一层不可见但可朗读的隐藏文字。默认关闭，不增加转换耗时。
+    web_promo_clean: 网文推广清理开关（默认 False），仅用于 TXT / EPUB /
+                 HTML 等文本通路，清除第三方书源插入的引流文字与网址；
+                 不影响 PDF 识别、图片 OCR、转换与导出进度。关闭时输出逐字不变。
     ad_filter: 广告与水印过滤开关。默认 False（关闭时一行不删，原文照留），
                开启后统一执行：跨页重复的引流广告/推广水印/页眉页脚、单页
                引流小字、文字层重复水印行、逐页重复的装饰图。用户担心误删
@@ -7457,16 +7460,18 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     calibre_epub = None  # Kindle 格式经 Calibre 转出的、保留插图的 EPUB
+    promo_epub_tmp = None  # 网文推广清理后的 EPUB 临时副本
     cover_img = None     # EPUB 封面（PDF 首页含字少时作为书影）
     epub_passthrough = False  # EPUB 源直接沿用（图片、分章、目录原样带出）
 
     def cleanup_calibre_temp():
-        """清理 Kindle 格式转换产生的中间 EPUB，避免停止时残留临时文件。"""
-        if calibre_epub and os.path.exists(str(calibre_epub)):
-            try:
-                os.remove(str(calibre_epub))
-            except Exception as _e:
-                _diag.swallow(_e, "moxiang_core.py:6862")
+        """清理中间 EPUB（Kindle 中转 / 网文推广清理副本），不留临时文件。"""
+        for _tmp in (calibre_epub, promo_epub_tmp):
+            if _tmp and os.path.exists(str(_tmp)):
+                try:
+                    os.remove(str(_tmp))
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_core.py:6862")
 
     def checkpoint():
         """转换各阶段的暂停点；返回 False 表示任务被请求停止。"""
@@ -7595,6 +7600,22 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             src_for_read = converted
     else:
         src_for_read = src
+
+    # 网文推广清理（仅文本通路）：EPUB 源先做保结构清理，图片/目录/元数据不动。
+    # 清理结果放在输出目录的隐藏临时文件里，下游 raw、图文元素与 EPUB 直通都
+    # 统一读 src_for_read，PDF / 图片识别通路完全不进入此分支。
+    if web_promo_clean and orig_ext == ".epub" and ext == ".epub":
+        try:
+            import moxiang_web_promo as _wp
+            _pt = out_dir / ("." + re.sub(r'[\\/:*?"<>|]', "_", Path(src).stem)
+                             + "_promo.epub")
+            _rep = _wp.clean_epub_file(src, str(_pt), source=orig_src, apply=True)
+            if _rep is not None and getattr(_rep, "items", None):
+                promo_epub_tmp = _pt
+                src_for_read = str(_pt)
+                warnings.append("网文推广清理：已清除 %d 处推广文字" % len(_rep.items))
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:7600")
 
     if ext in (".pdf",):
         import fitz
@@ -7924,7 +7945,6 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         # 注意：MOBI/AZW3 等格式在上一步已被改写成 .epub 中间文件，
         # 那些是 calibre_epub 路径，不能在这里再复制原始压缩包。
         if (keep_images and orig_ext == ".epub"
-                and str(src_for_read) == str(src)
                 and fmt in (("epub",) + tuple(CALIBRE_OUTPUT_KEYS))):
             # 用户选了「修复」时，EPUB→EPUB 不走原样复制，改走清洗重建
             epub_passthrough = not (repair_epub and str(fmt).lower() == "epub")
@@ -7964,6 +7984,23 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                              time.time()-start, ["任务已停止"])
 
     raw = raw or ""
+    # 网文推广清理（仅文本通路：TXT / HTML / 网页抓取来源；PDF 与图片识别不进入）
+    # 开关关闭时整段不执行，输出与原有流程逐字一致。
+    if web_promo_clean and ext in (".txt", ".html", ".htm", ".xhtml"):
+        try:
+            import moxiang_web_promo as _wp
+            _src_name = Path(src).name
+            if html_data is not None:
+                html_data, _rep = _wp.clean_html_data(html_data, source=_src_name, apply=True)
+                raw = "\n\n".join(re.sub(r"<[^>]+>", "", frag)
+                                  for _, frag in (html_data.get("chapters") or []))
+                raw = re.sub(r"\n{3,}", "\n\n", raw)
+            else:
+                raw, _rep = _wp.clean_text(raw, source=_src_name, apply=True)
+            if _rep is not None and _rep.items:
+                warnings.append("网文推广清理：已清除 %d 处推广文字" % len(_rep.items))
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_core.py:7990")
     # 转换工坊「校对识别文字」保存的人工/自动校对结果，优先于本次 OCR。
     # 缓存键含源文件大小与修改时间；源文件变化后自动失效，不会套用到旧书。
     if ext == ".pdf" or ext in IMAGE_INPUT_EXTS:
@@ -8069,11 +8106,11 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             # 按原文章边界重新分文件，图片逐张搬运
             if progress:
                 progress("正在清洗并重建 EPUB…", 0.97)
-            ret, rwarns = epub_repair(src, str(out))
+            ret, rwarns = epub_repair(src_for_read, str(out))
             warnings.extend(rwarns or [])
         elif epub_passthrough:
             try:
-                shutil.copyfile(src, str(out))
+                shutil.copyfile(src_for_read, str(out))
                 ret, err = str(out), None
                 warnings.append("EPUB 源：插图、分章与目录按原书完整保留")
             except Exception as e:

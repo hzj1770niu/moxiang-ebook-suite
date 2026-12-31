@@ -146,6 +146,7 @@ DEFAULT_SETTINGS = {
     "keep_layout": False,        # 保留原排版：另存原页画面保真副本，默认关闭
     "ad_filter": False,          # 广告与水印过滤：滤除每页重复引流广告/水印，默认关闭
     "abbyy": False,              # ABBYY 文档结构分析：递增页码/页眉/装饰线，默认关闭
+    "web_promo_clean": False,    # 网文推广清理：仅文本通路，默认关闭，先干跑核对再启用
     "lan_photo_dir": str(WORKSPACE / "手机照片"),  # 手机照片接收文件夹
 }
 
@@ -942,6 +943,7 @@ class QueueExecutor:
                                    keep_layout=bool(self.m.settings.get("keep_layout", False)),
                                    ad_filter=bool(self.m.settings.get("ad_filter", False)),
                                    abbyy=bool(self.m.settings.get("abbyy", False)),
+                                   web_promo_clean=bool(self.m.settings.get("web_promo_clean", False)),
                                    workers=workers, threads=threads,
                                    use_dml=True)  # 强制 GPU
                 output = res.output

@@ -259,7 +259,10 @@ class _ReaderDocumentMixin:
                     page_mode=_paged,
                     page_rows=_p_rows, page_cols=_p_cols,
                     threads=_r_threads, workers=_r_workers,
-                    use_dml=True)  # 强制 GPU
+                    use_dml=True,  # 强制 GPU
+                    web_promo_clean=bool(
+                        self.settings.get("web_promo_clean", False)
+                        or self.settings.get("ad_filter", False)))
                 if rtf is None and isinstance(meta, dict) and "error" not in meta:
                     meta["error"] = "读取失败"
                 self._pending = (rtf, meta)
@@ -655,6 +658,11 @@ class _ReaderDocumentMixin:
         _notice = str(meta.get("notice") or "")
         if _notice:
             desc += _notice + " "
+        # 网文推广清理命中结果只进状态栏与独立报告，绝不写入正文与导出文件
+        _promo = meta.get("web_promo") if isinstance(meta, dict) else None
+        if isinstance(_promo, dict) and int(_promo.get("count") or 0) > 0:
+            desc += "｜" + str(_promo.get("summary")
+                              or ("已清理推广 %d 处。" % _promo["count"]))
         desc += BODY_HINT
         self.meta = meta
         # 扫描版/混合 PDF 以及单张图片都允许编辑识别文字；普通文字版不开放。

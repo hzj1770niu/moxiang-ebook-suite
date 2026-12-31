@@ -286,6 +286,8 @@ MID = {
     "view_fontup": 5043, "view_fontdown": 5044,
     "set_options": 5049, "set_outdir": 5050, "set_perf": 5051, "set_speech": 5052,
     "set_autoupdate": 5056, "set_openout": 5057,
+    "set_promo_dryrun": 5058,   # 网文推广清理干跑核对报告
+    "set_promo_result": 5059,   # 查看当前书推广清理结果
     "set_fmt_txt": 5053, "set_fmt_epub": 5054, "set_fmt_pdf": 5055,
     "set_fmt_base": 5300,
     "help_doc": 5060, "help_keys": 5061, "help_intro": 5062, "help_about": 5063,
@@ -1349,6 +1351,8 @@ class NativeApp:
         # 设置(&S)：原「设置」选项卡已取消，集中到「选项…」对话框
         sm = pop()
         item(sm, MID["set_options"], "选项(&O)…")
+        item(sm, MID["set_promo_dryrun"], "网文推广清理干跑核对(&N)…")
+        item(sm, MID["set_promo_result"], "查看推广清理结果(&R)…")
         item(sm, MID["set_outdir"], "选择保存文件夹(&D)…")
         item(sm, MID["set_openout"], "打开保存文件夹(&E)…")
         item(sm, MID["set_perf"], "性能档(&P)…")
@@ -2005,12 +2009,14 @@ class NativeApp:
                     "keep": OptionsDialog.CID_KEEP,
                     "ad": OptionsDialog.CID_AD,
                     "abbyy": OptionsDialog.CID_ABYY,
+                    "web_promo": OptionsDialog.CID_WEB_PROMO,
                     "gpu": OptionsDialog.CID_GPU,
                     "fmt": OptionsDialog.CID_FMT}.get(focus)
                    if focus else None),
             lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
             deep_ready=deep_ready, keep_layout=s.get("keep_layout", False),
             ad_filter=s.get("ad_filter", False), abbyy=s.get("abbyy", False),
+            web_promo_clean=s.get("web_promo_clean", False),
             gpu=True)  # 强制 GPU：设置里恒显示开启
         res = dlg.run()
         if not res:
@@ -2025,6 +2031,7 @@ class NativeApp:
         s["keep_layout"] = bool(res["keep_layout"])
         s["ad_filter"] = bool(res["ad_filter"])
         s["abbyy"] = bool(res["abbyy"])
+        s["web_promo_clean"] = bool(res["web_promo_clean"])
         s["gpu"] = True  # 强制 GPU 加速：设置里取消勾选也不关闭
         mq.save_settings(s)
         self.speech.set_enabled(s["speech"])
@@ -2113,6 +2120,12 @@ class NativeApp:
 
     def _get_folder(self, title):
         return _nfi._NativeFileioMixin._get_folder(self, title)
+
+    def open_promo_dryrun(self):
+        return _nfi._NativeFileioMixin.open_promo_dryrun(self)
+
+    def open_promo_result(self):
+        return _nfi._NativeFileioMixin.open_promo_result(self)
 
 
     # ---------------- 视图 / 字号 ----------------
@@ -2214,6 +2227,10 @@ class NativeApp:
             self.pick_out()
         elif cid == M["set_openout"]:
             self.open_out_dir()
+        elif cid == M["set_promo_dryrun"]:
+            self.open_promo_dryrun()
+        elif cid == M["set_promo_result"]:
+            self.open_promo_result()
         elif cid == M["set_perf"]:
             self.open_options(focus="perf")
         elif cid == M["set_autoupdate"]:
