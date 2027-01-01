@@ -468,15 +468,18 @@ class _ReaderExportMixin:
     def _confirm_exit_while_converting(self, also_exporting=False):
         """3.6.27：还有转换任务在进行时关闭窗口：原生确认框（读屏可朗读，默认「否」）。"""
         try:
-            head = ""
+            # 3.6.29：文案精简——只说明正在转换什么、强制退出会中断、
+            # 下次启动后会继续（启动时自动续跑队列中的未完成任务）。
             if also_exporting:
                 title = Path(str((self._export or {}).get("doc") or "")).stem
-                head += ("还有书正在转换（导出），尚未完成。\n%s\n\n"
-                         % (title or "当前这本书"))
-            head += "目前还有任务正在进行转换，尚未完成。\n\n"
-            msg = (head +
-                   "现在退出会中断正在进行的任务；已经写出的部分会保留，"
-                   "尚未开始的任务下次启动后会继续。\n\n"
+                what = "正在转换（导出）《%s》。" % (title or "当前这本书")
+            else:
+                conv = getattr(self, "_suite_conv_app", None)
+                name = str(getattr(conv, "_tray_name", "")
+                           or "").strip() if conv is not None else ""
+                what = ("正在转换《%s》。" % name) if name else "正在转换。"
+            msg = (what + "\n\n"
+                   "强制退出会中断当前转换，下次启动后会继续。\n\n"
                    "确定要退出吗？")
             # 3.6.28：标题用应用名「墨香电子书」，不再出现内部代号「电子书阅读器」。
             r = ctypes.windll.user32.MessageBoxW(

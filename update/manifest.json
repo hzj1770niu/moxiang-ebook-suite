@@ -7,20 +7,29 @@
     "reader": {
       "name": "墨香电子书",
       "latest_release": {
-        "version": "3.6.28",
+        "version": "3.6.29",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe",
-        "size": 657094905,
-        "sha256": "e5dc071b85fe7effdbee173cf7040c421d99cda2d397a68684af92edc8bf110a",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
+        "size": 657096853,
+        "sha256": "0f95fc5c070573975cc693aeb9d40ca1c856b5fd1dd0120aa89e0d38042313fe",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.28"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.29"
       },
       "releases": [
+        {
+          "version": "3.6.29",
+          "date": "2027-01-01",
+          "notes": [
+            "转换中退出确认文案精简：不再长篇说明「尚未完成……已经写出的部分会保留……」等，直接提示正在转换什么、强制退出会中断当前转换、下次启动后会继续（转换窗口与主界面Alt+F4 / 托盘退出共用同一句式；与导出同时进行时提示正在转换（导出）《书名》）。确认框标题「墨香电子书」、默认按钮「否」不变。",
+            "真正落实「下次启动后会继续」：上次退出时未完成（待处理 / 被中断）的转换任务，下次启动程序后会自动继续转换，沿用队列里保存的格式与输出目录，不再需要手动点「开始转换」；自动续跑不弹 EPUB 自检等询问框，进度照常显示在托盘与主界面工具栏上。启动后新加入的文件不会自动开始，仍按原方式由用户点「开始转换」。",
+            "帮助文档新增「第 86 章 3.6.29 更新：退出确认文案精简与未完成任务启动后自动继续」；版本 3.6.29 / 3.6.29.0。"
+          ]
+        },
         {
           "version": "3.6.28",
           "date": "2027-01-01",
@@ -1318,20 +1327,29 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.28",
+        "version": "3.6.29",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe",
-        "size": 657094905,
-        "sha256": "e5dc071b85fe7effdbee173cf7040c421d99cda2d397a68684af92edc8bf110a",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
+        "size": 657096853,
+        "sha256": "0f95fc5c070573975cc693aeb9d40ca1c856b5fd1dd0120aa89e0d38042313fe",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.28"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.29"
       },
       "releases": [
+        {
+          "version": "3.6.29",
+          "date": "2027-01-01",
+          "notes": [
+            "转换中退出确认文案精简：不再长篇说明「尚未完成……已经写出的部分会保留……」等，直接提示正在转换什么、强制退出会中断当前转换、下次启动后会继续（转换窗口与主界面Alt+F4 / 托盘退出共用同一句式；与导出同时进行时提示正在转换（导出）《书名》）。确认框标题「墨香电子书」、默认按钮「否」不变。",
+            "真正落实「下次启动后会继续」：上次退出时未完成（待处理 / 被中断）的转换任务，下次启动程序后会自动继续转换，沿用队列里保存的格式与输出目录，不再需要手动点「开始转换」；自动续跑不弹 EPUB 自检等询问框，进度照常显示在托盘与主界面工具栏上。启动后新加入的文件不会自动开始，仍按原方式由用户点「开始转换」。",
+            "帮助文档新增「第 86 章 3.6.29 更新：退出确认文案精简与未完成任务启动后自动继续」；版本 3.6.29 / 3.6.29.0。"
+          ]
+        },
         {
           "version": "3.6.28",
           "date": "2027-01-01",
@@ -2514,27 +2532,36 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.28",
+        "version": "3.6.29",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe",
-        "size": 657094905,
-        "sha256": "e5dc071b85fe7effdbee173cf7040c421d99cda2d397a68684af92edc8bf110a",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
+        "size": 657096853,
+        "sha256": "0f95fc5c070573975cc693aeb9d40ca1c856b5fd1dd0120aa89e0d38042313fe",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.28",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.29",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.28.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.28/moxiang-suite-patch-v3.6.28.zip",
-          "size": 1147359,
-          "sha256": "98872e772f541e0e35822f7c05ed681a983c53dd20178ab4e047714b2d21d964",
+          "file": "moxiang-suite-patch-v3.6.29.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-patch-v3.6.29.zip",
+          "size": 1148834,
+          "sha256": "bfefa5d5acfbf36e95efdecbf8ed33bdeb57b0669ba58addbc26d48f4eb62673",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.29",
+          "date": "2027-01-01",
+          "notes": [
+            "转换中退出确认文案精简：不再长篇说明「尚未完成……已经写出的部分会保留……」等，直接提示正在转换什么、强制退出会中断当前转换、下次启动后会继续（转换窗口与主界面Alt+F4 / 托盘退出共用同一句式；与导出同时进行时提示正在转换（导出）《书名》）。确认框标题「墨香电子书」、默认按钮「否」不变。",
+            "真正落实「下次启动后会继续」：上次退出时未完成（待处理 / 被中断）的转换任务，下次启动程序后会自动继续转换，沿用队列里保存的格式与输出目录，不再需要手动点「开始转换」；自动续跑不弹 EPUB 自检等询问框，进度照常显示在托盘与主界面工具栏上。启动后新加入的文件不会自动开始，仍按原方式由用户点「开始转换」。",
+            "帮助文档新增「第 86 章 3.6.29 更新：退出确认文案精简与未完成任务启动后自动继续」；版本 3.6.29 / 3.6.29.0。"
+          ]
+        },
         {
           "version": "3.6.28",
           "date": "2027-01-01",

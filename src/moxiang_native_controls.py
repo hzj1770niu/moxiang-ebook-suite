@@ -159,9 +159,15 @@ class _NativeControlsMixin:
     def _confirm_exit_while_converting(self):
         """3.6.27：转换任务进行中退出：原生确认框（读屏可直接朗读，默认「否」）。"""
         try:
-            msg = ("目前还有任务正在进行转换，尚未完成。\n\n"
-                   "现在退出会中断正在进行的转换任务；已经写出的部分会保留，"
-                   "尚未开始的任务下次启动后会继续。\n\n"
+            # 3.6.29：文案精简——只说明正在转换什么、强制退出会中断、
+            # 下次启动后会继续（启动时自动续跑队列中的未完成任务）。
+            name = str(getattr(self, "_tray_name", "") or "").strip()
+            if name:
+                what = "正在转换《%s》。" % name
+            else:
+                what = "正在转换。"
+            msg = (what + "\n\n"
+                   "强制退出会中断当前转换，下次启动后会继续。\n\n"
                    "确定要退出吗？")
             r = win32gui.MessageBox(
                 self.hwnd, msg, "墨香电子书",

@@ -237,7 +237,7 @@ class _NativeQueueOpsMixin:
         return True
 
     # ---------------- 队列控制 ----------------
-    def start_queue(self, retry_only=False):
+    def start_queue(self, retry_only=False, auto=False):
         if self.executor.running:
             return
         self._apply_page(0, keep_tab_focus=False)
@@ -254,7 +254,8 @@ class _NativeQueueOpsMixin:
             self.set_status("列表中没有待处理的任务。", announce=True)
             return
         # EPUB 转 EPUB：先体检，有问题就问是否修复（批量只问一次）
-        if not retry_only and not self._confirm_epub_repair(fmt):
+        # 3.6.29：启动后自动续跑（auto）时不弹任何询问框，按原样继续。
+        if not retry_only and not auto and not self._confirm_epub_repair(fmt):
             self.set_status("已取消：未开始转换。", announce=True)
             return
         self._last_done_desc = ""
@@ -266,11 +267,42 @@ class _NativeQueueOpsMixin:
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:3878")
         if self.executor.start(retry_only=retry_only):
-            self.set_status("已开始逐个转换，共 %d 个文件。" % self.manager.count(),
-                            announce=True)
-            self.log_msg("[队列] 开始逐个转换，共 %d 个文件。" % self.manager.count())
-            self._sync_controls()
-            self._park_focus_after_task_cmd()
+            if auto:
+                self.set_status("已自动继续上次未完成的转换，共 %d 个文件。"
+                                % self.manager.count(), announce=True)
+                self.log_msg("[队列] 启动后自动继续上次未完成的转换，共 %d 个文件。"
+                             % self.manager.count())
+                self._sync_controls()
+            else:
+                self.set_status("已开始逐个转换，共 %d 个文件。" % self.manager.count(),
+                                announce=True)
+                self.log_msg("[队列] 开始逐个转换，共 %d 个文件。" % self.manager.count())
+                self._sync_controls()
+                self._park_focus_after_task_cmd()
+
+    def _auto_resume_pending(self):
+        """3.6.29：启动后自动继续上次未完成的转换（排队中 / 被中断的任务）。
+
+        启动时由 NativeApp 记下队列里已存在的待处理任务（_resume_tids），
+        窗口就绪后定时器触发这里：只要这些任务还在队列里且执行器空闲，就
+        按用户上次的格式 / 输出设置自动开始转换；转换界面此时可能还没打开
+        （套件模式在后台运行），进度照常显示在托盘与主界面工具栏上。
+        """
+        try:
+            if self.executor.running:
+                return
+            tids = getattr(self, "_resume_tids", None) or set()
+            if not tids:
+                return
+            self._resume_tids = None
+            tasks = list(self.manager.tasks)
+            if not any(t.tid in tids and t.status in ("pending", "encrypted")
+                       for t in tasks):
+                return
+            self.start_queue(auto=True)
+        except Exception:
+            import traceback as _tb
+            self._crash_log("[auto_resume] " + _tb.format_exc())
 
     # ---------------- 合并输出 ----------------
     def _merge_title(self):

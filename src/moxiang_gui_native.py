@@ -699,6 +699,10 @@ class NativeApp:
         self.executor = mq.QueueExecutor(self.manager, self._emit,
                                          self._request_conflict,
                                          perf_provider=self.current_perf)
+        # 3.6.29：启动时队列里已有的待处理任务（上次退出时没转完 / 被中断的），
+        # 记下 tid，窗口就绪后由定时器 4 自动继续转换。
+        self._resume_tids = {t.tid for t in self.manager.tasks
+                             if t.status in ("pending", "encrypted")}
         _diag.mark("native.after executor")
         self.pages = [[], []]
         self._cur_page = -1
@@ -767,6 +771,9 @@ class NativeApp:
         u32.SetTimer(self.hwnd, 2, 160, None)
         # 启动后 4 秒再做一次自动检查更新（只查一次，设置里可关闭）
         u32.SetTimer(self.hwnd, 3, 4000, None)
+        # 3.6.29：有上次未完成的任务时，稍等窗口就绪后自动继续转换。
+        if getattr(self, "_resume_tids", None):
+            u32.SetTimer(self.hwnd, 4, 900, None)
         ctypes.windll.shell32.DragAcceptFiles(self.hwnd, True)
         # 通知区域图标：Esc 隐藏窗口后后台继续转换，托盘实时显示进度。
         # 主菜单已由 _refresh_menus 建好，托盘菜单会按当前菜单逐项复制。
@@ -1572,6 +1579,9 @@ class NativeApp:
                 elif wparam == 3:
                     u32.KillTimer(hwnd, 3)
                     self._auto_check_update()
+                elif wparam == 4:
+                    u32.KillTimer(hwnd, 4)
+                    self._auto_resume_pending()
                 return 0
             if msg == WM_APP_UPDATE:
                 self._show_update_prompt()
@@ -1651,6 +1661,7 @@ class NativeApp:
                 try:
                     u32.KillTimer(hwnd, 1)
                     u32.KillTimer(hwnd, 2)
+                    u32.KillTimer(hwnd, 4)
                     self.tray.remove()   # 真退出时移除托盘图标
                     self._on_close()
                 except Exception:
@@ -2033,8 +2044,11 @@ class NativeApp:
     def _confirm_epub_repair(self, fmt):
         return _nqo._NativeQueueOpsMixin._confirm_epub_repair(self, fmt)
 
-    def start_queue(self, retry_only=False):
-        return _nqo._NativeQueueOpsMixin.start_queue(self, retry_only)
+    def start_queue(self, retry_only=False, auto=False):
+        return _nqo._NativeQueueOpsMixin.start_queue(self, retry_only, auto)
+
+    def _auto_resume_pending(self):
+        return _nqo._NativeQueueOpsMixin._auto_resume_pending(self)
 
     def _merge_title(self):
         return _nqo._NativeQueueOpsMixin._merge_title(self)
