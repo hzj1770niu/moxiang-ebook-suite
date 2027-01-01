@@ -93,6 +93,17 @@ def _bind(reader_app, conv_app):
     reader_app._suite_conv_hwnd = conv_app.hwnd
     reader_app._suite_conv_cmd = rmod.MID_SUITE_CONVERTER
 
+    def _focus_reader():
+        # 3.6.28：从转换界面回到主界面时，把键盘焦点还给正文（RichEdit）。
+        # 复用阅读器自己的正文焦点交付逻辑（含读屏焦点事件与待办标记）。
+        try:
+            fn = getattr(reader_app, "_deliver_body_focus", None)
+            if callable(fn):
+                fn()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_app.py:focus_reader")
+    conv_app._suite_focus_reader = _focus_reader
+
     def _on_restore():
         # 托盘恢复主程序时，转换界面收起，保证任务栏只有一个窗口按钮。
         try:

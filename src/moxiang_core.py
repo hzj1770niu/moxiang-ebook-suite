@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.27"
+APP_VERSION = "3.6.28"
 # 3.0 起两款软件合并为一个应用「墨香电子书」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "墨香电子书"
-SUITE_VERSION = "3.6.27"
+SUITE_VERSION = "3.6.28"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -7798,6 +7798,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
         # 2) 扫描页 / 乱码页：多进程并行 OCR，吃满多核但留系统余量
         if ocr_idx and ocr_engine:
             from concurrent.futures import ProcessPoolExecutor, as_completed
+            from concurrent.futures import wait as _cf_wait, FIRST_COMPLETED as _cf_first
             req = workers if workers else HW["workers"]
             total = len(ocr_idx)
             # 每个 OCR 子进程要装一份检测+识别模型，实测吃 1.7~1.9GB。按可用
@@ -7826,10 +7827,15 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
 
             try:
                 _ensure_mp_executable()
-                with ProcessPoolExecutor(
-                        max_workers=n,
-                        initializer=_ocr_worker_init,
-                        initargs=(threads, use_dml)) as ex:
+                # 3.6.28：手动管理进程池。原先进出 with 时会在退出时等待全部
+                # 已提交页面跑完（扫描页一页十几秒），点停止后界面长时间像卡死；
+                # 现在停止/出错时直接结束 OCR 子进程并立即返回。
+                ex = ProcessPoolExecutor(
+                    max_workers=n,
+                    initializer=_ocr_worker_init,
+                    initargs=(threads, use_dml))
+                _pool_ok = False
+                try:
                     # 逐页提交，暂停时不再投递新任务，减少处理器占用
                     futs = {}
                     submitted = 0
@@ -7879,19 +7885,47 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                     if futs:
                         # 全部页面已提交，剩下的页在这里完成。必须逐页上报进度，
                         # 否则大部头扫描书在这一段会长时间停在 2% 且没有页数播报。
+                        # 3.6.28：不用 as_completed 死等下一页——每 0.2 秒醒一次
+                        # 检查停止请求，点停止立刻有反应，不再等当前页 OCR 跑完。
                         done = submitted - len(futs)
-                        for fut in as_completed(futs):
+                        while futs:
                             if not checkpoint():
                                 doc.close()
                                 return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                                      time.time()-start, ["任务已停止"])
-                            i = futs.pop(fut)
+                            ready, _pend = _cf_wait(list(futs), timeout=0.2,
+                                                    return_when=_cf_first)
+                            for fut in ready:
+                                i = futs.pop(fut)
+                                try:
+                                    _store_ocr_page(i, fut.result(), parts, layout_pages, page_elements, vertical_pages, want_layout, want_imgs)
+                                except Exception as e:
+                                    warnings.append(f"第{i+1}页OCR失败: {e}")
+                                done += 1
+                                _report_ocr_progress(done, progress, n, total)
+                    _pool_ok = True
+                finally:
+                    if _pool_ok:
+                        ex.shutdown(wait=True)
+                    else:
+                        # 停止 / 出错：不等已提交的页面跑完，取消排队任务并结束
+                        # 还在跑的 OCR 子进程，界面立刻退出「正在转换」。
+                        try:
+                            ex.shutdown(wait=False, cancel_futures=True)
+                        except Exception:
+                            pass
+                        try:
+                            _procs = list(getattr(ex, "_processes", {}).values())
+                        except Exception:
+                            _procs = []
+                        for _p in _procs:
                             try:
-                                _store_ocr_page(i, fut.result(), parts, layout_pages, page_elements, vertical_pages, want_layout, want_imgs)
-                            except Exception as e:
-                                warnings.append(f"第{i+1}页OCR失败: {e}")
-                            done += 1
-                            _report_ocr_progress(done, progress, n, total)
+                                _p.terminate()
+                            except Exception:
+                                pass
+            except TaskStopped:
+                # 用户点了停止：直接结束，不当作并行失败去回退单进程。
+                raise
             except Exception as e:
                 # 多进程不可用时回退单进程
                 warnings.append(f"并行失败，回退单进程：{e}")

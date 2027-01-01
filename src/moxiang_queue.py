@@ -821,6 +821,11 @@ class QueueExecutor:
         pc = self.pause_ctrl
         return bool(pc and pc.paused)
 
+    @property
+    def stop_requested(self):
+        """已请求停止、但执行线程还没退出（正在停止收尾）。"""
+        return bool(self.running and self._stop_all.is_set())
+
     def stop(self):
         """停止当前任务，并取消全部尚未开始的任务（含需要密码的任务）。"""
         self._stop_all.set()

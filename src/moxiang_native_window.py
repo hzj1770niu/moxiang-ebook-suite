@@ -37,6 +37,14 @@ class _NativeWindowMixin:
                 win32gui.ShowWindow(h, win32con.SW_HIDE)
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_gui_native.py:790")
+        # 3.6.28：阅读器窗口隐藏后，键盘焦点不会自动跟到转换窗口（仍停在
+        # 已被隐藏的阅读器正文上），上下光标 / Tab 全被送给隐藏窗口，转换
+        # 界面的任务进度摘要自然无法聚焦。显示转换界面时显式把焦点交给它。
+        try:
+            win32gui.SetFocus(self.hwnd)
+            self._focus_cid = 0
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_gui_native.py:suite_show_focus")
 
     def _suite_hide(self):
         """转换界面按 Esc / Alt+F4 / 「返回阅读器主界面」：回到主界面。"""
@@ -49,6 +57,11 @@ class _NativeWindowMixin:
             try:
                 win32gui.ShowWindow(h, win32con.SW_RESTORE)
                 win32gui.SetForegroundWindow(h)
+                # 3.6.28：回到主界面时把键盘焦点还给阅读器正文（由套件入口
+                # 注入的回调完成），避免焦点留在已隐藏的转换界面上。
+                fn = getattr(self, "_suite_focus_reader", None)
+                if fn is not None:
+                    fn()
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_gui_native.py:804")
 

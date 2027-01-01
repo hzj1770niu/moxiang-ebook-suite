@@ -70,6 +70,10 @@ class _NativeControlsMixin:
         # 线程已经结束却还标着「正在转换」时按已结束算：否则列表、添加、
         # 格式全被置灰，进度停在 100% 又什么都点不了（用户反馈的就是这个）。
         running = self.executor.running and not self.executor.is_stuck()
+        # 3.6.28：已点击停止、执行线程还在收尾时进入「正在停止」状态。
+        # 暂停 / 继续 / 停止 / 取消立即置灰，停止按钮文字改为「正在停止…」，
+        # 不再出现点了停止按钮却看不出任何变化、像卡住一样的情况。
+        stopping = bool(running and getattr(self.executor, "stop_requested", False))
         st = self.manager.stats()
         pending = st.get("pending", 0) + st.get("encrypted", 0)
         failed = st.get("failed", 0)
@@ -88,10 +92,10 @@ class _NativeControlsMixin:
                 notify_a11y(h, EVENT_OBJECT_SHOW if on else EVENT_OBJECT_HIDE)
                 notify_a11y(h, EVENT_OBJECT_STATECHANGE)
         en = {ID["go"]: has and not running and pending > 0,
-              ID["pause"]: running and not self.executor.paused,
-              ID["resume"]: running and self.executor.paused,
-              ID["stop"]: running,
-              ID["cancel"]: running and pending > 0,
+              ID["pause"]: running and not stopping and not self.executor.paused,
+              ID["resume"]: running and not stopping and self.executor.paused,
+              ID["stop"]: running and not stopping,
+              ID["cancel"]: running and not stopping and pending > 0,
               ID["retry"]: not running and failed > 0}
         for cid, on in en.items():
             try:
@@ -99,6 +103,10 @@ class _NativeControlsMixin:
                 notify_a11y(self.hwnds[cid], EVENT_OBJECT_STATECHANGE)
             except Exception:
                 pass
+        try:
+            set_text(self.hwnds[ID["stop"]], "正在停止…" if stopping else "停止")
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_controls.py:sync_stop_text")
 
         # 转换中禁止改动列表与参数：这些控件一并置灰，避免中途改顺序
         # 或改书名，导致输出与界面显示不一致。

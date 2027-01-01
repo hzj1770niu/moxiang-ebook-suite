@@ -1327,6 +1327,7 @@ class NativeApp:
         has = self.manager.count() > 0
         running = self.executor.running
         paused = self.executor.paused
+        stopping = bool(running and getattr(self.executor, "stop_requested", False))
         pending = st.get("pending", 0) + st.get("encrypted", 0)
         failed = st.get("failed", 0)
         m = win32gui.CreateMenu()
@@ -1360,12 +1361,13 @@ class NativeApp:
         item(tm, MID["task_start"], "开始(&S)\tCtrl+S",
              grayed=running or pending == 0)
         item(tm, MID["task_pause"], "暂停(&P)",
-             grayed=not running or paused)
+             grayed=not running or stopping or paused)
         item(tm, MID["task_resume"], "继续(&R)",
-             grayed=not running or not paused)
-        item(tm, MID["task_stop"], "停止(&T)", grayed=not running)
+             grayed=not running or stopping or not paused)
+        item(tm, MID["task_stop"], "正在停止…" if stopping else "停止(&T)",
+             grayed=not running or stopping)
         item(tm, MID["task_cancel"], "取消未开始任务(&C)",
-             grayed=not running or pending == 0)
+             grayed=not running or stopping or pending == 0)
         sep(tm)
         item(tm, MID["task_retry"], "重试失败项(&E)",
              grayed=running or failed == 0)

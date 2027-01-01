@@ -478,8 +478,9 @@ class _ReaderExportMixin:
                    "现在退出会中断正在进行的任务；已经写出的部分会保留，"
                    "尚未开始的任务下次启动后会继续。\n\n"
                    "确定要退出吗？")
+            # 3.6.28：标题用应用名「墨香电子书」，不再出现内部代号「电子书阅读器」。
             r = ctypes.windll.user32.MessageBoxW(
-                self.hwnd, msg, data.APP_NAME,
+                self.hwnd, msg, core.SUITE_NAME,
                 0x00000004 | 0x00000020 | 0x00000100 | 0x00010000)
             # 4=MB_YESNO, 0x20=ICONQUESTION, 0x100=DEFBUTTON2(默认「否」),
             # 0x10000=SETFOREGROUND；返回 6 为 IDYES

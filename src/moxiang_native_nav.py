@@ -268,7 +268,19 @@ class _NativeNavMixin:
                 # 已在唯一摘要行上：消费上下键，焦点不跑。
                 return True
             if f not in (self.hwnd, 0):
-                return False
+                # 3.6.28：焦点停在普通按钮（开始/暂停/停止…）上时，上下光标
+                # 也直接聚焦任务进度摘要行；列表、编辑框、下拉框、标签条、
+                # 单选组保留各自的方向键行为（单选组由后面的 radio_step 处理）。
+                ok_btn = False
+                try:
+                    if win32gui.GetClassName(f) == "Button":
+                        st = win32gui.GetWindowLong(f, -16) & 0xFFFFFFFF
+                        if (st & 0xF) not in (4, 9):   # 非 radio / autoradio
+                            ok_btn = True
+                except Exception:
+                    ok_btn = False
+                if not ok_btn:
+                    return False
             try:
                 a11y.annotate(h, name=self._task_summary_spoken(h),
                               help_text=self._TASK_SUMMARY_HELP)

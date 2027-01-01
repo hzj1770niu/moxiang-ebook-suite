@@ -469,16 +469,23 @@ class _NativeQueueOpsMixin:
         """
         try:
             hwnd = getattr(self, "hwnd", 0)
+            if not hwnd:
+                return
             f = win32gui.GetFocus() or 0
-            if not hwnd or not f or f == hwnd:
+            if f == hwnd:
                 return
-            if not win32gui.IsChild(hwnd, f):
+            if f and win32gui.IsChild(hwnd, f):
+                cid = win32gui.GetDlgCtrlID(f)
+                watch = {ID[k] for k in self._TASK_BTN_KEYS if k in ID}
+                if (cid not in watch and win32gui.IsWindowEnabled(f)
+                        and win32gui.IsWindowVisible(f)):
+                    return
+            elif win32gui.GetForegroundWindow() != hwnd:
+                # 焦点为 0 或在别的程序窗口上：不抢。
                 return
-            cid = win32gui.GetDlgCtrlID(f)
-            watch = {ID[k] for k in self._TASK_BTN_KEYS if k in ID}
-            if (cid not in watch and win32gui.IsWindowEnabled(f)
-                    and win32gui.IsWindowVisible(f)):
-                return
+            # 3.6.28：走到这里说明焦点还在任务按钮上、落在已置灰控件上，或者
+            # 按钮隐藏后焦点跑出了本窗口（套件模式下会掉回被隐藏的阅读器正文，
+            # 导致转换界面上下光标和 Tab 全都不响应）。统一显式拉回本窗口。
             win32gui.SetFocus(hwnd)
             self._focus_cid = 0
         except Exception as _e:

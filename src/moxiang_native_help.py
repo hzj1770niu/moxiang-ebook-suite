@@ -278,7 +278,10 @@ class _NativeHelpMixin:
             if not h:
                 return
             show = bool(getattr(self, "_summary_active", False))
-            was = bool(win32gui.IsWindowVisible(h))
+            # 3.6.28：按控件自身的 WS_VISIBLE 判断（不能用 IsWindowVisible：
+            # 套件里转换窗口被隐藏时它恒为 False，会导致后台结束的任务摘要行
+            # 没被真正隐藏，回到转换界面后残留一条空摘要盖住任务详情行）。
+            was = bool(win32gui.GetWindowLong(h, -16) & win32con.WS_VISIBLE)
             if was != show:
                 if not show and win32gui.GetFocus() == h:
                     # 摘要行要隐藏时先把焦点让回主窗口，避免焦点落在隐藏控件上。
@@ -293,7 +296,7 @@ class _NativeHelpMixin:
                 except Exception as _e:
                     _diag.swallow(_e, "moxiang_native_help.py:summary_show")
             if hd:
-                wasd = bool(win32gui.IsWindowVisible(hd))
+                wasd = bool(win32gui.GetWindowLong(hd, -16) & win32con.WS_VISIBLE)
                 wantd = not show
                 if wasd != wantd:
                     win32gui.ShowWindow(hd, win32con.SW_SHOW if wantd else win32con.SW_HIDE)

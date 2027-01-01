@@ -508,6 +508,15 @@ class _ReaderDocumentMixin:
         """
         if not self.settings.get("focus_body", True):
             return
+        # 3.6.28：阅读器窗口不可见时（套件里已切到转换界面，或窗口藏进托盘）
+        # 绝不能把焦点抢回正文：SetFocus 到隐藏窗口的子控件会把键盘焦点
+        # （甚至前台窗口）从正在使用的转换界面拽回隐藏的阅读器，表现为
+        # 转换界面按上下光标、Tab 都没反应，输入全送进了看不见的主界面。
+        try:
+            if not win32gui.IsWindowVisible(self.hwnd):
+                return
+        except Exception:
+            return
         # 有模态对话框（设置/书签/书库等）打开时不要抢焦点：这类消息由
         # 窗口激活或文档加载投递到主窗口，若此时正开着对话框，正文会把
         # 焦点从对话框里拽走，读屏只读到对话框标题、Tab 全落在正文上，
