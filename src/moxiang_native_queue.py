@@ -9,7 +9,7 @@ NativeApp 内保留同名同签名的薄转发方法。
 """
 import moxiang_task_status as task_status
 
-_NEED = ('ConflictDialog', 'EVENT_OBJECT_NAMECHANGE', 'ID', 'Path', '_diag', 'a11y', 'core', 'get_text', 'merge', 'notify_a11y', 'set_text', 'speech', 'time', 'u32')
+_NEED = ('ConflictDialog', 'EVENT_OBJECT_NAMECHANGE', 'ID', 'Path', '_diag', 'a11y', 'core', 'get_text', 'merge', 'notify_a11y', 'set_text', 'speech', 'time', 'u32', 'win32gui')
 
 
 def bind(namespace):
@@ -82,7 +82,9 @@ class _NativeQueueMixin:
                         self.uia_notify("正在合并，已完成 %d%%" % (step * 20))
                 return
             # 百分比文本变化也发标准事件；与播报同频节流，避免逐帧刷屏。
-            if now - self._last_progress_say > 4.0:
+            if (now - self._last_progress_say > 4.0
+                    and win32gui.GetFocus() != self.hwnds[ID["pct"]]):
+                # 3.6.26：焦点停在「进度百分比」上时不发名称变化事件，避免刷屏。
                 notify_a11y(self.hwnds[ID["pct"]], EVENT_OBJECT_NAMECHANGE)
             # 任务详情（总时长/已用/剩余）由 _refresh_timing 统一刷新，
             # 这里不再重复写一遍，避免同一秒内两次 set_text 触发读屏。

@@ -39,6 +39,16 @@ class _NativeAddFilesMixin:
                 if h == f:
                     self._focus_cid = k
                     break
+            # 3.6.26：焦点进出进度详情行时重画这几行，行内浅色高亮跟着焦点走。
+            if getattr(self, "_last_focus_hwnd", 0) != f:
+                self._last_focus_hwnd = f
+                for key in ("pct", "detail", "status", "batch"):
+                    h = self.hwnds.get(ID.get(key))
+                    if h:
+                        try:
+                            win32gui.InvalidateRect(h, None, True)
+                        except Exception:
+                            pass
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:2477")
 
@@ -114,12 +124,15 @@ class _NativeAddFilesMixin:
         return None, (int(m.group(1)) if m else None)
 
     def set_status(self, text, announce=False):
-        set_text(self.hwnds[ID["status"]], text)
+        h = self.hwnds[ID["status"]]
+        set_text(h, text)
         self._last_status_time = time.monotonic()
         if announce:
             self.announce(text)
-        else:
-            notify_a11y(self.hwnds[ID["status"]], EVENT_OBJECT_NAMECHANGE)
+        elif win32gui.GetFocus() != h:
+            # 3.6.26：焦点正停在「状态提示」上时不发名称变化事件，避免读屏随着
+            # 每次刷新反复朗读；移开再聚焦（或上下光标切回来）时读最新内容。
+            notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
     def announce(self, text, builtin=True):
         """主动播报一句话：保证「说一次」，且只走一条通道，不会重复朗读。

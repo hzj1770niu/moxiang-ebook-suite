@@ -113,9 +113,11 @@ class _NativeWindowMixin:
 
     # ---------------- 控件辅助 ----------------
     def _ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0,
-             font=None, tabstop=True, page=None):
+             font=None, tabstop=True, page=None, static_tab=False):
         base = win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_CLIPSIBLINGS
-        if tabstop and cls != "Static":
+        # 3.6.26：进度详情等只读文本需要接受键盘焦点（Tab / 上下光标朗读）。
+        # 静态控件默认不进 Tab 链，只有显式 static_tab=True 的才加 WS_TABSTOP。
+        if tabstop and (cls != "Static" or static_tab):
             base |= win32con.WS_TABSTOP
         self._geom[cid] = (x, y, w, h)
         hwnd = win32gui.CreateWindowEx(

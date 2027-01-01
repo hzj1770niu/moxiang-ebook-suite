@@ -200,7 +200,9 @@ class _NativeListMixin:
                           help_text="任务详情：总页数、总时长、已用时间与剩余时间。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:2780")
-        notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
+        if win32gui.GetFocus() != h:
+            # 3.6.26：焦点停在「任务详情」上时不逐秒发名称变化事件，防止读屏刷屏。
+            notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
     def _set_batch_detail(self, text):
         """更新「整批进度」只读文本并同步 AccName，读屏对象浏览可读到。"""
@@ -211,7 +213,9 @@ class _NativeListMixin:
                           help_text="整批进度：共几个项目、已完成几个、整批已用时间、预计总时长与剩余时间。")
         except Exception as _e:
             _diag.swallow(_e, "moxiang_native_list.py:_set_batch_detail")
-        notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
+        if win32gui.GetFocus() != h:
+            # 3.6.26：焦点停在「整批进度」上时不逐秒发名称变化事件。
+            notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
     def _refresh_timing(self, ratio=None, stats=None):
         """刷新「总时长｜已用｜剩余」，任务页与托盘共用同一份结果。

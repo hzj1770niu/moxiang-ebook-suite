@@ -272,6 +272,11 @@ ID = {
     "name_hint": 1080, "title_lab": 1081, "tabbar": 1090,
 }
 
+# 3.6.26：任务页「转换进度详情」四行只读文本，可按上下光标键聚焦浏览。
+# 顺序与界面从上到下一致：进度百分比 → 任务详情 → 状态提示 → 整批进度。
+PROGRESS_DETAIL_KEYS = ("pct", "detail", "status", "batch")
+PROGRESS_DETAIL_CIDS = frozenset(ID[k] for k in PROGRESS_DETAIL_KEYS)
+
 MID = {
     "file_add": 5001, "file_folder": 5002, "file_paste": 5003, "file_exit": 5004,
     "conv_files": 5010, "conv_merge": 5012,
@@ -654,6 +659,17 @@ class NativeApp:
                           ) if not self._hc else 0
         self._br_accent = (_gdi.CreateSolidBrush(ACCENT) & 0xFFFFFFFF
                            ) if not self._hc else 0
+        # 3.6.26：键盘焦点停在进度详情行时的浅色底高亮；高对比度交还系统。
+        if not self._hc:
+            _lum = ((self._win_color & 0xFF) + ((self._win_color >> 8) & 0xFF)
+                    + ((self._win_color >> 16) & 0xFF))
+            self._hl_color = 0x00FFE5CC if _lum > 380 else ACCENT
+            self._hl_text = UI_TEXT if _lum > 380 else 0x00FFFFFF
+            self._br_hl = _gdi.CreateSolidBrush(self._hl_color) & 0xFFFFFFFF
+        else:
+            self._hl_color = 0
+            self._hl_text = 0
+            self._br_hl = 0
         # DPI 缩放：布局按 96 DPI 的设计坐标写，实际像素按比例放大，
         # 这样 125%/150%/200% 下字体与控件一起变大，不会模糊也不会挤在一起。
         self._dpi_scale = system_dpi() / 96.0
@@ -896,11 +912,18 @@ class NativeApp:
     def _apply_font_all(self):
         return _nwd._NativeWindowMixin._apply_font_all(self)
 
-    def _ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0, font=None, tabstop=True, page=None):
-        return _nwd._NativeWindowMixin._ctl(self, cls, text, x, y, w, h, cid, style, ex, font, tabstop, page)
+    def _ctl(self, cls, text, x, y, w, h, cid, style=0, ex=0, font=None, tabstop=True, page=None,
+             static_tab=False):
+        return _nwd._NativeWindowMixin._ctl(self, cls, text, x, y, w, h, cid, style, ex, font, tabstop, page,
+                                           static_tab)
 
 
-    def _label(self, text, x, y, w, h=22, page=None, cid=None):
+    def _label(self, text, x, y, w, h=22, page=None, cid=None, focusable=False):
+        """只读文本。focusable=True 时进入 Tab 链，可用键盘聚焦朗读（3.6.26）。"""
+        if focusable:
+            return self._ctl("Static", text, x, y, w, h, cid or _auto_id(),
+                             win32con.SS_LEFT, font=self.f_small,
+                             tabstop=True, page=page, static_tab=True)
         return self._ctl("Static", text, x, y, w, h, cid or _auto_id(),
                          win32con.SS_LEFT, font=self.f_small,
                          tabstop=False, page=page)
@@ -1003,6 +1026,9 @@ class NativeApp:
 
     def radio_step(self, h, step):
         return _nnv._NativeNavMixin.radio_step(self, h, step)
+
+    def progress_detail_step(self, delta):
+        return _nnv._NativeNavMixin.progress_detail_step(self, delta)
 
     def _on_resize(self):
         return _nnv._NativeNavMixin._on_resize(self)
@@ -1196,26 +1222,27 @@ class NativeApp:
             u32.SendMessageW(self.hwnds[I["progress"]], _cc.PBM_SETRANGE32, 0, 100)
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:1853")
-        self._label("0%", 834, 656, 80, page=P, cid=I["pct"])
+        # 3.6.26：这四行进度详情可聚焦（Tab 停靠 + 上下光标键逐项浏览）。
+        self._label("0%", 834, 656, 80, page=P, cid=I["pct"], focusable=True)
         self._label("总计 -- 页｜已用 --:--｜剩余 --:--", 24, 684, 980,
-                    page=P, cid=I["detail"])
+                    page=P, cid=I["detail"], focusable=True)
         self.set_acc(I["progress"], name="转换进度",
                      help_text="进度条：显示当前任务处理进度百分比。")
         self.set_acc(I["pct"], name="进度百分比",
-                     help_text="只读文本：显示当前完成百分比。")
+                     help_text="只读文本：显示当前完成百分比；按上下光标键可在进度百分比、任务详情、状态提示、整批进度之间切换焦点。")
         self.set_acc(I["detail"], name="任务详情",
-                     help_text="只读文本：显示总页数、已用时间与剩余时间。")
+                     help_text="只读文本：显示总页数、总时长、已用时间与剩余时间；按上下光标键可切换到相邻的进度详情。")
         self._ctl("Static", "", 24, 710, 980, 58, I["status"],
                   win32con.SS_LEFT, win32con.WS_EX_STATICEDGE,
-                  font=self.f_small, tabstop=False, page=P)
+                  font=self.f_small, tabstop=True, page=P, static_tab=True)
         self.set_acc(I["status"], name="状态提示",
-                     help_text="只读状态栏，显示当前操作与执行结果；不占用 Tab 焦点")
+                     help_text="只读状态栏，显示当前操作与执行结果；按上下光标键可切换到相邻的进度详情")
         # 3.6.20 整批进度：总项目数、已完成数、整批已用、预计总时长与剩余；
         # 与任务详情分开，单文件「总时长 / 已用 / 剩余」文案原样不变。
         self._label("整批共 0 个项目｜整批已用 0 秒｜预计总时长 估算中",
-                    24, 774, 980, 26, page=P, cid=I["batch"])
+                    24, 774, 980, 26, page=P, cid=I["batch"], focusable=True)
         self.set_acc(I["batch"], name="整批进度",
-                     help_text="只读文本：显示整批共几个项目、已完成几个、整批已用时间、预计总时长与剩余时间。")
+                     help_text="只读文本：显示整批共几个项目、已完成几个、整批已用时间、预计总时长与剩余时间；按上下光标键可切换到相邻的进度详情。")
         # 卡片组内的静态提示（可合并数量、置灰原因）也给出可读名称
         self.set_acc(I["tip"], name="合并提示",
                      help_text="只读提示：说明当前合并条件是否满足、哪些设置已置灰")
@@ -1432,6 +1459,13 @@ class NativeApp:
                     return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
                 try:
                     gdi = ctypes.windll.gdi32
+                    # 3.6.26：键盘焦点停在进度详情行时，整行用浅色底标出焦点位置。
+                    if (msg == WM_CTLCOLORSTATIC_MSG and self._br_hl
+                            and ctl == win32gui.GetFocus()
+                            and win32gui.GetDlgCtrlID(ctl) in PROGRESS_DETAIL_CIDS):
+                        gdi.SetBkColor(wparam, self._hl_color)
+                        gdi.SetTextColor(wparam, self._hl_text)
+                        return self._br_hl
                     if win32gui.GetDlgCtrlID(ctl) == ID["tabbar"]:
                         gdi.SetBkColor(wparam, ACCENT)
                         gdi.SetTextColor(wparam, ACCENT)
@@ -2416,6 +2450,14 @@ def _handle_hotkey(app, msg):
     # 读屏用户只能靠对象浏览找到它们。
     if key == win32con.VK_TAB and not ctrl and not alt:
         return app.tab_move(-1 if shift else 1)
+    # 3.6.26：任务页上下光标键聚焦浏览转换进度详情（进度百分比、任务详情、
+    # 状态提示、整批进度）。焦点在主窗口本身或已在进度详情项上时生效；
+    # 列表、输入框、下拉框、单选组等控件上的上下键保持原行为。
+    if (not ctrl and not alt and not shift
+            and key in (win32con.VK_UP, win32con.VK_DOWN)
+            and getattr(app, "_cur_page", 0) == 0):
+        if app.progress_detail_step(1 if key == win32con.VK_DOWN else -1):
+            return True
     # 单选组内的方向键：原生按钮的组切换逻辑在同一批控件上同样失效，
     # 这里补上，与标准对话框一致（←/↑ 上一项，→/↓ 下一项）。
     if (not ctrl and not alt and focus

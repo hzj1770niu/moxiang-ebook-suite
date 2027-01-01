@@ -7,20 +7,29 @@
     "reader": {
       "name": "墨香电子书",
       "latest_release": {
-        "version": "3.6.25",
+        "version": "3.6.26",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe",
-        "size": 657081114,
-        "sha256": "531bf2826557d3d3151f3a12aff4799488d0794efb59e9723d6b188157721bae",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe",
+        "size": 657085287,
+        "sha256": "35d46b23760ef889e2d65439580079178de52a1d02dc5d91a4f8bd9c2ab1cbeb",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.25"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.26"
       },
       "releases": [
+        {
+          "version": "3.6.26",
+          "date": "2027-01-01",
+          "notes": [
+            "任务页转换进度详情改用上下光标键聚焦浏览：焦点在主窗口本身（如点了「开始转换」后焦点被收回主窗口）时，按向下光标落到「进度百分比」，按向上光标落到「整批进度」；焦点在其中任一项上时，上下光标键在「进度百分比」「任务详情」「状态提示」「整批进度」之间逐项移动并循环。每落到一项，读屏直接朗读该项名称与当前内容（例如「任务详情：总计 8 页｜总时长 02:10｜已用 00:35｜剩余 01:35」），不再需要 NVDA 对象浏览、争渡小键盘或宝益控件浏览。",
+            "进度详情四行（进度百分比、任务详情、状态提示、整批进度）可接受键盘焦点：按 Tab / Shift+Tab 也能到达；焦点停在某一行时该行以浅色底高亮（高对比度模式跟随系统配色），离开即恢复。进度详情项只读，不响应空格与回车；任务列表、输入框、下拉框、单选组上的上下键保持原有行为，「转换日志」选项卡不拦截上下键。",
+            "避免刷屏：焦点停在某一行期间，该行内容仍实时更新但不重复触发名称变化朗读，移开再切回（或按上下光标切换）即读到最新内容；帮助文档补齐这四行与焦点操作说明。"
+          ]
+        },
         {
           "version": "3.6.25",
           "date": "2027-01-01",
@@ -1289,20 +1298,29 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.25",
+        "version": "3.6.26",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe",
-        "size": 657081114,
-        "sha256": "531bf2826557d3d3151f3a12aff4799488d0794efb59e9723d6b188157721bae",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe",
+        "size": 657085287,
+        "sha256": "35d46b23760ef889e2d65439580079178de52a1d02dc5d91a4f8bd9c2ab1cbeb",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.25"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.26"
       },
       "releases": [
+        {
+          "version": "3.6.26",
+          "date": "2027-01-01",
+          "notes": [
+            "任务页转换进度详情改用上下光标键聚焦浏览：焦点在主窗口本身（如点了「开始转换」后焦点被收回主窗口）时，按向下光标落到「进度百分比」，按向上光标落到「整批进度」；焦点在其中任一项上时，上下光标键在「进度百分比」「任务详情」「状态提示」「整批进度」之间逐项移动并循环。每落到一项，读屏直接朗读该项名称与当前内容（例如「任务详情：总计 8 页｜总时长 02:10｜已用 00:35｜剩余 01:35」），不再需要 NVDA 对象浏览、争渡小键盘或宝益控件浏览。",
+            "进度详情四行（进度百分比、任务详情、状态提示、整批进度）可接受键盘焦点：按 Tab / Shift+Tab 也能到达；焦点停在某一行时该行以浅色底高亮（高对比度模式跟随系统配色），离开即恢复。进度详情项只读，不响应空格与回车；任务列表、输入框、下拉框、单选组上的上下键保持原有行为，「转换日志」选项卡不拦截上下键。",
+            "避免刷屏：焦点停在某一行期间，该行内容仍实时更新但不重复触发名称变化朗读，移开再切回（或按上下光标切换）即读到最新内容；帮助文档补齐这四行与焦点操作说明。"
+          ]
+        },
         {
           "version": "3.6.25",
           "date": "2027-01-01",
@@ -2456,27 +2474,36 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.25",
+        "version": "3.6.26",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe",
-        "size": 657081114,
-        "sha256": "531bf2826557d3d3151f3a12aff4799488d0794efb59e9723d6b188157721bae",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe",
+        "size": 657085287,
+        "sha256": "35d46b23760ef889e2d65439580079178de52a1d02dc5d91a4f8bd9c2ab1cbeb",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.25",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.26",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.25.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.25/moxiang-suite-patch-v3.6.25.zip",
-          "size": 1136575,
-          "sha256": "245e1e1684097188d61e25707e588d71823d9b9f09d5f39ff05baa8efb42c790",
+          "file": "moxiang-suite-patch-v3.6.26.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.26/moxiang-suite-patch-v3.6.26.zip",
+          "size": 1139902,
+          "sha256": "4624dcb3ebc75310ebddece0c4bed800a0f6dd86fb2bf020bb6724ad7cc830f0",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.26",
+          "date": "2027-01-01",
+          "notes": [
+            "任务页转换进度详情改用上下光标键聚焦浏览：焦点在主窗口本身（如点了「开始转换」后焦点被收回主窗口）时，按向下光标落到「进度百分比」，按向上光标落到「整批进度」；焦点在其中任一项上时，上下光标键在「进度百分比」「任务详情」「状态提示」「整批进度」之间逐项移动并循环。每落到一项，读屏直接朗读该项名称与当前内容（例如「任务详情：总计 8 页｜总时长 02:10｜已用 00:35｜剩余 01:35」），不再需要 NVDA 对象浏览、争渡小键盘或宝益控件浏览。",
+            "进度详情四行（进度百分比、任务详情、状态提示、整批进度）可接受键盘焦点：按 Tab / Shift+Tab 也能到达；焦点停在某一行时该行以浅色底高亮（高对比度模式跟随系统配色），离开即恢复。进度详情项只读，不响应空格与回车；任务列表、输入框、下拉框、单选组上的上下键保持原有行为，「转换日志」选项卡不拦截上下键。",
+            "避免刷屏：焦点停在某一行期间，该行内容仍实时更新但不重复触发名称变化朗读，移开再切回（或按上下光标切换）即读到最新内容；帮助文档补齐这四行与焦点操作说明。"
+          ]
+        },
         {
           "version": "3.6.25",
           "date": "2027-01-01",
