@@ -1,26 +1,41 @@
 {
   "schema": 1,
-  "updated": "2026-12-31",
+  "updated": "2027-01-01",
   "repo": "hzj1770niu/moxiang-ebook-suite",
   "note": "3.0 起只维护 suite 一个更新入口：每版同时提供完整安装包与补丁包，客户端「检查更新」默认只下载补丁包（仅代码，几百 KB），失败可走完整包。旧 reader / converter 两条仅作历史记录并标记 deprecated，旧的两个分离安装包不再发布与使用。",
   "apps": {
     "reader": {
-      "name": "电子书阅读器",
+      "name": "墨香电子书",
       "latest_release": {
-        "version": "3.6.19",
-        "date": "2026-12-31",
+        "version": "3.6.24",
+        "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
-        "size": 657059778,
-        "sha256": "a5ef7415382bf5071828c8769f0dd7daf2633df8443755a567315465ed813d65",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe",
+        "size": 657079988,
+        "sha256": "d76b3add04e0bbe7ade0c5375dfaa36128bf14eb01a4704bb1391d9dab59a114",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.19"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.24"
       },
       "releases": [
+        {
+          "version": "3.6.24",
+          "date": "2027-01-01",
+          "notes": [
+            "面向用户的产品名称统一为「墨香电子书」：任务栏与通知区域提示、托盘菜单状态行、系统通知、安装向导、开始菜单组、卸载显示名、帮助文档与网页文案全部改用新名称；内部数据目录、启动器文件名、文件关联与局域网配对码保持不变，升级后书库、设置与打开方式不受影响。",
+            "修复批量转换完成时听不到读屏提示的问题：每完成一个文件都通过读屏通知通道朗读「已完成第 X/Y 个：文件名，结果」，不再逐文件弹 Windows 系统通知，整批结束后发一条汇总通知并播报「成功 X，失败 Y」。",
+            "转换进度在电脑与浏览器上同步可见：转换界面新增「整批进度」，托盘菜单状态行、托盘图标提示与浏览器「电脑转换状态」页显示同一份信息——整批项目数、已完成数、整批已用时间、预计总时长与整批剩余，单文件仍显示页数、总时长、已用与剩余；转换状态只保存在内存，重启应用后自动清空，网页入口在整批完成后变为「查看已完成批次」。",
+            "浏览器「电脑转换状态」页改为紧凑版面：去掉多余标题与说明文字，只保留当前文件与整批两块信息；读屏只有两个焦点，第一个朗读正在转换的文件进度（文件名、百分比、序号、阶段、页数、总时长、已用、剩余），第二个朗读整批状态与时间；页面下方是已完成操作区。",
+            "网页已完成任务可直接下载：在「已完成文件」清单点单个任务即下载电脑上的原文件（PDF 得到 .pdf、EPUB 得到 .epub，不再二次压缩）；同一批次可下载文件达到 2 个及以上时，清单最上方显示「打包下载本批次已完成任务」按钮，一次打成 ZIP 下载，其余单个下载列表在后；「清理已完成」与重启应用只清理网页记录与缓存 ZIP，不删除电脑上的输出文件，也不打断正在进行的转换；每条记录都可用键盘聚焦并由读屏读出序号、文件名与结果。",
+            "统一网页首页（手机入口）补上「关闭电脑（60 秒后）」按钮：点击后先二次确认，再由电脑端执行关机，60 秒缓冲期内首页显示「取消关机」可随时撤销；沿用配对码鉴权，未检测到电脑端程序时不显示，按钮、提示与确认框均支持读屏和键盘操作。",
+            "新增转换前开关「识别插图上的文字并放入正文」（默认关闭）：桌面「设置 → 选项」与网页三处转换入口均可勾选；关闭时插图里的文字只作为图片的一部分保留，不再拆成正文段落或误判为小标题，需要时勾选即可逐字识别进正文。",
+            "修正 PDF 转 EPUB 等格式时乱拆标题：带句末标点的完整句、图注（图 1-2…）与普通短段不再被当成标题，页首普通编号列表不再被当成章标题，标题字号门槛提高，读屏听书时不再满篇念标题。",
+            "帮助文档同步补充第 77～81 章，记录以上功能的入口与用法，并约定后续新增或调整功能的按钮、控件与图标说明统一写入相关功能帮助章节。"
+          ]
+        },
         {
           "version": "3.6.19",
           "date": "2026-12-31",
@@ -1265,20 +1280,35 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.19",
-        "date": "2026-12-31",
+        "version": "3.6.24",
+        "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
-        "size": 657059778,
-        "sha256": "a5ef7415382bf5071828c8769f0dd7daf2633df8443755a567315465ed813d65",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe",
+        "size": 657079988,
+        "sha256": "d76b3add04e0bbe7ade0c5375dfaa36128bf14eb01a4704bb1391d9dab59a114",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.19"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.24"
       },
       "releases": [
+        {
+          "version": "3.6.24",
+          "date": "2027-01-01",
+          "notes": [
+            "面向用户的产品名称统一为「墨香电子书」：任务栏与通知区域提示、托盘菜单状态行、系统通知、安装向导、开始菜单组、卸载显示名、帮助文档与网页文案全部改用新名称；内部数据目录、启动器文件名、文件关联与局域网配对码保持不变，升级后书库、设置与打开方式不受影响。",
+            "修复批量转换完成时听不到读屏提示的问题：每完成一个文件都通过读屏通知通道朗读「已完成第 X/Y 个：文件名，结果」，不再逐文件弹 Windows 系统通知，整批结束后发一条汇总通知并播报「成功 X，失败 Y」。",
+            "转换进度在电脑与浏览器上同步可见：转换界面新增「整批进度」，托盘菜单状态行、托盘图标提示与浏览器「电脑转换状态」页显示同一份信息——整批项目数、已完成数、整批已用时间、预计总时长与整批剩余，单文件仍显示页数、总时长、已用与剩余；转换状态只保存在内存，重启应用后自动清空，网页入口在整批完成后变为「查看已完成批次」。",
+            "浏览器「电脑转换状态」页改为紧凑版面：去掉多余标题与说明文字，只保留当前文件与整批两块信息；读屏只有两个焦点，第一个朗读正在转换的文件进度（文件名、百分比、序号、阶段、页数、总时长、已用、剩余），第二个朗读整批状态与时间；页面下方是已完成操作区。",
+            "网页已完成任务可直接下载：在「已完成文件」清单点单个任务即下载电脑上的原文件（PDF 得到 .pdf、EPUB 得到 .epub，不再二次压缩）；同一批次可下载文件达到 2 个及以上时，清单最上方显示「打包下载本批次已完成任务」按钮，一次打成 ZIP 下载，其余单个下载列表在后；「清理已完成」与重启应用只清理网页记录与缓存 ZIP，不删除电脑上的输出文件，也不打断正在进行的转换；每条记录都可用键盘聚焦并由读屏读出序号、文件名与结果。",
+            "统一网页首页（手机入口）补上「关闭电脑（60 秒后）」按钮：点击后先二次确认，再由电脑端执行关机，60 秒缓冲期内首页显示「取消关机」可随时撤销；沿用配对码鉴权，未检测到电脑端程序时不显示，按钮、提示与确认框均支持读屏和键盘操作。",
+            "新增转换前开关「识别插图上的文字并放入正文」（默认关闭）：桌面「设置 → 选项」与网页三处转换入口均可勾选；关闭时插图里的文字只作为图片的一部分保留，不再拆成正文段落或误判为小标题，需要时勾选即可逐字识别进正文。",
+            "修正 PDF 转 EPUB 等格式时乱拆标题：带句末标点的完整句、图注（图 1-2…）与普通短段不再被当成标题，页首普通编号列表不再被当成章标题，标题字号门槛提高，读屏听书时不再满篇念标题。",
+            "帮助文档同步补充第 77～81 章，记录以上功能的入口与用法，并约定后续新增或调整功能的按钮、控件与图标说明统一写入相关功能帮助章节。"
+          ]
+        },
         {
           "version": "3.6.19",
           "date": "2026-12-31",
@@ -2408,27 +2438,42 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.19",
-        "date": "2026-12-31",
+        "version": "3.6.24",
+        "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
-        "size": 657059778,
-        "sha256": "a5ef7415382bf5071828c8769f0dd7daf2633df8443755a567315465ed813d65",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe",
+        "size": 657079988,
+        "sha256": "d76b3add04e0bbe7ade0c5375dfaa36128bf14eb01a4704bb1391d9dab59a114",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.19",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.24",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.19.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-patch-v3.6.19.zip",
-          "size": 1116667,
-          "sha256": "15a1c3a33ad8ea08113fd7f8e4938c2274fd77c9e482f1b678030034da7d9b63",
+          "file": "moxiang-suite-patch-v3.6.24.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.24/moxiang-suite-patch-v3.6.24.zip",
+          "size": 1135441,
+          "sha256": "6f8976f0e96fdea8ec5f4a7b061f904e7e00456103f4fca57331a7364f826aea",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.24",
+          "date": "2027-01-01",
+          "notes": [
+            "面向用户的产品名称统一为「墨香电子书」：任务栏与通知区域提示、托盘菜单状态行、系统通知、安装向导、开始菜单组、卸载显示名、帮助文档与网页文案全部改用新名称；内部数据目录、启动器文件名、文件关联与局域网配对码保持不变，升级后书库、设置与打开方式不受影响。",
+            "修复批量转换完成时听不到读屏提示的问题：每完成一个文件都通过读屏通知通道朗读「已完成第 X/Y 个：文件名，结果」，不再逐文件弹 Windows 系统通知，整批结束后发一条汇总通知并播报「成功 X，失败 Y」。",
+            "转换进度在电脑与浏览器上同步可见：转换界面新增「整批进度」，托盘菜单状态行、托盘图标提示与浏览器「电脑转换状态」页显示同一份信息——整批项目数、已完成数、整批已用时间、预计总时长与整批剩余，单文件仍显示页数、总时长、已用与剩余；转换状态只保存在内存，重启应用后自动清空，网页入口在整批完成后变为「查看已完成批次」。",
+            "浏览器「电脑转换状态」页改为紧凑版面：去掉多余标题与说明文字，只保留当前文件与整批两块信息；读屏只有两个焦点，第一个朗读正在转换的文件进度（文件名、百分比、序号、阶段、页数、总时长、已用、剩余），第二个朗读整批状态与时间；页面下方是已完成操作区。",
+            "网页已完成任务可直接下载：在「已完成文件」清单点单个任务即下载电脑上的原文件（PDF 得到 .pdf、EPUB 得到 .epub，不再二次压缩）；同一批次可下载文件达到 2 个及以上时，清单最上方显示「打包下载本批次已完成任务」按钮，一次打成 ZIP 下载，其余单个下载列表在后；「清理已完成」与重启应用只清理网页记录与缓存 ZIP，不删除电脑上的输出文件，也不打断正在进行的转换；每条记录都可用键盘聚焦并由读屏读出序号、文件名与结果。",
+            "统一网页首页（手机入口）补上「关闭电脑（60 秒后）」按钮：点击后先二次确认，再由电脑端执行关机，60 秒缓冲期内首页显示「取消关机」可随时撤销；沿用配对码鉴权，未检测到电脑端程序时不显示，按钮、提示与确认框均支持读屏和键盘操作。",
+            "新增转换前开关「识别插图上的文字并放入正文」（默认关闭）：桌面「设置 → 选项」与网页三处转换入口均可勾选；关闭时插图里的文字只作为图片的一部分保留，不再拆成正文段落或误判为小标题，需要时勾选即可逐字识别进正文。",
+            "修正 PDF 转 EPUB 等格式时乱拆标题：带句末标点的完整句、图注（图 1-2…）与普通短段不再被当成标题，页首普通编号列表不再被当成章标题，标题字号门槛提高，读屏听书时不再满篇念标题。",
+            "帮助文档同步补充第 77～81 章，记录以上功能的入口与用法，并约定后续新增或调整功能的按钮、控件与图标说明统一写入相关功能帮助章节。"
+          ]
+        },
         {
           "version": "3.6.19",
           "date": "2026-12-31",

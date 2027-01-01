@@ -39,8 +39,8 @@ import win32api
 # 3.0 合并版：阅读器与转换工坊合为一个应用，日后只维护这一个更新入口。
 # 两个界面的「检查更新」「启动时自动检查」都指向 APP_ID，只下载一份安装包/补丁。
 APP_ID = "suite"
-APP_NAME = "电子书阅读器"
-APP_VERSION = "3.6.19"
+APP_NAME = "墨香电子书"
+APP_VERSION = "3.6.24"
 
 REPO = "hzj1770niu/moxiang-ebook-suite"
 REPO_URL = "https://github.com/" + REPO

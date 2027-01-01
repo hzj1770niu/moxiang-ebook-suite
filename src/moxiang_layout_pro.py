@@ -27,6 +27,9 @@ SPREAD_SPLIT = True        # 横排跨页拼版自动切版（detect_spread）�
                            # 可以先关掉这一项，回到「整页当一页排」的旧行为
 HEADER_RATIO = 0.085       # 页眉带（页面顶部比例）
 FOOTER_RATIO = 0.065       # 页脚带
+# 3.6.24：PDF→EPUB 误把普通短段当小标题（OCR 行框高度有抖动，1.28 倍就会
+# 误判）。标题必须明显大于正文、且不能带句末标点，比例收紧到 1.42。
+HEAD_RATIO = 1.42
 PARA_END = "。！？…”』」》!?."
 
 # 插图判据
@@ -349,7 +352,7 @@ def merge_paras(lines, col_x0, med_h, char_w, right=None, with_y=False):
             t = m[4].strip()
             if not t or len(t) > 8 or han(t) > 6:
                 continue
-            if (m[3] - m[1]) > med_h * 1.28:
+            if (m[3] - m[1]) > med_h * HEAD_RATIO:
                 continue
             if a[2] < right - char_w * 2.2:
                 continue
@@ -373,7 +376,7 @@ def merge_paras(lines, col_x0, med_h, char_w, right=None, with_y=False):
             continue
         cy = (ln[1] + ln[3]) / 2.0
         indented = (ln[0] - col_x0) > char_w * 1.1
-        big = (ln[3] - ln[1]) > med_h * 1.28
+        big = (ln[3] - ln[1]) > med_h * HEAD_RATIO
         gap_big = last_y is not None and (cy - last_y) > med_h * 1.9
         if _label_like(t) and not big:
             # 标签行自成一段，不与上下文粘连，也不开启新段
@@ -449,12 +452,20 @@ def _bands(rows, W, med_h):
 
 
 def _is_heading(line, med_h):
-    """字高明显大于正文 + 短 + 不以逗号结尾：是标题而不是正文行。"""
+    """字高明显大于正文 + 短 + 不带句末/停顿标点：是标题而不是正文行。
+
+    3.6.24：排除句末标点结尾的完整句子与「图 1-2 …」图注，避免把普通短段
+    识别成标题（PDF 转 EPUB 后满篇假 h2，读屏逐段念「标题 2」干扰听读）。
+    """
     if not line:
         return False
     t = str(line[4]).strip()
-    return ((line[3] - line[1]) > med_h * 1.28
-            and 0 < len(t) <= 42 and t[-1] not in "，、；：")
+    if not t or t[-1] in "，、；：。！？!?.,;:":
+        return False
+    if re.match(r"^(图|表|Figure|Fig\.?|Table)\s*[\d一二三四五六七八九十]", t, re.I):
+        return False
+    return ((line[3] - line[1]) > med_h * HEAD_RATIO
+            and 0 < len(t) <= 32 and bool(re.search(r"[A-Za-z\u4e00-\u9fff]", t)))
 
 
 def _drop_axis_labels(row):
@@ -471,15 +482,53 @@ def _drop_axis_labels(row):
 
 
 def _para_kind(txt, big):
-    """大字号、短、含 3 个以上汉字、不以逗号结尾：栏内小标题。
+    """大字号、短、含 3 个以上汉字、不带句末/停顿标点：栏内小标题。
 
     要求含汉字是必须的：栏内插着的 Price／$699／版号 B04 也是大字号，
     当成标题排就会在正文里多出几个居中加粗的怪东西。
+    3.6.24：带 。！？ 的完整句子、图注（图 1-2 …）不再算标题；OCR 把普通
+    短段框高一点就判 h 是 PDF→EPUB 乱拆标题的主因。
     """
-    if (big and 0 < len(txt) <= 42 and han(txt) >= 3
-            and txt[-1] not in "，、；："):
-        return "h"
-    return "p"
+    if not big:
+        return "p"
+    s = str(txt or "").strip()
+    if not (0 < len(s) <= 32 and han(s) >= 3):
+        return "p"
+    if s[-1] in "，、；：。！？!?.,;:":
+        return "p"
+    if re.match(r"^(图|表|Figure|Fig\.?|Table)\s*[\d一二三四五六七八九十]", s, re.I):
+        return "p"
+    return "h"
+
+
+def _drop_text_in_boxes(lines, boxes):
+    """去掉中心落在插图框内的 OCR 文字行（插图上的文字）。
+
+    3.6.24：用户要求「是否把插图上的文字拆分进正文」可选。关闭时，
+    识别出来的图内标注/对话框文字随插图一起保留在图片里，不再单独成段
+    或误判成标题；开启时逐字照旧。
+    """
+    if not lines or not boxes:
+        return lines
+    out = []
+    for l in lines:
+        try:
+            cx = (float(l[0]) + float(l[2])) / 2.0
+            cy = (float(l[1]) + float(l[3])) / 2.0
+        except Exception:
+            out.append(l)
+            continue
+        hit = False
+        for b in boxes:
+            try:
+                if float(b[0]) <= cx <= float(b[2]) and float(b[1]) <= cy <= float(b[3]):
+                    hit = True
+                    break
+            except Exception:
+                continue
+        if not hit:
+            out.append(l)
+    return out
 
 
 _AD_RE = re.compile(
@@ -550,8 +599,13 @@ def is_noise(t):
 # 插图裁切
 # ---------------------------------------------------------------------------
 def _body_like(line, med_h):
-    """正文样式的行：字高接近常规行高、字数 >= 6。艺术字、logo 不算正文。"""
-    return (line[3] - line[1]) <= med_h * 1.6 and len(line[4].strip()) >= 6
+    """正文样式的行：字高接近常规行高、字数 >= 10。艺术字、logo 不算正文。
+
+    3.6.24：短文（插图上的标注、图例、对话框文字）不算正文，否则插图里
+    的几行标注会把插图区误判成「正文区」，整张插图检测不到、图内文字
+    还会被拆出来当正文/标题。
+    """
+    return (line[3] - line[1]) <= med_h * 1.6 and len(line[4].strip()) >= 10
 
 
 def body_cover(lines, box, med_h=None):
@@ -822,7 +876,7 @@ def detect_spread(lines, width, height):
 
 
 def build_page_vertical(lines, width, height, page_no=None, gray=None,
-                        want_figures=True):
+                        want_figures=True, figure_text=True):
     """竖排页 → [(kind, data)]：列从右到左、列内从上到下。
 
     只服务竖排版式，横排页永远走 build_page 原路径（两者互不影响）。
@@ -839,6 +893,8 @@ def build_page_vertical(lines, width, height, page_no=None, gray=None,
             figs = find_figures(gray, lines, max_n=3)
         except Exception:
             figs = []
+    if not figure_text and figs:
+        lines = _drop_text_in_boxes(lines, figs)
     try:
         from moxiang_core import layout_order_vertical
         els = layout_order_vertical([l[:5] for l in lines], width=W,
@@ -861,7 +917,7 @@ def build_page_vertical(lines, width, height, page_no=None, gray=None,
 
 def build_page(lines, width, height, page_no=None, gray=None,
                want_figures=True, want_tables=True, img_boxes=None,
-               ad_filter=True, vertical=None):
+               ad_filter=True, vertical=None, figure_text=True):
     """一页 → [(kind, data)]，顺序即阅读顺序。
 
     lines  : [[x0, y0, x1, y1, text, score], ...]
@@ -872,12 +928,16 @@ def build_page(lines, width, height, page_no=None, gray=None,
                由转换工坊的「广告与水印过滤」开关传入，关闭时原文照留。
     vertical: True 强制竖排、False 强制横排、None 逐页自动判定。竖排只改
               本页阅读顺序，横排路径一行不变。
+    figure_text: 是否把插图/照片上的文字拆分进正文。True 保持旧行为；
+              False（3.6.24 默认）把中心落在插图框内的文字行去掉，图内文字
+              只随图片保留，不单独成段、不误判成标题。
     """
     if vertical is None:
         vertical = is_vertical_layout(lines)
     if vertical:
         return build_page_vertical(lines, width, height, page_no=page_no,
-                                   gray=gray, want_figures=want_figures)
+                                   gray=gray, want_figures=want_figures,
+                                   figure_text=figure_text)
     raw = [l for l in lines if str(l[4]).strip()]
     W, H = float(width), float(height)
     if not raw:
@@ -899,6 +959,12 @@ def build_page(lines, width, height, page_no=None, gray=None,
     figures = []
     if want_figures and gray is not None:
         figures = find_figures(gray, body, exclude=t_boxes)
+    if not figure_text:
+        _fboxes = list(figures)
+        if img_boxes:
+            _fboxes.extend(img_boxes)
+        if _fboxes:
+            rest = _drop_text_in_boxes(rest, _fboxes)
 
     flow = []          # [{"y", "kind", "data"}]
     rest_rows = group_rows(rest, med_h) if rest else []

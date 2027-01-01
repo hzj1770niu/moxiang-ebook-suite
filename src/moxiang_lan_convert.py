@@ -38,6 +38,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 import moxiang_core as core
 import moxiang_web_read as webread
+import moxiang_task_status as task_status
 
 DEFAULT_PORT = 8768
 PORT_TRIES = 12
@@ -267,6 +268,7 @@ ENHANCE_OPTIONS = (
     ("keep_layout", "保留原排版", False),
     ("ad_filter", "广告与水印过滤", False),
     ("abbyy", "ABBYY 文档结构分析", False),
+    ("figure_text", "识别插图上的文字并放入正文", False),
 )
 ENHANCE_DEFAULTS = {k: bool(d) for k, _t, d in ENHANCE_OPTIONS}
 
@@ -2511,6 +2513,213 @@ def _lib_pick(n, label):
             'aria-label="选择 %s">' % (n, esc_html(label), esc_html(label)))
 
 
+# ---------------------------------------------------------------------------
+# 3.6.20 浏览器端「电脑转换状态」页：信息与系统托盘提示 / 菜单状态行同源。
+# 数据只来自本进程内存（moxiang_task_status），不落盘；桌面应用重启即清空。
+# ---------------------------------------------------------------------------
+DESKTOP_STATUS_PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>电脑转换状态 - 墨香电子书</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:8px 10px 24px;font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1b1b1f}
+h1{font-size:16px;margin:2px 0 6px}
+.card{background:#fff;border-radius:10px;padding:8px 10px;margin:0 0 8px;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.stat-row{padding:6px 8px;border-radius:8px;background:#f7f8fa;outline:none}
+.stat-row+.stat-row{margin-top:6px}
+.stat-row:focus-visible{outline:3px solid #0b63c5;outline-offset:1px}
+.stat-hd{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#5c6270}
+.stat-lb{font-weight:600}
+.stat-main{font-size:14px;margin:2px 0;word-break:break-all}
+.stat-sub{font-size:12px;color:#555;word-break:break-all}
+.bar{height:5px;border-radius:4px;background:#e8ebf1;overflow:hidden;margin:3px 0}
+.bar i{display:block;height:100%;width:0;background:#0a7a3f;transition:width .3s}
+.btn{display:block;width:100%;padding:10px 12px;margin:6px 0 0;border:0;border-radius:9px;background:#0a7a3f;color:#fff;font-size:15px;font-weight:600;text-align:center;cursor:pointer}
+.btn:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
+.btn.sec{background:#fff;color:#0b63c5;border:1px solid #c9ced8}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+ul{margin:6px 0 0;padding:0;list-style:none}li{margin:5px 0}
+li .btn{margin:0;padding:8px 10px;font-size:14px;text-align:left}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+[hidden]{display:none!important}
+</style></head><body>
+<h1>电脑转换状态</h1>
+<p class="sr" id="mxStateText" role="status" aria-live="polite">正在读取…</p>
+<div class="card">
+ <div class="stat-row" id="mxCurBlock" tabindex="0" role="group" aria-label="当前文件：暂无正在转换的文件。">
+  <div aria-hidden="true">
+   <div class="stat-hd"><span class="stat-lb">当前文件</span><span id="mxCurPct">--%</span></div>
+   <div class="stat-main" id="mxCur">暂无正在转换的文件</div>
+   <div class="bar" id="mxBarBox"><i id="mxBar"></i></div>
+   <div class="stat-sub" id="mxTask"></div>
+  </div>
+ </div>
+ <div class="stat-row" id="mxBatchBlock" tabindex="0" role="group" aria-label="整批：暂无转换任务。">
+  <div aria-hidden="true">
+   <div class="stat-hd"><span class="stat-lb">整批</span><span id="mxBatchDone">已完成 --</span></div>
+   <div class="stat-main" id="mxBatch">暂无转换任务</div>
+   <div class="stat-sub" id="mxDone"></div>
+  </div>
+ </div>
+</div>
+<div class="card" id="mxDoneCard" hidden>
+ <button class="btn" id="mxPackBatch" type="button" hidden>打包下载本批次已完成任务</button>
+ <ul id="mxFileList"></ul>
+</div>
+<div class="card" id="mxDoneTools" hidden>
+ <button class="btn sec" id="mxClearDone" type="button">清理已完成</button>
+</div>
+<script>
+(function(){
+  var CODE=__CODE__;
+  var $=function(id){return document.getElementById(id);};
+  var lastState='', lastSay='', lastFilesHtml='', holdSayUntil=0;
+  function setText(el,s){if(el&&el.textContent!==s)el.textContent=s;}
+  function setAttr(el,k,v){if(el&&el.getAttribute(k)!==v)el.setAttribute(k,v);}
+  function say(s){if(s&&s!==lastSay){lastSay=s;setText($('mxStateText'),s);}}
+  function show(el,on){if(el&&el.hidden===on)el.hidden=!on;}
+  function esc(s){var d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
+  function saveAs(token,name){
+    var a=document.createElement('a');
+    a.href='/desktop_get?k='+encodeURIComponent(CODE)+'&f='+encodeURIComponent(token);
+    a.download=name||'';
+    document.body.appendChild(a);a.click();a.remove();
+  }
+  function openDone(i,btn){
+    if(btn)btn.disabled=true;
+    say('正在准备下载，请稍候');
+    fetch('/desktop_pack?k='+encodeURIComponent(CODE)+'&i='+encodeURIComponent(i),{cache:'no-store'})
+      .then(function(x){return x.json();})
+      .then(function(j){
+        if(btn)btn.disabled=false;
+        if(!j||!j.ok){say((j&&j.error)||'下载失败，请确认电脑端程序仍在运行');return;}
+        saveAs(j.token,j.name);
+        say('开始下载：'+(j.name||j.file||''));
+      })
+      .catch(function(){if(btn)btn.disabled=false;say('下载失败：电脑端程序未运行');});
+  }
+  $('mxFileList').addEventListener('click',function(ev){
+    var t=ev.target;
+    while(t&&t!==this&&!(t.classList&&t.classList.contains('mxOpen'))){t=t.parentNode;}
+    if(t&&t!==this&&t.classList.contains('mxOpen')&&!t.disabled){openDone(t.getAttribute('data-i'),t);}
+  });
+  $('mxPackBatch').addEventListener('click',function(){
+    var btn=this;if(btn.disabled)return;btn.disabled=true;
+    say('正在打包本批次，请稍候');
+    fetch('/desktop_pack_batch?k='+encodeURIComponent(CODE),{cache:'no-store'})
+      .then(function(x){return x.json();})
+      .then(function(j){
+        btn.disabled=false;
+        if(!j||!j.ok){say((j&&j.error)||'打包失败，请确认电脑端程序仍在运行');return;}
+        saveAs(j.token,j.name);
+        say('已打包 '+(j.count||0)+' 个文件并开始下载：'+(j.name||''));
+      })
+      .catch(function(){btn.disabled=false;say('打包失败：电脑端程序未运行');});
+  });
+  $('mxClearDone').addEventListener('click',function(){
+    say('正在清理已完成');
+    fetch('/desktop_clear?k='+encodeURIComponent(CODE),{method:'POST',cache:'no-store'})
+      .then(function(x){return x.json();})
+      .then(function(j){
+        if(j&&j.ok){holdSayUntil=Date.now()+4000;lastState='';say('已清理已完成，电脑上的输出文件保留');tick();}
+        else{say('清理失败，请稍后重试');}
+      })
+      .catch(function(){say('清理失败：电脑端程序未运行');});
+  });
+  function render(j){
+    var d=j.display||{}, b=j.batch||{}, t=j.task||{}, c=j.current||{}, bd=j.batch_done;
+    var running=j.state==='running';
+    var pct=Math.max(0,Math.min(100,Number(c.percent)||0));
+    var curAria, curTxt, curPct, taskTxt, batchAria, batchTxt, batchDoneTxt, doneSub;
+    if(running){
+      var nm=c.name?('《'+c.name+'》'):'当前文件';
+      var idx=c.total?('，第 '+c.index+' / '+c.total+' 个'):'';
+      var stg=c.stage?('，'+c.stage):'';
+      curTxt=nm+' '+pct+'%'+idx+stg;
+      curPct=pct+'%';
+      taskTxt='单文件：共 '+(t.pages||'--')+' 页｜总时长 '+d.task_total_time+
+        '｜已用 '+d.task_elapsed+'｜剩余 '+d.task_remaining+(t.stage?('｜'+t.stage):'');
+      curAria='当前文件：'+nm+' '+pct+'%'+idx+stg+'。单文件：共 '+(t.pages||'--')+
+        ' 页，总时长 '+d.task_total_time+'，已用 '+d.task_elapsed+'，剩余 '+d.task_remaining+'。';
+      $('mxBar').style.width=pct+'%';
+    }else{
+      curTxt='暂无正在转换的文件';curPct='--%';taskTxt='';
+      curAria='当前文件：暂无正在转换的文件。';
+      $('mxBar').style.width='0%';
+    }
+    setText($('mxCur'),curTxt);setText($('mxCurPct'),curPct);setText($('mxTask'),taskTxt);
+    setAttr($('mxCurBlock'),'aria-label',curAria);
+    if(running){
+      batchTxt='共 '+(b.total||0)+' 个项目｜已完成 '+(b.done||0)+' 个';
+      batchDoneTxt=(b.done||0)+'/'+(b.total||0);
+      doneSub='整批已用 '+d.batch_elapsed+'｜预计总时长 '+d.batch_estimate_total+
+        '｜剩余约 '+d.batch_remaining;
+      batchAria='整批：共 '+(b.total||0)+' 个项目，已完成 '+(b.done||0)+
+        ' 个。整批已用 '+d.batch_elapsed+'，预计总时长 '+d.batch_estimate_total+
+        '，剩余约 '+d.batch_remaining+'。';
+    }else if(bd){
+      batchTxt='最近一批'+(bd.note||'转换完成')+'：成功 '+bd.success+'，失败 '+bd.failed;
+      batchDoneTxt='成功 '+bd.success+' / 失败 '+bd.failed;
+      doneSub='整批用时 '+d.batch_done_total_time+(bd.out_dir?('｜输出目录 '+bd.out_dir):'');
+      batchAria='总项目状态：'+batchTxt+'，整批用时 '+d.batch_done_total_time+
+        (bd.out_dir?('，输出目录 '+bd.out_dir):'')+'。';
+    }else{
+      batchTxt='暂无转换任务';batchDoneTxt='已完成 --';doneSub='';
+      batchAria='整批：暂无转换任务。';
+    }
+    setText($('mxBatch'),batchTxt);setText($('mxBatchDone'),batchDoneTxt);setText($('mxDone'),doneSub);
+    setAttr($('mxBatchBlock'),'aria-label',batchAria);
+    var ev=j.events||[];
+    var canBatch=!!(j.can_pack_batch!==undefined?j.can_pack_batch:
+      ev.filter(function(e){return !!e.out;}).length>=2);
+    show($('mxPackBatch'),ev.length>0&&canBatch);
+    show($('mxDoneCard'),ev.length>0||!!bd);
+    show($('mxDoneTools'),ev.length>0||!!bd);
+    var ul=$('mxFileList');
+    var html=ev.slice().reverse().map(function(e){
+      var lbl='第 '+e.index+' / '+e.total+' 个：'+e.name+'，'+e.result;
+      var can=!!e.out;
+      var ext=can?((String(e.out).match(/\.([A-Za-z0-9]{1,6})$/)||[])[1]||''):'';
+      var aria=can?(lbl+'，点击直接下载'+(ext?(' '+ext.toUpperCase()+' 原文件'):'原文件')):
+        (lbl+'，没有可下载的电脑输出文件');
+      return '<li><button type="button" class="btn sec mxOpen" data-i="'+e.index+'"'+
+        (can?'':' disabled')+' aria-label="'+esc(aria)+'">'+esc(lbl)+'</button></li>';
+    }).join('');
+    if(html!==lastFilesHtml){lastFilesHtml=html;ul.innerHTML=html;}
+    var st=running?('正在转换 '+(c.percent||0)+'%')
+      :(bd?('转换完成：成功 '+bd.success+'，失败 '+bd.failed):'暂无转换任务');
+    if(Date.now()<holdSayUntil){return;}
+    if(st!==lastState){lastState=st;say(st+(d.last_event_text?('，'+d.last_event_text):''));}
+    else if(d.last_event_text&&d.last_event_text!==lastSay&&
+            d.last_event_text.indexOf('已完成')===0&&running){
+      say(d.last_event_text);
+    }
+  }
+  function blank(msg){
+    setText($('mxCur'),'暂无正在转换的文件');setText($('mxCurPct'),'--%');setText($('mxTask'),'');
+    setText($('mxBatch'),'暂无转换任务');setText($('mxBatchDone'),'已完成 --');setText($('mxDone'),'');
+    setAttr($('mxCurBlock'),'aria-label','当前文件：暂无正在转换的文件。');
+    setAttr($('mxBatchBlock'),'aria-label','整批：暂无转换任务。');
+    $('mxBar').style.width='0%';
+    ['mxDoneCard','mxDoneTools'].forEach(function(id){show($(id),false);});
+    lastState='';say(msg);
+  }
+  function tick(){
+    fetch('/desktop_tasks?k='+encodeURIComponent(CODE),{cache:'no-store'})
+      .then(function(x){return x.json();})
+      .then(function(j){if(j&&j.ok===false)blank('电脑端程序未运行，暂无转换状态');else render(j);})
+      .catch(function(){blank('电脑端程序未运行，暂无转换状态');});
+  }
+  tick();setInterval(tick,1000);
+})();
+</script></body></html>"""
+
+
+def desktop_status_html(code):
+    return DESKTOP_STATUS_PAGE.replace(
+        "__CODE__", json.dumps(str(code or ""), ensure_ascii=False))
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "MoxiangConvertLAN/1.0"
@@ -2791,6 +3000,42 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(self.server.svc.tasks())
             return
+        if u.path in ("/desktop_tasks", "/desktop_status"):
+            # 3.6.20 浏览器端电脑转换状态：JSON 接口与页面，信息与系统托盘
+            # 提示 / 菜单状态行同源，且只在应用运行期间存在于内存。
+            if not self._ok(q):
+                if u.path == "/desktop_tasks":
+                    self._json({"error": "配对码不正确"}, 403)
+                else:
+                    self._html("<!doctype html><meta charset=utf-8><p>配对码不正确，请重新从电脑复制地址或扫码。</p>", 403)
+                return
+            if u.path == "/desktop_tasks":
+                self._json(self.server.svc.desktop_tasks())
+            else:
+                self._html(desktop_status_html(self.server.lan_code))
+            return
+        if u.path == "/desktop_pack":
+            # 3.6.21 网页点「已完成任务」：电脑端把该任务的输出文件压缩打包成
+            # ZIP 放到应用自己的网页缓存目录，返回下载令牌；只读电脑输出文件。
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(self.server.svc.pack_done(q.get("i", [""])[0]))
+            return
+        if u.path == "/desktop_pack_batch":
+            # 3.6.22 网页「打包下载本批次已完成任务」：本批 >=2 个输出才打包 ZIP。
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self._json(self.server.svc.pack_batch())
+            return
+        if u.path == "/desktop_get":
+            # 3.6.21 下载上一步打包好的 ZIP；令牌只指向网页缓存目录里的 ZIP。
+            if not self._ok(q):
+                self._json({"error": "配对码不正确"}, 403)
+                return
+            self.server.svc.download(self, q.get("f", [""])[0])
+            return
         self._json({"error": "Not found"}, 404)
 
     def do_POST(self):
@@ -2815,6 +3060,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"error": "配对码不正确，请重新复制地址"}, 403)
             return
         svc = self.server.svc
+        if u.path == "/desktop_clear":
+            # 3.6.21 网页「清理已完成」：只清网页可见的已完成记录与网页缓存 ZIP，
+            # 不删除电脑上转存导出的文件，也不动正在进行的转换。
+            self._json(svc.clear_done_web())
+            return
         if u.path == "/upload":
             raw, n = self._body(MAX_UPLOAD)
             if raw is None:
@@ -3188,6 +3438,10 @@ class LanConvertService:
         self._uploads = {}          # token -> {name, path, origin?}
         self._picked = []           # 当前「待转换列表」的 token 顺序，供网页重开后恢复
         self._tokens = {}           # 下载令牌 -> 结果路径
+        # 3.6.22：单击已完成条目直下原格式的令牌，以及本批打包 ZIP 缓存；
+        # 「清理已完成」只删这些网页侧令牌/缓存，电脑输出文件不动。
+        self._done_tokens = set()
+        self._batch_pack = None
         self._jobs = {}             # job id -> 状态 dict
         self.read_hub = webread.SessionHub()  # 手机网页直接阅读的流式会话
         # 书签按书保存在应用数据目录（不在手机上传的三个中转目录内），
@@ -3205,6 +3459,9 @@ class LanConvertService:
         # 「仅下载 / 打包下载」产生的源文件副本与 ZIP 都放在应用自己的中转目录，
         # 启动清理会清掉 lan_convert_dir 下所有子项，退出软件下次打开即丢弃。
         self.downloads = self.folder / "仅下载"
+        # 3.6.21 网页点「已完成任务」时打包的 ZIP 缓存：只放网页下载用的临时
+        # 副本，启动清理会随整个中转目录一起清掉，不碰电脑上的输出文件。
+        self.web_packs = self.folder / "网页打包"
 
     # ---- 上传 / 下载 ----
     def save_upload(self, raw, name):
@@ -3685,6 +3942,183 @@ class LanConvertService:
                     self.notify()
                 except Exception as _e:
                     _diag.swallow(_e, "moxiang_lan_convert.py:3775")
+
+    def pack_done(self, index):
+        """网页点某个已完成条目：直接下载该任务在电脑上的输出原文件（不压缩）。
+
+        3.6.22：单个已完成条目不再打包 ZIP，保持输出自身格式（PDF / EPUB /
+        TXT 等）直接下载。只注册只读下载令牌，不复制、不修改电脑输出文件；
+        令牌只存在于内存，重启应用或「清理已完成」后失效。
+        """
+        try:
+            idx = int(index)
+        except Exception:
+            return {"ok": False, "error": "参数不正确"}
+        s = task_status.snapshot()
+        ev = None
+        for e in (s.get("events") or []):
+            try:
+                if int(e.get("index") or 0) == idx:
+                    ev = e
+                    break
+            except Exception:
+                continue
+        if ev is None:
+            return {"ok": False, "error": "找不到该已完成任务，可能已被清理或应用已重启"}
+        out = str(ev.get("out") or "")
+        out_p = Path(out) if out else None
+        if out_p is None or not out_p.is_file():
+            return {"ok": False, "error": "该任务没有可打开的电脑输出文件（可能失败或未生成）"}
+        target = os.path.abspath(str(out_p))
+        with self._lock:
+            tok = ""
+            for k_, p_ in self._tokens.items():
+                if os.path.abspath(str(p_)) == target:
+                    tok = k_
+                    break
+            if not tok:
+                tok = secrets.token_hex(12)
+                self._tokens[tok] = target
+            # 3.6.22：复用的令牌也登记为网页侧令牌，「清理已完成」后一并失效
+            self._done_tokens.add(tok)
+            return {"ok": True, "token": tok, "name": out_p.name,
+                    "size": out_p.stat().st_size, "file": out_p.name,
+                    "mode": "file",
+                    "ext": out_p.suffix.lstrip(".").lower()}
+
+    def pack_batch(self):
+        """网页「打包下载本批次已完成任务」：只在可下载输出 >= 2 个时才打包。
+
+        3.6.22：把本批已完成事件对应的电脑输出文件（只读）合成一个 ZIP 放到
+        应用自己的网页缓存目录（手机传文件转换/网页打包），返回下载令牌；
+        重复点击复用同一份缓存，输出变化时重打。只有一个输出时提示直接点击
+        条目下载原格式。绝不修改、不移动、不删除电脑输出文件。
+        """
+        import zipfile
+        s = task_status.snapshot()
+        outs, seen = [], set()
+        for e in (s.get("events") or []):
+            out = str(e.get("out") or "")
+            if not out:
+                continue
+            ap = os.path.abspath(out)
+            try:
+                if ap in seen or not os.path.isfile(ap):
+                    continue
+            except Exception:
+                continue
+            seen.add(ap)
+            outs.append(Path(ap))
+        if len(outs) < 2:
+            if not outs:
+                return {"ok": False, "error": "当前没有可下载的已完成输出文件"}
+            return {"ok": False,
+                    "error": "本批次只有一个可下载文件，请直接点击条目下载原文件"}
+        # 3.6.22：同秒内输出更新也要重打包，指纹用纳秒修改时间 + 大小
+        fp = "|".join("%s:%d:%d" % (p, p.stat().st_size, p.stat().st_mtime_ns)
+                      for p in outs)
+        self.web_packs.mkdir(parents=True, exist_ok=True)
+        zname = "本批已完成_%d个文件.zip" % len(outs)
+        zpath = self.web_packs / zname
+        with self._lock:
+            cache = self._batch_pack or {}
+            fresh = (cache.get("fp") == fp and zpath.is_file()
+                     and zpath.stat().st_size > 0)
+            if fresh:
+                tok = cache.get("token") or ""
+                if not tok or self._tokens.get(tok) != str(zpath):
+                    tok = secrets.token_hex(12)
+                    self._tokens[tok] = str(zpath)
+                    self._batch_pack = {"fp": fp, "token": tok}
+                return {"ok": True, "token": tok, "name": zname,
+                        "size": zpath.stat().st_size, "count": len(outs),
+                        "mode": "zip", "files": [p.name for p in outs]}
+            tmp = zpath.with_name(zname + ".part")
+            used = set()
+            try:
+                with zipfile.ZipFile(str(tmp), "w", zipfile.ZIP_DEFLATED) as zf:
+                    for p in outs:
+                        nm = p.name
+                        k = 1
+                        while nm in used:
+                            nm = "%s_%d%s" % (p.stem, k, p.suffix)
+                            k += 1
+                        used.add(nm)
+                        zf.write(str(p), nm)
+                os.replace(str(tmp), str(zpath))
+            except Exception as e:
+                try:
+                    tmp.unlink()
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_lan_convert.py:pack_batch")
+                return {"ok": False, "error": "打包失败：%s" % str(e)[:80]}
+            # 清掉上一批遗留的旧批次 ZIP，网页缓存只保留当前这一份
+            for old in self.web_packs.glob("本批已完成_*.zip"):
+                if old.name != zname:
+                    try:
+                        old.unlink()
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_lan_convert.py:pack_batch_old")
+            old_tok = cache.get("token")
+            if old_tok:
+                self._tokens.pop(old_tok, None)
+            tok = secrets.token_hex(12)
+            self._tokens[tok] = str(zpath)
+            self._batch_pack = {"fp": fp, "token": tok}
+            return {"ok": True, "token": tok, "name": zname,
+                    "size": zpath.stat().st_size, "count": len(outs),
+                    "mode": "zip", "files": [p.name for p in outs]}
+
+    def clear_done_web(self):
+        """网页「清理已完成」：清空内存里的已完成记录 + 删除网页缓存 ZIP。
+
+        只清网页侧：状态中心内存与 self.web_packs 下的临时 ZIP / 下载令牌；
+        绝不删除电脑上转存导出的文件，也不打断正在进行的转换。
+        """
+        import shutil
+        cleared = task_status.clear_done()
+        removed = 0
+        packdir = os.path.abspath(str(self.web_packs))
+        try:
+            if self.web_packs.exists():
+                for p in list(self.web_packs.iterdir()):
+                    try:
+                        if p.is_dir() and not p.is_symlink():
+                            shutil.rmtree(str(p), ignore_errors=True)
+                        else:
+                            p.unlink()
+                        removed += 1
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_lan_convert.py:clear_done")
+            with self._lock:
+                for tok in [t for t, p in list(self._tokens.items())
+                            if os.path.dirname(os.path.abspath(str(p))) == packdir]:
+                    self._tokens.pop(tok, None)
+                # 3.6.22：直下原格式的令牌只在网页侧有效，清理后一并失效
+                for tok in list(self._done_tokens):
+                    self._tokens.pop(tok, None)
+                self._done_tokens.clear()
+                if self._batch_pack:
+                    self._tokens.pop(self._batch_pack.get("token"), None)
+                self._batch_pack = None
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_lan_convert.py:clear_done")
+        return {"ok": True, "cleared": cleared, "removed": removed}
+
+    def desktop_tasks(self):
+        """电脑端转换状态快照：与系统托盘提示 / 菜单状态行同源，纯内存。
+
+        GUI 线程写 moxiang_task_status，HTTP 线程读同一模块单例；没有文件、
+        没有注册表、没有缓存，桌面应用重启后这里自然变成空白状态。
+        3.6.22：附带 downloadable（可下载输出条数）与 can_pack_batch
+        （>= 2 个输出时才在页面显示「打包下载本批次已完成任务」按钮）。
+        """
+        s = task_status.snapshot()
+        s["ok"] = True
+        n = sum(1 for e in (s.get("events") or []) if e.get("out"))
+        s["downloadable"] = n
+        s["can_pack_batch"] = n >= 2
+        return s
 
     def status(self, jid):
         with self._lock:

@@ -7,6 +7,8 @@ NativeApp 内保留同名同签名的薄转发方法。
 模块加载完成后由 moxiang_gui_native 调用 bind(globals()) 注入 32 个原模块名字，
 这样被搬移的函数体无需改动，也不产生循环导入。
 """
+import moxiang_task_status as task_status
+
 _NEED = ('EVENT_OBJECT_NAMECHANGE', 'EVENT_OBJECT_VALUECHANGE', 'GWLP_WNDPROC', 'ID', 'LB_ADDSTRING', 'LB_GETCOUNT', 'LB_GETCURSEL', 'LB_GETSEL', 'LB_GETSELCOUNT', 'LB_GETSELITEMS', 'LB_GETTEXT', 'LB_GETTEXTLEN', 'LB_ITEMFROMPOINT', 'LB_RESETCONTENT', 'LB_SETCARETINDEX', 'LB_SETSEL', 'WM_LBUTTONDOWN', 'WM_LBUTTONUP', 'WM_MOUSEMOVE', 'WNDPROCTYPE', '_diag', 'a11y', 'core', 'ctypes', 'merge', 'notify_a11y', 'set_text', 'time', 'traceback', 'u32', 'win32api', 'win32gui')
 
 
@@ -142,6 +144,17 @@ class _NativeListMixin:
         self._last_remaining = None
         self._last_timing_text = ""
         self._last_timing_at = 0.0
+        self._last_tray_publish_at = 0.0
+        # 3.6.20：一批任务开始，状态中心（纯内存）重置整批计时与完成清单；
+        # 界面、系统托盘与浏览器接口之后读的都是这一份数据。
+        total = self.manager.count()
+        task_status.mark_batch_start(total)
+        try:
+            self._set_batch_detail(
+                "整批共 %d 个项目｜已完成 0｜整批已用 0 秒｜预计总时长 估算中"
+                % total)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_list.py:_begin_timing")
 
     def _queue_counts(self):
         st = self.manager.stats()
@@ -189,12 +202,25 @@ class _NativeListMixin:
             _diag.swallow(_e, "moxiang_gui_native.py:2780")
         notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
+    def _set_batch_detail(self, text):
+        """更新「整批进度」只读文本并同步 AccName，读屏对象浏览可读到。"""
+        h = self.hwnds[ID["batch"]]
+        set_text(h, text)
+        try:
+            a11y.annotate(h, name=text,
+                          help_text="整批进度：共几个项目、已完成几个、整批已用时间、预计总时长与剩余时间。")
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_list.py:_set_batch_detail")
+        notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
+
     def _refresh_timing(self, ratio=None, stats=None):
         """刷新「总时长｜已用｜剩余」，任务页与托盘共用同一份结果。
 
         150ms 轮询也会调这里：Calibre 的百分比回调可能几秒才来一次，
         不轮询的话时间会停住，用户会以为卡死。文本最多每秒更新一次，
         读屏对象浏览随时能读到新值，又不会被逐帧刷新刷屏。
+        3.6.20 起同时刷新「整批进度」文本与状态中心的整批计时，
+        界面、系统托盘、浏览器接口读的是同一份数据。
         """
         if not self.executor.running:
             return
@@ -217,11 +243,47 @@ class _NativeListMixin:
         if stage:
             text = stage + "｜" + text
         now = time.monotonic()
+        # ---- 整批计时：已完成项目数 + 当前文件进度 => 预计总时长 ----
+        try:
+            done_b, _left = self._queue_counts()
+        except Exception:
+            done_b = 0
+        snap = task_status.snapshot()
+        total_b = int(snap["batch"].get("total") or self.manager.count() or 0)
+        run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
+        est = rem_b = None
+        if total_b > 0 and run_el > 0:
+            prog = (done_b + min(1.0, self._last_ratio)) / total_b
+            if prog > 0.05:
+                est = run_el / prog
+                rem_b = max(0.0, est - run_el)
+        task_status.publish(
+            batch={"total": total_b, "done": done_b, "elapsed": run_el,
+                   "estimate_total": est, "remaining": rem_b},
+            task={"pages": str(pages), "total_time": tot, "elapsed": el,
+                  "remaining": rem, "stage": stage})
         if (text != self._last_timing_text
                 and now - self._last_timing_at >= 0.9):
             self._last_timing_text = text
             self._last_timing_at = now
             self._set_detail(text)
+            # 整批项目数与总时间：界面新增的独立只读文本，单文件信息不变。
+            btext = "整批共 %d 个项目｜已完成 %d｜整批已用 %s" % (
+                total_b, done_b, core.fmt_duration(run_el))
+            btext += ("｜预计总时长 %s｜整批剩余约 %s"
+                      % (core.fmt_duration(est), core.fmt_duration(rem_b))
+                      if est is not None else "｜预计总时长 估算中")
+            try:
+                self._set_batch_detail(btext)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_native_list.py:_refresh_timing.batch")
+            # 托盘提示与菜单状态行同步刷新整批时间，网页接口读到同一份文案。
+            try:
+                if now - getattr(self, "_last_tray_publish_at", 0.0) >= 0.9:
+                    self._last_tray_publish_at = now
+                    self._tray_update(int(round(self._last_ratio * 100)), stage)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_native_list.py:_refresh_timing.tray")
 
     def _select_only(self, idx):
         h = self.hwnds[ID["queue"]]

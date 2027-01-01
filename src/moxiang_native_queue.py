@@ -7,6 +7,8 @@ NativeApp 内保留同名同签名的薄转发方法。
 模块加载完成后由 moxiang_gui_native 调用 bind(globals()) 注入 14 个原模块名字，
 这样被搬移的函数体无需改动，也不产生循环导入。
 """
+import moxiang_task_status as task_status
+
 _NEED = ('ConflictDialog', 'EVENT_OBJECT_NAMECHANGE', 'ID', 'Path', '_diag', 'a11y', 'core', 'get_text', 'merge', 'notify_a11y', 'set_text', 'speech', 'time', 'u32')
 
 
@@ -150,6 +152,12 @@ class _NativeQueueMixin:
             core.fmt_duration(el), core.fmt_duration(run_el)))
         self._last_elapsed = None
         self._last_remaining = None
+        # 3.6.20：记录「已完成某文件」，网页「查看」入口与托盘同源。
+        # 3.6.21：同时记录电脑端输出文件，网页点「已完成任务」可打包 ZIP 下载。
+        task_status.mark_file_done(Path(t.source).name, speech.result_text(t),
+                                  idx, self.manager.count(),
+                                  out_path=(getattr(t, "output", "") or ""),
+                                  source=(t.source or ""))
         self._tray_update(100, "任务 %d 完成：%s" % (idx + 1, speech.result_text(t)))
         self._sync_controls()
 
@@ -160,11 +168,15 @@ class _NativeQueueMixin:
         announce(builtin=False) 优先 NVDA 控制器、再由 UIA 通知事件兜底，
         有读屏时读屏能逐个听到精简结果，没有读屏时不发声、不弹窗。
         合并模式的逐文件回调直接跳过，统一在 merge_done 通知。
+        3.6.20：文案明确带「已完成」+ 文件名，并修复主类转发缺 text 形参
+        导致本函数从未被成功调用、读屏听不到逐文件完成提示的问题。
         """
         if self._merge_running:
             return
         if not text:
             text = speech.compose_task_speech(idx, t, self.manager.count())
+        if not text.startswith("已完成"):
+            text = "已完成" + text
         try:
             self.announce(text, builtin=False)
         except Exception as _e:
@@ -186,6 +198,14 @@ class _NativeQueueMixin:
             self.set_status(text)
             self.announce(text, builtin=False)
             self.log_msg("[合并结果] " + text)
+            # 3.6.21：合并输出也记入已完成文件，网页上同样可以点开打包下载。
+            try:
+                if getattr(res, "output", ""):
+                    task_status.mark_file_done(
+                        Path(res.output).name, "成功", 0, 1,
+                        out_path=res.output)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_native_queue.py:merge_done")
             for name, why in (res.failed or []):
                 self.log_msg("[跳过] %s：%s" % (name, why))
             for w in (res.warnings or [])[:8]:
@@ -248,8 +268,10 @@ class _NativeQueueMixin:
         # 一次性：避免队列里后续消息重复触发关机；转入可取消的倒计时状态
         self.tray.set_shutdown_after(False)
         self.tray.set_shutdown_pending(True)
-        self.tray.set_tip("电子书阅读器｜转换完成，60 秒后自动关机",
+        self.tray.set_tip("墨香电子书｜转换完成，60 秒后自动关机",
                           "转换完成，60 秒后自动关机；托盘右键可取消")
+        task_status.publish(tip="墨香电子书｜转换完成，60 秒后自动关机",
+                            status_line="转换完成，60 秒后自动关机；托盘右键可取消")
         msg = "全部转换结束，将在 60 秒后自动关机。要取消，请在通知区域右键点击「转换完成后关机」。"
         self.set_status(msg, announce=True)
         self.log_msg("[关机] " + msg)
@@ -258,7 +280,7 @@ class _NativeQueueMixin:
             import subprocess
             subprocess.Popen(
                 ["shutdown.exe", "/s", "/t", "60",
-                 "/c", "电子书阅读器：转换已完成，60 秒后关机"],
+                 "/c", "墨香电子书：转换已完成，60 秒后关机"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=0x08000000)
         except Exception as e:
@@ -286,6 +308,11 @@ class _NativeQueueMixin:
             # 不再重复朗读一遍「成功 1 个任务」。
             self.refresh_list()
             self._sync_controls()
+            # TXT 合并也算一批转换任务：网页上同样留下可查看的完成信息。
+            task_status.mark_batch_done(
+                0 if p.get("stopped") else 1, 0, "",
+                (time.time() - self._run_started_at) if self._run_started_at else 0.0,
+                stopped=bool(p.get("stopped")), note="合并转换")
             # TXT 合并也算一批转换任务：同样尊重「转换完成后关机」勾选。
             self._shutdown_after_done()
             return
@@ -316,6 +343,11 @@ class _NativeQueueMixin:
             p["success"], p["failed"]))
         self._tray_idle("队列结束：成功 %d，失败 %d" %
                         (p["success"], p["failed"]))
+        # 3.6.20：整批完成摘要 + 已完成文件清单写进状态中心（纯内存），
+        # 浏览器上有「查看/显示」入口；重启应用后自然消失。
+        task_status.mark_batch_done(
+            p["success"], p["failed"], p.get("out_dir", ""), run_el,
+            stopped=stopped, note="批量转换")
         # 隐藏状态下任务全部结束，用托盘气泡告知（读屏也会朗读）。
         if self.tray.hidden:
             self.tray.balloon(msg, title=core.SUITE_NAME)

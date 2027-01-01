@@ -84,7 +84,7 @@ def check_os_support():
             "缺少本程序运行所需的系统组件，无法启动。\n\n"
             "请升级到 Windows 10 1809 或 Windows 11 后再打开本程序。"
             % (major, minor, build),
-            "电子书阅读器 - 系统版本不支持",
+            "墨香电子书 - 系统版本不支持",
             0x00000000 | 0x00000030)
     except Exception as _e:
         _diag.swallow(_e, "moxiang_ui_common.check_os_support")

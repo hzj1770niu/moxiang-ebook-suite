@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """墨香统一手机入口网关。
 
 设计原则（与需求一一对应）：
@@ -27,6 +27,7 @@
 """
 import moxiang_net_common as _net
 from moxiang_net_common import _enhance_reset_js  # noqa: F401
+import moxiang_task_status as task_status
 import moxiang_diag as _diag
 import os
 import re
@@ -56,6 +57,7 @@ ENHANCE_OPTIONS = (
     ("keep_layout", "保留原排版", False),
     ("ad_filter", "广告与水印过滤", False),
     ("abbyy", "ABBYY 文档结构分析", False),
+    ("figure_text", "识别插图上的文字并放入正文", False),
 )
 # 与转换服务里的 _enhance_reset_js 保持一致：网页勾选是一次性的，浏览器在
 # 刷新/后退/bfcache 时恢复 checkbox 表单状态会让上次勾选连带生效到下一次，
@@ -217,7 +219,7 @@ def _task_window_html(pref="", code=""):
 
 # 网页端唯一的通用帮助入口：所有经网关的页面（首页与各功能页）注入同一个
 # 链接，指向同一个 /help 说明页。/help 的内容是内嵌快照，与当前运行的是
-# 转换工坊、电子书阅读器、还是两者同时运行完全无关；电脑端 F1 帮助文档
+# 转换工坊、墨香电子书、还是两者同时运行完全无关；电脑端 F1 帮助文档
 # 入口不受影响。放在文档流末尾，不用 fixed 定位，避免遮挡各页已有工具栏。
 HELP_LINK_HTML = """<style>
 #mxHelpLink{display:block;margin:18px auto 6px;padding:12px 16px;max-width:760px;
@@ -230,7 +232,7 @@ HELP_LINK_HTML = """<style>
 
 
 # ---------------- 添加到主屏幕（iOS Safari / 安卓 Chrome / 其它 PWA 浏览器） ----------------
-# 图标名结合两款电脑端程序的功能特性：手机随身访问电脑上的书房（电子书阅读器的
+# 图标名结合两款电脑端程序的功能特性：手机随身访问电脑上的书房（墨香电子书的
 # 书库 / 阅读 / 书签），又能把电脑文件转换后带走（转换工坊的转换 / 下载）。
 # 取一个两款程序都涵盖、iOS 主屏幕不会被截断的短名，不出现品牌字样。
 PWA_SHORT_NAME = "随身书房"
@@ -838,7 +840,7 @@ class GatewayService:
         elif not has_converter:
             notice = "转换功能尚未启动，多文件排队与打包下载暂不可用。"
         elif not has_reader:
-            notice = "电子书阅读器尚未启动，相机实时识别暂不可用。"
+            notice = "墨香电子书尚未启动，相机实时识别暂不可用。"
 
         cards = []
         if convert_caps:
@@ -887,12 +889,42 @@ class GatewayService:
             cards.append(
                 '<div class="card"><a class="btn" href="%s" '
                 'aria-label="书库与书签">书库与书签</a></div>' % _esc(lib_href))
+            # 3.6.20：浏览器上看电脑上正在转换的任务状态（信息与托盘一致）。
+            # 完成了一批之后文案变成「查看已完成批次」，就是显式的查看入口。
+            st_href = "%s/desktop_status?k=%s" % (
+                disk_cap.get("prefix"),
+                quote(str(disk_cap.get("code") or self.code)))
+            snap = task_status.snapshot()
+            st_label = ("查看已完成批次" if snap.get("batch_done")
+                        else "电脑转换状态")
+            cards.append(
+                '<div class="card"><a class="btn" href="%s" '
+                'aria-label="%s">%s</a></div>'
+                % (_esc(st_href), _esc(st_label), _esc(st_label)))
         if live_caps:
             c = live_caps[0]
             href = "%s/?k=%s" % (c.get("prefix"), quote(str(c.get("code", ""))))
             cards.append(
                 '<div class="card"><a class="btn" href="%s">%s</a></div>'
                 % (_esc(href), _esc(c.get("label", "实时识别"))))
+
+        # 3.6.23：统一首页补回「关闭电脑（60 秒后）」入口。经所用后台能力
+        # 前缀转发到 /shutdown（转换、阅读器、实时识别三个后台都实现了该接口），
+        # 60 秒缓冲期内可点「取消关机」撤销；没有可用后台时首页不显示该按钮。
+        shut_cap = (disk_cap
+                    or (convert_caps[0] if convert_caps else None)
+                    or (live_caps[0] if live_caps else None))
+        shut_prefix = str((shut_cap or {}).get("prefix") or "")
+        shut_code = str((shut_cap or {}).get("code") or self.code)
+        if shut_prefix:
+            cards.append(
+                '<div class="card" id="shutCard">'
+                '<button class="btn ghost" id="shutBtn" type="button">'
+                '⏻ 关闭电脑（60 秒后）</button>'
+                '<button class="btn ghost hide" id="shutCancel" type="button">'
+                '取消关机</button>'
+                '<div id="shutStat" class="tip" aria-live="polite"></div>'
+                '</div>')
 
         if not cards:
             cards.append('<div class="card"><p class="tip">%s</p></div>' % _esc(notice))
@@ -914,6 +946,8 @@ class GatewayService:
         return self._HOME_HEAD_HTML + body + self._HOME_TAIL_HTML.replace(
             "__CODE__", _esc(self.code)).replace(
             "__SINGLE__", "false").replace(
+            "__SHUT_PREFIX__", _esc(shut_prefix)).replace(
+            "__SHUT_CODE__", _esc(shut_code)).replace(
             "__CAPS__", caps_json)
 
     # 首页 HTML 模板：原 home_html 内联字符串，内容逐字未改，仅提到类属性便于维护。
@@ -930,6 +964,8 @@ h1{font-size:20px;margin:0 0 6px}h2{font-size:17px;margin:0 0 8px}
 select,input[type=file]{width:100%;padding:10px;margin-top:8px;border:1px solid #d5d8df;border-radius:10px;background:#fff;font-size:15px}
 .chk{display:block;margin-top:10px;font-size:14px}
 .btn{display:block;width:100%;padding:13px;margin-top:12px;border:0;border-radius:10px;background:#0a7a3f;color:#fff;font-weight:600;text-align:center;text-decoration:none;font-size:16px}
+.btn.ghost{background:#fff;color:#b3261e;border:1px solid #e0b4b4}
+.btn.ghost:focus-visible{outline:3px solid #0b63c5;outline-offset:2px}
 .dl{display:block;padding:13px;border-radius:10px;background:#0a7a3f;color:#fff;text-decoration:none;font-weight:600;margin:8px 0;text-align:center}
 .dl.zip{background:#5b3fa8}
 #prog{margin-top:10px;min-height:20px}
@@ -1031,6 +1067,30 @@ if(filesEl)filesEl.addEventListener('change',function(){
   if(!n){pick.textContent='';return;}
   pick.textContent='已选 '+n+' 个文件';
 });
+// ---- 3.6.23 首页远程关机：二次确认 + 配对码鉴权；60 秒缓冲期内可取消 ----
+var SHUT_PREFIX="__SHUT_PREFIX__", SHUT_CODE="__SHUT_CODE__";
+function shutApi(path,cb){
+  if(!SHUT_PREFIX){cb({ok:false,error:'电脑端程序未运行'});return;}
+  fetch(SHUT_PREFIX+path+'?k='+encodeURIComponent(SHUT_CODE||CODE),{method:'POST'})
+    .then(function(r){return r.json();}).then(cb)
+    .catch(function(e){var s=$('shutStat');if(s)s.textContent='操作失败：'+e;});
+}
+if($('shutBtn')){
+  $('shutBtn').addEventListener('click',function(){
+    if(!window.confirm('确定要在 60 秒后关闭这台电脑吗？\\n如误点，可在电脑上或点下面的「取消关机」撤销。'))return;
+    shutApi('/shutdown',function(j){
+      if(j&&j.ok){$('shutBtn').classList.add('hide');$('shutCancel').classList.remove('hide');
+        $('shutStat').textContent='已安排关机，'+j.seconds+' 秒后关闭电脑。';}
+      else{$('shutStat').textContent='关机失败：'+((j&&j.error)||'未知错误');}
+    });
+  });
+  $('shutCancel').addEventListener('click',function(){
+    shutApi('/shutdown_cancel',function(j){
+      $('shutStat').textContent=(j&&j.ok)?'已取消关机。':('取消失败：'+((j&&j.error)||''));
+      if(j&&j.ok){$('shutCancel').classList.add('hide');$('shutBtn').classList.remove('hide');}
+    });
+  });
+}
 </script></body></html>"""
 
     def handle(self, handler, method):
@@ -1097,7 +1157,7 @@ if(filesEl)filesEl.addEventListener('change',function(){
             return
         if u.path in ("/help", "/help/", "/help.html", "/docs"):
             # 网页端唯一的通用功能说明页：内容是内嵌快照，与当前运行的是
-            # 转换工坊、电子书阅读器、还是两者同时运行完全无关；不校验配对码，
+            # 转换工坊、墨香电子书、还是两者同时运行完全无关；不校验配对码，
             # 也不影响电脑端原有的 F1 帮助文档入口。
             try:
                 import moxiang_help_page

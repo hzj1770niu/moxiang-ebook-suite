@@ -1,6 +1,6 @@
 ﻿# -*- coding: utf-8 -*-
 # 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
-"""电子书阅读器（独立应用）- Windows 原生控件 + 完全原生无障碍
+"""墨香电子书（独立应用）- Windows 原生控件 + 完全原生无障碍
 
 - 阅读区使用 RichEdit50W（msftedit.dll）只读富文本控件：
   · Windows 原生 MSAA/UIA 无障碍树，任何读屏（NVDA/争渡/讲述人/阳光/JAWS）
@@ -1405,7 +1405,7 @@ class ReaderApp:
         # 通知区域图标：主界面按 Esc 隐藏窗口，内置朗读在后台继续。
         # 托盘菜单按当前主菜单逐项复制，含「文件 → 退出」，光标可找到退出。
         self.tray = tray.Tray(
-            self.hwnd, self, "电子书阅读器",
+            self.hwnd, self, "墨香电子书",
             icon_path=str(Path(__file__).parent / "ebook_reader.ico"),
             notify=lambda t: uia_notify(self.hwnd, t),
             on_restore=lambda: self._status("窗口已恢复。"),
@@ -3377,7 +3377,7 @@ def main():
         if os.path.isfile(_a):
             _argv_path = _a
             break
-    # --export：打开后直接进「导出为」。资源管理器右键的「通过电子书阅读器转换」
+    # --export：打开后直接进「导出为」。资源管理器右键的「通过墨香电子书转换」
     # 就是用它——单本书直接由阅读器导出成指定格式，不需要转换工坊。
     _argv_export = any(a.lower() in ("--export", "/export")
                        for a in sys.argv[1:])

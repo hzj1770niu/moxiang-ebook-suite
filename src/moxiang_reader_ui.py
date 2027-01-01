@@ -1,5 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
-"""电子书阅读器 - 原生对话框：选项卡设置、书签列表、书库。
+"""墨香电子书 - 原生对话框：选项卡设置、书签列表、书库。
 
 全部使用 Win32 原生控件（SysTabControl32 / ListBox / Button / Edit / Static），
 由 IsDialogMessageW 处理 Tab 轮转与默认按钮，MSAA/UIA 无障碍树天然可读，

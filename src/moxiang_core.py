@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 # 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
 """
 墨香电子书转换工坊 - 核心转换引擎
@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.19"
-# 3.0 起两款软件合并为一个应用「电子书阅读器」：阅读与批量转换同属一个程序、
+APP_VERSION = "3.6.24"
+# 3.0 起两款软件合并为一个应用「墨香电子书」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
-SUITE_NAME = "电子书阅读器"
-SUITE_VERSION = "3.6.19"
+SUITE_NAME = "墨香电子书"
+SUITE_VERSION = "3.6.24"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -2145,12 +2145,53 @@ def pdf_has_text_layer(doc, sample=8):
     return total / n >= 50
 
 
-def extract_pdf_text_layer(doc, page, progress=None, marks=None):
+def _text_items_outside_images(items, image_boxes):
+    """去掉文字块里「整块落在插图框内」的那些块（插图上的文字）。
+
+    3.6.24「识别插图上的文字并放入正文」开关关闭时用：PDF 文字层里压在图
+    片/插图上的文字（扫描件 OCR 层、漫画对话框、图上标注）随插图一起保留在
+    图片里，不再单独拆成正文行。块与插图重叠面积 >= 60% 才算图内文字，
+    正常跨图排版的正文段落不会被误删。
+    """
+    if not items or not image_boxes:
+        return items
+    out = []
+    for it in items:
+        try:
+            x0, y0, x1, y1 = (float(v) for v in it[:4])
+        except Exception:
+            out.append(it)
+            continue
+        area = max(1.0, (x1 - x0) * (y1 - y0))
+        inside = 0.0
+        for b in image_boxes:
+            try:
+                ix = max(0.0, min(x1, float(b[2])) - max(x0, float(b[0])))
+                iy = max(0.0, min(y1, float(b[3])) - max(y0, float(b[1])))
+            except Exception:
+                continue
+            inside += ix * iy
+        if inside / area < 0.6:
+            out.append(it)
+    return out
+
+
+def extract_pdf_text_layer(doc, page, progress=None, marks=None,
+                           figure_text=True):
     """提取文字层，按版面分栏排序（消除串栏）。
 
     marks: pdf_repeated_text_marks() 的结果，用于剔除每页重复的水印/页眉页脚。
+    figure_text: 是否把插图上的文字拆进正文；False 时丢弃落在图片框内的文字块。
     """
     items = page_text_blocks(page, marks)
+    if not figure_text:
+        try:
+            imgs = pdf_page_images(doc, page, text_blocks=len(items))
+        except Exception:
+            imgs = []
+        if imgs:
+            items = _text_items_outside_images(
+                items, [bb for bb, _d, _e in imgs])
     tables = detect_page_tables(page)
     ordered = layout_order_lines(items, width=page.rect.width, tables=tables)
     return "\n".join(ordered)
@@ -2474,7 +2515,8 @@ def pdf_page_images(doc, page, min_side=24.0, min_ratio=0.0015,
     return out
 
 
-def extract_pdf_text_layer_elements(doc, page, skip_xrefs=None, marks=None):
+def extract_pdf_text_layer_elements(doc, page, skip_xrefs=None, marks=None,
+                                    figure_text=True):
     """文字层页面 → 图文元素序列 [("text", 文本), ("img", (key, 字节, 扩展名))]。
 
     与 OCR 路径同一套版面排序，图片因此回到原文位置；页面没有插图时返回空
@@ -2484,6 +2526,11 @@ def extract_pdf_text_layer_elements(doc, page, skip_xrefs=None, marks=None):
     """
     items = page_text_blocks(page, marks)
     imgs = pdf_page_images(doc, page, skip_xrefs=skip_xrefs, text_blocks=len(items))
+    if not figure_text and imgs:
+        # 插图上的文字不拆进正文：保留图片，丢掉落在图片框里的文字块
+        items = _text_items_outside_images(items, [bb for bb, _d, _e in imgs])
+        if not items:
+            return [], ""
     tables = detect_page_tables(page)
     if not imgs:
         ordered = layout_order_lines(items, width=page.rect.width, tables=tables)
@@ -3391,7 +3438,8 @@ def _spread_blocks(lines, img, cboxes, w, h):
     return out
 
 
-def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
+def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True,
+                     figure_text=False):
     """多进程 worker：处理单页扫描 OCR（模块级函数，可被 pickle）"""
     global _OCR_WORKER
     if _OCR_WORKER is None:
@@ -3420,9 +3468,11 @@ def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
             # 与 EPUB 同一套版面重建：按栏合并成自然段，读屏不再一行一顿
             parts = []
             for bl in _spread_blocks(lines, img, None, pix.width, pix.height):
-                parts.append(LAY.page_text(LAY.build_page(bl[0], bl[3], pix.height,
-                                                          ad_filter=ad_filter,
-                                                          vertical=vert)))
+                bl_gray = bl[1][:, :, 0] if getattr(bl[1], "ndim", 0) == 3 else bl[1]
+                parts.append(LAY.page_text(LAY.build_page(
+                    bl[0], bl[3], pix.height, gray=bl_gray,
+                    ad_filter=ad_filter, vertical=vert,
+                    figure_text=figure_text)))
             return "\n".join(p for p in parts if p), vert
         scale = pix.width / float(page.rect.width or 1)
         tables = detect_page_tables(page, scale=scale, img=img)
@@ -3432,7 +3482,8 @@ def _ocr_page_worker(src, page_index, dpi=200, ad_filter=True):
         doc.close()
 
 
-def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
+def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True,
+                         figure_text=False):
     """EPUB 用 worker：返回 [(kind, val)]，图片为 (key, jpeg_bytes, "jpg")。
 
     走 moxiang_layout_pro 的版面重建：按「跨栏横条」切水平带、带内分栏、
@@ -3482,7 +3533,7 @@ def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
             els = LAY.build_page(bl_lines, bl_w, pix.height,
                                  page_no=page_index + 1, gray=bl_gray,
                                  img_boxes=bl_cb, ad_filter=ad_filter,
-                                 vertical=vert)
+                                 vertical=vert, figure_text=figure_text)
             for kind, val in els:
                 if kind == "img":
                     jpg = _crop_figure_jpeg(bl_img, val)
@@ -3499,7 +3550,7 @@ def _ocr_page_worker_img(src, page_index, dpi=300, ad_filter=True):
         doc.close()
 
 
-def _page_elements_inproc(doc, i, dpi, ocr_engine):
+def _page_elements_inproc(doc, i, dpi, ocr_engine, figure_text=False):
     """单进程兜底的「一页 → 图文元素」，与 _ocr_page_worker_img 同一套版面重建。
 
     并行 OCR 失败（内存不足最常见的表现）后如果退回旧的 layout_order_lines，
@@ -3530,7 +3581,8 @@ def _page_elements_inproc(doc, i, dpi, ocr_engine):
             lines, img, cboxes, pix.width, pix.height):
         bl_gray = bl_img[:, :, 0] if bl_img.ndim == 3 else bl_img
         els = LAY.build_page(bl_lines, bl_w, pix.height, page_no=i + 1,
-                             gray=bl_gray, img_boxes=bl_cb, vertical=vert)
+                             gray=bl_gray, img_boxes=bl_cb, vertical=vert,
+                             figure_text=figure_text)
         for kind, val in els:
             if kind == "img":
                 jpg = _crop_figure_jpeg(bl_img, val)
@@ -3579,7 +3631,8 @@ def _layout_page_items(page, engine, dpi=200):
     return ("\n".join(t for t in texts if t), items, vert)
 
 
-def _ocr_page_layout_worker(src, page_index, dpi=200, ad_filter=True):
+def _ocr_page_layout_worker(src, page_index, dpi=200, ad_filter=True,
+                             figure_text=False):
     """原版式 PDF 用 worker：返回 (全文, 带 bbox 的阅读顺序文字)。
 
     ad_filter 在此仅占位（保持与其他 worker 同一调用签名）：原版式路径的
@@ -6488,6 +6541,23 @@ def fix_text_block(text, force_trad=False):
     return out, n
 
 
+def _epub_heading_ok(txt):
+    """3.6.24：EPUB 正文里的 h 必须是像标题的短句，完整句/图注降级成普通段。
+
+    PDF/OCR 误判出来的「大字号短段」如果直接输出 h2，读屏每段都念标题级别，
+    视觉上也满篇小标题。这里再加一道闸：带句末标点、图注编号、过长的一律
+    按正文段落写。
+    """
+    s = str(txt or "").strip()
+    if not s or len(s) > 48:
+        return False
+    if s[-1] in "，、；：。！？!?.,;:":
+        return False
+    if re.match(r"^(图|表|Figure|Fig\.?|Table)\s*[\d一二三四五六七八九十]", s, re.I):
+        return False
+    return True
+
+
 def write_epub_elements(elements, images, out_path, title="转换结果", cover=None):
     """生成带"原位置插图"的 EPUB，兼容苹果图书（EPUB 3.3）。
 
@@ -6548,7 +6618,8 @@ p.mx-page { text-align: center; font-size: 0.8em; color: #999; text-indent: 0;
         for kind, val in elements[start:end]:
             if kind in ("text", "p", "h"):
                 txt = str(val)
-                if kind == "h" or (first and kind == "text" and _is_chapter_line(txt)):
+                if (kind == "h" and _epub_heading_ok(txt)) or (
+                        first and kind == "text" and _is_strong_chapter_line(txt)):
                     esc = htmlmod.escape(txt)
                     if first and page_mode and head is None and _is_strong_chapter_line(txt):
                         head = _page_head_title(elements, start, end, txt)
@@ -7197,7 +7268,7 @@ def export_pdf_layout(text, src_path, out_path, progress=None):
 
 def export_text_to(text, out_path, fmt=None, title=None, progress=None,
                    elements=None, image_stems=None):
-    """把纯文本导出为任一受支持格式，供电子书阅读器「导出为」复用。
+    """把纯文本导出为任一受支持格式，供墨香电子书「导出为」复用。
 
     TXT/EPUB/PDF 由本程序直接写出；其余格式先写临时 EPUB，再用内置
     Calibre 转换，临时文件在返回前删除。返回 (输出路径, 错误信息)。
@@ -7414,7 +7485,7 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
             keep_images=True, workers=None, threads=None, pause_ctrl=None,
             out_name=None, repair_epub=False, lex_fix=True, deep_fix=False,
             keep_layout=False, ad_filter=False, abbyy=False,
-            web_promo_clean=False, use_dml=False):
+            web_promo_clean=False, use_dml=False, figure_text=False):
     """转换单个文件，返回 ConvertResult。
     threads: 引擎内推理线程数（主要提速手段）；workers: 进程数（仅内存富余时有用）。
     pause_ctrl: PauseController 实例，用于暂停/继续/停止当前转换。
@@ -7425,6 +7496,10 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                  不重排、不过滤广告、不合并段落、不重建目录、不做词库/语义纠错，
                  原页画面原封不动（PDF）或原文件字节级复制（EPUB），扫描页只补
                  一层不可见但可朗读的隐藏文字。默认关闭，不增加转换耗时。
+    figure_text: 是否把插图/照片上的文字拆进正文（默认 False）。关闭时图内
+                 文字只随插图保留在图片里，不单独成段、不误判成标题；有些
+                 书的文字就印在插图上时可在转换前勾选打开。只影响 PDF / 图片
+                 OCR 通路，文本格式不参与。
     web_promo_clean: 网文推广清理开关（默认 False），仅用于 TXT / EPUB /
                  HTML 等文本通路，清除第三方书源插入的引流文字与网址；
                  不影响 PDF 识别、图片 OCR、转换与导出进度。关闭时输出逐字不变。
@@ -7709,12 +7784,14 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                                      time.time()-start, ["任务已停止"])
             if want_img_pages:
                 els, txt = extract_pdf_text_layer_elements(
-                    doc, doc[i], skip_img_xrefs, marks=wm_marks)
+                    doc, doc[i], skip_img_xrefs, marks=wm_marks,
+                    figure_text=figure_text)
                 parts[i] = txt
                 if els:
                     page_elements[i] = els
             else:
-                parts[i] = extract_pdf_text_layer(doc, doc[i], marks=wm_marks)
+                parts[i] = extract_pdf_text_layer(doc, doc[i], marks=wm_marks,
+                                                  figure_text=figure_text)
             if progress and i % 5 == 0:
                 progress(f"提取文字层 第 {i+1}/{pages} 页", (i+1)/pages)
 
@@ -7771,7 +7848,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                             odpi = dpi
                             if worker is _ocr_page_worker_img and dpi < 300:
                                 odpi = 300
-                            futs[ex.submit(worker, src, pi, odpi, ad_filter)] = pi
+                            futs[ex.submit(worker, src, pi, odpi, ad_filter,
+                                           figure_text)] = pi
                             submitted += 1
                         for fut in list(futs):
                             if not fut.done():
@@ -7829,7 +7907,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         if _v:
                             vertical_pages.add(i)
                     elif want_imgs:
-                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine,
+                                                       figure_text=figure_text)
                         if _v:
                             vertical_pages.add(i)
                         page_elements[i] = pe
@@ -7854,7 +7933,8 @@ def convert(src, out_dir, fmt="txt", ocr=True, dpi=200, progress=None, title=Non
                         return ConvertResult(src, "", pages, "stopped", 0, 0, 0, 0,
                                              time.time()-start, ["任务已停止"])
                     if want_imgs:
-                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine)
+                        pe, _v = _page_elements_inproc(doc, i, dpi, ocr_engine,
+                                                       figure_text=figure_text)
                         if _v:
                             vertical_pages.add(i)
                         page_elements[i] = pe

@@ -7,6 +7,8 @@ NativeApp 内保留同名同签名的薄转发方法。
 模块加载完成后由 moxiang_gui_native 调用 bind(globals()) 注入 16 个原模块名字，
 这样被搬移的函数体无需改动，也不产生循环导入。
 """
+import moxiang_task_status as task_status
+
 _NEED = ('ABOUT_TEXT', 'BASE_SIZE', 'HELP_KEYS_TEXT', 'ID', 'Path', 'TextDialog', 'WM_APP_UPDATE', '__file__', '_diag', 'core', 'queue', 'set_text', 'threading', 'traceback', 'win32con', 'win32gui')
 
 
@@ -205,6 +207,8 @@ class _NativeHelpMixin:
         隐藏窗口时用户不能在界面上看进度条，改用通知区域图标 tip（Win+B
         选中后读屏会朗读）与右键菜单顶部的灰显状态行，效果类似迅雷下载
         悬浮窗：随时能查到「正在转哪本、到百分之几、队列第几个」。
+        3.6.20 起菜单状态行额外带「整批项目数 / 整批已用 / 预计总时长 /
+        整批剩余」，并把同一份文本写进任务状态中心供浏览器接口读取。
         """
         name = getattr(self, "_tray_name", "") or ""
         idx = getattr(self, "_tray_idx", 0)
@@ -228,14 +232,44 @@ class _NativeHelpMixin:
         else:
             line = "正在转换 %d%%%s" % (pr, queue)
             tip = line + tpart
+        # 整批总项目数与总时间：托盘菜单灰显状态行完整展示；托盘 tip 有
+        # 127 字上限，只附一个简短的「整批 已完成/总数」，完整时长放状态行。
+        b = task_status.snapshot()["batch"]
+        btotal = int(b.get("total") or total or 0)
+        bdone = int(b.get("done") or 0)
+        bel, bet, brem = (b.get("elapsed"), b.get("estimate_total"),
+                          b.get("remaining"))
+        bpart = ""
+        if btotal:
+            bpart = "｜整批 %d 个，已完成 %d" % (btotal, bdone)
+            if bel is not None:
+                bpart += "｜整批已用 %s" % core.fmt_duration(bel)
+            if bet is not None:
+                bpart += "｜预计总时长 %s" % core.fmt_duration(bet)
+            if brem is not None:
+                bpart += "｜整批剩余约 %s" % core.fmt_duration(brem)
+        status_line = (line + bpart)[:120]
+        brief = "｜整批 %d/%d" % (bdone, btotal) if btotal else ""
+        full_tip = (core.SUITE_NAME + "｜" + tip + brief)[:127]
         try:
-            self.tray.set_tip("电子书阅读器｜" + tip, line)
+            self.tray.set_tip(full_tip, status_line)
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:4685")
+        # 与托盘同源：网页接口读到的 tip / status_line 就是上面这两句原文。
+        task_status.publish(
+            state="running", tip=full_tip, status_line=status_line,
+            current={"name": name, "index": idx, "total": total,
+                     "percent": int(pr), "stage": short})
 
     def _tray_idle(self, text="就绪"):
         self._tray_name = ""
+        full = core.SUITE_NAME + "｜" + str(text)
         try:
-            self.tray.set_tip("电子书阅读器｜" + text, text)
+            self.tray.set_tip(full, str(text))
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:4692")
+        # 已完成批次仍可查看；没有完成批次时回到空闲态。
+        st = "batch_done" if task_status.snapshot().get("batch_done") else "idle"
+        task_status.publish(state=st, tip=full, status_line=str(text),
+                            current={"name": "", "index": 0, "total": 0,
+                                     "percent": 0, "stage": ""})

@@ -1,13 +1,13 @@
-﻿; 电子书阅读器 3.6.19 - 合并版 Inno Setup 安装脚本
+﻿; 墨香电子书 3.6.24 - 合并版 Inno Setup 安装脚本
 ; 阅读与批量转换合并为一个应用：单一 payload、单一托盘、单一更新入口
 ; 不播放任何安装引导音频；开始安装的文案为两款软件合并后的一份
 
-#define MyAppName "电子书阅读器"
-#define MyAppVersion "3.6.19"
+#define MyAppName "墨香电子书"
+#define MyAppVersion "3.6.24"
 ; Windows 文件版本固定四段；与安装包版本号保持一致，不允许 0.0.0.0。
-#define MyFileVersion "3.6.19.0"
-; 用户 2026-12-25 要求：升级后桌面图标名改为「墨香电子书」。
-; 只改桌面快捷方式名，程序名 / 开始菜单组 / 文件关联中文名保持不变。
+#define MyFileVersion "3.6.24.0"
+; 2026-12-31 用户要求：所有面向用户的名称统一为「墨香电子书」（任务栏、通知区域、
+; 安装向导、开始菜单、卸载显示名、安装包属性）。MyAppDir 与启动器 exe 名保留兼容。
 #define MyShortcutName "墨香电子书"
 #define MyAppPublisher "站在树上的牛"
 #define MyAppDir "电子书阅读器"
@@ -36,7 +36,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=no
 OutputDir=D:\墨香电子书转换工坊工作区\installer\output
 ; 2026-12-27 用户要求：交付文件名固定「墨香电子书」，不带版本号；
-; 版本号由文件属性 VersionInfo* 给出（当前 3.6.19 / 3.6.19.0）。
+; 版本号由文件属性 VersionInfo* 给出（当前 3.6.24 / 3.6.24.0）。
 OutputBaseFilename=墨香电子书
 Compression=lzma2/max
 SolidCompression=no
@@ -55,9 +55,9 @@ DirExistsWarning=no
 
 [Messages]
 ; 「开始安装」页文案：两款软件合并成一份，不再分别介绍阅读器与转换工坊
-ReadyLabel1=已准备好安装电子书阅读器
+ReadyLabel1=已准备好安装墨香电子书
 ReadyLabel2a=阅读与批量转换已合并为一个应用：一个图标启动、一个任务栏与通知区域图标、一个安装包、一个更新入口。点「安装」即刻开始。
-ReadyLabel2b=安装时会自动卸载并清理原来的「墨香电子书转换工坊」与「电子书阅读器」，你的书库、设置与局域网配对码保持不变。
+ReadyLabel2b=安装时会自动升级并清理旧版本，你的书库、设置与局域网配对码保持不变。
 ButtonInstall=开始安装(&I)
 
 [Languages]
@@ -578,7 +578,7 @@ begin
   RegWriteStringValue(HKCU, Base + '\shell\convert', '', '通过墨香电子书转换');
   RegWriteStringValue(HKCU, Base + '\shell\convert\command', '', ConverterCommand);
   { 打开方式列表里的中文应用名：升级安装也重写一遍，保证旧版留下的
-    「电子书阅读器」不再显示 }
+    旧名称不再显示 }
   RegWriteStringValue(HKCU, 'Software\Classes\Applications\' + '电子书阅读器.exe',
     'FriendlyAppName', '墨香电子书');
   RegWriteStringValue(HKCU, 'Software\Classes\Applications\' + '电子书阅读器.exe',
@@ -674,7 +674,7 @@ procedure InitializeWizard;
 begin
   ModePage := CreateInputOptionPage(wpLicense,
     '选择安装方式',
-    '电子书阅读器 3.5 已把阅读与批量转换合并为一个应用：一键安装会把阅读、转换引擎、OCR 识别、通用词库、专业词库与神经纠错模型一次装好；' +
+    '墨香电子书 3.5 已把阅读与批量转换合并为一个应用：一键安装会把阅读、转换引擎、OCR 识别、通用词库、专业词库与神经纠错模型一次装好；' +
     '自定义安装默认不勾任何附加组件，只装基础程序，适合配置较低或只需要阅读与基本转换的电脑。',
     '选好后点「下一步」继续。以后阅读与转换只保留一个更新入口，共用资源只打包一份。',
     True, False);
@@ -836,7 +836,7 @@ begin
     end;
   end;
   RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\EbookReader.Document');
-  { 3.6.14：中文名统一为「墨香电子书」，清掉旧版「电子书阅读器」的能力登记 }
+  { 3.6.14：中文名统一为「墨香电子书」，清掉旧版的能力登记 }
   RegDeleteValue(HKCU, 'Software\RegisteredApplications', '电子书阅读器');
   RegDeleteKeyIncludingSubkeys(HKCU, 'Software\电子书阅读器');
 end;

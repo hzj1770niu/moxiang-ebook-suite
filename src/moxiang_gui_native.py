@@ -247,6 +247,7 @@ ID = {
     "go": 1010, "pause": 1011, "resume": 1012, "stop": 1013,
     "cancel": 1014, "retry": 1015,
     "progress": 1016, "pct": 1017, "detail": 1018, "status": 1019,
+    "batch": 1020,          # 3.6.20 整批项目数与总时间（只读文本）
     "out": 1101, "pickout": 1102, "set_fmt": 1103, "perf": 1104,
     "speech": 1105, "recursive": 1106,
     "fontup": 1107, "fontdown": 1108, "openout": 1109,
@@ -314,7 +315,7 @@ HELP_KEYS_TEXT = (
     "任务列表：Alt+向上 / Alt+向下 上移、下移选中项；也可以直接用鼠标拖拽，"
     "列表序号会随顺序同步更新。\n"
     "Esc 隐藏窗口到通知区域：转换继续在后台运行，不需要任何开关。\n"
-    "通知区域：Win+B 选中「电子书阅读器」图标，回车或双击恢复窗口；"
+    "通知区域：Win+B 选中「墨香电子书」图标，回车或双击恢复窗口；"
     "右键（或 Shift+F10）打开操作菜单，顶部可直接「暂停 / 继续 / 停止 / 仅取消未开始任务」，"
     "不用先恢复窗口；再往下是与 Alt 菜单一致的完整副本，方向键可找到「退出」。\n"
     "托盘图标的提示文字与菜单顶部状态行会实时显示当前书名、百分比、已用时间与剩余时间。\n"
@@ -531,7 +532,7 @@ class _SuiteTrayProxy:
     """3.0 合并版：转换界面不再单独占用一个托盘图标。
 
     把转换界面对托盘的全部调用（提示文字、进度状态、气泡、转换完成后关机）
-    转发到唯一的「电子书阅读器」托盘；同时把当前任务进度交给主界面工具栏，
+    转发到唯一的「墨香电子书」托盘；同时把当前任务进度交给主界面工具栏，
     实现「工具栏显示的进度取决于正在进行的任务」。
     """
     def __init__(self, app):
@@ -595,9 +596,12 @@ class _SuiteTrayProxy:
     def _notify_toolbar(self):
         cb = getattr(self.app, "_suite_progress", None)
         if cb:
+            # 3.6.20：托盘菜单状态行已带整批时长，且每秒刷新；主界面工具栏
+            # 只拿原来的精简「书名/百分比/队列」句，避免状态栏被逐秒改写、
+            # 读屏跟着每秒念一长句（托盘与网页仍显示完整整批信息）。
+            line = (self._last_line or self._last_text).split("｜整批")[0]
             try:
-                cb(self.running, self.paused,
-                   self._last_line or self._last_text)
+                cb(self.running, self.paused, line)
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_gui_native.py:606")
 
@@ -625,7 +629,8 @@ class _SuiteTrayProxy:
 
 
 class NativeApp:
-    WIN_W, WIN_H = 1040, 880
+    # 3.6.20 底部新增「整批进度」一行，窗口高度相应加 50，避免新行被客户区裁掉。
+    WIN_W, WIN_H = 1040, 930
     TXT_HIDE_SHIFT = 134         # TXT 时书名行 + 封面组整块消失，下方行上移这么多
 
     def __init__(self):
@@ -745,7 +750,7 @@ class NativeApp:
         # 通知区域图标：Esc 隐藏窗口后后台继续转换，托盘实时显示进度。
         # 主菜单已由 _refresh_menus 建好，托盘菜单会按当前菜单逐项复制。
         if getattr(self, "_suite_mode", False):
-            # 3.0 合并版：只有一个托盘图标（电子书阅读器），转换界面用代理转发。
+            # 3.0 合并版：只有一个托盘图标（墨香电子书），转换界面用代理转发。
             self.tray = _SuiteTrayProxy(self)
         else:
             self.tray = tray.Tray(
@@ -1205,6 +1210,12 @@ class NativeApp:
                   font=self.f_small, tabstop=False, page=P)
         self.set_acc(I["status"], name="状态提示",
                      help_text="只读状态栏，显示当前操作与执行结果；不占用 Tab 焦点")
+        # 3.6.20 整批进度：总项目数、已完成数、整批已用、预计总时长与剩余；
+        # 与任务详情分开，单文件「总时长 / 已用 / 剩余」文案原样不变。
+        self._label("整批共 0 个项目｜整批已用 0 秒｜预计总时长 估算中",
+                    24, 774, 980, 26, page=P, cid=I["batch"])
+        self.set_acc(I["batch"], name="整批进度",
+                     help_text="只读文本：显示整批共几个项目、已完成几个、整批已用时间、预计总时长与剩余时间。")
         # 卡片组内的静态提示（可合并数量、置灰原因）也给出可读名称
         self.set_acc(I["tip"], name="合并提示",
                      help_text="只读提示：说明当前合并条件是否满足、哪些设置已置灰")
@@ -1788,6 +1799,9 @@ class NativeApp:
     def _set_detail(self, text):
         return _nls._NativeListMixin._set_detail(self, text)
 
+    def _set_batch_detail(self, text):
+        return _nls._NativeListMixin._set_batch_detail(self, text)
+
     def _refresh_timing(self, ratio=None, stats=None):
         return _nls._NativeListMixin._refresh_timing(self, ratio, stats)
 
@@ -2009,6 +2023,7 @@ class NativeApp:
                     "keep": OptionsDialog.CID_KEEP,
                     "ad": OptionsDialog.CID_AD,
                     "abbyy": OptionsDialog.CID_ABYY,
+                    "figure_text": OptionsDialog.CID_FIG,
                     "web_promo": OptionsDialog.CID_WEB_PROMO,
                     "gpu": OptionsDialog.CID_GPU,
                     "fmt": OptionsDialog.CID_FMT}.get(focus)
@@ -2016,6 +2031,7 @@ class NativeApp:
             lex_fix=s.get("lex_fix", True), deep_fix=s.get("deep_fix", False),
             deep_ready=deep_ready, keep_layout=s.get("keep_layout", False),
             ad_filter=s.get("ad_filter", False), abbyy=s.get("abbyy", False),
+            figure_text=s.get("figure_text", False),
             web_promo_clean=s.get("web_promo_clean", False),
             gpu=True)  # 强制 GPU：设置里恒显示开启
         res = dlg.run()
@@ -2031,6 +2047,7 @@ class NativeApp:
         s["keep_layout"] = bool(res["keep_layout"])
         s["ad_filter"] = bool(res["ad_filter"])
         s["abbyy"] = bool(res["abbyy"])
+        s["figure_text"] = bool(res["figure_text"])
         s["web_promo_clean"] = bool(res["web_promo_clean"])
         s["gpu"] = True  # 强制 GPU 加速：设置里取消勾选也不关闭
         mq.save_settings(s)
@@ -2309,8 +2326,10 @@ class NativeApp:
     def _handle_task_done(self, p):
         return _nqm._NativeQueueMixin._handle_task_done(self, p)
 
-    def _notify_task(self, t, idx):
-        return _nqm._NativeQueueMixin._notify_task(self, t, idx)
+    def _notify_task(self, t, idx, text=None):
+        # 3.6.20：转发签名必须与 mixin 一致（旧版缺 text 形参，导致
+        # _handle_task_done 调用时 TypeError 被 _poll 吞掉，逐文件完成提示丢失）。
+        return _nqm._NativeQueueMixin._notify_task(self, t, idx, text)
 
     def _handle_merge_done(self, p):
         return _nqm._NativeQueueMixin._handle_merge_done(self, p)
@@ -2500,7 +2519,7 @@ def main():
         return
     enable_dpi_awareness()
     app = NativeApp()
-    # 资源管理器右键「通过电子书阅读器转换」会把文件路径作为命令行参数传入，
+    # 资源管理器右键「通过墨香电子书转换」会把文件路径作为命令行参数传入，
     # 启动时直接加入任务队列，无需用户再手动添加。
     if incoming:
         app._add(incoming)

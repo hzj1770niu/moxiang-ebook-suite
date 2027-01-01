@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""电子书阅读器 启动引导（由 Python313\\电子书阅读器.exe 调用）。
+"""墨香电子书 启动引导（由 Python313\\电子书阅读器.exe 调用）。
 
 为什么需要它（2026-12-23 用户反馈「打开方式里还是 Windows Based Script Host」）：
   以前「打开方式」命令行是 wscript.exe + moxiang_suite_launcher.vbs，资源管理器
   按命令行里的可执行文件显示名字，于是中文应用名怎么登记都会显示成脚本宿主。
   现在命令行改为 Python313\\电子书阅读器.exe —— 它是 pythonw.exe 的改名副本，
-  版本资源里的程序名与图标都换成了中文「电子书阅读器」。本脚本负责原来 VBS
+  版本资源里的程序名与图标都换成了中文「墨香电子书」。本脚本负责原来 VBS
   启动器的那点工作：检查系统版本与文件完整性，然后用原来的 pythonw.exe 启动
   moxiang_app.py，自己立即退出（真正干活的进程仍是 pythonw.exe，与旧版一致）。
 
@@ -88,7 +88,7 @@ def check_os():
 def main():
     ok, caption, ver = check_os()
     if not ok:
-        _msg("电子书阅读器 - 系统版本不支持",
+        _msg("墨香电子书 - 系统版本不支持",
              "本程序最低需要 Windows 10 1809（内部版本 17763）或更高版本。\n\n"
              "当前系统：%s，版本 %s。\n\n"
              "Windows 7、Windows 8、Windows 8.1 以及 Windows 10 的早期版本\n"
@@ -97,15 +97,15 @@ def main():
              0x10)
         return 1
     if not PYW.is_file() or not APP.is_file():
-        _msg("电子书阅读器 - 文件缺失",
-             "程序文件不完整，找不到：\n\n%s\n%s\n\n请重新安装「电子书阅读器」。"
+        _msg("墨香电子书 - 文件缺失",
+             "程序文件不完整，找不到：\n\n%s\n%s\n\n请重新安装「墨香电子书」。"
              % (PYW, APP), 0x10)
         return 2
     try:
         subprocess.Popen([str(PYW), str(APP)] + sys.argv[1:], cwd=str(HERE),
                          close_fds=True)
     except OSError as e:
-        _msg("电子书阅读器 - 启动失败", "启动失败：%s" % e, 0x10)
+        _msg("墨香电子书 - 启动失败", "启动失败：%s" % e, 0x10)
         return 3
     return 0
 
