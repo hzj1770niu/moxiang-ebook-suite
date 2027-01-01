@@ -7,20 +7,30 @@
     "reader": {
       "name": "墨香电子书",
       "latest_release": {
-        "version": "3.6.29",
+        "version": "3.6.30",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
-        "size": 657096853,
-        "sha256": "0f95fc5c070573975cc693aeb9d40ca1c856b5fd1dd0120aa89e0d38042313fe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
+        "size": 657098518,
+        "sha256": "4967fa3c3724bc9d8e59ce02093bfcab9595ae7bafde06e27b91bd946496f102",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.29"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.30"
       },
       "releases": [
+        {
+          "version": "3.6.30",
+          "date": "2027-01-01",
+          "notes": [
+            "修复「转换界面按上下光标键听不到详细转换状态」：3.6.27 拆分功能模块后，摘要帮助文本常量与朗读文本方法只留在模块里，宿主类没有对应属性和转发，更新读屏名称时抛出的异常又被静默吞掉；摘要行的无障碍名称一直停在初始的「任务进度」，读屏聚焦时只听到这一句标题。现在改为模块内引用并补全转发，名称随托盘同款摘要实时更新，聚焦即朗读完整一句「任务进度：正在转换《书名》 百分比｜已用 …｜剩余约 …｜当前处理详情｜整批 已完成/总数」。",
+            "已在摘要行上再按上下光标键会刷新并重新朗读最新摘要（此前直接返回、毫无反应）；焦点停留该行时不逐秒改名称，避免读屏整句刷屏，进度条百分比照常播报。Tab 离开、标签条与输入框等原有方向键行为一律不变。",
+            "顺带修好同一类被静默吞掉的异常：执行任务控制命令后「把焦点收回主窗口」的常量同样没有转发，导致点开始转换后焦点可能留在已置灰的按钮上（误按空格风险）；现按原设计恢复，并加静态扫描回归，确保混入类常量访问与宿主转发方法不再遗漏。",
+            "帮助文档新增「第 87 章 3.6.30 更新：上下光标朗读完整转换进度」；版本 3.6.30 / 3.6.30.0。"
+          ]
+        },
         {
           "version": "3.6.29",
           "date": "2027-01-01",
@@ -1327,20 +1337,30 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.29",
+        "version": "3.6.30",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
-        "size": 657096853,
-        "sha256": "0f95fc5c070573975cc693aeb9d40ca1c856b5fd1dd0120aa89e0d38042313fe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
+        "size": 657098518,
+        "sha256": "4967fa3c3724bc9d8e59ce02093bfcab9595ae7bafde06e27b91bd946496f102",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.29"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.30"
       },
       "releases": [
+        {
+          "version": "3.6.30",
+          "date": "2027-01-01",
+          "notes": [
+            "修复「转换界面按上下光标键听不到详细转换状态」：3.6.27 拆分功能模块后，摘要帮助文本常量与朗读文本方法只留在模块里，宿主类没有对应属性和转发，更新读屏名称时抛出的异常又被静默吞掉；摘要行的无障碍名称一直停在初始的「任务进度」，读屏聚焦时只听到这一句标题。现在改为模块内引用并补全转发，名称随托盘同款摘要实时更新，聚焦即朗读完整一句「任务进度：正在转换《书名》 百分比｜已用 …｜剩余约 …｜当前处理详情｜整批 已完成/总数」。",
+            "已在摘要行上再按上下光标键会刷新并重新朗读最新摘要（此前直接返回、毫无反应）；焦点停留该行时不逐秒改名称，避免读屏整句刷屏，进度条百分比照常播报。Tab 离开、标签条与输入框等原有方向键行为一律不变。",
+            "顺带修好同一类被静默吞掉的异常：执行任务控制命令后「把焦点收回主窗口」的常量同样没有转发，导致点开始转换后焦点可能留在已置灰的按钮上（误按空格风险）；现按原设计恢复，并加静态扫描回归，确保混入类常量访问与宿主转发方法不再遗漏。",
+            "帮助文档新增「第 87 章 3.6.30 更新：上下光标朗读完整转换进度」；版本 3.6.30 / 3.6.30.0。"
+          ]
+        },
         {
           "version": "3.6.29",
           "date": "2027-01-01",
@@ -2532,27 +2552,37 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.29",
+        "version": "3.6.30",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
-        "size": 657096853,
-        "sha256": "0f95fc5c070573975cc693aeb9d40ca1c856b5fd1dd0120aa89e0d38042313fe",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
+        "size": 657098518,
+        "sha256": "4967fa3c3724bc9d8e59ce02093bfcab9595ae7bafde06e27b91bd946496f102",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.29",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.30",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.29.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.29/moxiang-suite-patch-v3.6.29.zip",
-          "size": 1148834,
-          "sha256": "bfefa5d5acfbf36e95efdecbf8ed33bdeb57b0669ba58addbc26d48f4eb62673",
+          "file": "moxiang-suite-patch-v3.6.30.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-patch-v3.6.30.zip",
+          "size": 1149703,
+          "sha256": "bb5d3a928e718a456d110b7b275b08c74bf5f88080def3b89222f5b3aa2c02c5",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.30",
+          "date": "2027-01-01",
+          "notes": [
+            "修复「转换界面按上下光标键听不到详细转换状态」：3.6.27 拆分功能模块后，摘要帮助文本常量与朗读文本方法只留在模块里，宿主类没有对应属性和转发，更新读屏名称时抛出的异常又被静默吞掉；摘要行的无障碍名称一直停在初始的「任务进度」，读屏聚焦时只听到这一句标题。现在改为模块内引用并补全转发，名称随托盘同款摘要实时更新，聚焦即朗读完整一句「任务进度：正在转换《书名》 百分比｜已用 …｜剩余约 …｜当前处理详情｜整批 已完成/总数」。",
+            "已在摘要行上再按上下光标键会刷新并重新朗读最新摘要（此前直接返回、毫无反应）；焦点停留该行时不逐秒改名称，避免读屏整句刷屏，进度条百分比照常播报。Tab 离开、标签条与输入框等原有方向键行为一律不变。",
+            "顺带修好同一类被静默吞掉的异常：执行任务控制命令后「把焦点收回主窗口」的常量同样没有转发，导致点开始转换后焦点可能留在已置灰的按钮上（误按空格风险）；现按原设计恢复，并加静态扫描回归，确保混入类常量访问与宿主转发方法不再遗漏。",
+            "帮助文档新增「第 87 章 3.6.30 更新：上下光标朗读完整转换进度」；版本 3.6.30 / 3.6.30.0。"
+          ]
+        },
         {
           "version": "3.6.29",
           "date": "2027-01-01",

@@ -2089,6 +2089,11 @@ class NativeApp:
     def _park_focus_after_task_cmd(self):
         return _nqo._NativeQueueOpsMixin._park_focus_after_task_cmd(self)
 
+    def _task_summary_spoken(self, h):
+        # 3.6.30：导航模块新增的朗读文本方法必须转发，否则 self 调用会
+        # AttributeError 并被无障碍事件里的 try/except 静默吞掉。
+        return _nnv._NativeNavMixin._task_summary_spoken(self, h)
+
 
     # ---------------- 选项对话框 ----------------
     def open_options(self, focus=None):

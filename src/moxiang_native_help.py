@@ -231,11 +231,20 @@ class _NativeHelpMixin:
             if changed:
                 if get_text(h) != txt:
                     set_text(h, txt)
+                # 3.6.30：焦点正停在摘要行上时不逐秒改无障碍名称，避免读屏每到
+                # 一秒进度就整句重读刷屏；此时按上下光标键由 task_summary_step
+                # 重新写入最新名称并触发朗读。焦点不在摘要行时随时同步名称，
+                # 保证对象浏览、Tab 进入或随后按上下键读到的都是当前最新摘要。
                 try:
-                    a11y.annotate(h, name="任务进度：" + txt,
-                                  help_text=self._TASK_SUMMARY_HELP)
-                except Exception as _e:
-                    _diag.swallow(_e, "moxiang_native_help.py:_set_task_summary")
+                    focused = (win32gui.GetFocus() == h)
+                except Exception:
+                    focused = False
+                if not focused:
+                    try:
+                        a11y.annotate(h, name="任务进度：" + txt,
+                                      help_text=_NativeHelpMixin._TASK_SUMMARY_HELP)
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_native_help.py:_set_task_summary")
             fn = getattr(self, "_sync_task_summary_visibility", None)
             if fn is not None:
                 fn()
@@ -253,7 +262,7 @@ class _NativeHelpMixin:
                 if get_text(h):
                     set_text(h, "")
                 try:
-                    a11y.annotate(h, name="任务进度", help_text=self._TASK_SUMMARY_HELP)
+                    a11y.annotate(h, name="任务进度", help_text=_NativeHelpMixin._TASK_SUMMARY_HELP)
                 except Exception as _e:
                     _diag.swallow(_e, "moxiang_native_help.py:_clear_task_summary")
             fn = getattr(self, "_sync_task_summary_visibility", None)

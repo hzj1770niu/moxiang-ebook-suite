@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """转换窗口「选项卡键盘导航与布局辅助」功能块（第 3 批：拆分 NativeApp 大类）。
 
 NativeApp 的 12 个方法按 2 个连续段整段搬移到本模块，缩进与函数体逐字未改；
@@ -7,6 +7,7 @@ NativeApp 内保留同名同签名的薄转发方法。
 模块加载完成后由 moxiang_gui_native 调用 bind(globals()) 注入 23 个原模块名字，
 这样被搬移的函数体无需改动，也不产生循环导入。
 """
+_TASK_EVENT_NAMECHANGE = 0x800C   # EVENT_OBJECT_NAMECHANGE
 _NEED = ('BM_GETCHECK', 'EVENT_OBJECT_FOCUS', 'GUITHREADINFO', 'ID', 'PAGE_NAMES', 'Path', 'RECT', 'TCM_GETCURSEL', 'TCM_GETITEMRECT', '_diag', '_sendmsg_ptr', 'a11y', 'core', 'ctypes', 'get_text', 'merge', 'mq', 'notify_a11y', 'set_text', 'traceback', 'u32', 'win32con', 'win32gui', 'wintypes')
 
 
@@ -265,7 +266,15 @@ class _NativeNavMixin:
                 return False
             f = win32gui.GetFocus() or 0
             if f == h:
-                # 已在唯一摘要行上：消费上下键，焦点不跑。
+                # 已在唯一摘要行上：3.6.30 起刷新动态名称并重新朗读当前最新摘要。
+                # 先更新名称再发名称变化/焦点事件，让读屏按最新摘要重新朗读。
+                try:
+                    a11y.annotate(h, name=_NativeNavMixin._task_summary_spoken(self, h),
+                                  help_text=_NativeNavMixin._TASK_SUMMARY_HELP)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_native_nav.py:task_summary_step.refresh")
+                notify_a11y(h, _TASK_EVENT_NAMECHANGE)
+                notify_a11y(h, EVENT_OBJECT_FOCUS)
                 return True
             if f not in (self.hwnd, 0):
                 # 3.6.28：焦点停在普通按钮（开始/暂停/停止…）上时，上下光标
@@ -282,8 +291,8 @@ class _NativeNavMixin:
                 if not ok_btn:
                     return False
             try:
-                a11y.annotate(h, name=self._task_summary_spoken(h),
-                              help_text=self._TASK_SUMMARY_HELP)
+                a11y.annotate(h, name=_NativeNavMixin._task_summary_spoken(self, h),
+                              help_text=_NativeNavMixin._TASK_SUMMARY_HELP)
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_native_nav.py:task_summary_step")
             win32gui.SetFocus(h)

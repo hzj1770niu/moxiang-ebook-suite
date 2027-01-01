@@ -508,7 +508,8 @@ class _NativeQueueOpsMixin:
                 return
             if f and win32gui.IsChild(hwnd, f):
                 cid = win32gui.GetDlgCtrlID(f)
-                watch = {ID[k] for k in self._TASK_BTN_KEYS if k in ID}
+                watch = {ID[k] for k in _NativeQueueOpsMixin._TASK_BTN_KEYS
+                         if k in ID}
                 if (cid not in watch and win32gui.IsWindowEnabled(f)
                         and win32gui.IsWindowVisible(f)):
                     return
