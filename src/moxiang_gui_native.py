@@ -1998,6 +1998,9 @@ class NativeApp:
     def retry_failed(self):
         return _nqo._NativeQueueOpsMixin.retry_failed(self)
 
+    def _park_focus_after_task_cmd(self):
+        return _nqo._NativeQueueOpsMixin._park_focus_after_task_cmd(self)
+
 
     # ---------------- 选项对话框 ----------------
     def open_options(self, focus=None):
@@ -2325,11 +2328,6 @@ class NativeApp:
 
     def _handle_task_done(self, p):
         return _nqm._NativeQueueMixin._handle_task_done(self, p)
-
-    def _notify_task(self, t, idx, text=None):
-        # 3.6.20：转发签名必须与 mixin 一致（旧版缺 text 形参，导致
-        # _handle_task_done 调用时 TypeError 被 _poll 吞掉，逐文件完成提示丢失）。
-        return _nqm._NativeQueueMixin._notify_task(self, t, idx, text)
 
     def _handle_merge_done(self, p):
         return _nqm._NativeQueueMixin._handle_merge_done(self, p)

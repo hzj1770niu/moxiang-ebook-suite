@@ -270,6 +270,7 @@ class _NativeQueueOpsMixin:
                             announce=True)
             self.log_msg("[队列] 开始逐个转换，共 %d 个文件。" % self.manager.count())
             self._sync_controls()
+            self._park_focus_after_task_cmd()
 
     # ---------------- 合并输出 ----------------
     def _merge_title(self):
@@ -421,30 +422,67 @@ class _NativeQueueOpsMixin:
             self.set_status(msg + "。", announce=False)
             self.log_msg("[合并] " + msg)
             self._sync_controls()
+            self._park_focus_after_task_cmd()
 
     def pause_queue(self):
         self.executor.pause()
         self.set_status("队列已暂停。", announce=True)
         self.log_msg("[状态] 队列已暂停")
         self._sync_controls()
+        self._park_focus_after_task_cmd()
 
     def resume_queue(self):
         self.executor.resume()
         self.set_status("队列已继续。", announce=True)
         self.log_msg("[状态] 队列已继续")
         self._sync_controls()
+        self._park_focus_after_task_cmd()
 
     def stop_queue(self):
         self.executor.stop()
         self.set_status("正在停止当前任务，尚未开始的任务已取消。", announce=True)
         self.log_msg("[状态] 已请求停止，未开始任务已取消")
         self._sync_controls()
+        self._park_focus_after_task_cmd()
 
     def cancel_pending(self):
         self.executor.cancel_pending()
         self.set_status("尚未开始的任务已取消，当前任务继续执行。", announce=True)
         self.log_msg("[状态] 已取消未开始任务")
         self._sync_controls()
+        self._park_focus_after_task_cmd()
+
+    # 任务控制按钮：开始 / 暂停 / 继续 / 停止 / 取消 / 重试。这些按钮上按
+    # 空格或回车会直接触发对应操作，所以命令执行后不能把焦点留在上面。
+    _TASK_BTN_KEYS = ("go", "pause", "resume", "stop", "cancel", "retry")
+
+    def _park_focus_after_task_cmd(self):
+        """执行任务控制命令后，把焦点从任务控制按钮收回主窗口本身。
+
+        3.6.25：点「开始转换」后该按钮立即置灰，系统会把焦点顺延给相邻的
+        「暂停」「继续」「停止」「取消」；用户接下来按空格（或回车）就会
+        误触暂停甚至终止整个任务。这里在命令执行完、按钮状态同步完后，
+        只要焦点还停在任务控制按钮上、或落在已置灰/隐藏的控件上，就显式
+        SetFocus 回主窗口：此时空格/回车不触发任何任务控制，用户必须按
+        Tab 主动切到「暂停」「停止」等按钮后再按键才生效。
+        焦点本来就在列表、输入框等其他可用控件上时不动它。
+        """
+        try:
+            hwnd = getattr(self, "hwnd", 0)
+            f = win32gui.GetFocus() or 0
+            if not hwnd or not f or f == hwnd:
+                return
+            if not win32gui.IsChild(hwnd, f):
+                return
+            cid = win32gui.GetDlgCtrlID(f)
+            watch = {ID[k] for k in self._TASK_BTN_KEYS if k in ID}
+            if (cid not in watch and win32gui.IsWindowEnabled(f)
+                    and win32gui.IsWindowVisible(f)):
+                return
+            win32gui.SetFocus(hwnd)
+            self._focus_cid = 0
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_queueops.py:_park_focus_after_task_cmd")
 
     def retry_failed(self):
         if self.executor.running:

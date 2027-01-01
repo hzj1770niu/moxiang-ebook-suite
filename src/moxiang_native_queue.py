@@ -133,19 +133,17 @@ class _NativeQueueMixin:
         t, idx = p["task"], p["index"]
         nxt, nxt_idx = p.get("next_task"), p.get("next_index", -1)
         self.refresh_list()
-        # 当前任务跑满：读屏读到 100%，紧接着播报本任务结果。
+        # 当前任务跑满：只更新进度条与状态栏文字，不发无障碍播报。
         a11y.set_progress(self.hwnds[ID["progress"]], 100)
         set_text(self.hwnds[ID["pct"]], "100%")
         text = speech.compose_task_speech(idx, t, self.manager.count(),
                                           self._last_done_desc, nxt, nxt_idx)
         self._last_done_desc = text
-        # 状态栏只更新精简文字，不再发无障碍事件：逐文件反馈统一由
-        # _notify_task 走无障碍通知通道，避免同一句话被读屏念两遍。
+        # 3.6.25：逐文件完成不再发无障碍通知（小文件多时读屏会连续播报
+        # 「已完成…」刷屏）。状态栏文字、任务列表状态与整批进度已经能看出
+        # 当前/已完成的项目；整批结束仍由 _handle_queue_done 发一条汇总。
         set_text(self.hwnds[ID["status"]], text)
         self.log_msg("[结果] " + text)
-        # 逐文件不弹 Windows 系统通知，只走无障碍通知通道；
-        # 整批结束由 _handle_queue_done 发一条汇总系统通知。
-        self._notify_task(t, idx, text)
         el = (time.time() - self._task_started_at) if self._task_started_at else 0.0
         run_el = (time.time() - self._run_started_at) if self._run_started_at else 0.0
         self._set_detail("本任务用时 %s｜整队已用 %s" % (
@@ -160,27 +158,6 @@ class _NativeQueueMixin:
                                   source=(t.source or ""))
         self._tray_update(100, "任务 %d 完成：%s" % (idx + 1, speech.result_text(t)))
         self._sync_controls()
-
-    def _notify_task(self, t, idx, text=None):
-        """逐文件完成：只走无障碍通知通道，不弹 Windows 系统通知。
-
-        批量转换几十上百个文件时，逐条弹窗与语音会严重干扰；这里通过
-        announce(builtin=False) 优先 NVDA 控制器、再由 UIA 通知事件兜底，
-        有读屏时读屏能逐个听到精简结果，没有读屏时不发声、不弹窗。
-        合并模式的逐文件回调直接跳过，统一在 merge_done 通知。
-        3.6.20：文案明确带「已完成」+ 文件名，并修复主类转发缺 text 形参
-        导致本函数从未被成功调用、读屏听不到逐文件完成提示的问题。
-        """
-        if self._merge_running:
-            return
-        if not text:
-            text = speech.compose_task_speech(idx, t, self.manager.count())
-        if not text.startswith("已完成"):
-            text = "已完成" + text
-        try:
-            self.announce(text, builtin=False)
-        except Exception as _e:
-            _diag.swallow(_e, "moxiang_gui_native.py:4857")
 
     def _handle_merge_done(self, p):
         """合并结束：播报输出路径、章节数、封面情况与失败文件。"""

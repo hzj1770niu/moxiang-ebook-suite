@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 # 维护索引：模块分层、依赖方向与长函数地图见 github/repo/docs/代码结构说明.md
 """
 墨香电子书转换工坊 - 核心转换引擎
@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.24"
+APP_VERSION = "3.6.25"
 # 3.0 起两款软件合并为一个应用「墨香电子书」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "墨香电子书"
-SUITE_VERSION = "3.6.24"
+SUITE_VERSION = "3.6.25"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。

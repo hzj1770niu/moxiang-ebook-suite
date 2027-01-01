@@ -2689,11 +2689,10 @@ li .btn{margin:0;padding:8px 10px;font-size:14px;text-align:left}
     var st=running?('正在转换 '+(c.percent||0)+'%')
       :(bd?('转换完成：成功 '+bd.success+'，失败 '+bd.failed):'暂无转换任务');
     if(Date.now()<holdSayUntil){return;}
-    if(st!==lastState){lastState=st;say(st+(d.last_event_text?('，'+d.last_event_text):''));}
-    else if(d.last_event_text&&d.last_event_text!==lastSay&&
-            d.last_event_text.indexOf('已完成')===0&&running){
-      say(d.last_event_text);
-    }
+    // 3.6.25：逐文件完成不再进 aria-live 播报。批次里小文件多时「已完成…」
+    // 会一条接一条播报刷屏；当前文件/整批进度与已完成列表已在本页两个
+    // 状态栏焦点与下方清单里，用户按需聚焦或 Tab 查看即可。
+    if(st!==lastState){lastState=st;say(st);}
   }
   function blank(msg){
     setText($('mxCur'),'暂无正在转换的文件');setText($('mxCurPct'),'--%');setText($('mxTask'),'');
