@@ -42,3 +42,9 @@ G 盘交付目录 `G:\应用\文字处理`，旧包移入 `旧版备份_YYYYMMDD
 
 先查 `docs/交接卡.md` §9 常见坑表：五副本未同步、网页端缺配对码 `k=`、网关三端口离线、
 覆盖安装进程占用、配置被测试污染、ctypes 64 位指针、`except: pass` 吞异常。
+
+## 发版后必须同步源码开发包目录（长期约定，2027-01-01）
+
+`D://墨香电子书_源码开发包` 是交付给用户 / 其他开发者直接开发修改的干净源码包。**每次新版编译、交付 G 盘并发布 GitHub 之后，必须把更新好的干净源码包整体替换进该目录**（`src\`、`installer\` 含 iss / 帮助与许可文档 / 整合后的更新日志 / `payload`、`构建脚本\`、`docs\`、`README_先看这里.md`、`安装包\墨香电子书_v<最新版>.exe`）。
+
+该目录**绝不放入**：测试文件（`test_*.py`、`*_test.py`、tests 目录）、旧版备份（旧安装包、`旧版备份_*`、`.bak`、`_patch_backup*`）、过时文件（旧版本更新日志、旧文档）、`*.log`、`__pycache__`、试编译产物（`installer\output`、`output`）、临时脚本。替换前先清空旧内容，替换后自检：源码与工作区一致、`payload\src` 与 `src` 一致、版本/日志/帮助为最新版、安装包 sha256 与 G 盘交付包一致、包内 `sync_src.py` / `check_payload.py` / `build_help_content.py check` / `compile_installer.py --check-only` 全部通过。此规则适用于任何涉及墨香电子书的工作流（含新建工作流）。
