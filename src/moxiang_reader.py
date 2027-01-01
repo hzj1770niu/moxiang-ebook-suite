@@ -2023,12 +2023,25 @@ class ReaderApp:
             # WM_SYSKEYDOWN / F10 的菜单激活与助记符完全交给系统默认处理
             # （DefWindowProc + 菜单栏），这里不再拦截 Alt+字母。
             if msg == win32con.WM_CLOSE:
-                # 正在导出（转换）时先确认：直接关掉会中断写文件。
-                # 纯识别阶段不拦（进度已落盘，下次打开自动续读）。
-                if self._export_busy() and not getattr(self, "_exit_confirmed", False):
-                    if not self._confirm_exit_while_exporting():
-                        return 0
-                    self._exit_confirmed = True
+                # 3.6.27：正在导出（转换）或还有转换任务在进行时先二次确认：
+                # 直接关掉会中断任务。按程序自身导出 / 套件转换任务 / 两者同时
+                # 分别给出对应提示，确认过才继续销毁窗口；选「否」保持原样。
+                if not getattr(self, "_exit_confirmed", False):
+                    exporting = self._export_busy()
+                    converting = self._suite_conversion_active()
+                    if exporting and converting:
+                        if not self._confirm_exit_while_converting(
+                                also_exporting=True):
+                            return 0
+                        self._exit_confirmed = True
+                    elif exporting:
+                        if not self._confirm_exit_while_exporting():
+                            return 0
+                        self._exit_confirmed = True
+                    elif converting:
+                        if not self._confirm_exit_while_converting():
+                            return 0
+                        self._exit_confirmed = True
                 return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
             if msg == win32con.WM_DESTROY:
                 # 清理步骤任一异常都不能挡住退出：否则窗口已销毁、WM_QUIT
@@ -2232,6 +2245,13 @@ class ReaderApp:
 
     def _confirm_exit_while_exporting(self):
         return _rex._ReaderExportMixin._confirm_exit_while_exporting(self)
+
+    def _suite_conversion_active(self):
+        return _rex._ReaderExportMixin._suite_conversion_active(self)
+
+    def _confirm_exit_while_converting(self, also_exporting=False):
+        return _rex._ReaderExportMixin._confirm_exit_while_converting(
+            self, also_exporting)
 
 
     def _page_metrics(self):

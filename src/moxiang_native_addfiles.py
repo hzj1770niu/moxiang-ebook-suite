@@ -39,10 +39,10 @@ class _NativeAddFilesMixin:
                 if h == f:
                     self._focus_cid = k
                     break
-            # 3.6.26：焦点进出进度详情行时重画这几行，行内浅色高亮跟着焦点走。
+            # 3.6.27：焦点进出统一任务摘要行时重画进度区，行内浅色高亮跟着焦点走。
             if getattr(self, "_last_focus_hwnd", 0) != f:
                 self._last_focus_hwnd = f
-                for key in ("pct", "detail", "status", "batch"):
+                for key in ("pct", "detail", "status", "batch", "tasksum"):
                     h = self.hwnds.get(ID.get(key))
                     if h:
                         try:
@@ -130,8 +130,8 @@ class _NativeAddFilesMixin:
         if announce:
             self.announce(text)
         elif win32gui.GetFocus() != h:
-            # 3.6.26：焦点正停在「状态提示」上时不发名称变化事件，避免读屏随着
-            # 每次刷新反复朗读；移开再聚焦（或上下光标切回来）时读最新内容。
+            # 进度详情行已不再是 Tab 停靠点（3.6.27），这里仅作兼容保护：
+            # 若异常情况下焦点在本控件上，不重复发名称变化事件。
             notify_a11y(h, EVENT_OBJECT_NAMECHANGE)
 
     def announce(self, text, builtin=True):

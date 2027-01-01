@@ -9,7 +9,7 @@ NativeApp 内保留同名同签名的薄转发方法。
 """
 import moxiang_task_status as task_status
 
-_NEED = ('ABOUT_TEXT', 'BASE_SIZE', 'HELP_KEYS_TEXT', 'ID', 'Path', 'TextDialog', 'WM_APP_UPDATE', '__file__', '_diag', 'core', 'queue', 'set_text', 'threading', 'traceback', 'win32con', 'win32gui')
+_NEED = ('ABOUT_TEXT', 'BASE_SIZE', 'EVENT_OBJECT_FOCUS', 'EVENT_OBJECT_HIDE', 'EVENT_OBJECT_SHOW', 'HELP_KEYS_TEXT', 'ID', 'Path', 'TextDialog', 'WM_APP_UPDATE', '__file__', '_diag', 'a11y', 'core', 'get_text', 'notify_a11y', 'queue', 'set_text', 'threading', 'traceback', 'win32con', 'win32gui')
 
 
 def bind(namespace):
@@ -180,6 +180,10 @@ class _NativeHelpMixin:
                 self.refresh_list()
                 self._sync_controls()
                 set_text(self.hwnds[ID["pct"]], "100%")
+                try:
+                    self._clear_task_summary()
+                except Exception:
+                    pass
                 self.set_status("转换已结束，可以继续添加文件或修改设置。",
                                 announce=True)
         except Exception:
@@ -200,6 +204,111 @@ class _NativeHelpMixin:
                 self._handle_msg(kind, p)
             except Exception:
                 self._crash_log("[poll] " + traceback.format_exc())
+
+    _TASK_SUMMARY_HELP = (
+        "任务进度：与托盘提示相同的整行进度摘要，包含正在转换的文件名、百分比、"
+        "队列序号、已用与剩余时间、当前处理详情和整批进度。"
+        "转换任务进行中可按上下光标键聚焦朗读；没有任务在转换时不显示。")
+
+    def _set_task_summary(self, text):
+        """3.6.27：转换进行中，把托盘同款统一摘要写到任务页唯一可聚焦的摘要行。
+
+        与托盘提示同源：_tray_update 每次算出的「正在转换《…》 百分比（序号/总数）
+        ｜已用 …｜剩余约 …｜当前处理详情｜整批 已完成/总数」原样写进来。摘要行在
+        转换期间显示并进入 Tab 顺序；文字随进度刷新但不发名称变化事件（避免逐秒
+        朗读刷屏），聚焦时读最新内容。
+        """
+        try:
+            cid = ID.get("tasksum")
+            h = self.hwnds.get(cid) if cid is not None else 0
+            txt = str(text or "").strip()
+            if not h or not txt:
+                return
+            changed = (not getattr(self, "_summary_active", False)
+                       or getattr(self, "_task_summary_text", "") != txt)
+            self._summary_active = True
+            self._task_summary_text = txt
+            if changed:
+                if get_text(h) != txt:
+                    set_text(h, txt)
+                try:
+                    a11y.annotate(h, name="任务进度：" + txt,
+                                  help_text=self._TASK_SUMMARY_HELP)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_native_help.py:_set_task_summary")
+            fn = getattr(self, "_sync_task_summary_visibility", None)
+            if fn is not None:
+                fn()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_help.py:_set_task_summary")
+
+    def _clear_task_summary(self):
+        """3.6.27：转换结束或空闲时隐藏统一摘要行，恢复显示任务详情行。"""
+        try:
+            self._summary_active = False
+            self._task_summary_text = ""
+            cid = ID.get("tasksum")
+            h = self.hwnds.get(cid) if cid is not None else 0
+            if h:
+                if get_text(h):
+                    set_text(h, "")
+                try:
+                    a11y.annotate(h, name="任务进度", help_text=self._TASK_SUMMARY_HELP)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_native_help.py:_clear_task_summary")
+            fn = getattr(self, "_sync_task_summary_visibility", None)
+            if fn is not None:
+                fn()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_help.py:_clear_task_summary")
+
+    def _sync_task_summary_visibility(self):
+        """3.6.27：按转换状态与当前页显隐统一摘要行/任务详情行。
+
+        转换任务进行中（_summary_active=True）且在任务页：显示统一摘要行、
+        隐藏原任务详情行，让任务页只有这一个可聚焦的进度读数；空闲时反过来，
+        摘要行隐藏（不占 Tab 停靠位），任务详情行按原样显示。
+        """
+        try:
+            if getattr(self, "_cur_page", 0) != 0:
+                return
+            cid = ID.get("tasksum")
+            h = self.hwnds.get(cid) if cid is not None else 0
+            hd = self.hwnds.get(ID.get("detail"))
+            if not h:
+                return
+            show = bool(getattr(self, "_summary_active", False))
+            was = bool(win32gui.IsWindowVisible(h))
+            if was != show:
+                if not show and win32gui.GetFocus() == h:
+                    # 摘要行要隐藏时先把焦点让回主窗口，避免焦点落在隐藏控件上。
+                    try:
+                        win32gui.SetFocus(self.hwnd)
+                    except Exception as _e:
+                        _diag.swallow(_e, "moxiang_native_help.py:summary_focus")
+                    self._focus_cid = 0
+                win32gui.ShowWindow(h, win32con.SW_SHOW if show else win32con.SW_HIDE)
+                try:
+                    notify_a11y(h, EVENT_OBJECT_SHOW if show else EVENT_OBJECT_HIDE)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_native_help.py:summary_show")
+            if hd:
+                wasd = bool(win32gui.IsWindowVisible(hd))
+                wantd = not show
+                if wasd != wantd:
+                    win32gui.ShowWindow(hd, win32con.SW_SHOW if wantd else win32con.SW_HIDE)
+                    if not show and not getattr(self, "_row_shift", 0):
+                        try:
+                            win32gui.InvalidateRect(hd, None, True)
+                        except Exception:
+                            pass
+            if show:
+                try:
+                    win32gui.InvalidateRect(h, None, True)
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_native_help.py:summary_paint")
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_help.py:_sync_task_summary_visibility")
 
     def _tray_update(self, pr, detail=""):
         """把当前书名 / 百分比 / 队列状态写进托盘提示与菜单状态行。
@@ -251,6 +360,11 @@ class _NativeHelpMixin:
         status_line = (line + bpart)[:120]
         brief = "｜整批 %d/%d" % (bdone, btotal) if btotal else ""
         full_tip = (core.SUITE_NAME + "｜" + tip + brief)[:127]
+        # 3.6.27：任务页唯一可聚焦的统一摘要行与托盘提示同源（不带应用名前缀）。
+        try:
+            self._set_task_summary(tip + brief)
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_help.py:_tray_update.summary")
         try:
             self.tray.set_tip(full_tip, status_line)
         except Exception as _e:
@@ -263,6 +377,11 @@ class _NativeHelpMixin:
 
     def _tray_idle(self, text="就绪"):
         self._tray_name = ""
+        # 3.6.27：空闲/结束：隐藏任务页统一摘要行，恢复显示原任务详情行。
+        try:
+            self._clear_task_summary()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_help.py:_tray_idle.summary")
         full = core.SUITE_NAME + "｜" + str(text)
         try:
             self.tray.set_tip(full, str(text))

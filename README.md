@@ -11,7 +11,7 @@ books and PDFs with OCR, and for reading ebooks with a screen reader.
 | 墨香电子书 (Moxiang Ebook Converter) | 把已有电子书、扫描书与 PDF 识别转换成全部 13 种支持格式，供手机、阅读器、听书机等设备使用 | 2.0.63 |
 | 电子书阅读器 (Ebook Reader) | 直接在电脑上打开并阅读已有电子书，不改动原文件，可导出全部 13 种支持格式，带内置语音朗读、目录导航 | 1.4.39 |
 
-两款已合并为 suite 单安装包，当前版本 **3.6.26**（版本号只在「关于软件」与安装包文件属性可见）；上表为合并前的历史版本。
+两款已合并为 suite 单安装包，当前版本 **3.6.27**（版本号只在「关于软件」与安装包文件属性可见）；上表为合并前的历史版本。
 
 两款软件均为本机处理，不上传用户文档；界面全部采用 Windows 原生控件，
 完整支持读屏软件（NVDA、争渡、讲述人、JAWS 等）与键盘操作。
@@ -24,7 +24,7 @@ books and PDFs with OCR, and for reading ebooks with a screen reader.
 
 ## 直接下载 / Download
 
-- 合并版（当前 3.6.26，推荐）：
+- 合并版（当前 3.6.27，推荐）：
   https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.19/moxiang-suite-setup.exe
   下载后保存为「墨香电子书.exe」，文件名不带版本号；版本号见 Windows 文件属性。
 - 墨香电子书（合并前历史版本 2.0.63）：

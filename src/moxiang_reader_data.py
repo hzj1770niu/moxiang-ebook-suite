@@ -20,7 +20,7 @@ APP_NAME = "电子书阅读器"
 REG_NAME = "墨香电子书"
 # 旧版注册文件关联时用过的中文登记名，注册/撤销时顺带清理，避免残留旧项。
 LEGACY_REG_NAMES = ("电子书阅读器",)
-APP_VER = "3.6.26"
+APP_VER = "3.6.27"
 EXE_NAME = "电子书阅读器.exe"
 # 与安装脚本 setup_suite.iss 的 AssocProgID 保持一致，只写一套注册项；
 # 旧版用过的 EbookReader.Document 已废弃，注册时自动清理。

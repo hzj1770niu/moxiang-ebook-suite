@@ -7,7 +7,7 @@ NativeApp 内保留同名同签名的薄转发方法。
 模块加载完成后由 moxiang_gui_native 调用 bind(globals()) 注入 23 个原模块名字，
 这样被搬移的函数体无需改动，也不产生循环导入。
 """
-_NEED = ('BM_GETCHECK', 'EVENT_OBJECT_FOCUS', 'GUITHREADINFO', 'ID', 'PAGE_NAMES', 'PROGRESS_DETAIL_KEYS', 'Path', 'RECT', 'TCM_GETCURSEL', 'TCM_GETITEMRECT', '_diag', '_sendmsg_ptr', 'a11y', 'core', 'ctypes', 'get_text', 'merge', 'mq', 'notify_a11y', 'set_text', 'traceback', 'u32', 'win32con', 'win32gui', 'wintypes')
+_NEED = ('BM_GETCHECK', 'EVENT_OBJECT_FOCUS', 'GUITHREADINFO', 'ID', 'PAGE_NAMES', 'Path', 'RECT', 'TCM_GETCURSEL', 'TCM_GETITEMRECT', '_diag', '_sendmsg_ptr', 'a11y', 'core', 'ctypes', 'get_text', 'merge', 'mq', 'notify_a11y', 'set_text', 'traceback', 'u32', 'win32con', 'win32gui', 'wintypes')
 
 
 def bind(namespace):
@@ -233,74 +233,58 @@ class _NativeNavMixin:
         self._focus_cid = win32gui.GetDlgCtrlID(target)
         return True
 
-    _PROGRESS_DETAIL_HELP = {
-        "pct": "进度百分比：当前任务的完成百分比。",
-        "detail": "任务详情：总页数、总时长、已用时间与剩余时间。",
-        "status": "状态提示：当前操作与最近一次执行结果。",
-        "batch": "整批进度：整批项目数、已完成数、整批已用、预计总时长与剩余时间。",
-    }
+    _TASK_SUMMARY_HELP = (
+        "任务进度：与托盘提示相同的整行进度摘要，包含正在转换的文件名、百分比、"
+        "队列序号、已用与剩余时间、当前处理详情和整批进度。"
+        "转换任务进行中可按上下光标键聚焦朗读。")
 
-    def _progress_detail_spoken(self, key, h):
-        """拼出进度详情项聚焦时的一句朗读文本（名称 + 当前内容）。"""
+    def _task_summary_spoken(self, h):
+        """拼出统一任务摘要行聚焦时的一句朗读文本（名称 + 当前内容）。"""
         txt = (get_text(h) or "").strip()
-        if key == "pct":
-            return ("进度百分比 " + txt) if txt else "进度百分比"
-        prefix = {"detail": "任务详情：", "status": "状态提示：",
-                  "batch": "整批进度："}.get(key, "")
-        return prefix + (txt or "暂无信息")
+        return ("任务进度：" + txt) if txt else "任务进度：暂无正在进行的转换任务"
 
-    def progress_detail_step(self, delta):
-        """上下光标键：聚焦浏览转换进度详情（3.6.26）。
+    def task_summary_step(self, delta):
+        """上下光标键：转换任务进行中聚焦唯一的「任务进度」统一摘要行（3.6.27）。
 
-        可浏览项按界面从上到下：进度百分比、任务详情、状态提示、整批进度。
-        焦点在主窗口本身（如开始转换后收回的焦点）时，↓ 落到第一项、↑ 落到
-        最后一项；已在其中某一项上时 ↑/↓ 逐项移动并循环。任务列表、输入框、
-        下拉框、单选组等其它控件上的上下键保持原行为，不在这里拦截。
-        落点前把当前内容以「名称：内容」更新到 AccName 并发焦点事件，读屏
-        无需对象浏览即可直接朗读该项。
+        3.6.26 曾让进度百分比/任务详情/状态提示/整批进度四行逐项可聚焦；
+        3.6.27 起改为：只有转换任务正在进行时，任务页显示一行与托盘提示同源的
+        统一摘要（正在转换《文件名》 百分比（序号/总数）｜已用 …｜剩余约 …｜
+        当前处理详情｜整批 已完成/总数），并且只有这一行可以聚焦朗读；
+        没有任务在转换时该行隐藏，Tab 顺序不经过任何进度详情控件，上下光标键
+        也不被拦截（恢复 3.6.25 及以前的行为）。
+        焦点在主窗口本身或已在摘要行上时生效；任务列表、输入框、下拉框、单选组
+        等其它控件上的上下键保持原行为。
         """
         try:
             if getattr(self, "_cur_page", 0) != 0:
                 return False
-            items = []
-            for k in PROGRESS_DETAIL_KEYS:
-                cid = ID.get(k)
-                h = self.hwnds.get(cid) if cid is not None else 0
-                if (h and win32gui.IsWindow(h) and win32gui.IsWindowVisible(h)
-                        and win32gui.IsWindowEnabled(h)):
-                    items.append((k, cid, h))
-            if not items:
+            cid = ID.get("tasksum")
+            h = self.hwnds.get(cid) if cid is not None else 0
+            if not (h and win32gui.IsWindow(h) and win32gui.IsWindowVisible(h)
+                    and win32gui.IsWindowEnabled(h)):
                 return False
             f = win32gui.GetFocus() or 0
-            idx = -1
-            for i, it in enumerate(items):
-                if it[2] == f:
-                    idx = i
-                    break
-            if idx < 0:
-                if f not in (self.hwnd, 0):
-                    return False
-                idx = 0 if delta >= 0 else len(items) - 1
-            else:
-                idx = (idx + delta) % len(items)
-            k, cid, h = items[idx]
+            if f == h:
+                # 已在唯一摘要行上：消费上下键，焦点不跑。
+                return True
+            if f not in (self.hwnd, 0):
+                return False
             try:
-                a11y.annotate(h, name=self._progress_detail_spoken(k, h),
-                              help_text=self._PROGRESS_DETAIL_HELP.get(k, ""))
+                a11y.annotate(h, name=self._task_summary_spoken(h),
+                              help_text=self._TASK_SUMMARY_HELP)
             except Exception as _e:
-                _diag.swallow(_e, "moxiang_native_nav.py:progress_detail_step")
+                _diag.swallow(_e, "moxiang_native_nav.py:task_summary_step")
             win32gui.SetFocus(h)
             self._focus_cid = cid
             notify_a11y(h, EVENT_OBJECT_FOCUS)
-            for _k, _c, hh in items:
-                try:
-                    win32gui.InvalidateRect(hh, None, True)
-                except Exception:
-                    pass
+            try:
+                win32gui.InvalidateRect(h, None, True)
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_native_nav.py:task_summary_step")
             self._ensure_focus_visible()
             return True
         except Exception:
-            self._crash_log("[detail] 进度详情焦点移动失败：" + traceback.format_exc())
+            self._crash_log("[detail] 任务进度摘要焦点移动失败：" + traceback.format_exc())
             return False
 
     def _on_resize(self):

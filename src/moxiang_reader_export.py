@@ -451,6 +451,43 @@ class _ReaderExportMixin:
         # 排队中（识别完再写）也算在跑：用户视角「还有书在转换」。
         return True
 
+    def _suite_conversion_active(self):
+        """3.6.27：套件里转换任务（转换 / 合并）是否仍在进行（暂停中也算）。"""
+        conv = getattr(self, "_suite_conv_app", None)
+        if conv is None:
+            return False
+        try:
+            fn = getattr(conv, "is_conversion_active", None)
+            if fn is not None:
+                return bool(fn())
+            ex = getattr(conv, "executor", None)
+            return bool(ex is not None and ex.running and not ex.is_stuck())
+        except Exception:
+            return False
+
+    def _confirm_exit_while_converting(self, also_exporting=False):
+        """3.6.27：还有转换任务在进行时关闭窗口：原生确认框（读屏可朗读，默认「否」）。"""
+        try:
+            head = ""
+            if also_exporting:
+                title = Path(str((self._export or {}).get("doc") or "")).stem
+                head += ("还有书正在转换（导出），尚未完成。\n%s\n\n"
+                         % (title or "当前这本书"))
+            head += "目前还有任务正在进行转换，尚未完成。\n\n"
+            msg = (head +
+                   "现在退出会中断正在进行的任务；已经写出的部分会保留，"
+                   "尚未开始的任务下次启动后会继续。\n\n"
+                   "确定要退出吗？")
+            r = ctypes.windll.user32.MessageBoxW(
+                self.hwnd, msg, data.APP_NAME,
+                0x00000004 | 0x00000020 | 0x00000100 | 0x00010000)
+            # 4=MB_YESNO, 0x20=ICONQUESTION, 0x100=DEFBUTTON2(默认「否」),
+            # 0x10000=SETFOREGROUND；返回 6 为 IDYES
+            return r == 6
+        except Exception:
+            _log_exception("confirm_exit_convert")
+            return True
+
     def _confirm_exit_while_exporting(self):
         """导出未完成时关闭窗口：原生确认框（读屏可直接朗读）。"""
         try:

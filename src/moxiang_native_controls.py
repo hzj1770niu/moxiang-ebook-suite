@@ -134,6 +134,35 @@ class _NativeControlsMixin:
             except Exception as _e:
                 _diag.swallow(_e, "moxiang_gui_native.py:3026")
 
+    def is_conversion_active(self):
+        """3.6.27：是否还有转换/合并任务正在进行（暂停中也算进行中）。
+
+        与 _sync_controls 同一判定口径：执行器仍在跑且不是「线程结束却未收尾」
+        的假运行状态。供退出确认（Alt+F4、托盘退出、文件→退出）与网页接口用。
+        """
+        try:
+            ex = getattr(self, "executor", None)
+            if ex is None:
+                return False
+            return bool(ex.running and not ex.is_stuck())
+        except Exception:
+            return False
+
+    def _confirm_exit_while_converting(self):
+        """3.6.27：转换任务进行中退出：原生确认框（读屏可直接朗读，默认「否」）。"""
+        try:
+            msg = ("目前还有任务正在进行转换，尚未完成。\n\n"
+                   "现在退出会中断正在进行的转换任务；已经写出的部分会保留，"
+                   "尚未开始的任务下次启动后会继续。\n\n"
+                   "确定要退出吗？")
+            r = win32gui.MessageBox(
+                self.hwnd, msg, "墨香电子书",
+                win32con.MB_YESNO | win32con.MB_ICONQUESTION |
+                win32con.MB_DEFBUTTON2 | win32con.MB_SETFOREGROUND)
+            return r == win32con.IDYES
+        except Exception:
+            return True
+
     def _record_shift_rows(self):
         """登记「整行上移」涉及的控件。位置由 _reflow 统一按设计坐标算。"""
         self._shift_ids = {
@@ -141,11 +170,13 @@ class _NativeControlsMixin:
             ID["fmt_lab"], ID["fmt"], ID["out_lab"], ID["out"],
             ID["pickout"], ID["openout"], ID["go"], ID["pause"], ID["resume"],
             ID["stop"], ID["cancel"], ID["retry"],
-            ID["progress"], ID["pct"], ID["detail"], ID["status"]}
+            ID["progress"], ID["pct"], ID["detail"], ID["status"],
+            ID["tasksum"]}
         # 能拉伸的控件与右对齐、底部吸附：窗口放大时内容跟着铺开，
         # 不再出现「控件挤在左上角、右下角一大片空白」的老式固定界面。
         self._grow_w = {ID["tab"], ID["queue"], ID["tip"], ID["out"],
                         ID["progress"], ID["detail"], ID["status"],
+                        ID["tasksum"],
                         ID["log"]}
         self._grow_h = {ID["queue"], ID["log"]}
         self._list_h = (self._geom.get(ID["queue"]) or (0, 0, 0, 196))[3]

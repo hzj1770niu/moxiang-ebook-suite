@@ -164,6 +164,11 @@ class _NativeQueueMixin:
     def _handle_merge_done(self, p):
         """合并结束：播报输出路径、章节数、封面情况与失败文件。"""
         self._merge_running = False
+        # 3.6.27：合并结束即撤下任务页统一进度摘要行，恢复显示任务详情行。
+        try:
+            self._clear_task_summary()
+        except Exception as _e:
+            _diag.swallow(_e, "moxiang_native_queue.py:merge_done_summary")
         res = p.get("result")
         ok = bool(p.get("ok"))
         err = p.get("error") or ""
@@ -283,6 +288,11 @@ class _NativeQueueMixin:
     def _handle_queue_done(self, p):
         if p.get("merge"):
             self._merge_running = False
+            # 3.6.27：合并批次收尾同样撤下统一进度摘要行（合并路径不走 _tray_idle）。
+            try:
+                self._clear_task_summary()
+            except Exception as _e:
+                _diag.swallow(_e, "moxiang_native_queue.py:queue_done_merge_summary")
             # 合并的结束报告已在 merge_done 里播完，这里只收尾控件状态，
             # 不再重复朗读一遍「成功 1 个任务」。
             self.refresh_list()

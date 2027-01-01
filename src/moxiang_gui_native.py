@@ -248,6 +248,7 @@ ID = {
     "cancel": 1014, "retry": 1015,
     "progress": 1016, "pct": 1017, "detail": 1018, "status": 1019,
     "batch": 1020,          # 3.6.20 整批项目数与总时间（只读文本）
+    "tasksum": 1021,        # 3.6.27 转换进行中唯一可聚焦的统一进度摘要（对齐托盘）
     "out": 1101, "pickout": 1102, "set_fmt": 1103, "perf": 1104,
     "speech": 1105, "recursive": 1106,
     "fontup": 1107, "fontdown": 1108, "openout": 1109,
@@ -272,10 +273,11 @@ ID = {
     "name_hint": 1080, "title_lab": 1081, "tabbar": 1090,
 }
 
-# 3.6.26：任务页「转换进度详情」四行只读文本，可按上下光标键聚焦浏览。
-# 顺序与界面从上到下一致：进度百分比 → 任务详情 → 状态提示 → 整批进度。
-PROGRESS_DETAIL_KEYS = ("pct", "detail", "status", "batch")
-PROGRESS_DETAIL_CIDS = frozenset(ID[k] for k in PROGRESS_DETAIL_KEYS)
+# 3.6.27：任务页只有「任务进度」统一摘要行（tasksum）可聚焦，且仅在转换任务
+# 进行中显示并进入 Tab 链；进度百分比/任务详情/状态提示/整批进度恢复为普通
+# 只读文本，不占 Tab 停靠位，也不响应上下光标键。
+TASK_SUMMARY_KEYS = ("tasksum",)
+TASK_SUMMARY_CIDS = frozenset(ID[k] for k in TASK_SUMMARY_KEYS)
 
 MID = {
     "file_add": 5001, "file_folder": 5002, "file_paste": 5003, "file_exit": 5004,
@@ -707,6 +709,9 @@ class NativeApp:
         self._tab_text_bufs = []
         self._menuh = 0
         self._focus_cid = 0
+        # 3.6.27：统一任务摘要行当前是否显示（仅转换任务进行中为 True）。
+        self._summary_active = False
+        self._task_summary_text = ""
         # Tab / Shift+Tab 导航atomic标记：IsDialogMessageW 处理 Tab 时会把焦点
         # 落到单选组首，BS_AUTORADIOBUTTON 随即自动勾选组首并发 BN_CLICKED，
         # 把用户用左右光标选好的项覆盖（详见 _restore_radio_after_tab）。
@@ -1027,8 +1032,8 @@ class NativeApp:
     def radio_step(self, h, step):
         return _nnv._NativeNavMixin.radio_step(self, h, step)
 
-    def progress_detail_step(self, delta):
-        return _nnv._NativeNavMixin.progress_detail_step(self, delta)
+    def task_summary_step(self, delta):
+        return _nnv._NativeNavMixin.task_summary_step(self, delta)
 
     def _on_resize(self):
         return _nnv._NativeNavMixin._on_resize(self)
@@ -1222,27 +1227,38 @@ class NativeApp:
             u32.SendMessageW(self.hwnds[I["progress"]], _cc.PBM_SETRANGE32, 0, 100)
         except Exception as _e:
             _diag.swallow(_e, "moxiang_gui_native.py:1853")
-        # 3.6.26：这四行进度详情可聚焦（Tab 停靠 + 上下光标键逐项浏览）。
-        self._label("0%", 834, 656, 80, page=P, cid=I["pct"], focusable=True)
+        # 3.6.27：四行进度详情恢复为普通只读文本，不进入 Tab 链、不接收焦点；
+        # 转换任务进行中由单独的「任务进度」统一摘要行（对齐托盘提示）提供唯一
+        # 一个可聚焦的进度读数。
+        self._label("0%", 834, 656, 80, page=P, cid=I["pct"])
         self._label("总计 -- 页｜已用 --:--｜剩余 --:--", 24, 684, 980,
-                    page=P, cid=I["detail"], focusable=True)
+                    page=P, cid=I["detail"])
         self.set_acc(I["progress"], name="转换进度",
                      help_text="进度条：显示当前任务处理进度百分比。")
         self.set_acc(I["pct"], name="进度百分比",
-                     help_text="只读文本：显示当前完成百分比；按上下光标键可在进度百分比、任务详情、状态提示、整批进度之间切换焦点。")
+                     help_text="只读文本：显示当前完成百分比。")
         self.set_acc(I["detail"], name="任务详情",
-                     help_text="只读文本：显示总页数、总时长、已用时间与剩余时间；按上下光标键可切换到相邻的进度详情。")
+                     help_text="只读文本：显示总页数、总时长、已用时间与剩余时间。")
         self._ctl("Static", "", 24, 710, 980, 58, I["status"],
                   win32con.SS_LEFT, win32con.WS_EX_STATICEDGE,
-                  font=self.f_small, tabstop=True, page=P, static_tab=True)
+                  font=self.f_small, tabstop=False, page=P)
         self.set_acc(I["status"], name="状态提示",
-                     help_text="只读状态栏，显示当前操作与执行结果；按上下光标键可切换到相邻的进度详情")
+                     help_text="只读状态栏，显示当前操作与执行结果")
         # 3.6.20 整批进度：总项目数、已完成数、整批已用、预计总时长与剩余；
         # 与任务详情分开，单文件「总时长 / 已用 / 剩余」文案原样不变。
         self._label("整批共 0 个项目｜整批已用 0 秒｜预计总时长 估算中",
-                    24, 774, 980, 26, page=P, cid=I["batch"], focusable=True)
+                    24, 774, 980, 26, page=P, cid=I["batch"])
         self.set_acc(I["batch"], name="整批进度",
-                     help_text="只读文本：显示整批共几个项目、已完成几个、整批已用时间、预计总时长与剩余时间；按上下光标键可切换到相邻的进度详情。")
+                     help_text="只读文本：显示整批共几个项目、已完成几个、整批已用时间、预计总时长与剩余时间。")
+        # 3.6.27：转换进行中才显示的唯一可聚焦摘要行，文字与托盘提示同源；
+        # 与任务详情行同位置，空闲时隐藏（不占 Tab 停靠位），恢复显示任务详情行。
+        self._label("", 24, 684, 980, page=P, cid=I["tasksum"], focusable=True)
+        win32gui.ShowWindow(self.hwnds[I["tasksum"]], win32con.SW_HIDE)
+        self.set_acc(I["tasksum"], name="任务进度",
+                     help_text="只读文本：转换任务进行中显示与托盘提示相同的统一进度摘要"
+                               "（正在转换的文件名、百分比、队列序号、已用与剩余时间、"
+                               "当前处理详情与整批进度）；此时可按上下光标键聚焦朗读。"
+                               "没有任务在转换时不显示，也不进入 Tab 顺序。")
         # 卡片组内的静态提示（可合并数量、置灰原因）也给出可读名称
         self.set_acc(I["tip"], name="合并提示",
                      help_text="只读提示：说明当前合并条件是否满足、哪些设置已置灰")
@@ -1439,9 +1455,16 @@ class NativeApp:
         try:
             # 3.0 合并版：转换界面是应用内的一个窗口，关闭只回主界面，
             # 不销毁窗口、不 PostQuitMessage（否则整个应用会退出）。
-            if msg == win32con.WM_CLOSE and getattr(self, "_suite_mode", False):
-                self._suite_hide()
-                return 0
+            if msg == win32con.WM_CLOSE:
+                if getattr(self, "_suite_mode", False):
+                    self._suite_hide()
+                    return 0
+                # 3.6.27：独立转换窗口退出时，仍有转换任务在进行则先二次确认。
+                if (self.is_conversion_active()
+                        and not getattr(self, "_exit_confirmed", False)):
+                    if not self._confirm_exit_while_converting():
+                        return 0
+                    self._exit_confirmed = True
             if msg == tray.WM_TRAY:
                 return self.tray.handle(wparam, lparam)
             if msg == tray.WM_TRAY_RESTORE:
@@ -1459,10 +1482,10 @@ class NativeApp:
                     return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
                 try:
                     gdi = ctypes.windll.gdi32
-                    # 3.6.26：键盘焦点停在进度详情行时，整行用浅色底标出焦点位置。
+                    # 3.6.27：键盘焦点停在「任务进度」统一摘要行时，整行用浅色底标出焦点位置。
                     if (msg == WM_CTLCOLORSTATIC_MSG and self._br_hl
                             and ctl == win32gui.GetFocus()
-                            and win32gui.GetDlgCtrlID(ctl) in PROGRESS_DETAIL_CIDS):
+                            and win32gui.GetDlgCtrlID(ctl) in TASK_SUMMARY_CIDS):
                         gdi.SetBkColor(wparam, self._hl_color)
                         gdi.SetTextColor(wparam, self._hl_text)
                         return self._br_hl
@@ -1878,6 +1901,21 @@ class NativeApp:
 
     def _sync_controls(self):
         return _nct._NativeControlsMixin._sync_controls(self)
+
+    def is_conversion_active(self):
+        return _nct._NativeControlsMixin.is_conversion_active(self)
+
+    def _confirm_exit_while_converting(self):
+        return _nct._NativeControlsMixin._confirm_exit_while_converting(self)
+
+    def _set_task_summary(self, text):
+        return _nhp._NativeHelpMixin._set_task_summary(self, text)
+
+    def _clear_task_summary(self):
+        return _nhp._NativeHelpMixin._clear_task_summary(self)
+
+    def _sync_task_summary_visibility(self):
+        return _nhp._NativeHelpMixin._sync_task_summary_visibility(self)
 
     def _record_shift_rows(self):
         return _nct._NativeControlsMixin._record_shift_rows(self)
@@ -2450,13 +2488,12 @@ def _handle_hotkey(app, msg):
     # 读屏用户只能靠对象浏览找到它们。
     if key == win32con.VK_TAB and not ctrl and not alt:
         return app.tab_move(-1 if shift else 1)
-    # 3.6.26：任务页上下光标键聚焦浏览转换进度详情（进度百分比、任务详情、
-    # 状态提示、整批进度）。焦点在主窗口本身或已在进度详情项上时生效；
-    # 列表、输入框、下拉框、单选组等控件上的上下键保持原行为。
+    # 3.6.27：任务页只有「任务进度」统一摘要行（转换进行中才显示）可聚焦；
+    # 上下光标键分派到 task_summary_step，空闲时直接返回 False 恢复原行为。
     if (not ctrl and not alt and not shift
             and key in (win32con.VK_UP, win32con.VK_DOWN)
             and getattr(app, "_cur_page", 0) == 0):
-        if app.progress_detail_step(1 if key == win32con.VK_DOWN else -1):
+        if app.task_summary_step(1 if key == win32con.VK_DOWN else -1):
             return True
     # 单选组内的方向键：原生按钮的组切换逻辑在同一批控件上同样失效，
     # 这里补上，与标准对话框一致（←/↑ 上一项，→/↓ 下一项）。

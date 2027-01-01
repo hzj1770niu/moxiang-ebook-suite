@@ -249,6 +249,14 @@ class _NativeUiHelpersMixin:
         # 免得读屏先念一遍又被隐藏的控件。
         if idx == 0:
             self._layout_meta_visibility()
+            # 3.6.27：恢复任务页时按「转换是否在进行」重新应用统一任务摘要行与
+            # 任务详情行的显隐（切页会把任务页控件全部显示出来）。
+            fn = getattr(self, "_sync_task_summary_visibility", None)
+            if fn is not None:
+                try:
+                    fn()
+                except Exception as _e:
+                    _diag.swallow(_e, "moxiang_gui_native.py:apply_page_summary")
         for i, handles in enumerate(self.pages):
             for h in handles:
                 on = (i == idx and bool(win32gui.IsWindowVisible(h)))
