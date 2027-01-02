@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """扫描版书刊的版面重建（转换工坊与阅读器共用）。
 
 把 OCR 的「行坐标」还原成可读的阅读顺序：
@@ -31,6 +31,53 @@ FOOTER_RATIO = 0.065       # 页脚带
 # 误判）。标题必须明显大于正文、且不能带句末标点，比例收紧到 1.42。
 HEAD_RATIO = 1.42
 PARA_END = "。！？…”』」》!?."
+
+# 3.6.31：标题形态判据（唯一一份，供版面重建与 EPUB 导出口共用）。
+# 之前只查「句末标点/图注/过长」，PDF 版面把一行行正文碎片判成 h 时，
+# 这些碎片大多不带句末标点，于是 EPUB 里出现几千条 <h2>，读屏按 H 键
+# 跳标题、标题列表全被正文淹没。判据改为「必须像标题」：
+# 不含句中/句末停顿标点、不含括号补充/&、引号书名号成对、不以虚词或
+# 截断符号收尾。宁可少一个标题，也不能让正文混进标题导航。
+_TITLE_PUNCT = "，、；：。！？…,;:!?"
+_TITLE_WEAK_TAIL = set("的了在和与及并而则也就都等把被从使为对以之其且或但"
+                       "更很还最将于让给同朝向按其被将且或上中下里外间")
+_TITLE_PAIRS = (("“", "”"), ("‘", "’"), ("《", "》"), ("（", "）"), ("(", ")"),
+                ("【", "】"), ("[", "]"))
+# 正文功能词：长行里出现这些词基本是被 OCR 切断的一行正文，不是标题。
+_TITLE_BODY_FUNC = re.compile(
+    r"因为|由于|所以|如果|虽然|但是|而且|并且|其中|可以|可能|出现|进行|通过"
+    r"|根据|关于|对于|以及|已经|将要|主要|通常|例如|如图|如下|所示")
+
+
+def title_like_text(s, max_len=32):
+    """像不像一个独立标题：只做文本形态判断，不涉及字号/坐标。"""
+    s = str(s or "").strip()
+    if not s or len(s) > max_len or len(s) < 2:
+        return False
+    if not re.search(r"[A-Za-z\u4e00-\u9fff]", s):
+        return False
+    if re.match(r"^(图|表|Figure|Fig\.?|Table)\s*[\d一二三四五六七八九十]", s, re.I):
+        return False
+    if len(s) >= 12 and _TITLE_BODY_FUNC.search(s):
+        return False
+    if any(c in _TITLE_PUNCT for c in s):
+        # 行首编号小标题「二、给CPU降温」「3. 修改数据地图」是明确标题，
+        # 只放行编号后的那个顿号/句点；句中再出现停顿标点仍是正文。
+        m = re.match(r"^[（(]?[0-9零〇一二三四五六七八九十百]{1,3}\s*[、.．)）]\s*", s)
+        rest = s[m.end():] if m else ""
+        if not (m and rest and not any(c in _TITLE_PUNCT for c in rest)):
+            return False
+    if any(c in s for c in "（）()[]【】&"):
+        return False
+    if s[-1] in "…-–~～·./\\|" or s[-1] in _TITLE_WEAK_TAIL:
+        return False
+    for a, b in _TITLE_PAIRS:
+        if s.count(a) != s.count(b):
+            return False
+        # 数量成对还不够：先闭后开（器”或“我的电）是句子中间截断的碎片
+        if a in s and b in s and s.index(b) < s.index(a):
+            return False
+    return True
 
 # 插图判据
 FIG_MIN_AREA = 0.030       # 至少占整页 3%
@@ -460,12 +507,11 @@ def _is_heading(line, med_h):
     if not line:
         return False
     t = str(line[4]).strip()
-    if not t or t[-1] in "，、；：。！？!?.,;:":
+    if not title_like_text(t):
         return False
     if re.match(r"^(图|表|Figure|Fig\.?|Table)\s*[\d一二三四五六七八九十]", t, re.I):
         return False
-    return ((line[3] - line[1]) > med_h * HEAD_RATIO
-            and 0 < len(t) <= 32 and bool(re.search(r"[A-Za-z\u4e00-\u9fff]", t)))
+    return (line[3] - line[1]) > med_h * HEAD_RATIO
 
 
 def _drop_axis_labels(row):
@@ -492,9 +538,7 @@ def _para_kind(txt, big):
     if not big:
         return "p"
     s = str(txt or "").strip()
-    if not (0 < len(s) <= 32 and han(s) >= 3):
-        return "p"
-    if s[-1] in "，、；：。！？!?.,;:":
+    if not title_like_text(s) or han(s) < 3:
         return "p"
     if re.match(r"^(图|表|Figure|Fig\.?|Table)\s*[\d一二三四五六七八九十]", s, re.I):
         return "p"

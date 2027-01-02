@@ -7,20 +7,28 @@
     "reader": {
       "name": "墨香电子书",
       "latest_release": {
-        "version": "3.6.30",
+        "version": "3.6.31",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
-        "size": 657098524,
-        "sha256": "d61e8a72b944812e6c4ab55534f524f63d8e391fa88ab757969e1f85877e66d2",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe",
+        "size": 657101952,
+        "sha256": "3d8b5b0db243a9b3ff44410a0155b8e48d7c4ebd5c6d2d9cde86e1855cc8dfd2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.30"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.31"
       },
       "releases": [
+        {
+          "version": "3.6.31",
+          "date": "2027-01-02",
+          "notes": [
+            "修复「PDF 转 EPUB 把普通文本乱标记为标题」：版面重建把 OCR 的一行行正文碎片按字高判成标题，EPUB 里生成几千条假 <h1>/<h2>，读屏按 H 键跳标题、标题浏览列表全被正文淹没。现在改为「必须像标题」的统一判据（版面重建与 EPUB 导出口共用一份）：含句中/句末停顿标点、括号补充、落单引号书名号、以虚词或截断符号收尾的一律按正文段落写；行首编号小标题「二、给CPU降温」照常保留。另加标题密度闸：标题占文本元素超过 10% 时判定为乱标记，只保留上下文完整的真标题与硬章节/编号小标题，并按预算等间隔取样，保证全书前后都有标题、不被前几章吃光配额；每章首行也不再无条件升为一级标题，只有硬章节标题才写 <h1>。正文一个字不删，只是不再冒充标题。实测《电脑爱好者2000年全》假标题 4801 条降到 890 条、《1999年全》2075 条降到 600 条，抽查保留下来的均为文章标题与栏目名；真机跑完整扫描 PDF→EPUB 转换亦无假标题。",
+            "帮助文档新增「第 88 章 3.6.31 更新：PDF 转 EPUB 标题不再乱标记」；版本 3.6.31 / 3.6.31.0。"
+          ]
+        },
         {
           "version": "3.6.30",
           "date": "2027-01-01",
@@ -1337,20 +1345,28 @@
     "converter": {
       "name": "墨香电子书转换工坊",
       "latest_release": {
-        "version": "3.6.30",
+        "version": "3.6.31",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
-        "size": 657098524,
-        "sha256": "d61e8a72b944812e6c4ab55534f524f63d8e391fa88ab757969e1f85877e66d2",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe",
+        "size": 657101952,
+        "sha256": "3d8b5b0db243a9b3ff44410a0155b8e48d7c4ebd5c6d2d9cde86e1855cc8dfd2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.30"
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.31"
       },
       "releases": [
+        {
+          "version": "3.6.31",
+          "date": "2027-01-02",
+          "notes": [
+            "修复「PDF 转 EPUB 把普通文本乱标记为标题」：版面重建把 OCR 的一行行正文碎片按字高判成标题，EPUB 里生成几千条假 <h1>/<h2>，读屏按 H 键跳标题、标题浏览列表全被正文淹没。现在改为「必须像标题」的统一判据（版面重建与 EPUB 导出口共用一份）：含句中/句末停顿标点、括号补充、落单引号书名号、以虚词或截断符号收尾的一律按正文段落写；行首编号小标题「二、给CPU降温」照常保留。另加标题密度闸：标题占文本元素超过 10% 时判定为乱标记，只保留上下文完整的真标题与硬章节/编号小标题，并按预算等间隔取样，保证全书前后都有标题、不被前几章吃光配额；每章首行也不再无条件升为一级标题，只有硬章节标题才写 <h1>。正文一个字不删，只是不再冒充标题。实测《电脑爱好者2000年全》假标题 4801 条降到 890 条、《1999年全》2075 条降到 600 条，抽查保留下来的均为文章标题与栏目名；真机跑完整扫描 PDF→EPUB 转换亦无假标题。",
+            "帮助文档新增「第 88 章 3.6.31 更新：PDF 转 EPUB 标题不再乱标记」；版本 3.6.31 / 3.6.31.0。"
+          ]
+        },
         {
           "version": "3.6.30",
           "date": "2027-01-01",
@@ -2552,27 +2568,35 @@
     "suite": {
       "name": "电子书阅读器（阅读 + 转换合并版）",
       "latest_release": {
-        "version": "3.6.30",
+        "version": "3.6.31",
         "date": "2027-01-01",
         "file": "墨香电子书.exe",
-        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
-        "size": 657098524,
-        "sha256": "d61e8a72b944812e6c4ab55534f524f63d8e391fa88ab757969e1f85877e66d2",
+        "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe",
+        "size": 657101952,
+        "sha256": "3d8b5b0db243a9b3ff44410a0155b8e48d7c4ebd5c6d2d9cde86e1855cc8dfd2",
         "pending": false,
         "mirrors": [
-          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe",
-          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-setup.exe"
+          "https://gh-proxy.com/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe",
+          "https://ghfast.top/https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-setup.exe"
         ],
-        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.30",
+        "page": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/tag/suite-v3.6.31",
         "patch": {
-          "file": "moxiang-suite-patch-v3.6.30.zip",
-          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.30/moxiang-suite-patch-v3.6.30.zip",
-          "size": 1149703,
-          "sha256": "bb5d3a928e718a456d110b7b275b08c74bf5f88080def3b89222f5b3aa2c02c5",
+          "file": "moxiang-suite-patch-v3.6.31.zip",
+          "url": "https://github.com/hzj1770niu/moxiang-ebook-suite/releases/download/suite-v3.6.31/moxiang-suite-patch-v3.6.31.zip",
+          "size": 1152501,
+          "sha256": "daa2f630598e90c98117c8bb7a6416d6bd761ee628520718676ce961777a0838",
           "pending": false
         }
       },
       "releases": [
+        {
+          "version": "3.6.31",
+          "date": "2027-01-02",
+          "notes": [
+            "修复「PDF 转 EPUB 把普通文本乱标记为标题」：版面重建把 OCR 的一行行正文碎片按字高判成标题，EPUB 里生成几千条假 <h1>/<h2>，读屏按 H 键跳标题、标题浏览列表全被正文淹没。现在改为「必须像标题」的统一判据（版面重建与 EPUB 导出口共用一份）：含句中/句末停顿标点、括号补充、落单引号书名号、以虚词或截断符号收尾的一律按正文段落写；行首编号小标题「二、给CPU降温」照常保留。另加标题密度闸：标题占文本元素超过 10% 时判定为乱标记，只保留上下文完整的真标题与硬章节/编号小标题，并按预算等间隔取样，保证全书前后都有标题、不被前几章吃光配额；每章首行也不再无条件升为一级标题，只有硬章节标题才写 <h1>。正文一个字不删，只是不再冒充标题。实测《电脑爱好者2000年全》假标题 4801 条降到 890 条、《1999年全》2075 条降到 600 条，抽查保留下来的均为文章标题与栏目名；真机跑完整扫描 PDF→EPUB 转换亦无假标题。",
+            "帮助文档新增「第 88 章 3.6.31 更新：PDF 转 EPUB 标题不再乱标记」；版本 3.6.31 / 3.6.31.0。"
+          ]
+        },
         {
           "version": "3.6.30",
           "date": "2027-01-01",

@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 
 APP_NAME = "墨香电子书转换工坊"   # 内部引擎标识与历史数据目录名，保持不变
-APP_VERSION = "3.6.30"
+APP_VERSION = "3.6.31"
 # 3.0 起两款软件合并为一个应用「墨香电子书」：阅读与批量转换同属一个程序、
 # 一个安装包、一个更新入口。窗口标题、关于、帮助等面向用户的名称一律用 SUITE_NAME。
 SUITE_NAME = "墨香电子书"
-SUITE_VERSION = "3.6.30"
+SUITE_VERSION = "3.6.31"
 
 # 批量转换支持的输入格式；批量仅输出 TXT 纯文本与保留插图的 EPUB 电子书
 # HTML/HTM/XHTML 由内置解析器处理，其余由内置 Calibre 转换为 EPUB 后再解析。
@@ -6542,18 +6542,59 @@ def fix_text_block(text, force_trad=False):
 
 
 def _epub_heading_ok(txt):
-    """3.6.24：EPUB 正文里的 h 必须是像标题的短句，完整句/图注降级成普通段。
+    """3.6.31：EPUB 正文里的 h 必须是像标题的短句，正文碎片一律降级成段。
 
-    PDF/OCR 误判出来的「大字号短段」如果直接输出 h2，读屏每段都念标题级别，
-    视觉上也满篇小标题。这里再加一道闸：带句末标点、图注编号、过长的一律
-    按正文段落写。
+    3.6.24 只查句末标点/图注/超长，拦不住「网（简称希望网校）便应运而生了，
+    从而使希」「在有的系统中可能出现因为PCI设备的冲突引起」这类不带句末
+    标点的 OCR 正文碎片。实测《电脑爱好者2000年全》被写成 4801 条 <h2>，
+    读屏按 H 键跳标题、标题列表全被正文淹没。改用与版面重建共用的
+    title_like_text（唯一一份形态判据），宁可少一个标题也不让正文进导航。
     """
+    try:
+        import moxiang_layout_pro as _LAY
+        return _LAY.title_like_text(txt)
+    except Exception as _e:
+        _diag.swallow(_e, "moxiang_core.py:_epub_heading_ok")
+        return False
+
+
+def _epub_strict_heading(txt):
+    """密度闸严格模式下仍然可信的标题：硬章节标题、编号小标题。"""
     s = str(txt or "").strip()
-    if not s or len(s) > 48:
+    if _is_strong_chapter_line(s):
+        return True
+    return bool(re.match(r"^[（(]?[0-9零〇一二三四五六七八九十百]{1,3}\s*[、.．)）]", s))
+
+
+def _epub_heading_budget(elements):
+    """标题密度闸：正常书不干预，假标题泛滥时启用严格模式并限量。
+
+    h 占文本元素比例 <= 10% 属正常（每页一两个文章标题）；实测乱标记
+    的书高达 47%。返回 (strict, 上限)。上限按文本量给，避免整本书一条
+    标题都不剩，也避免前几章把配额吃光。
+    """
+    texts = sum(1 for k, _ in elements if k in ("text", "p", "h"))
+    heads = sum(1 for k, _ in elements if k == "h")
+    if not texts or heads / float(texts) <= 0.10:
+        return False, 0
+    return True, max(1, texts // 10)
+
+
+def _epub_heading_context_ok(elements, i):
+    """上下文闸：夹在没说完的正文之间的 h 是被 OCR 切断的一行正文。"""
+    prev = nxt = None
+    for j in range(i - 1, -1, -1):
+        if elements[j][0] in ("text", "p", "h"):
+            prev = str(elements[j][1]).strip()
+            break
+    for j in range(i + 1, len(elements)):
+        if elements[j][0] in ("text", "p", "h"):
+            nxt = str(elements[j][1]).strip()
+            break
+    if prev and prev[-1] not in _SENT_END:
         return False
-    if s[-1] in "，、；：。！？!?.,;:":
-        return False
-    if re.match(r"^(图|表|Figure|Fig\.?|Table)\s*[\d一二三四五六七八九十]", s, re.I):
+    if nxt and (nxt[0] in "，。、；：！？…”』」》" or
+                (nxt[0].isascii() and nxt[0].islower())):
         return False
     return True
 
@@ -6608,6 +6649,19 @@ p.mx-page { text-align: center; font-size: 0.8em; color: #999; text-indent: 0;
         book.set_cover(cname, cdata, create_page=False)
 
     img_no = 0
+    strict_heads, head_budget = _epub_heading_budget(elements)
+    allowed_heads = None
+    if strict_heads:
+        # 先挑出可信标题，再按预算等间隔取样：配额不能被前几章吃光，
+        # 否则书的后半段一条标题都没有，读屏标题导航反而更没法用。
+        cand = [i for i, (k, v) in enumerate(elements)
+                if k == "h" and _epub_heading_ok(v)
+                and (_epub_strict_heading(v)
+                     or _epub_heading_context_ok(elements, i))]
+        if len(cand) > head_budget:
+            step = len(cand) / float(head_budget)
+            cand = [cand[int(j * step)] for j in range(head_budget)]
+        allowed_heads = set(cand)
     spans, page_mode = _epub_chapter_spans(elements)
     chapters = []       # [(标题, html 片段列表)]
     heads = []          # page_mode 时每页首行的章标题（没有则 None）
@@ -6615,15 +6669,21 @@ p.mx-page { text-align: center; font-size: 0.8em; color: #999; text-indent: 0;
         parts = []
         first = True
         head = None
-        for kind, val in elements[start:end]:
+        for idx, (kind, val) in enumerate(elements[start:end], start):
             if kind in ("text", "p", "h"):
                 txt = str(val)
-                if (kind == "h" and _epub_heading_ok(txt)) or (
-                        first and kind == "text" and _is_strong_chapter_line(txt)):
+                is_chapter = (first and kind == "text"
+                              and _is_strong_chapter_line(txt))
+                hd_ok = False
+                if kind == "h" and _epub_heading_ok(txt):
+                    hd_ok = (idx in allowed_heads) if strict_heads else True
+                if hd_ok or is_chapter:
                     esc = htmlmod.escape(txt)
-                    if first and page_mode and head is None and _is_strong_chapter_line(txt):
+                    if is_chapter and first and page_mode and head is None:
                         head = _page_head_title(elements, start, end, txt)
-                    if first:
+                    # 只有硬章节标题才升 h1；普通 h 一律 h2，避免每章首行
+                    # 恰好是误判的正文碎片时被顶成一级标题污染导航。
+                    if first and (is_chapter or _epub_strict_heading(txt)):
                         parts.append(f'<h1 class="first">{esc}</h1>')
                     else:
                         parts.append(f"<h2>{esc}</h2>")
